@@ -37,6 +37,11 @@ from app.modules.outgoing_webhooks.settings import (  # pack:outgoing-webhooks
     outgoing_webhooks_problems,  # pack:outgoing-webhooks
 )  # pack:outgoing-webhooks
 from app.modules.rag.settings import RagSettings, rag_reservations  # pack:rag
+from app.modules.scholar.settings import (  # pack:scholar
+    ScholarSettings,  # pack:scholar
+    scholar_problems,  # pack:scholar
+    scholar_reservations,  # pack:scholar
+)  # pack:scholar
 from app.modules.scrape.settings import ScrapeSettings, scrape_problems, scrape_reservations  # pack:scrape
 from app.modules.websearch.settings import (  # pack:websearch
     WebSearchSettings,  # pack:websearch
@@ -60,6 +65,7 @@ class Settings(
     RagSettings,  # pack:rag
     WebSearchSettings,  # pack:websearch
     ScrapeSettings,  # pack:scrape
+    ScholarSettings,  # pack:scholar
     AssistantSettings,  # pack:assistant
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
@@ -79,6 +85,7 @@ class Settings(
             *llm_problems(self, self),  # pack:llm
             *websearch_problems(self, self),  # pack:websearch
             *scrape_problems(self, self),  # pack:scrape
+            *scholar_problems(self, self),  # pack:scholar
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *outgoing_webhooks_problems(self, self),  # pack:outgoing-webhooks
             *thread_budget_problems(self),
@@ -103,6 +110,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *rag_reservations(s),  # pack:rag
         *websearch_reservations(s),  # pack:websearch
         *scrape_reservations(s),  # pack:scrape
+        *scholar_reservations(s),  # pack:scholar
         *assistant_reservations(s),  # pack:assistant
     ]
 

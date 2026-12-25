@@ -43,9 +43,9 @@ from app.modules.scholar.adapters.http import HttpScholarIndex, a_list, a_word, 
 from app.modules.scholar.domain import (
     Author,
     Byline,
-    Sort,
     Work,
     WorkSearch,
+    WorkSort,
     WorkType,
     doi_address,
     doi_or_none,
@@ -61,7 +61,7 @@ _FIELDS = (
     "DOI,title,subtitle,author,issued,container-title,type,abstract,URL,is-referenced-by-count,page,article-number,"
     "volume,issue,publisher,updated-by,license"
 )
-_SORT = {Sort.NEWEST: "issued", Sort.MOST_CITED: "is-referenced-by-count"}
+_SORT = {WorkSort.NEWEST: "issued", WorkSort.MOST_CITED: "is-referenced-by-count"}
 _TYPES = {
     "journal-article": WorkType.ARTICLE,
     "proceedings-article": WorkType.ARTICLE,

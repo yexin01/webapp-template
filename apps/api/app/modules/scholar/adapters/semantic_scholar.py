@@ -30,7 +30,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.modules.scholar.adapters.http import HttpScholarIndex, a_list, a_word, an_object
-from app.modules.scholar.domain import Author, Byline, Sort, Work, WorkSearch, WorkType, sorted_works
+from app.modules.scholar.domain import Author, Byline, Work, WorkSearch, WorkSort, WorkType, sorted_works
 
 BASE_URL = "https://api.semanticscholar.org/graph/v1"
 
@@ -118,7 +118,7 @@ class SemanticScholarIndex(HttpScholarIndex):
         words = " ".join(search.query.translate(_HYPHENS).split())
         if not words:  # a query of hyphens: nothing to look for
             return ()
-        ordered = search.sort is not Sort.RELEVANCE
+        ordered = search.sort is not WorkSort.RELEVANCE
         params = {"query": words, "fields": _FIELDS, "limit": str(_MOST if ordered else search.count)}
         if years := _years(search):
             params["year"] = years

@@ -54,9 +54,9 @@ from app.modules.scholar.domain import (
     MAX_ABSTRACT_LENGTH,
     Author,
     Byline,
-    Sort,
     Work,
     WorkSearch,
+    WorkSort,
     WorkType,
     abstract_from_index,
 )
@@ -70,7 +70,7 @@ _FIELDS = (
 )
 # A list says whether it cut a work's authors; one work is given with all of them, and without the field.
 _LIST_FIELDS = f"{_FIELDS},is_authors_truncated"
-_SORT = {Sort.NEWEST: "publication_date:desc", Sort.MOST_CITED: "cited_by_count:desc"}
+_SORT = {WorkSort.NEWEST: "publication_date:desc", WorkSort.MOST_CITED: "cited_by_count:desc"}
 _TYPES = {
     "article": WorkType.ARTICLE,
     "review": WorkType.ARTICLE,

@@ -74,6 +74,7 @@ def test_the_shipped_env_example_is_valid_and_reports_clerk_as_not_configured() 
         "Stripe",  # pack:stripe
         "LLM provider",  # pack:llm
         "Web search",  # pack:websearch
+        "Scholarly works",  # pack:scholar
         "PostHog",  # pack:posthog
         "Sentry",  # pack:sentry
     ):
@@ -212,6 +213,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
         IntegrationKey.FILES: IntegrationMode.SANDBOX,  # pack:files
         IntegrationKey.WEB_SEARCH: IntegrationMode.SANDBOX,  # pack:websearch
         IntegrationKey.SCRAPE: IntegrationMode.SANDBOX,  # pack:scrape
+        IntegrationKey.SCHOLAR: IntegrationMode.SANDBOX,  # pack:scholar
         IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,  # pack:posthog
         IntegrationKey.ERROR_REPORTING: IntegrationMode.SANDBOX,  # pack:sentry
     }
@@ -438,6 +440,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         (IntegrationKey.BILLING, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:stripe
         (IntegrationKey.LLM, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:llm
         (IntegrationKey.WEB_SEARCH, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:websearch
+        (IntegrationKey.SCHOLAR, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:scholar
         (IntegrationKey.ANALYTICS, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:sentry
     )
@@ -448,6 +451,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         "pnpm setup:stripe",  # pack:stripe
         "LLM_MODE=sandbox",  # pack:llm
         "WEBSEARCH_MODE=sandbox",  # pack:websearch
+        "SCHOLAR_MODE=sandbox",  # pack:scholar
         "PostHog (optional)",  # pack:posthog
         "Sentry (optional)",  # pack:sentry
         "Fix the FAIL lines",
@@ -471,6 +475,7 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
         (IntegrationKey.BILLING, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:stripe
         (IntegrationKey.LLM, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:llm
         (IntegrationKey.WEB_SEARCH, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:websearch
+        (IntegrationKey.SCHOLAR, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:scholar
         (IntegrationKey.ANALYTICS, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:sentry
     )
@@ -481,6 +486,8 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
     assert "Customer Portal" in steps  # pack:stripe
     assert "api/v1/webhooks/stripe" in steps  # pack:stripe
     assert "spending limit" in steps  # pack:llm
+    # What production refuses to start without is said while the index is still tried out.
+    assert "Scholarly works, before production: SCHOLAR_API_KEY is required" in steps  # pack:scholar
     # Each integration that sends a test event (``_TEST_EVENT_KEYS``) offers the command while its event is unsent.
     assert ("pnpm check:setup --send-test-events" in steps) == bool(doctor._TEST_EVENT_KEYS)
     assert "Fix the FAIL" not in steps

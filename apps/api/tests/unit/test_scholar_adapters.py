@@ -40,7 +40,7 @@ from app.modules.scholar.adapters import (
     semantic_scholar,
 )
 from app.modules.scholar.adapters import http as adapter_http
-from app.modules.scholar.domain import Author, Sort, Work, WorkSearch, WorkType, filter_works
+from app.modules.scholar.domain import Author, Work, WorkSearch, WorkSort, WorkType, filter_works
 from app.modules.scholar.domain import works as domain_works
 from tests.stub_server import Recorded, stub_server
 
@@ -352,9 +352,13 @@ class TestOpenAlex:
 
     @pytest.mark.parametrize(
         ("sort", "word"),
-        [(Sort.RELEVANCE, None), (Sort.NEWEST, "publication_date:desc"), (Sort.MOST_CITED, "cited_by_count:desc")],
+        [
+            (WorkSort.RELEVANCE, None),
+            (WorkSort.NEWEST, "publication_date:desc"),
+            (WorkSort.MOST_CITED, "cited_by_count:desc"),
+        ],
     )
-    def test_the_order_is_openalex_s_own(self, sort: Sort, word: str | None) -> None:
+    def test_the_order_is_openalex_s_own(self, sort: WorkSort, word: str | None) -> None:
         """SCH-02: relevance is what a search has without a word about its order."""
         assert sent(self.request_for(WorkSearch(query="x", sort=sort)))[1].get("sort") == word
 
@@ -620,12 +624,12 @@ class TestCrossref:
     @pytest.mark.parametrize(
         ("sort", "words"),
         [
-            (Sort.RELEVANCE, (None, None)),
-            (Sort.NEWEST, ("issued", "desc")),
-            (Sort.MOST_CITED, ("is-referenced-by-count", "desc")),
+            (WorkSort.RELEVANCE, (None, None)),
+            (WorkSort.NEWEST, ("issued", "desc")),
+            (WorkSort.MOST_CITED, ("is-referenced-by-count", "desc")),
         ],
     )
-    def test_the_order_is_crossref_s_own(self, sort: Sort, words: tuple[str | None, str | None]) -> None:
+    def test_the_order_is_crossref_s_own(self, sort: WorkSort, words: tuple[str | None, str | None]) -> None:
         """SCH-02."""
         _, params = sent(self.request_for(WorkSearch(query="x", sort=sort)))
         assert (params.get("sort"), params.get("order")) == words
@@ -996,12 +1000,12 @@ class TestSemanticScholar:
     @pytest.mark.parametrize(
         ("sort", "ids"),
         [
-            (Sort.RELEVANCE, ["a", "b", "c", "d"]),
-            (Sort.NEWEST, ["c", "b", "a", "d"]),
-            (Sort.MOST_CITED, ["b", "c", "a", "d"]),
+            (WorkSort.RELEVANCE, ["a", "b", "c", "d"]),
+            (WorkSort.NEWEST, ["c", "b", "a", "d"]),
+            (WorkSort.MOST_CITED, ["b", "c", "a", "d"]),
         ],
     )
-    def test_an_order_it_lacks_is_made_here_of_its_hundred_most_relevant(self, sort: Sort, ids: list[str]) -> None:
+    def test_an_order_it_lacks_is_made_here_of_its_hundred_most_relevant(self, sort: WorkSort, ids: list[str]) -> None:
         """SCH-02: no parameter of the search orders its papers. A paper without a date, or a count, comes last."""
         papers = [
             {"paperId": "a", "publicationDate": "2019-05-01", "citationCount": 5},
@@ -1013,7 +1017,7 @@ class TestSemanticScholar:
             works = index("semantic_scholar", stub.url).search(WorkSearch(query="x", count=2, sort=sort))
         [request] = stub.requests
         assert [work.id for work in works] == ids
-        assert sent(request)[1]["limit"] == ("2" if sort is Sort.RELEVANCE else "100")
+        assert sent(request)[1]["limit"] == ("2" if sort is WorkSort.RELEVANCE else "100")
         assert "sort" not in sent(request)[1]
 
     def test_a_lookup_asks_for_the_paper_by_its_doi(self) -> None:
@@ -1705,12 +1709,12 @@ class TestMock:
     @pytest.mark.parametrize(
         ("sort", "ids"),
         [
-            (Sort.RELEVANCE, ["mock-1", "mock-2", "mock-3"]),
-            (Sort.NEWEST, ["mock-1", "mock-2", "mock-3"]),
-            (Sort.MOST_CITED, ["mock-3", "mock-1", "mock-2"]),
+            (WorkSort.RELEVANCE, ["mock-1", "mock-2", "mock-3"]),
+            (WorkSort.NEWEST, ["mock-1", "mock-2", "mock-3"]),
+            (WorkSort.MOST_CITED, ["mock-3", "mock-1", "mock-2"]),
         ],
     )
-    def test_its_works_come_in_the_order_asked_for(self, sort: Sort, ids: list[str]) -> None:
+    def test_its_works_come_in_the_order_asked_for(self, sort: WorkSort, ids: list[str]) -> None:
         """SCH-02."""
         assert [work.id for work in MockIndex().search(WorkSearch(query="x", sort=sort))] == ids
 

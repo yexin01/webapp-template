@@ -66,8 +66,7 @@ class ScholarService:
         searches per minute, their searches per day, everyone's searches per day. A search the index refused still
         counts.
         """
-        authorize(ctx, SCHOLAR_RUN)
-        index = self._configured()
+        index = self._index_for(ctx)
         return filter_works(self._call(ctx, lambda: index.search(search)), search)
 
     def lookup(self, ctx: TenantContext, doi: str) -> Work | None:
@@ -76,19 +75,24 @@ class ScholarService:
 
         What is no DOI is refused (``InvalidRequestError``) before anything is counted or called: it costs nothing.
         """
-        authorize(ctx, SCHOLAR_RUN)
-        index = self._configured()
+        index = self._index_for(ctx)
         name = normalize_doi(doi)
         return self._call(ctx, lambda: index.lookup(name))
 
     def citations(self, ctx: TenantContext, works: Sequence[Work], style: CitationStyle) -> str:
         """``works`` cited in ``style`` (``domain.citations``). Nothing is called and nothing is counted: writing a
         citation costs no one anything. It needs the permission, and the pack switched on."""
-        authorize(ctx, SCHOLAR_RUN)
-        self._configured()
+        self.allowed(ctx)
         return citations(works, style)
 
-    def _configured(self) -> ScholarIndex:
+    def allowed(self, ctx: TenantContext) -> None:
+        """Raises unless ``ctx`` may use the pack (``scholar:run``) and the pack is switched on: what each call above
+        asks before anything else. For a caller with work of its own to do first, such as a route that reads the works
+        of a body: a caller without the permission learns nothing about what they sent."""
+        self._index_for(ctx)
+
+    def _index_for(self, ctx: TenantContext) -> ScholarIndex:
+        authorize(ctx, SCHOLAR_RUN)
         if self._index is None:  # SCHOLAR_MODE=disabled: nothing to call, so no quota is used
             raise NotConfiguredError()
         return self._index

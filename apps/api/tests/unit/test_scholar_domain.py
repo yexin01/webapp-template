@@ -41,9 +41,9 @@ from app.modules.scholar.domain import (
     TEXT_READ_FACTOR,
     Author,
     Byline,
-    Sort,
     Work,
     WorkSearch,
+    WorkSort,
     WorkType,
     abstract_from_index,
     as_text,
@@ -137,9 +137,9 @@ class TestSearchBounds:
 
     def test_the_order_is_one_of_three(self) -> None:
         """SCH-02."""
-        assert WorkSearch(query="q").sort is Sort.RELEVANCE
-        assert {sort.value for sort in Sort} == {"relevance", "newest", "most_cited"}
-        assert WorkSearch(query="q", sort="newest").sort is Sort.NEWEST  # type: ignore[arg-type]
+        assert WorkSearch(query="q").sort is WorkSort.RELEVANCE
+        assert {sort.value for sort in WorkSort} == {"relevance", "newest", "most_cited"}
+        assert WorkSearch(query="q", sort="newest").sort is WorkSort.NEWEST  # type: ignore[arg-type]
         with pytest.raises(InvalidRequestError):
             WorkSearch(query="q", sort="oldest")  # type: ignore[arg-type]
 
@@ -1521,7 +1521,7 @@ class TestSorting:
             numbered(5, published="2020-12-31"),
             numbered(6, published="2021-03-09"),
         ]
-        assert ids(sorted_works(works, Sort.NEWEST)) == ["W2", "W6", "W4", "W5", "W1", "W3"]
+        assert ids(sorted_works(works, WorkSort.NEWEST)) == ["W2", "W6", "W4", "W5", "W1", "W3"]
 
     def test_the_most_cited_first_and_the_uncounted_last(self) -> None:
         works = [
@@ -1531,11 +1531,11 @@ class TestSorting:
             numbered(4, cited_by=40),
             numbered(5, cited_by=3),
         ]
-        assert ids(sorted_works(works, Sort.MOST_CITED)) == ["W4", "W1", "W5", "W3", "W2"]
+        assert ids(sorted_works(works, WorkSort.MOST_CITED)) == ["W4", "W1", "W5", "W3", "W2"]
 
     def test_relevance_is_the_index_s_own_order(self) -> None:
         works = [numbered(2, cited_by=1), numbered(1, cited_by=9)]
-        assert ids(sorted_works(works, Sort.RELEVANCE)) == ["W2", "W1"]
+        assert ids(sorted_works(works, WorkSort.RELEVANCE)) == ["W2", "W1"]
 
 
 # The most a provider's answer can hold (``adapters.http.MAX_RESPONSE_BYTES``): a title, a name or an address can be

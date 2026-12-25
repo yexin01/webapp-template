@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import islice
@@ -64,7 +64,7 @@ class WorkPartError(ValueError):
         self.part = part
 
 
-class Sort(StrEnum):
+class WorkSort(StrEnum):
     """The order of a search's works. Each index has its own words for these, and one of them has none."""
 
     RELEVANCE = "relevance"
@@ -103,7 +103,7 @@ class WorkSearch:
     year_to: int | None = None
     # Only works that can be read for free, at an address the index names.
     open_access: bool = False
-    sort: Sort = Sort.RELEVANCE
+    sort: WorkSort = WorkSort.RELEVANCE
     # Whether the mock may repeat the query in the works it makes up: the page's route says yes. Off otherwise, since a
     # caller whose results a model reads must not get back a text the model wrote (AST-05).
     echo_query: bool = False
@@ -120,7 +120,7 @@ class WorkSearch:
         if self.year_from is not None and self.year_to is not None and self.year_from > self.year_to:
             raise InvalidRequestError("The first year of a search is not after its last year.")
         try:
-            sort = Sort(self.sort)
+            sort = WorkSort(self.sort)
         except ValueError:
             raise InvalidRequestError("The order of a search is relevance, newest or most_cited.") from None
         object.__setattr__(self, "query", query)
@@ -267,7 +267,7 @@ class Byline:
     @classmethod
     def of(
         cls,
-        records: Sequence[object],
+        records: object,
         read: Callable[[object], Author | None],
         *,
         total: object = None,
@@ -514,13 +514,13 @@ def _detail(value: object, text: _Text) -> str:
     return text(str(value) if _count(value) is not None else value, MAX_DETAIL_LENGTH)
 
 
-def sorted_works(works: Iterable[Work], sort: Sort) -> tuple[Work, ...]:
+def sorted_works(works: Iterable[Work], sort: WorkSort) -> tuple[Work, ...]:
     """``works`` in the order ``sort`` names, for an index that has no such order of its own: the newest first, or
     the most cited first. A work without a date, or without a count, comes last; equal ones keep their order, which
     is the index's (its relevance)."""
-    if sort is Sort.NEWEST:
+    if sort is WorkSort.NEWEST:
         return tuple(sorted(works, key=lambda work: work.published or "", reverse=True))
-    if sort is Sort.MOST_CITED:
+    if sort is WorkSort.MOST_CITED:
         return tuple(sorted(works, key=lambda work: -1 if work.cited_by is None else work.cited_by, reverse=True))
     return tuple(works)
 

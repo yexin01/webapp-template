@@ -53,6 +53,8 @@ from app.modules.files.module import describe as describe_files  # pack:files
 from app.modules.identity.module import clerk_not_configured
 from app.modules.identity.module import describe as describe_identity
 from app.modules.llm.module import describe as describe_llm  # pack:llm
+from app.modules.scholar.module import describe as describe_scholar  # pack:scholar
+from app.modules.scholar.settings import production_needs as scholar_production_needs  # pack:scholar
 from app.modules.scrape.module import describe as describe_scrape  # pack:scrape
 from app.modules.websearch.module import describe as describe_websearch  # pack:websearch
 from app.settings import Settings, load_settings
@@ -135,6 +137,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_files(settings),  # pack:files
         describe_websearch(settings),  # pack:websearch
         describe_scrape(settings),  # pack:scrape
+        describe_scholar(settings),  # pack:scholar
         describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),  # pack:sentry
     ]
@@ -350,6 +353,17 @@ def manual_steps(
     elif scrape_mode not in (None, IntegrationMode.DISABLED) and settings.scrape_provider == "firecrawl":
         steps.append("Firecrawl: watch the account's credits in its dashboard (not checkable beyond the key).")
     # pack:scrape:end
+    # pack:scholar:start
+    scholar_mode = mode(IntegrationKey.SCHOLAR)
+    if scholar_mode is IntegrationMode.MOCK:
+        steps.append(
+            "Scholarly works (optional): set SCHOLAR_MODE=sandbox and SCHOLAR_PROVIDER (openalex, crossref or "
+            "semantic_scholar) in .env to search a real index, which needs no account (docs/features/scholar.md)."
+        )
+    elif scholar_mode is IntegrationMode.SANDBOX:
+        # What production will refuse to start without, said while there is time.
+        steps += [f"Scholarly works, before production: {need}." for need in scholar_production_needs(settings)]
+    # pack:scholar:end
     # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:
