@@ -58,7 +58,16 @@ _BLANK: dict[int, None] = dict.fromkeys(
         *range(0xE01F0, 0xE1000),
     ]
 )
-_REMOVED = HIDING | _BLANK
+# The tag characters spell out ASCII that shows nothing: a whole message can travel behind one letter. Emoji has one use
+# for them, after a black flag, and of those flags three are recommended (UTS 51): England, Scotland and Wales. These
+# stay, whole; every other tag goes. So the tags are not left to ``str.translate``.
+_REMOVED = {code: None for code in HIDING | _BLANK if not 0xE0000 <= code <= 0xE007F}
+_TAGS = re.compile(
+    "(\U0001f3f4\U000e0067\U000e0062"  # a black flag, then the tags "gb"
+    "(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074|\U000e0077\U000e006c\U000e0073)"  # eng, sct, wls
+    "\U000e007f)"  # and the tag that ends them
+    "|[\U000e0000-\U000e007f]+"
+)
 
 # What ends a line besides a newline, controls among them: taken out, it would join two words.
 _LINE_END = re.compile("\r\n|[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
@@ -77,10 +86,10 @@ _MORE_JOINERS = re.compile(rf"(?<=[{_JOINERS}])[{_JOINERS}]+")
 def visible(text: str) -> str:
     """``text`` without the characters that hide or reorder text, its lines ended by ``\\n`` alone.
 
-    What emoji and scripts need of them stays, one at a time. Nothing else changes: not the whitespace, not the
-    spelling. A text made only of such characters becomes empty.
+    What emoji and scripts need of them stays: a selector or a joiner, one at a time, and the tags of three flags.
+    Nothing else changes: not the whitespace, not the spelling. A text made only of such characters becomes empty.
     """
-    text = _LINE_END.sub("\n", text).translate(_REMOVED)
+    text = _without_stray_tags(_LINE_END.sub("\n", text).translate(_REMOVED))
     return _MORE_JOINERS.sub("", _IDLE_SELECTORS.sub("", text))
 
 
@@ -88,4 +97,9 @@ def one_line(text: str, limit: int) -> str:
     """``visible(text)`` on one line, for a title, a name or an extract: each run of whitespace is one space, and what
     is longer than ``limit`` characters is cut there and ends in an ellipsis."""
     line = " ".join(visible(text).split())
-    return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
+    # A cut inside a flag leaves a black flag and tags that no longer make one.
+    return line if len(line) <= limit else _without_stray_tags(line[: limit - 1]).rstrip() + "…"
+
+
+def _without_stray_tags(text: str) -> str:
+    return _TAGS.sub(lambda found: found[1] or "", text)
