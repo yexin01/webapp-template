@@ -2037,6 +2037,97 @@ def test_a_batch_of_one_is_not_taken_by_an_unresolvable_flag(harness: Harness) -
     assert set(customers) <= set(checked)
 
 
+def _unanswered(h: Harness, customers: set[str]) -> list[str]:
+    """Stripe answers nothing for ``customers``. Returns every customer it was asked about, in order."""
+    checked: list[str] = []
+    original = InMemoryBillingProvider.list_customer_subscriptions
+
+    def listing(self: InMemoryBillingProvider, customer_id: str) -> list[SubscriptionSnapshot]:
+        checked.append(customer_id)
+        if customer_id in customers:
+            raise DependencyUnavailableError("Billing is temporarily unavailable.")
+        return original(self, customer_id)
+
+    h.billing.list_customer_subscriptions = listing.__get__(h.billing)  # type: ignore[method-assign]
+    return checked
+
+
+def _rotation(h: Harness) -> list[str]:
+    rows = superuser_query(
+        h.database_url,
+        "SELECT stripe_customer_id FROM app.billing_customers ORDER BY reconciled_at NULLS FIRST, user_id",
+    )
+    return [str(row[0]) for row in rows]
+
+
+@pytest.mark.parametrize("apply", [True, False])
+def test_one_customer_stripe_cannot_answer_for_does_not_keep_the_others_unchecked(
+    harness: Harness, apply: bool
+) -> None:
+    """Unrecorded, it would head every scheduled batch and end every run before anyone else was read."""
+    for i in range(3):
+        make_pro(harness, f"user_{i}")
+    service = harness.container.billing.service
+    harness.clock.advance(seconds=1)
+    broken, *others = _rotation(harness)
+    checked = _unanswered(harness, {broken})
+
+    with pytest.raises(DependencyUnavailableError):  # the run still fails, after it has done what it could
+        service.reconcile_job(apply=apply, batch_size=10)
+
+    assert checked == [broken, *others]
+    recorded = superuser_query(
+        harness.database_url,
+        "SELECT count(*) FROM app.billing_customers WHERE reconciled_at = %s",
+        (harness.clock.now(),),
+    )
+    assert recorded[0][0] == 3  # the broken one too: the next run starts elsewhere
+
+
+def test_a_flagged_customer_stripe_cannot_answer_for_does_not_end_the_rotation(harness: Harness) -> None:
+    """Flagged customers are read first, and stay flagged until a read succeeds."""
+    customers = [make_pro(harness, f"user_{i}") for i in range(2)]
+    broken = customers[0]
+    harness.billing.fail_with = lambda: InvalidRequestError("rejected")
+    assert send_webhook(harness, event_payload(broken)).json()["status"] == "needs_reconciliation"
+    harness.billing.fail_with = None
+    checked = _unanswered(harness, {broken})
+
+    with pytest.raises(DependencyUnavailableError):
+        harness.container.billing.service.reconcile_job(apply=True, batch_size=4)
+
+    assert set(checked) == set(customers)
+
+
+def test_an_outage_ends_the_run_after_three_customers(harness: Harness) -> None:
+    customers = {make_pro(harness, f"user_{i}") for i in range(5)}
+    checked = _unanswered(harness, customers)
+
+    with pytest.raises(DependencyUnavailableError):
+        harness.container.billing.service.reconcile_job(apply=True, batch_size=10)
+
+    assert len(checked) == 3
+
+
+def test_cli_reconcile_names_the_customers_stripe_did_not_answer_for(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import argparse
+
+    import app.bootstrap
+    from app import cli
+
+    customers = [make_pro(harness, f"user_{i}") for i in range(2)]
+    _unanswered(harness, {customers[0]})
+    monkeypatch.setattr(app.bootstrap, "bootstrap", lambda: harness.container)
+    monkeypatch.setattr(harness.container, "close", lambda: None)
+
+    assert cli.cmd_reconcile(argparse.Namespace(user=None, apply=True)) == 1
+
+    report = json.loads(capsys.readouterr().out)
+    assert (report["unavailable_customers"], report["customers_checked"]) == ([customers[0]], 2)
+
+
 def test_reconcile_job_stops_starting_checks_when_its_time_budget_is_spent(harness: Harness) -> None:
     for i in range(3):
         make_pro(harness, f"user_{i}")
