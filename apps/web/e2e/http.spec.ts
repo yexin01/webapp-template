@@ -27,6 +27,7 @@ for (const path of [
   "/knowledge", // pack:rag
   "/web-search", // pack:websearch
   "/scrape", // pack:scrape
+  "/scholar", // pack:scholar
   "/webhooks", // pack:outgoing-webhooks
   "/integrations",
   "/files", // pack:files

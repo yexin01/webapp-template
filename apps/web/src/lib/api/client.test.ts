@@ -373,6 +373,55 @@ describe("api client", () => {
   });
   // pack:scrape:end
 
+  // pack:scholar:start
+  it.each([
+    ["personal", null, "/api/v1/scholar"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/scholar"],
+  ])(
+    "sends a %s search, lookup and citations of scholarly works with what was entered in the body",
+    async (_context, orgId, base) => {
+      const fetchMock = mockFetch(200, {});
+      const client = createApiClient(async () => "t");
+      const search: Schemas["ScholarSearchRequest"] = {
+        query: "tides?",
+        count: 10,
+        year_from: 2019,
+        year_to: null,
+        open_access: true,
+        sort: "newest",
+      };
+      const cite: Schemas["ScholarCitationsRequest"] = {
+        works: [
+          {
+            id: "w1",
+            title: "Tides: an overview",
+            abstract: "",
+            authors_left_out: 0,
+            issue: "",
+            pages: "",
+            publisher: "",
+            type: "article",
+            venue: "",
+            volume: "",
+          },
+        ],
+        style: "apa",
+      };
+      await client.scholarSearch(orgId, search);
+      await client.scholarLookup(orgId, "https://doi.org/10.5555/w1?x=secret");
+      await client.scholarCitations(orgId, cite);
+      // Never in the URL, which servers log.
+      expect(requestedUrls).toEqual([`${base}/search`, `${base}/lookup`, `${base}/citations`]);
+      const bodies = [search, { doi: "https://doi.org/10.5555/w1?x=secret" }, cite];
+      for (const [index, body] of bodies.entries()) {
+        const request = sentRequest(fetchMock, index);
+        expect(request.method).toBe("POST");
+        expect(await request.text()).toBe(JSON.stringify(body));
+      }
+    },
+  );
+  // pack:scholar:end
+
   // pack:stripe:start
   it("normalizes problem responses", async () => {
     mockFetch(403, {
@@ -915,6 +964,28 @@ describe("api client", () => {
   });
 
   // pack:websearch:end
+  // pack:scholar:start
+  it("gives a search and a lookup of scholarly works, which wait for an index, the longer deadline, and citations the usual one", async () => {
+    const found = { results: [], provider: "mock" };
+    vi.stubGlobal("fetch", fetchAnswering(80, found));
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    const search: Schemas["ScholarSearchRequest"] = {
+      query: "tides",
+      count: 10,
+      open_access: false,
+      sort: "relevance",
+    };
+    await expect(api.scholarSearch(null, search)).resolves.toEqual(found);
+    await expect(api.scholarSearch("org_acme", search)).resolves.toEqual(found);
+    await expect(api.scholarLookup(null, "10.5555/w1")).resolves.toEqual(found);
+    await expect(api.scholarLookup("org_acme", "10.5555/w1")).resolves.toEqual(found);
+    // The server writes citations itself: nothing is waited for longer than any other request.
+    const cite: Schemas["ScholarCitationsRequest"] = { works: [], style: "bibtex" };
+    await expect(api.scholarCitations(null, cite)).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(api.scholarCitations("org_acme", cite)).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+
+  // pack:scholar:end
   it("combines the caller's signal with the deadline", async () => {
     const caller = new AbortController();
     const cancelled = withDeadline(caller.signal, 1_000);
@@ -1227,6 +1298,11 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
     expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
     // pack:scrape:end
+    // pack:scholar:start
+    expectTypeOf<Result<"scholarSearch">>().toEqualTypeOf<Schemas["ScholarSearchResponse"]>();
+    expectTypeOf<Result<"scholarLookup">>().toEqualTypeOf<Schemas["ScholarLookupResponse"]>();
+    expectTypeOf<Result<"scholarCitations">>().toEqualTypeOf<Schemas["ScholarCitationsResponse"]>();
+    // pack:scholar:end
     // pack:notifications:start
     expectTypeOf<Result<"listNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
     expectTypeOf<Result<"unreadNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
