@@ -126,6 +126,10 @@ def assert_an_import_makes_each_row_with_the_create(harness: Harness, rows: Rows
 
     assert names(ACME) == ["first", "second"]
     assert names(None) == ["first", "second"]  # the two it was made of, and no more
+    # Nobody checks a file for, or imports into, an organization they are not in: Bob is not in Globex.
+    for path in (f"{base(GLOBEX)}/imports/{rows.kind}", f"{base(GLOBEX)}/imports/{rows.kind}/check"):
+        outsider = harness.client.post(path, json={"text": file}, headers=harness.login(BOB))
+        assert outsider.status_code == 404, outsider.text
     assert export(harness, rows.kind, ALICE, GLOBEX) == []
     if rows.event:
         assert events_of(harness, rows.event) - before == 2  # one for each row, as one create records
