@@ -653,6 +653,12 @@ test("the history scan is CI's command, with the binary GITLEAKS_BIN names", asy
   assert.deepEqual(chosen.calls.map((call) => call.command), ["/opt/gitleaks"], chosen.out);
 });
 
+test("a migration lint that was given no migration fails", async () => {
+  const lint = (migrations) => catalog({ root: repo, migrations }).find((each) => each.id === "api-migrations");
+  assert.equal(lint(["../../supabase/migrations/0001_a.sql"]).check, undefined);
+  assert.match(lint([]).check(["Found 0 issues in 0 files"]), /nothing was linted/);
+});
+
 function gitScratch(t) {
   const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "verify-gather-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

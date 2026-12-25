@@ -157,7 +157,11 @@ export function catalog({ root, migrations = migrationFiles(root), env = process
     uv("api-lint", "API: ruff check", ["ruff", "check", "app", "tests", "index.py", "../../perf"], { quick: true }),
     uv("api-format", "API: ruff format --check", ["ruff", "format", "--check", "app", "tests", "index.py", "../../perf"], { quick: true }),
     uv("api-imports", "API: import boundaries (lint-imports)", ["lint-imports"], { quick: true }),
-    uv("api-migrations", "API: migration lint (squawk)", ["squawk", "--config", "../../.squawk.toml", ...migrations], { quick: true }),
+    uv("api-migrations", "API: migration lint (squawk)", ["squawk", "--config", "../../.squawk.toml", ...migrations], {
+      quick: true,
+      // Given no file, squawk reads its input, finds 0 issues in 0 files and exits 0: moved migrations would pass.
+      ...(migrations.length ? {} : { check: () => "no .sql file in supabase/migrations, so nothing was linted" }),
+    }),
     uv("api-types", "API: mypy (strict)", ["mypy"], { quick: true }),
     // In parallel, as `pnpm test:api` runs it (package.json): up to 4 workers. The flags are here and there, not in
     // pyproject's addopts, because several tests run pytest in a subprocess and would inherit them.
@@ -664,7 +668,7 @@ export async function main(
       label: step.label,
       skip: step.skip,
       summarize: step.summary ? (tail) => summarizeOutput(step.summary, tail) : undefined,
-      check: TEST_RUNNERS.has(step.summary) ? (tail) => ranNothing(step.summary, tail) : undefined,
+      check: step.check ?? (TEST_RUNNERS.has(step.summary) ? (tail) => ranNothing(step.summary, tail) : undefined),
       run: () =>
         run({
           command: step.command,
