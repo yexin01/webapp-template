@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import random
 import re
-import time
 from typing import Any
 
 import pytest
@@ -37,13 +37,6 @@ UNICODE_ADDRESSES = [
 ]
 SECRET = "sk_" + "live_CANARY1234567890"
 MB = 1_000_000
-
-
-def elapsed(run: Any) -> tuple[Any, float]:
-    """``run()`` and the CPU time it took, which a busy machine does not inflate as it does wall time."""
-    started = time.thread_time()
-    result = run()
-    return result, time.thread_time() - started
 
 
 @pytest.fixture
@@ -445,8 +438,7 @@ class TestRedactionCost:
         ],
     )
     def test_linear_time_without_the_cap(self, text: str) -> None:
-        _, seconds = elapsed(lambda: redact_text(text, max_length=len(text)))
-        assert seconds < 0.1
+        within(0.1, lambda: redact_text(text, max_length=len(text)))
 
     @pytest.mark.parametrize(
         "text",
@@ -459,8 +451,7 @@ class TestRedactionCost:
     )
     @pytest.mark.usefixtures("capped")
     def test_a_megabyte_is_redacted_in_well_under_100_ms(self, text: str) -> None:
-        redacted, seconds = elapsed(lambda: redact_text(text))
-        assert seconds < 0.1
+        redacted = within(0.1, lambda: redact_text(text))
         assert redacted.endswith(TRUNCATED)
         assert SECRET not in redacted
 
@@ -506,29 +497,35 @@ class TestRedactionCost:
 
     @pytest.mark.usefixtures("capped")
     def test_nested_values_are_capped_one_by_one(self) -> None:
-        redacted, seconds = elapsed(lambda: redact({"blob": f"{SECRET} " + "a" * MB, "list": ["b" * MB] * 3}))
-        assert seconds < 0.1
+        redacted = within(0.1, lambda: redact({"blob": f"{SECRET} " + "a" * MB, "list": ["b" * MB] * 3}))
         assert redacted["blob"] == f"{REDACTED} {TRUNCATED}"
         assert redacted["list"] == [TRUNCATED] * 3
 
     @pytest.mark.usefixtures("capped")
     def test_a_megabyte_log_message_is_capped(self) -> None:
-        record = logging.LogRecord("app", logging.ERROR, __file__, 1, "failed: %s", (f"{SECRET} " + "a" * MB,), None)
-        line, seconds = elapsed(lambda: json.loads(JsonFormatter().format(record)))
-        assert seconds < 0.1
+        args = (f"{SECRET} " + "a" * MB,)
+
+        def formatted() -> dict[str, str]:  # a record of its own each time: formatting writes on it
+            record = logging.LogRecord("app", logging.ERROR, __file__, 1, "failed: %s", args, None)
+            line: dict[str, str] = json.loads(JsonFormatter().format(record))
+            return line
+
+        line = within(0.1, formatted)
         assert line["msg"] == f"failed: {REDACTED} {TRUNCATED}"
 
     # pack:sentry:start
     @pytest.mark.usefixtures("capped")
     def test_a_sentry_event_with_megabyte_values_is_scrubbed_in_well_under_100_ms(self) -> None:
-        event = {
-            "message": "eyJ-" * (MB // 4),
-            "exception": {"values": [{"value": f"{SECRET} " + "a" * MB}]},
-            "extra": {"blob": "postgres://" * (MB // 11)},
-            "logentry": {"message": "%s", "formatted": "a@" * (MB // 2)},
-        }
-        scrubbed, seconds = elapsed(lambda: scrub_event(event, None))
-        assert seconds < 0.1
+        def event() -> dict[str, Any]:  # a new one each time: the scrubber changes the event it is given
+            return {
+                "message": "eyJ-" * (MB // 4),
+                "exception": {"values": [{"value": f"{SECRET} " + "a" * MB}]},
+                "extra": {"blob": "postgres://" * (MB // 11)},
+                "logentry": {"message": "%s", "formatted": "a@" * (MB // 2)},
+            }
+
+        texts = event()  # built before the clock starts, so that only the scrubbing is timed
+        scrubbed = within(0.1, lambda: scrub_event(copy.deepcopy(texts), None))
         assert scrubbed["exception"]["values"][0]["value"] == f"{REDACTED} {TRUNCATED}"
         assert all(len(text) <= 4096 + len(TRUNCATED) for text in (scrubbed["message"], scrubbed["extra"]["blob"]))
 
