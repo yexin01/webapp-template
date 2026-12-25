@@ -94,16 +94,67 @@ def visible(text: str) -> str:
     return _MORE_JOINERS.sub("", _IDLE_SELECTORS.sub("", text))
 
 
-def one_line(text: str, limit: int) -> str:
-    """``visible(text)`` on one line, for a title, a name or an extract: each run of whitespace is one space, and what
-    is longer than ``limit`` characters is cut there and ends in an ellipsis. A line of which nothing can be seen
-    (``shows_something``) is "": a name nobody can read or click is no name, and ``one_line(name, limit) or "File"``
-    then gives the other one."""
+# Where a comment, a script or a style element starts, and where each ends.
+_HIDDEN_START = re.compile(r"<!--|<(script|style)(?![a-z0-9-])", re.IGNORECASE)
+_HIDDEN_END = {
+    "": re.compile(r"-->"),
+    "script": re.compile(r"</script(?![a-z0-9-])", re.IGNORECASE),
+    "style": re.compile(r"</style(?![a-z0-9-])", re.IGNORECASE),
+}
+# A tag or an entity that a cut splits: what follows it in the value would close it.
+_CUT_TAG = re.compile(r"<(?:[a-zA-Z/!?][^<>]*+)?+\Z")
+_CUT_ENTITY = re.compile(r"&#?+[a-zA-Z0-9]{0,40}+\Z")
+
+
+def without_hidden(markup: str, *, cut: bool) -> str:
+    """``markup`` (HTML or XML) without its comments, scripts and style elements, their content included; one that
+    never ends is left as text. Where ``markup`` is only the start of a longer value (``cut``), such an end may lie past
+    the cut, so all that follows its start goes, and so does a tag or an entity that the cut splits. The other tags and
+    the entities stay, for the caller to read."""
+    text = _outside_hidden(markup, cut=cut)
+    return _CUT_ENTITY.sub("", _CUT_TAG.sub("", text)) if cut else text
+
+
+def _outside_hidden(markup: str, *, cut: bool) -> str:
+    """What stands outside the comments, scripts and styles. In one pass: an end that is missing is looked for once."""
+    kept: list[str] = []
+    done = position = 0  # what is copied, and where the next start is looked for
+    missing: set[str] = set()
+    while start := _HIDDEN_START.search(markup, position):
+        element = (start[1] or "").lower()
+        position = start.end()
+        if element in missing:
+            continue
+        end = _HIDDEN_END[element].search(markup, position)
+        close = -1 if end is None else (end.end() if not element else markup.find(">", end.end()) + 1)
+        if close <= 0:
+            if cut:
+                return " ".join([*kept, markup[done : start.start()]])
+            missing.add(element)
+            continue
+        kept.append(markup[done : start.start()])
+        done = position = close
+    kept.append(markup[done:])
+    return " ".join(kept)
+
+
+def shown_line(text: str) -> str:
+    """``visible(text)`` on one line, each run of whitespace one space, and "" where nothing of it can be seen
+    (``shows_something``). Cleaning what this gives gives it back, so a text that is cleaned once stays so."""
     line = " ".join(visible(text).split())
-    if not shows_something(line):
-        return ""
+    return line if shows_something(line) else ""
+
+
+def one_line(text: str, limit: int, *, cut: bool = False) -> str:
+    """``shown_line(text)`` for a title, a name or an extract: what is longer than ``limit`` characters is cut there and
+    ends in an ellipsis, and so does one that is only the start of a longer value (``cut``). A line of which nothing can
+    be seen is "": a name nobody can read or click is no name, and ``one_line(name, limit) or "File"`` then gives the
+    other one."""
+    line = shown_line(text)
+    if not line or (len(line) <= limit and (not cut or line.endswith("…"))):
+        return line
     # A cut inside a flag leaves a black flag and tags that no longer make one.
-    return line if len(line) <= limit else _without_stray_tags(line[: limit - 1]).rstrip() + "…"
+    return _without_stray_tags(line[: limit - 1]).rstrip() + "…"
 
 
 def _without_stray_tags(text: str) -> str:

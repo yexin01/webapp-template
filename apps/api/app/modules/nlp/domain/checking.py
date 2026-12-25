@@ -18,7 +18,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from app.modules.nlp.domain.model import Field, FieldType, Label, Scalar, Value, shown, whole_line
+from app.kernel.text import shown_line
+from app.modules.nlp.domain.model import Field, FieldType, Label, Scalar, Value, shown
 
 MAX_PROBLEMS = 10  # of one answer that the model is told
 
@@ -113,7 +114,7 @@ def checked_labels(answer: str, labels: Sequence[Label], multiple: bool, *, cut:
 
 
 def _folded(name: str) -> str:
-    return whole_line(name).casefold()
+    return shown_line(name).casefold()
 
 
 # -- Fields ----------------------------------------------------------------------------------------------------------

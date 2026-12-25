@@ -18,8 +18,9 @@ answer. An adapter only says how its provider words a request, an answer and an 
 - **Deadline:** one for the answer and its retries: the configured time, or the caller's
   ``ChatRequest.timeout_seconds`` if that is shorter; with none left, nothing is sent. It is checked after every read
   of an answer, of a refusal and of a list of models, and before a request is sent again. It cannot cut a wait short:
-  connecting, sending, and each read of the headers or of a body wait at most as long as was left when that request was
-  sent, so a provider that falls silent can hold a call for one more such wait past the deadline. Headers, and the line
+  connecting to one address takes at most ``CONNECT_SECONDS`` of what is left, and sending, and each read of the headers
+  or of a body, wait at most as long as was left when that request was sent, so a provider that falls silent can hold a
+  call for one more such wait past the deadline. Headers, and the line
   that gives a chunk's size in a chunked body, that arrive a few bytes at a time are not held to it until they are
   complete (the HTTP library bounds their size).
 """
@@ -33,14 +34,22 @@ import time
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC
-from email.utils import parsedate_to_datetime
+from functools import partial
 from typing import Any, ClassVar
 
 import httpx
 
 from app.kernel.errors import DependencyUnavailableError, DomainError
-from app.modules.llm.adapters.check import MAX_RETRIES, HttpModelCheck, equal_jitter, request_id_of
+from app.kernel.infrastructure.provider_http import (
+    UnreadAnswerError,
+    attempt_timeout,
+    encoded,
+    equal_jitter,
+    parsed,
+    retry_after,
+)
+from app.kernel.infrastructure.provider_http import read_bounded as read_as_sent
+from app.modules.llm.adapters.check import MAX_RETRIES, HttpModelCheck, request_id_of
 from app.modules.llm.adapters.errors import (
     OF_THE_REQUEST,
     UNAVAILABLE_WORDS,
@@ -392,9 +401,9 @@ class HttpChatModel(HttpModelCheck):
         request = self._client.build_request(
             "POST",
             call.path,
-            content=_encoded(call.body),
+            content=encoded(call.body),
             headers={"Content-Type": "application/json"},
-            timeout=remaining,
+            timeout=attempt_timeout(remaining),
         )
         try:
             return self._client.send(request, stream=True)
@@ -498,13 +507,6 @@ def tool_output(content: str, is_error: bool) -> str:
     return f"Error: {content}" if is_error else content
 
 
-def _encoded(body: Mapping[str, Any]) -> bytes:
-    try:
-        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
-    except UnicodeEncodeError:  # half a character, from a tool's result: written as an escape
-        return json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode()
-
-
 def _retry_after(headers: httpx.Headers) -> float | None:
     """The wait a response names: ``retry-after-ms``, else ``Retry-After`` in seconds or as a date."""
     try:
@@ -514,37 +516,18 @@ def _retry_after(headers: httpx.Headers) -> float | None:
     else:
         if math.isfinite(milliseconds) and milliseconds >= 0:
             return milliseconds / 1000
-    given = headers.get("retry-after", "").strip()
-    if given.isascii() and given.isdigit():  # ``isdigit`` alone also takes superscripts, which are no number
-        return float(given)
-    try:
-        date = parsedate_to_datetime(given)
-        if date.tzinfo is None:  # a date without a zone is one in UTC
-            date = date.replace(tzinfo=UTC)
-        return max(date.timestamp() - time.time(), 0.0)
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def raw_chunks(response: httpx.Response) -> Iterator[bytes]:
-    """The body as it was sent. No compression is asked for, and an answer that is compressed anyway is not one of the
-    provider's: it is never decompressed, since a small one can grow past any bound before the bound counts it."""
-    if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-        raise BrokenAnswerError("encoded")
-    yield from response.iter_raw()
+    return retry_after(headers)
 
 
 def read_bounded(response: httpx.Response, deadline: float, max_bytes: int) -> Iterator[bytes]:
     """The body as it arrives, for every body that is read: an answer, a refusal, a list of models. It ends past
-    ``max_bytes``, and at the first read that returns after ``deadline``."""
-    total = 0
-    for chunk in raw_chunks(response):
-        total += len(chunk)
-        if total > max_bytes:
-            raise BrokenAnswerError("too_large")
-        if time.monotonic() > deadline:
-            raise BrokenAnswerError("timeout")
-        yield chunk
+    ``max_bytes``, and at the first read that returns after ``deadline``. A compressed one is never unpacked. Each of
+    the three is a broken answer (``provider_http``)."""
+    late = partial(BrokenAnswerError, "timeout")
+    try:
+        yield from read_as_sent(response, deadline, max_bytes, clock=time.monotonic, late=late)
+    except UnreadAnswerError as exc:
+        raise BrokenAnswerError("encoded" if exc.why == "compressed" else exc.why) from None
 
 
 def error_of_response(response: httpx.Response, deadline: float) -> ProviderError:
@@ -555,8 +538,4 @@ def error_of_response(response: httpx.Response, deadline: float) -> ProviderErro
         read = b""  # the status still says what happened
     finally:
         response.close()
-    try:
-        body = json.loads(read)
-    except (ValueError, RecursionError):
-        body = None
-    return provider_error(response.status_code, body)
+    return provider_error(response.status_code, parsed(read))

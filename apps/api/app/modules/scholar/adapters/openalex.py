@@ -42,6 +42,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.kernel.errors import DependencyUnavailableError, DomainError, InvalidRequestError
+from app.kernel.infrastructure.provider_http import whole_seconds
 from app.modules.scholar.adapters.http import (
     REFUSED_QUERY,
     UNAVAILABLE,
@@ -49,7 +50,6 @@ from app.modules.scholar.adapters.http import (
     Refusal,
     a_word,
     an_object,
-    seconds,
     used_up,
 )
 from app.modules.scholar.domain import (
@@ -173,7 +173,7 @@ class OpenAlexIndex(HttpScholarIndex):
         if refusal.status == 429:
             wait = self.wait_hint(refusal)
             if reason == "daily_budget":
-                return used_up(wait or seconds(refusal.headers.get("x-ratelimit-reset", "")))
+                return used_up(wait or whole_seconds(refusal.headers.get("x-ratelimit-reset", "")))
             if wait is not None and wait > _LONGEST_PACE_SECONDS:
                 return used_up(wait)
         if refusal.status == 504 and reason == "query_timeout" and not refusal.lookup:

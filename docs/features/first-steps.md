@@ -212,10 +212,10 @@ packages:
   psycopg[binary]>=3.3,<3.4
   pytest>=9.1,<10
 web files:
-  apps/web/src/features/first-steps/paths.ts
   apps/web/src/features/first-steps/signal.ts
+  apps/web/src/lib/app-path.ts
 web tests:
-  apps/web/src/features/first-steps/paths.test.ts
+  apps/web/src/lib/app-path.test.ts
 web packages:
   react@19.3.1
   vitest@5.0.5
@@ -227,14 +227,14 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/first_steps/routes.py` (under `apps/api/app/`) | `AuthDeps`, `requires`, `errors`, `StrictInput`, the request transaction, the write limit, FastAPI and anyio | Your routes over `service.list(ctx)` and `service.set_dismissed(ctx, dismissed)`, with your authentication giving a `TenantContext` for the caller's own workspace or for one organization. Count the `PUT` among the caller's writes. Do not run a read's checks in one transaction: a check refused inside it would take with it every check after it |
+| `modules/first_steps/routes.py` (under `apps/api/app/`) | `AuthDeps`, `requires`, `errors`, `StrictInput`, `Admission` of `kernel/http/admission.py`, the request transaction, the write limit and FastAPI | Your routes over `service.list(ctx)` and `service.set_dismissed(ctx, dismissed)`, with your authentication giving a `TenantContext` for the caller's own workspace or for one organization. Count the `PUT` among the caller's writes. Do not run a read's checks in one transaction: a check refused inside it would take with it every check after it |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | `modules/first_steps/module.py` | `Kernel`, `Contribution`, `AuthDeps` | `steps = FirstSteps()`, then `steps.register(module_name, [...])` with every module's steps, then `FirstStepsService(transactions, steps)`. `transactions.as_tenant(ctx)` yields an object whose `.repo` is a `PgDismissalRepository` on a connection with the caller's context, and whose `.lock_my_role(org_id)` reads the caller's role under a lock, for a write in an organization |
 | `supabase/migrations/20261225000200_first_steps.sql` | `app.users`, `app.organizations`, `app.ctx_user_id()`, `app.ctx_org_id()`, the role `app_api` | One table of (user, organization or none), unique with "none" as a value, whose rows go with the user and the organization, readable and writable by their own user alone |
 
 | Web files, under `apps/web/src/` | Needs | In their place |
 |---|---|---|
-| `features/first-steps/` (but `paths.ts` and `signal.ts`), `app/first-steps/page.tsx` | React and Next.js (`next/link`, `next/error`); Clerk's `useAuth`; the typed API client (`firstSteps` and `setFirstStepsDismissed` in `lib/api/client.ts`); `useApi`, `useResource`, `useAction`, `useFocusAfterRender`, `useActiveTenant`, `TenantScope`, `PanelBoundary`, the state views and the classes of `globals.css` | Your own card and page. Keep what the tests name: nothing shown while loading or after a failure, the card gone once complete or hidden, where the keyboard goes, and a link only to a path of the app |
+| `features/first-steps/` (but `signal.ts`), `app/first-steps/page.tsx` | React and Next.js (`next/link`, `next/error`); Clerk's `useAuth`; the typed API client (`firstSteps` and `setFirstStepsDismissed` in `lib/api/client.ts`); `useApi`, `useResource`, `useAction`, `useFocusAfterRender`, `useActiveTenant`, `TenantScope`, `PanelBoundary`, the state views and the classes of `globals.css` | Your own card and page. Keep what the tests name: nothing shown while loading or after a failure, the card gone once complete or hidden, where the keyboard goes, and a link only to a path of the app |
 
 Tests that stay behind, and what to test in their place:
 

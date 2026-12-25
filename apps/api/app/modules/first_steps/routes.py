@@ -5,15 +5,12 @@ organization's."""
 # dependency aliases defined inside the router factory at definition time.
 
 import logging
-from collections.abc import AsyncIterator
 from typing import Annotated, Any, Self
 
-import anyio
-from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from app.kernel.errors import DependencyUnavailableError
+from app.kernel.http.admission import Admission as RequestAdmission
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.schemas import StrictInput, errors
 from app.kernel.tenancy import TenantContext
@@ -65,45 +62,23 @@ class FirstStepsDismissal(BaseModel):
     dismissed: bool
 
 
-class Admission:
-    """At most ``places`` reads of the list at once, per event loop (an ASGI server runs one per process).
+class Admission(RequestAdmission):
+    """The gate of the reads of the list (``kernel.http.admission``), of the same size and wait as request
+    transactions (``module.py``).
 
     A read has no request-scoped transaction: each step's check opens its module's own, so that one refused inside it
     rolls back that one alone, where a request-scoped transaction would be gone for every check after it. So that
-    transaction's gate does not admit a read, and this is its own, of the same size and wait (``module.py``). A read
-    past the places waits here, holding no thread and no connection; if no place frees within the wait, it gets a 503,
-    so a backlog cannot grow without bound.
+    transaction's gate does not admit a read, and this one does.
     """
 
     def __init__(self, places: int, wait_seconds: float) -> None:
-        if places < 1:
-            raise ValueError(f"The admission of first steps needs at least one place, not {places}")
-        self.places = places
-        self.wait_seconds = wait_seconds
-        self._gates: RunVar[anyio.Semaphore] = RunVar(f"first_steps_admission_{id(self)}")
-
-    def _gate(self) -> anyio.Semaphore:
-        try:
-            return self._gates.get()
-        except LookupError:
-            gate = anyio.Semaphore(self.places)
-            self._gates.set(gate)
-            return gate
-
-    async def place(self) -> AsyncIterator[None]:
-        """Dependency: a place for one request, held until its answer is made."""
-        gate = self._gate()
-        admitted = False
-        with anyio.move_on_after(self.wait_seconds):
-            await gate.acquire()
-            admitted = True
-        if not admitted:
-            logger.warning("first_steps_admission_timeout", extra={"limit": self.places})
-            raise DependencyUnavailableError("The server is busy. Try again shortly.")
-        try:
-            yield
-        finally:
-            gate.release()
+        super().__init__(
+            places,
+            wait_seconds,
+            timeout_event="first_steps_admission_timeout",
+            busy_message="The server is busy. Try again shortly.",
+            log=logger,
+        )
 
 
 def build_router(

@@ -27,6 +27,7 @@ from app.modules.identity.adapters.clerk import ClerkInstanceKeys, ClerkMembersh
 from app.modules.identity.domain import ExternalMembership
 from app.modules.identity.ports import MembershipListTooLargeError, SigningKey
 from app.modules.identity.probe import IdentityProbe
+from tests.stub_server import stub_server
 
 API = "https://api.clerk.invalid"
 SECRET_KEY = "sk_test_only_x"
@@ -231,6 +232,35 @@ def test_each_page_is_bounded_by_a_short_timeout() -> None:
     d = ClerkMembershipDirectory(secret_key=SECRET_KEY, api_url=API)
     try:
         assert d._client.timeout == httpx.Timeout(5.0)
+    finally:
+        d.close()
+
+
+def test_the_secret_key_for_this_machine_does_not_go_through_the_environments_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``CLERK_API_URL`` may be ``http`` on this machine (tests and proofs): through a proxy the secret key would leave
+    it in clear text."""
+    nobody = (200, {"data": [], "total_count": 0})
+    with stub_server(lambda _request: (502, {})) as proxy, stub_server(lambda _request: nobody) as own:
+        for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.setenv(name, proxy.url)
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        d = ClerkMembershipDirectory(secret_key=SECRET_KEY, api_url=own.url)
+        try:
+            assert d.list_user_memberships("user_1") == []
+        finally:
+            d.close()
+    assert (len(own.requests), proxy.requests) == (1, [])
+
+
+@pytest.mark.parametrize(("url", "read"), [(API, True), ("http://127.0.0.1:4010", False)])
+def test_only_an_https_backend_api_reads_the_environments_proxy(url: str, read: bool) -> None:
+    """An ``https`` address keeps the operator's proxy, which can only tunnel it."""
+    d = ClerkMembershipDirectory(secret_key=SECRET_KEY, api_url=url)
+    try:
+        assert d._client.trust_env is read
     finally:
         d.close()
 

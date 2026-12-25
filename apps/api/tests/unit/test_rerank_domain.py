@@ -38,6 +38,8 @@ class TestAQuery:
     def test_is_read_on_one_line_without_what_hides_text(self) -> None:
         """RRK-02: the provider is sent what a person sees of the question."""
         assert clean_query("  how\u200b do\n\trefunds   work\u202e ") == "how do refunds work"
+        # U+001F is a control: it goes, as every other one but a line end does, and as a search's query loses it.
+        assert clean_query("re\x1ffunds") == "refunds"
 
     def test_has_1_to_1000_characters_once_it_is_cleaned(self) -> None:
         """RRK-02: the bound is on what is sent, so spaces around a query of 1,000 characters do not refuse it."""
@@ -47,6 +49,12 @@ class TestAQuery:
         for query in ("", "   ", "\n\t", "\u200b\u2060\ufeff", "\u3000\ufe0f", longest + "x"):
             with pytest.raises(InvalidRequestError):
                 clean_query(query)
+
+    @pytest.mark.parametrize("query", ["\u200d", "\u200e \u200f", "\u0301", "\u2800"])
+    def test_of_which_nothing_can_be_seen_is_refused(self, query: str) -> None:
+        """RRK-02: a call is paid for, so what nobody can see is not sent."""
+        with pytest.raises(InvalidRequestError):
+            clean_query(query)
 
     def test_cleaned_twice_is_cleaned_once(self) -> None:
         """RRK-02: a route cleans a query and the service cleans it again. What the first reading leaves the second
@@ -92,6 +100,13 @@ class TestWhatIsSent:
         assert prepared.sent == ("alpha", "beta")
         assert prepared.places == ((1,), (4,))
         assert prepared.empty == (0, 2, 3)
+
+    def test_a_document_of_which_nothing_can_be_seen_is_not_sent(self) -> None:
+        """RRK-02: joiners, marks that go on no letter, a braille pattern without a dot, and a document whose start,
+        which is what would be sent, is only such characters."""
+        nothing = ["\u200d", "\u0301\u0301", "\u2800", "\u200e \u200f", "\u0301" * CUT + "x"]
+        prepared = prepare([*nothing, "a\u200db"], CUT)
+        assert (prepared.sent, prepared.empty) == (("a\u200db",), (0, 1, 2, 3, 4))
 
     def test_the_same_text_is_sent_once(self) -> None:
         """RRK-02: the same once it is cleaned, in the place of its first copy."""

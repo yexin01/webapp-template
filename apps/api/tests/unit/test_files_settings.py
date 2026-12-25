@@ -34,6 +34,9 @@ S3 = {
         ({"files_s3_endpoint": "https://user:pw@store.example.com"}, "FILES_S3_ENDPOINT must be a URL"),
         ({"files_s3_endpoint": "https://store.example.com?x=1"}, "FILES_S3_ENDPOINT must be a URL"),
         ({"files_s3_endpoint": "https://store.example.com:abc"}, "FILES_S3_ENDPOINT must be a URL"),
+        ({"files_s3_endpoint": "https://10.0.0.256"}, "FILES_S3_ENDPOINT must be a URL"),
+        ({"files_s3_endpoint": "https://r\u00e9serve.example.com"}, "FILES_S3_ENDPOINT must be a URL"),
+        ({"files_s3_endpoint": "http://[::ffff:127.0.0.1]:9000"}, "FILES_S3_ENDPOINT must use https"),
         ({"files_s3_bucket": "files/evil"}, "FILES_S3_BUCKET must be a bucket name"),
         ({"files_s3_region": "eu central"}, "FILES_S3_REGION must be a region name"),
         ({"files_s3_access_key_id": "AKIA /x"}, "FILES_S3_ACCESS_KEY_ID must be an access key ID"),
@@ -69,8 +72,9 @@ def test_mock_and_disabled_need_nothing_and_sandbox_takes_a_store() -> None:
     assert make_settings(files_mode="disabled").files_mode.value == "disabled"
     configured = make_settings(files_mode="sandbox", **S3)
     assert (configured.files_mode.value, configured.files_s3_region) == ("sandbox", "auto")
-    # A store on this machine over http, such as MinIO.
-    assert make_settings(files_mode="sandbox", **{**S3, "files_s3_endpoint": "http://127.0.0.1:9000"})
+    # A store on this machine over http, such as MinIO, at any of this machine's addresses.
+    for endpoint in ("http://127.0.0.1:9000", "http://127.0.0.2:9000", "http://[::1]:9000", "http://localhost:9000"):
+        assert make_settings(files_mode="sandbox", **{**S3, "files_s3_endpoint": endpoint})
 
 
 def test_completions_are_capped_but_hold_no_counted_thread() -> None:

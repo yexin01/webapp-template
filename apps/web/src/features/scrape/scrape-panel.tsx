@@ -5,7 +5,8 @@ import { useId, useRef, useState, type FormEvent, type Ref } from "react";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
-import { OutsideLink } from "@/ui/outside-link";
+import { CopyButton } from "@/ui/copy-button";
+import { isWebAddress, OutsideLink } from "@/ui/outside-link";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 import { TenantScope } from "@/ui/tenant-scope";
@@ -200,7 +201,7 @@ function listSummary({ pages, source, truncated }: Schemas["SitePageList"]): str
 
 /** Where a link leads, to stand beside what the site calls it: a page may name a link after another site. */
 function hostOf(url: string): string | null {
-  return /^https?:\/\//.test(url) && URL.canParse(url) ? new URL(url).host : null;
+  return isWebAddress(url) && URL.canParse(url) ? new URL(url).host : null;
 }
 
 /**
@@ -210,7 +211,7 @@ function hostOf(url: string): string | null {
 function ExternalLink({ url, text }: { url: string; text?: string }) {
   // What the site calls its link keeps its own direction, apart from the line it stands in.
   const words = <bdi>{text || url}</bdi>;
-  if (!/^https?:\/\//.test(url)) return <span className={styles.external}>{words}</span>;
+  if (!isWebAddress(url)) return <span className={styles.external}>{words}</span>;
   return (
     <OutsideLink className={styles.external} href={url}>
       {words}
@@ -221,15 +222,6 @@ function ExternalLink({ url, text }: { url: string; text?: string }) {
 /** A page's text is the site's: it is shown as text, never as markup. */
 function PageRead({ page, headingRef }: { page: Schemas["WebPage"]; headingRef: Ref<HTMLHeadingElement> }) {
   const textId = useId();
-  const [copied, setCopied] = useState("");
-  const copy = useAction((text: string) => navigator.clipboard.writeText(text));
-
-  async function onCopy() {
-    setCopied("");
-    const result = await copy.run(page.markdown);
-    if (result) setCopied(result.ok ? "Copied." : "Copying did not work. Select the text and copy it.");
-  }
-
   return (
     <article className="card" aria-labelledby={`${textId}-title`}>
       <h2 id={`${textId}-title`} ref={headingRef} tabIndex={-1} className={styles.external} dir="auto">
@@ -264,18 +256,7 @@ function PageRead({ page, headingRef }: { page: Schemas["WebPage"]; headingRef: 
       {page.markdown && (
         <>
           <h3 id={textId}>Text (Markdown)</h3>
-          <button
-            type="button"
-            className="button button-small"
-            onClick={() => void onCopy()}
-            disabled={copy.pending}
-          >
-            Copy text
-          </button>
-          <span className="muted" role="status">
-            {" "}
-            {copied}
-          </span>
+          <CopyButton label="Copy text" text={page.markdown} />
           {/* A region that scrolls is reachable by keyboard. */}
           <pre className={styles.text} dir="auto" tabIndex={0} role="region" aria-labelledby={textId}>
             {page.markdown}

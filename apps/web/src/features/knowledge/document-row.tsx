@@ -3,7 +3,7 @@
 import { useId, useRef } from "react";
 
 import type { Schemas } from "@/lib/api/client";
-import { OutsideLink } from "@/ui/outside-link";
+import { isWebAddress, OutsideLink } from "@/ui/outside-link";
 import { useAction } from "@/ui/use-action";
 import { useFocusAfterRender } from "@/ui/use-focus-after-render";
 
@@ -63,9 +63,7 @@ export function DocumentRow({
         </p>
         <p className={status === "failed" ? styles.failed : undefined}>{statusLine(record)}</p>
         {url && (
-          <p className="muted">
-            {/^https?:\/\//i.test(url) ? <OutsideLink href={url}>{url}</OutsideLink> : url}
-          </p>
+          <p className="muted">{isWebAddress(url) ? <OutsideLink href={url}>{url}</OutsideLink> : url}</p>
         )}
       </div>
       {canRetry && canBeRetried(record) && (

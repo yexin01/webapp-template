@@ -1246,6 +1246,41 @@ class TestCalls:
             answering("crossref", handler, timeout=3.0).search(WorkSearch(query="x"))
         assert calls == 1
 
+    @pytest.mark.parametrize(
+        ("date", "calls", "waits"),
+        [
+            ("Wed, 21 Oct 2015 07:28:00 GMT", 3, [0.0, 0.0]),  # passed: nothing left to wait for
+            ("Fri, 01 Jan 2100 00:00:00 GMT", 1, []),  # too long to wait for
+        ],
+    )
+    @pytest.mark.parametrize("call", CALLS)
+    def test_a_wait_given_as_a_date_is_read(self, call: str, date: str, calls: int, waits: list[float]) -> None:
+        """SCH-03: ``Retry-After`` may be a date."""
+        asked: list[float] = []
+        made = 0
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal made
+            made += 1
+            return httpx.Response(429, headers={"retry-after": date})
+
+        with pytest.raises(DependencyUnavailableError):
+            run(answering("crossref", handler, sleep=asked.append), call)
+        assert (made, asked) == (calls, waits)
+
+    @pytest.mark.parametrize("call", CALLS)
+    def test_connecting_to_one_address_has_a_bound_of_its_own(self, call: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        """SCH-03: a name's addresses are tried one after another, so a silent one leaves time for the next."""
+        monkeypatch.setattr(adapter_http, "time", SimpleNamespace(monotonic=lambda: 1_000.0, sleep=lambda _s: None))
+        timeouts: list[dict[str, float]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            timeouts.append(request.extensions["timeout"])
+            return httpx.Response(404) if call == "lookup" else httpx.Response(200, json=answer("crossref", []))
+
+        run(answering("crossref", handler), call)
+        assert timeouts == [{"connect": 3.0, "read": 10.0, "write": 10.0, "pool": 10.0}]
+
     def test_an_answer_that_takes_longer_than_the_timeout_is_given_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """SCH-03: the body is checked against the deadline between its pieces."""
         now = [1_000.0]

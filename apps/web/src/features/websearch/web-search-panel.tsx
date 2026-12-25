@@ -5,7 +5,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
-import { OutsideLink } from "@/ui/outside-link";
+import { isWebAddress, OutsideLink } from "@/ui/outside-link";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-views";
 import { TenantScope } from "@/ui/tenant-scope";
@@ -178,9 +178,7 @@ function Result({ result }: { result: Schemas["WebSearchResult"] }) {
   return (
     <li className="list-item">
       <article className={styles.result}>
-        <h3 dir="auto">
-          {/^https?:\/\//i.test(url) ? <OutsideLink href={url}>{title}</OutsideLink> : title}
-        </h3>
+        <h3 dir="auto">{isWebAddress(url) ? <OutsideLink href={url}>{title}</OutsideLink> : title}</h3>
         {snippet && <p dir="auto">{snippet}</p>}
         <p className={`muted ${styles.details}`}>
           {site}

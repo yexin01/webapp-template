@@ -9,7 +9,7 @@ of failure. An adapter only says how its provider words a request, an answer and
   never after a ``200`` that cannot be used: each of those may have been run and billed (ADR-0010 G5, item 4).
 - **Deadline:** one for a call and its retries: the configured time, or the caller's if that is shorter; with none
   left, no attempt starts. It is not a watchdog. Connecting to one address of the provider's name takes at most
-  ``_CONNECT_SECONDS`` of what is left (the addresses are tried one after another), each later wait (to send, for the
+  ``CONNECT_SECONDS`` of what is left (the addresses are tried one after another), each later wait (to send, for the
   answer's headers, for each piece of the body) at most what was left when the attempt started, and the lookup of the
   name has no bound of the call's. So a name with several silent addresses, a slow lookup or a provider that sends in
   trickles can hold a call past it: a request that goes out late is still run, may be billed, and its answer is
@@ -17,9 +17,8 @@ of failure. An adapter only says how its provider words a request, an answer and
 - **The answer** (RRK-04) is read up to ``MAX_RESPONSE_BYTES``, never unpacked, and must be an order of the documents
   that were sent (``domain.checked``): otherwise it is the provider's failure.
 - **The address** is ``https``, or ``http`` to this machine: the key, the query and the documents are never sent in
-  the clear over a network. Which host is this machine is decided here and not by the interpreter (``may_be_sent``),
-  and the environment's proxy is never asked to carry an ``http`` call there. No redirect is followed: it would carry
-  them to another host.
+  the clear over a network (``kernel.infrastructure.provider_address``), and the environment's proxy is never asked
+  to carry an ``http`` call there. No redirect is followed: it would carry them to another host.
 
 Nothing here logs an address, a body or a header: they hold the key, the query and the documents (RRK-05). A log line
 names the provider, the status and the provider's short error code. An error says nothing of the provider's words.
@@ -27,18 +26,11 @@ names the provider, the status and the provider's short error code. An error say
 
 from __future__ import annotations
 
-import ipaddress
-import json
 import logging
-import random
-import re
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC
-from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -48,6 +40,17 @@ from app.kernel.errors import (
     DomainError,
     InvalidRequestError,
     ProviderRejectedError,
+)
+from app.kernel.infrastructure.provider_address import may_be_sent, trust_env_for
+from app.kernel.infrastructure.provider_http import (
+    UnreadAnswerError,
+    attempt_timeout,
+    encoded,
+    equal_jitter,
+    parsed,
+    read_bounded,
+    refusal_code,
+    retry_after,
 )
 from app.modules.rerank.domain import NotAnOrderError, Ranked, checked
 
@@ -60,116 +63,17 @@ MAX_RETRIES = 2
 # The statuses that say a request was not accepted, so that sending it again cannot be billed twice.
 _NOT_ACCEPTED = frozenset({429, 503})
 _BACKOFF_SECONDS = 0.5
-# The longest wait to connect to one address of the provider's name (the TLS handshake too): a silent first address
-# must leave time to try the next.
-_CONNECT_SECONDS = 3.0
-_CODE = re.compile(r"[A-Z0-9_]{1,64}")
-# Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
-_RANDOM = random.SystemRandom()
 
 REFUSED = "The reranker refused the request. Try a shorter query or shorter documents."
 PLAN_USED_UP = "The reranker's plan is used up. Try again later."
 UNAVAILABLE = "The reranker is temporarily unavailable. Try again shortly."
 _PLAN_USED_UP_WAIT_SECONDS = 3_600
-# This machine, as an address: every address of 127.0.0.0/8, and ::1 alone.
-_LOOPBACK_V4 = ipaddress.IPv4Network("127.0.0.0/8")
-_LOOPBACK_V6 = ipaddress.IPv6Address("::1")
-
-
-def equal_jitter(delay: float) -> float:
-    """Between half of ``delay`` and all of it, so that instances do not retry together and the exponential delay
-    stays the upper bound."""
-    return _RANDOM.uniform(delay / 2, delay)
 
 
 def used_up() -> BudgetExceededError:
     """A plan that is used up (RRK-03): a budget error, to be tried again in an hour, since no provider says when its
     plan has room again."""
     return BudgetExceededError(_PLAN_USED_UP_WAIT_SECONDS, PLAN_USED_UP)
-
-
-def asked_wait(headers: Mapping[str, str]) -> float | None:
-    """The wait a refusal names in ``Retry-After``, in seconds or as a date; ``None`` where it names none that can be
-    read."""
-    given = headers.get("retry-after", "").strip()
-    if given.isascii() and given.isdigit():  # ``isdigit`` alone also takes superscripts, which are no number
-        return float(given)
-    try:
-        date = parsedate_to_datetime(given)
-        if date.tzinfo is None:  # a date without a zone is one in UTC
-            date = date.replace(tzinfo=UTC)
-        return max(date.timestamp() - time.time(), 0.0)
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def may_be_sent(url: str) -> bool:
-    """Whether a key and a caller's text may be sent to ``url``: ``https`` anywhere, ``http`` only to this machine.
-
-    The settings hold the same rule of their own (``settings.py``): they may import nothing of this package
-    (docs/architecture.md, Module anatomy). A test holds the two to the same answers.
-    """
-    found = _scheme_and_host(url)
-    if found is None:
-        return False
-    scheme, host = found
-    return scheme == "https" or (scheme == "http" and _is_this_machine(host))
-
-
-def _scheme_and_host(url: str) -> tuple[str, str] | None:
-    """The scheme and the host of ``url``, in lower case, when it is written in printable ASCII without a space, has
-    no query and no fragment, and its authority is nothing but a host and an optional port; ``None`` for any other
-    address.
-
-    The characters are checked before the address is parsed, and the authority is compared with the host and the port
-    that were read from it, so that the answer does not depend on what an interpreter makes of a malformed address:
-    ``urlsplit`` drops a tab and a line break from inside one, drops a space before it since Python 3.11.4 only, and
-    ``http://[::1].example.com`` has the host ``::1`` to Python 3.12.7 and is no address at all to 3.12.13. Here each
-    is none on every release. Credentials, a port that is no plain number and an empty port are refused the same way.
-    A name in another script is written in its ASCII form (``xn--``).
-    """
-    if not all("!" <= char <= "~" for char in url) or "?" in url or "#" in url:
-        return None
-    try:
-        parts = urlsplit(url)
-        port = parts.port  # reading it refuses a port out of range
-    except ValueError:
-        return None
-    host = parts.hostname or ""
-    written = f"[{host}]" if ":" in host else host
-    if not host or parts.netloc.lower() != (written if port is None else f"{written}:{port}"):
-        return None
-    # A host in brackets is an IPv6 address and one of four numbers an IPv4 one, or the client refuses the address
-    # when it is built. Whether a text parses as an address is the same on every release.
-    labels = host.split(".")
-    try:
-        if ":" in host:
-            ipaddress.IPv6Address(host)
-        elif len(labels) == 4 and all(label.isdigit() for label in labels):
-            ipaddress.IPv4Address(host)
-    except ValueError:
-        return None
-    return parts.scheme, host
-
-
-def _is_this_machine(host: str) -> bool:
-    """Whether ``host``, in lower case and without the brackets of an IPv6 address, is this machine.
-
-    Decided here, not by the interpreter: the name ``localhost``, an IPv4 address of ``127.0.0.0/8``, or ``::1``.
-    Nothing else: not a name that resolves to this machine, not ``localhost.`` or ``127.0.0.1.`` with a trailing dot,
-    not ``::1`` with a zone, and not an IPv4 address written as an IPv6 one (``::ffff:127.0.0.1``). Of that last form
-    ``is_loopback`` says False before Python 3.12.4 and True since, and one setting must not be taken by one
-    interpreter and refused by another.
-    """
-    if host == "localhost":
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:  # a name: what it resolves to is not asked
-        return False
-    if isinstance(address, ipaddress.IPv6Address):
-        return address == _LOOPBACK_V6
-    return address in _LOOPBACK_V4
 
 
 @dataclass(frozen=True)
@@ -184,24 +88,7 @@ class Refusal:
         """The provider's error code at ``path`` of the body, or "". Only a code is read, never free text, which can
         quote the query or a document. Without a ``path`` there is none to read: a body that is one string is not
         one."""
-        value = self.body if path else None
-        for name in path:
-            value = value.get(name) if isinstance(value, dict) else None
-        return value if isinstance(value, str) and _CODE.fullmatch(value) else ""
-
-
-def _parsed(content: bytes) -> Any:
-    try:
-        return json.loads(content)
-    except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
-        return None
-
-
-def _encoded(body: Mapping[str, Any]) -> bytes:
-    try:
-        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
-    except UnicodeEncodeError:  # half a character, which the service's cleaning removes: written as an escape
-        return json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode()
+        return refusal_code(self.body, path)
 
 
 class _NotSentError(Exception):
@@ -209,7 +96,7 @@ class _NotSentError(Exception):
 
 
 class _UnusableError(Exception):
-    """An answer that is not used: compressed although asked not to be, larger than any order, or of another shape."""
+    """An answer that is not used, being of another shape than the provider's."""
 
 
 class HttpReranker:
@@ -250,11 +137,11 @@ class HttpReranker:
         headers = {"Accept-Encoding": "identity", "Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        # An ``http`` address is this machine's (``may_be_sent``): a proxy from the environment would carry the key,
-        # the query and the documents over the network in clear text. An ``https`` one keeps it: a proxy only tunnels
-        # those.
-        https = base_url.lower().startswith("https:")
-        self._client = httpx.Client(base_url=base_url, headers=headers, follow_redirects=False, trust_env=https)
+        # An ``http`` address is this machine's: a proxy from the environment would carry the key, the query and the
+        # documents over the network in clear text (``trust_env_for``).
+        self._client = httpx.Client(
+            base_url=base_url, headers=headers, follow_redirects=False, trust_env=trust_env_for(base_url)
+        )
 
     def close(self) -> None:
         self._client.close()
@@ -301,7 +188,7 @@ class HttpReranker:
     def _fetch(self, body: dict[str, Any], deadline: float) -> Any:
         """What the provider's ``200`` holds for a POST of ``body``, as parsed JSON. ``deadline`` is for all attempts
         together, with the exceptions the module's docstring names: the lookup of the name, and waits that add up."""
-        content = _encoded(body)
+        content = encoded(body)
         attempt = 0
         while True:
             if time.monotonic() >= deadline:  # nothing is sent with no time left to read the answer
@@ -315,8 +202,8 @@ class HttpReranker:
                     continue
                 self._failed(reason=str(exc))
                 raise DependencyUnavailableError(UNAVAILABLE) from None
-            except _UnusableError as exc:
-                self._failed(reason=str(exc))
+            except UnreadAnswerError as exc:
+                self._failed(reason=f"answer_{exc.why}")
                 raise DependencyUnavailableError(UNAVAILABLE) from None
             except httpx.HTTPError as exc:
                 # Sent, and perhaps run: a read timeout or a lost connection. Never sent again (RRK-03). The type
@@ -324,10 +211,11 @@ class HttpReranker:
                 self._failed(reason=type(exc).__name__)
                 raise DependencyUnavailableError(UNAVAILABLE) from None
             if status == 200:
-                return _parsed(answer)
-            refusal = Refusal(status, _parsed(answer), headers)
+                return parsed(answer)
+            refusal = Refusal(status, parsed(answer), headers)
             error = self.final_error(refusal)
-            if error is None and status in _NOT_ACCEPTED and self._pause(attempt, asked_wait(headers), deadline):
+            asked = retry_after(headers, now=time.time)
+            if error is None and status in _NOT_ACCEPTED and self._pause(attempt, asked, deadline):
                 attempt += 1
                 continue
             self._failed(reason=refusal.code(*self.code_path), status=status)
@@ -335,19 +223,10 @@ class HttpReranker:
 
     def _send(self, content: bytes, deadline: float) -> tuple[int, Mapping[str, str], bytes]:
         left = max(deadline - time.monotonic(), 0.001)
-        timeout = httpx.Timeout(left, connect=min(left, _CONNECT_SECONDS))
         try:
-            with self._client.stream("POST", self.path, content=content, timeout=timeout) as response:
-                if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-                    raise _UnusableError("answer_compressed")
-                read = bytearray()
-                for chunk in response.iter_raw():
-                    read += chunk
-                    if len(read) > MAX_RESPONSE_BYTES:
-                        raise _UnusableError("answer_too_large")
-                    if time.monotonic() > deadline:
-                        raise httpx.ReadTimeout("the answer took too long")
-                return response.status_code, response.headers, bytes(read)
+            with self._client.stream("POST", self.path, content=content, timeout=attempt_timeout(left)) as response:
+                answer = b"".join(read_bounded(response, deadline, MAX_RESPONSE_BYTES, clock=time.monotonic))
+                return response.status_code, response.headers, answer
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
             raise _NotSentError(type(exc).__name__) from None
 

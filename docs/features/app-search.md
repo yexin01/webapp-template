@@ -243,23 +243,25 @@ packages:
   pytest>=9.1,<10
 web files:
   apps/web/src/features/app-search/query.ts
+  apps/web/src/lib/app-path.ts
   apps/web/src/ui/app-search-trigger.module.css
   apps/web/src/ui/app-search-trigger.module.css.d.ts
   apps/web/src/ui/app-search-trigger.tsx
 web tests:
   apps/web/src/features/app-search/query.test.ts
+  apps/web/src/lib/app-path.test.ts
 web packages:
   react@19.3.1
   vitest@5.0.5
 ```
 
-`pytest tests/unit` runs these tests with no database and no fixture of the template. `kernel/notices.py` comes for one test: a hit's path keeps the rule of a notice's link. `outbox.py`, `events.py` and `ports.py` come with the limiter that `service.py` asks. `ui/app-search-trigger.tsx` is the button, the key and whether the box is open, with React alone; it takes the class `button` of `app/globals.css`, so give it that rule or your own. `query.ts` imports nothing: what is asked for what was typed, whether a path is a path of the app, and the line that says what an answer holds.
+`pytest tests/unit` runs these tests with no database and no fixture of the template. `kernel/notices.py` holds the rule of a path of the app, which a hit's page keeps, as a notice's link does. `outbox.py`, `events.py` and `ports.py` come with the limiter that `service.py` asks. `ui/app-search-trigger.tsx` is the button, the key and whether the box is open, with React alone; it takes the class `button` of `app/globals.css`, so give it that rule or your own. `query.ts` imports only `lib/app-path.ts`, which says whether a path is a path of the app: it holds what is asked for what was typed, which hits can be opened, and the line that says what an answer holds.
 
 Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/app_search/routes.py` (under `apps/api/app/`) | `AuthDeps`, `requires`, `errors`, `StrictInput`, FastAPI and `anyio` | Your two routes over `service.search(ctx, Search(query=…, kinds=…, limit=…))`, as a `POST`, with your authentication giving a `TenantContext` for the caller's own rows or for one organization. Answer a query outside the rules (`query_problem(query)`, `kinds_problem(kinds)`) as a `422` that says the rule and not the query. Keep the routes **outside** any transaction that spans the request, and bound how many run at once, as `Admission(places, wait_seconds)` does |
+| `modules/app_search/routes.py` (under `apps/api/app/`) | `AuthDeps`, `requires`, `errors`, `StrictInput`, `Admission` of `kernel/http/admission.py` and FastAPI | Your two routes over `service.search(ctx, Search(query=…, kinds=…, limit=…))`, as a `POST`, with your authentication giving a `TenantContext` for the caller's own rows or for one organization. Answer a query outside the rules (`query_problem(query)`, `kinds_problem(kinds)`) as a `422` that says the rule and not the query. Keep the routes **outside** any transaction that spans the request, and bound how many run at once, as `Admission(places, wait_seconds)` does |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | `modules/app_search/module.py`, `modules/app_search/settings.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, `read_only_transactions` and `statement_timeout` of `kernel/infrastructure/db.py`, the settings | `sources = SearchSources()`, then `sources.register(…)` with the sources of every module, then `AppSearchService(sources, limiter, searches_per_user_per_minute=120, read_only=…, statement_timeout=…)`. `read_only` and `statement_timeout` each give a block (a context manager) inside which every transaction a source opens is read-only, and its statements are cancelled after that many milliseconds: with another database, write both for it |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |

@@ -27,7 +27,7 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 | Variable | Default | What it is |
 |---|---|---|
 | `FILES_MODE` | `mock` | `mock` keeps files in a folder on this machine and calls nothing. `sandbox` and `live` use your store: `mock` and `sandbox` are refused in production, `live` outside it. `disabled`: uploading and downloading answer `503`; files already read can still be listed, read and deleted, and the list says `available: false`; an upload still to be read waits, and is read if files are on again within a week |
-| `FILES_S3_ENDPOINT` | | `sandbox` and `live`: the store's address without the bucket. `https`, except on this machine |
+| `FILES_S3_ENDPOINT` | | `sandbox` and `live`: the store's address without the bucket. `https`, except on this machine, where the server calls the store directly, never through a proxy of the environment (`HTTP_PROXY`, `ALL_PROXY`) |
 | `FILES_S3_REGION` | `auto` | The store's region (`auto` for R2) |
 | `FILES_S3_BUCKET` | | A private bucket |
 | `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | | A key for that bucket |
@@ -213,6 +213,7 @@ files:
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
   apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
   apps/api/app/kernel/infrastructure/tenant_sql.py
   apps/api/app/kernel/jobs.py
   apps/api/app/kernel/notices.py
@@ -262,6 +263,7 @@ tests:
   apps/api/tests/unit/test_files_probe.py
   apps/api/tests/unit/test_files_s3.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
   apps/api/tests/unit/test_text.py
 packages:
   anyio
@@ -284,7 +286,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/files/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without the endpoint, bucket and keys in `sandbox` or `live`. Refuse a `FILES_S3_ENDPOINT` that is not `https` (`http` only to `localhost`, `127.0.0.1` or `::1`) or holds credentials, a query or a fragment: the files and their signed addresses would cross the network in the clear. Refuse a bucket, region or key ID with a slash or a space: each is part of an address |
+| `modules/files/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `key_problems`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without the endpoint, bucket and keys in `sandbox` or `live`. Refuse a `FILES_S3_ENDPOINT` that is not `https` (`http` only to this machine: `localhost`, `127.0.0.0/8` or `::1`) or holds credentials, a query or a fragment: the files and their signed addresses would cross the network in the clear. Refuse a bucket, region or key ID with a slash or a space: each is part of an address |
 | `modules/files/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps`, `API_PREFIX` | `store = S3FileStore(endpoint=…, region=…, bucket=…, access_key_id=…, secret_access_key=…, clock=clock)` (`LocalFileStore(directory=…, public_url=…, clock=clock)` for `mock`, with `public_url` the address the browser reaches its route at; `DisabledFileStore()` for `disabled`, and then `available=False` to `FileService`), then `FileService(tx, store, ChildProcessExtractor(timeout_seconds=…), limiter, clock, FileLimits(…), NoopNotifier(kinds))`. `NoopNotifier`, of `app/kernel/notices.py`, tells nobody; it takes `kinds = NoticeKinds()` with `kinds.register([FILE_FAILED_NOTICE])`. Hand in your own `notify(Notice)` instead to tell an uploader of a file that cannot be read. Run `service.sweep` once a day and close the S3 store at shutdown |
 | `modules/files/routes.py` | `AuthDeps`, `errors`, the idempotency dependencies, the page cursors, `request_context`, FastAPI and `anyio` | Your router. A completion waits for the store, so run it on `OwnThreads`, as `build_completion_router` does. For `mock` the router also takes the upload, up to `FILES_MAX_BYTES`, and serves the download: the `PUT` and the `GET` on the address `LocalFileStore` signs |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
@@ -308,7 +310,7 @@ The web part, apart from `use-leave-warning.ts`:
 |---|---|---|
 | `features/files/upload.ts`, `upload-queue.ts`, `describe.ts` and `xhr.testing.ts` | The generated types, `ApiError`, `hasCode` and `formErrors`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your types and error type: `upload-queue.ts` needs only the calls of its port |
 | `lib/api/use-processing-refresh.ts`, a hook of the core that `/files` asks with | `useApi` and `hasCode` | Your own asking again while a file is read |
-| The rest of `features/files/` and `app/files/page.tsx` | React, `next/link` and `usePathname`; `useApi`, `useAction`, the paged list, the list panel, focus and state helpers, `PanelBoundary`, `TenantScope`, `presentError`, `signInUrlFor`, the shared classes | Your own list and calls |
+| The rest of `features/files/` and `app/files/page.tsx` | React, `next/link` and `usePathname`; `isWebAddress` of `ui/outside-link.tsx`; `useApi`, `useAction`, the paged list, the list panel, focus and state helpers, `PanelBoundary`, `TenantScope`, `presentError`, `signInUrlFor`, the shared classes | Your own list and calls |
 
 Tests that stay behind, and what to test in their place:
 

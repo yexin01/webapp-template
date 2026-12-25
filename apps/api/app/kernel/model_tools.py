@@ -31,7 +31,7 @@ teach it an address the model composed (AST-05, T-29). ``tests/model_tool_rules.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +43,22 @@ from app.kernel.tenancy import TenantContext
 
 # The strictest of the model providers' rules for a function's name.
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# The most characters of JSON that one result of a tool holds: no call then fills a model's context, and it is under
+# what the assistant keeps of a result (20,000), where a longer one would be cut and lose its end.
+MAX_RESULT_CHARACTERS = 18_000
+
+
+def fitting[Item: BaseModel](result: BaseModel, items: Iterable[Item]) -> list[Item]:
+    """The first of ``items`` that ``result``, which holds none of them yet, has room for within
+    ``MAX_RESULT_CHARACTERS`` of JSON, each whole. ``items`` is read no further than the first that does not fit."""
+    size = len(result.model_dump_json())
+    kept: list[Item] = []
+    for item in items:
+        size += len(item.model_dump_json()) + 1  # and the comma before it
+        if size > MAX_RESULT_CHARACTERS:
+            break
+        kept.append(item)
+    return kept
 
 
 @dataclass(frozen=True)

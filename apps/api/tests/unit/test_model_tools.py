@@ -5,7 +5,7 @@ A tool that breaks a rule stops the application from starting, so each rule has 
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
@@ -15,7 +15,13 @@ from pydantic import BaseModel, Field
 
 from app.kernel.authorization import ALL_ROLES, Access, Permission
 from app.kernel.errors import NotFoundError
-from app.kernel.model_tools import ModelTool, model_tool_problems, validate_model_tools
+from app.kernel.model_tools import (
+    MAX_RESULT_CHARACTERS,
+    ModelTool,
+    fitting,
+    model_tool_problems,
+    validate_model_tools,
+)
 from app.kernel.strict_input import StrictInput
 from app.kernel.tenancy import ContextKind, TenantContext
 from tests.model_tool_rules import assert_never_repeats_arguments
@@ -143,3 +149,30 @@ def test_the_rule_passes_a_tool_that_repeats_none() -> None:
 def test_an_argument_given_to_the_rule_holds_its_marker() -> None:
     with pytest.raises(AssertionError, match="marker"):
         assert_never_repeats_arguments(_tool_that_answers(lambda args: "fine"), CALLER, {"query": "plain"})
+
+
+class Row(BaseModel):
+    text: str
+
+
+class Rows(BaseModel):
+    rows: list[Row]
+
+
+def test_a_result_holds_the_first_items_that_fit_each_whole() -> None:
+    """What a tool returns stays within ``MAX_RESULT_CHARACTERS``, and no item past the first that does not fit is
+    read."""
+    rows = [Row(text="x" * 5_000) for _ in range(10)]
+    read: list[int] = []
+
+    def each() -> Iterator[Row]:
+        for number, row in enumerate(rows):
+            read.append(number)
+            yield row
+
+    result = Rows(rows=[])
+    result.rows = fitting(result, each())
+
+    assert result.rows == rows[:3]
+    assert len(result.model_dump_json()) <= MAX_RESULT_CHARACTERS == 18_000
+    assert read == [0, 1, 2, 3]

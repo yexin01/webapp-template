@@ -52,7 +52,7 @@ Content-Type: application/json
 {"query": "tides", "count": 1, "year_from": 2020, "sort": "most_cited"}
 ```
 
-`query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 25 (default 10). `year_from` and `year_to` are optional, 1000 to 2100, and the first is not after the last. `open_access` (default `false`) keeps only the works that can be read for free at an address the index names. `sort` is `relevance` (the default, which is the index's own order), `newest` or `most_cited`.
+`query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space, and one of which nothing can be seen is refused. `count` is 1 to 25 (default 10). `year_from` and `year_to` are optional, 1000 to 2100, and the first is not after the last. `open_access` (default `false`) keeps only the works that can be read for free at an address the index names. `sort` is `relevance` (the default, which is the index's own order), `newest` or `most_cited`.
 
 The years, the free copy and `count` are applied here to what the index returned, whatever the index was asked, and a work that came twice is returned once. When a year is asked for, a work that the index does not date is left out. Which filter and which order each index applies itself is in [How it works](#how-it-works).
 
@@ -205,6 +205,9 @@ files:
   apps/api/app/kernel/events.py
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
@@ -232,6 +235,8 @@ tests:
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/unit/test_scholar_adapters.py
   apps/api/tests/unit/test_scholar_citations.py
   apps/api/tests/unit/test_scholar_domain.py
@@ -252,7 +257,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/scholar/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `scholar_mode` (`mock`, `sandbox`, `live`, `disabled`), `scholar_provider`, `scholar_api_key: SecretStr \| None`, `scholar_contact_email: SecretStr \| None`, the timeout and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and with `live` without what the chosen index needs: a key for OpenAlex and for Semantic Scholar, an address or a key for Crossref. Refuse a key that is not printable ASCII without spaces, and an address that is not one plain email address: both go into a header, and the error would quote them |
+| `modules/scholar/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `key_problems`, `Reservation` | Your configuration with the same fields: `scholar_mode` (`mock`, `sandbox`, `live`, `disabled`), `scholar_provider`, `scholar_api_key: SecretStr \| None`, `scholar_contact_email: SecretStr \| None`, the timeout and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and with `live` without what the chosen index needs: a key for OpenAlex and for Semantic Scholar, an address or a key for Crossref. Refuse a key that is not printable ASCII without spaces, and an address that is not one plain email address: both go into a header, and the error would quote them |
 | `modules/scholar/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `index = OpenAlexIndex(api_key=key, timeout_seconds=15.0)` (or `CrossrefIndex(contact_email=address, timeout_seconds=15.0)`, `SemanticScholarIndex(api_key=key, timeout_seconds=15.0)`, `MockIndex()`, `None` for `disabled`), then `ScholarService(index, limiter, searches_per_user_per_minute=20, searches_per_user_per_day=500, searches_global_per_day=5000, max_concurrent_searches=4)`. Call `index.close()` at shutdown (`MockIndex` and `None` have none) |
 | `modules/scholar/routes.py` | `AuthDeps`, `requires`, `errors`, the request transaction and the write limit, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, request models that inherit `StrictInput`, and `await OwnThreads(4).run(lambda: service.search(ctx, WorkSearch(query=body.query, count=body.count)))`; for a lookup, `service.lookup(ctx, body.doi)` in its place, answered with `404` where it returns `None`. `WorkSearch` and `normalize_doi`, of `domain/`, check and normalize what they are given. Citations need no thread: make each work again with `Work.from_caller(…)`, answer `400` for one that comes back `None` or raises `ValueError`, then `service.citations(ctx, works, style)`. Bound the lists of a body before their items are read, as the validators of `routes.py` do |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
@@ -265,7 +270,7 @@ The web part is under `apps/web/src/`, and every file of it uses the template's 
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/scholar/index.ts`, `features/scholar/scholar-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `OutsideLink`, `hasCode`, the state views and the generated types | Your fetch calls and your form; the rules to keep are [below](#edge-cases-handled) |
+| `features/scholar/index.ts`, `features/scholar/scholar-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `OutsideLink` and `isWebAddress` of `ui/outside-link.tsx`, `lib/save-file.ts`, `hasCode`, the state views and the generated types | Your fetch calls and your form; the rules to keep are [below](#edge-cases-handled) |
 | `features/scholar/scholar.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `list`, `list-item`, `inline-form`, `button`, `button-primary`, `button-small`, `notice`, `notice-warning`, `muted`, `page-heading`, `new-tab-words` and `visually-hidden`: without the last, the line that announces the results shows on the screen; `new-tab-words` is where `OutsideLink` says to a screen reader that a link opens in a new tab) | Your own styles |
 | `app/scholar/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `scholarSearch`, `scholarLookup` and `scholarCitations` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to each of your routes |
@@ -287,7 +292,7 @@ Around the files, do what the index lists under [What the template does around e
 
 1. The route checks the session, the permission and the request's bounds. A search or a lookup is then given to one of `SCHOLAR_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow index holds no request thread and no database transaction. Citations call nothing, so they run as a route that writes does: in the request's transaction, counted among the caller's writes of a minute.
 2. `ScholarService` checks, in this order: the permission, that the pack is enabled, a free place, the caller's searches this minute and today, everyone's searches today. Only then is the index called. A lookup counts as a search, and a call the index refused still counts. What is no DOI is refused before anything counts. The log says `scholar_budget_exhausted` once on a day whose searches for everyone are used up.
-3. The adapter calls the index with one deadline for all its attempts. It tries again at most twice and waits no more than 5 seconds: a lookup after a network failure or a `429`, `500`, `502`, `503` or `504`; a search, which OpenAlex bills, only after a failure that shows the index did not take it (no connection, a `429` or a `503`). It follows no redirect, asks for no compression, and reads at most 8 MB. Of an answer it reads as many records as the index was asked for, and no more. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so an index that answers in trickles can hold a call past it.
+3. The adapter calls the index with one deadline for all its attempts. It tries again at most twice: a lookup after a network failure or a `429`, `500`, `502`, `503` or `504`; a search, which OpenAlex bills, only after a failure that shows the index did not take it (no connection, a `429` or a `503`). Before it does it waits as long as a `Retry-After` asks, in seconds or as a date, and without one up to half a second, then up to a second; it does not wait more than 5 seconds or past the deadline, but fails the call. It follows no redirect, asks for no compression, and reads at most 8 MB. Of an answer it reads as many records as the index was asked for, and no more. The deadline does not bound the sum of the waits to connect and for the answer's headers (connecting to each address of the index's name takes at most 3 s of what is left, each later wait at most what was left when the attempt started), so an index that answers in trickles can hold a call past it.
 4. Each record becomes a `Work` or is left out (`Work.from_index`). Its texts are made plain: the markup of HTML, JATS and MathML goes, entities are read, invisible characters are dropped, and each text is cut at its bound. Its DOI is brought to its one form, and an address is kept only as an `http(s)` one with a host and without credentials. A record that cannot be made a work is left out and counted in the log (`scholar_records_left_out`), and the search answers with the others.
 5. `filter_works` applies the years and the free copy, drops a work that came twice (by its DOI, or its id) and cuts to `count`.
 6. Citations are functions of the works alone (`domain/citations.py`). A caller's works are made again first (`Work.from_caller`), so a DOI cannot be given another address and no text passes its bound.
@@ -312,7 +317,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_schola
 
 | Case | What happens | Test |
 |---|---|---|
-| A query of spaces or control characters | Refused; nothing counts | `unit/test_scholar_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused` |
+| A query of spaces or control characters, or of which nothing can be seen (joiners or marks alone) | Refused; nothing counts | `unit/test_scholar_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused`, `test_one_of_which_nothing_can_be_seen_is_empty_and_refused` |
 | A query too long only before it is normalized | Counted after normalization | `test_its_length_is_counted_after_normalization`; panel: "counts the characters of a query as the server does, one for an emoji and one for a run of spaces" |
 | A DOI pasted with `doi:`, as an address, in capitals, with escapes, or with the sentence's full stop | Brought to one form, which is the same when read again | `test_every_form_people_paste_is_brought_to_one`, `test_escapes_are_read_once`, `test_its_one_form_is_the_same_when_read_again` |
 | What is no DOI | `422` with one message; nothing counts and nothing is called | `test_what_is_no_doi_is_refused_with_one_message`; `unit/test_scholar_service.py`: `test_what_is_no_doi_costs_nothing`; `integration/test_scholar_routes.py`: `test_what_is_no_doi_is_refused_before_anything_counts` |

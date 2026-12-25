@@ -790,8 +790,9 @@ def test_a_long_script_style_or_inline_image_does_not_end_the_page(wrapper: str)
 
 
 def test_where_a_page_is_cut_does_not_depend_on_when_the_parser_parses() -> None:
-    """Some patch releases of ``html.parser`` (CI's 3.12.3) parse what they were given later than others: here a
-    comment too long to be one a site wrote, after a long script, is cut on every one of them."""
+    """Some patch releases of ``html.parser`` (3.12.3, which CI ran before it pinned 3.12.13) parse what they were given
+    later than others: here a comment too long to be one a site wrote, after a long script, is cut on every one of
+    them."""
     words = "The words before the script, enough of them to be the text of a page."
     page = f"<p>{words}</p><script>{'a<b;' * 500_000}</script><!--{'x' * 600_000}--><p>After it.</p>"
 

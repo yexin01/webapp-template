@@ -4,20 +4,9 @@ import Link from "next/link";
 import { useId, type Ref } from "react";
 
 import type { Schemas } from "@/lib/api/client";
+import { isAppPath } from "@/lib/app-path";
 
 import styles from "./notifications.module.css";
-
-/**
- * A path of this app, as the API stores it (NTF-04): one "/" first, never "//" or "/\", which a browser reads as
- * another host, and no character it would drop before reading. The API has checked it; this is the browser's own
- * check of what it offers to follow (SEC-14).
- */
-const APP_PATH = /^\/(?![/\\])[!-[\]-~]*$/;
-
-function isAppPath(link: string): boolean {
-  // What the browser makes of it counts too: "/.//host" becomes "//host", which names another host when read again.
-  return APP_PATH.test(link) && !new URL(link, "http://app.invalid").pathname.startsWith("//");
-}
 
 /** One notification. Text is rendered as text, never as markup. */
 export function NotificationRow({

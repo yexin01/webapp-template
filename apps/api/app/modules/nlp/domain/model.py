@@ -13,7 +13,7 @@ from enum import StrEnum
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
-from app.kernel.text import one_line, visible
+from app.kernel.text import shown_line, shows_something, visible
 from app.modules.nlp.domain.language_list import Language
 from app.modules.nlp.domain.redaction import RedactionKind
 
@@ -198,31 +198,17 @@ OUT_OF_TIME = (
 )
 
 
-# The variation selectors, as ``kernel.text`` has them, where one stands after whitespace.
-_SELECTOR_AFTER_SPACE = re.compile("(?<=\\s)[\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]+")
-
-
 def shown(text: str) -> str:
-    """``visible(text)`` without the whitespace around it, and the same however often it is taken.
-
-    After a space a variation selector selects nothing, and ``visible`` keeps it after a space that is not ASCII.
-    With the space gone from around the text, or made the one space of a line, a second cleaning took the selector
-    out: the route would count one text and the service read another, and a name could be a selector and nothing
-    else. So a selector after whitespace goes here, in one pass over the text."""
-    return _SELECTOR_AFTER_SPACE.sub("", visible(text)).strip()
-
-
-def whole_line(text: str) -> str:
-    """``text`` on one line and never cut: what is too long is refused, not shortened."""
-    line = shown(text)
-    return one_line(line, len(line) + 1)
+    """``visible(text)`` without the whitespace around it: the same however often it is taken."""
+    return visible(text).strip()
 
 
 def clean_text(text: str, most: int) -> str:
     """``text`` as an operation reads it: without the characters that show nothing and the whitespace around it,
-    not empty, and no longer than ``most`` characters."""
+    with something in it that can be seen (``kernel.text.shows_something``), and no longer than ``most``
+    characters."""
     text = shown(text)
-    if not text:
+    if not shows_something(text):
         raise InvalidRequestError("The text is empty.")
     if len(text) > most:
         raise InvalidRequestError(f"The text is longer than {most:,} characters.")
@@ -288,12 +274,12 @@ def _choices(field: Field, position: int) -> tuple[str, ...]:
 
 def _line(text: str, most: int) -> str:
     """``text`` on one line, or nothing if that is longer than ``most`` characters."""
-    line = whole_line(text)
+    line = shown_line(text)
     return line if len(line) <= most else ""
 
 
 def _description(text: str, of: str) -> str:
-    line = whole_line(text)
+    line = shown_line(text)
     if len(line) > MAX_DESCRIPTION_LENGTH:
         raise InvalidRequestError(f"The description of {of} is longer than {MAX_DESCRIPTION_LENGTH} characters.")
     return line
