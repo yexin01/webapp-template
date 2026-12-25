@@ -97,7 +97,8 @@ class AppSearchRequest(StrictInput):
 class AppSearchHit(BaseModel):
     id: str = Field(description="The row's ID")
     title: str = Field(
-        description=f"Plain text on one line, at most {MAX_TITLE_LENGTH} characters, written by whoever named the row"
+        description=f"Plain text on one line, at most {MAX_TITLE_LENGTH} characters, written by whoever named the row; "
+        "Untitled when that shows nothing"
     )
     snippet: str = Field(
         description=f"More about the row, plain text of at most {MAX_SNIPPET_LENGTH} characters; often empty"

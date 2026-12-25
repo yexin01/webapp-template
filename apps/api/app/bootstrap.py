@@ -28,6 +28,7 @@ from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import EventHandlers
+from app.kernel.feature_flags import FlagDeclarations, FlagsOutlet  # pack:feature-flags
 from app.kernel.http.app import (
     API_PREFIX,
     API_VERSION,  # pack:mcp
@@ -68,6 +69,7 @@ from app.modules.assistant.module import AssistantModule, build_assistant  # pac
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
+from app.modules.feature_flags.module import FeatureFlagsModule, build_feature_flags  # pack:feature-flags
 from app.modules.files.module import FilesModule, build_files  # pack:files
 from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.import_export.module import ImportExportModule, build_import_export  # pack:import-export
@@ -102,6 +104,7 @@ class Container:
     settings: Settings
     kernel: Kernel
     identity: IdentityModule
+    feature_flags: FeatureFlagsModule  # pack:feature-flags
     notifications: NotificationsModule  # pack:notifications
     billing: BillingModule  # pack:stripe
     email: EmailModule  # pack:resend
@@ -342,6 +345,11 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     notice_kinds = NoticeKinds()
     # Tells nobody until a module that stores notices connects to it.
     notices = NotifierOutlet(notice_kinds, database.in_request_transaction)
+    # pack:feature-flags:start
+    # The module that stores the rules connects to the outlet; every module's flags are checked once all are built.
+    flag_declarations = FlagDeclarations()
+    flags = FlagsOutlet()
+    # pack:feature-flags:end
     error_reporter: ErrorReporter = pick(overrides, "error_reporter", lambda: _error_reporter(settings))
     handlers = EventHandlers()
     jobs = JobRegistry()
@@ -369,6 +377,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         on_record=note_recorded_event,
         request_transaction=request_transaction(database),
         writes_per_user_per_minute=settings.writes_per_user_per_minute,
+        flags=flags,  # pack:feature-flags
     )
     # Daily schedules work on every Vercel plan; tighten drain-outbox where the plan allows.
     jobs.register(Job("drain-outbox", "Dispatch outbox events left after requests.", "15 2 * * *", _drain(outbox)))
@@ -389,6 +398,10 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # No container exists yet to close what a builder opens (pools, threads, clients): ``built`` keeps each module, so
     # that a later failure closes it.
     identity = built.add(build_identity(settings, settings, kernel, overrides))
+    # pack:feature-flags:start
+    feature_flags = built.add(build_feature_flags(kernel, identity.auth, flag_declarations))
+    flags.connect(feature_flags.service)
+    # pack:feature-flags:end
     # pack:notifications:start
     notifications = built.add(build_notifications(kernel, identity.auth))
     notices.connect(notifications.service)
@@ -452,6 +465,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         settings=settings,
         kernel=kernel,
         identity=identity,
+        feature_flags=feature_flags,  # pack:feature-flags
         notifications=notifications,  # pack:notifications
         billing=billing,  # pack:stripe
         email=email,  # pack:resend
@@ -489,6 +503,12 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             jobs.register(job)
         for subscription in contribution.subscriptions:
             handlers.subscribe(subscription.event, subscription.name, subscription.handler, slow=subscription.slow)
+    # pack:feature-flags:start
+    # A module's flags under the name of its field or part, which a flag's key begins with (FLAG-01).
+    for name, part in vars(container).items():
+        if isinstance(own := getattr(part, "contribution", None), Contribution):
+            flag_declarations.register(name, own.feature_flags)
+    # pack:feature-flags:end
     # pack:assistant:start
     validate_model_tools([*container.model_tools(), *container.assistant.contribution.model_tools])
     # pack:assistant:end

@@ -68,6 +68,7 @@ def test_the_commands_that_connect_as_the_schema_owner_say_where_and_what_to_do(
     "argv",
     [
         ["reconcile"],  # pack:stripe
+        ["flags", "list"],  # pack:feature-flags
         ["job", "prune-expired"],
     ],
 )

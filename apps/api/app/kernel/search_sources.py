@@ -30,6 +30,8 @@ MAX_KIND_LENGTH = 40
 MAX_LABEL_LENGTH = 40
 MAX_ID_LENGTH = 200
 MAX_TITLE_LENGTH = 200
+# The title of a hit whose own shows nothing: a hit is a link, and a link has a name.
+UNTITLED = "Untitled"
 MAX_SNIPPET_LENGTH = 300
 MAX_PATH_LENGTH = 500
 # The most different words of one query: each is one more pass over every title read.
@@ -111,7 +113,7 @@ class SearchHit:
         _check_kind(self.kind)
         if not isinstance(self.id, str) or not self.id or one_line(self.id, MAX_ID_LENGTH) != self.id:
             raise ValueError(f"the id of a hit of {self.kind!r} is not 1 to {MAX_ID_LENGTH} characters on one line")
-        object.__setattr__(self, "title", one_line(self.title, MAX_TITLE_LENGTH))
+        object.__setattr__(self, "title", one_line(self.title, MAX_TITLE_LENGTH) or UNTITLED)
         object.__setattr__(self, "snippet", one_line(self.snippet, MAX_SNIPPET_LENGTH))
         if not is_app_path(self.path):
             raise ValueError(f"the path of a hit of {self.kind!r} is not a path of this application")

@@ -197,6 +197,41 @@ def cmd_job(args: argparse.Namespace) -> int:
     return 0
 
 
+# pack:feature-flags:start
+def cmd_flags(args: argparse.Namespace) -> int:
+    """List, set or clear the feature flags' rules (FLAG-03). It connects as the API does, changes a rule as the
+    worker, and writes each change to the audit log with the value before and after (ADM-01)."""
+    from app.bootstrap import bootstrap
+    from app.kernel.errors import InvalidRequestError
+    from app.modules.feature_flags.domain import change_line, listing_lines
+
+    if not migrations.is_local_database(load_database_url()) and not args.allow_remote:
+        raise migrations.UnsafeTargetError(
+            "The database is not local. Re-run with --allow-remote only with explicit owner authorization."
+        )
+    container = bootstrap()
+    try:
+        service = container.feature_flags.service
+        if args.flags_command == "list":
+            lines = [line for listing in service.listing() for line in listing_lines(listing)]
+        elif args.flags_command == "set":
+            on, organization, user = args.state == "on", args.org, args.user
+            change = service.set_rule(args.key, on=on, percent=args.percent, organization=organization, user=user)
+            lines = [change_line(change)]
+        else:
+            change = service.clear_rule(args.key, organization=args.org, user=args.user, undeclared=args.undeclared)
+            lines = [change_line(change)]
+    except InvalidRequestError as exc:
+        print(exc.public_message, file=sys.stderr)
+        return 2
+    finally:
+        container.close()
+    for line in lines:
+        print(line)
+    return 0
+
+
+# pack:feature-flags:end
 def cmd_openapi(args: argparse.Namespace) -> int:
     """Export the OpenAPI document without connecting to any service."""
     from app.bootstrap import build_container, create_app
@@ -225,6 +260,7 @@ def cmd_openapi(args: argparse.Namespace) -> int:
 # goes with the pack.
 _RUNTIME_COMMANDS = ["job"]
 _RUNTIME_COMMANDS.append("reconcile")  # pack:stripe
+_RUNTIME_COMMANDS.append("flags")  # pack:feature-flags
 
 
 def _database_down(command: str) -> str:
@@ -323,6 +359,30 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("job", help="Run a registered job, or list jobs when no name is given")
     p.add_argument("name", nargs="?")
     p.set_defaults(func=cmd_job)
+
+    # pack:feature-flags:start
+    p = sub.add_parser("flags", help="List, set and clear the rules of the feature flags")
+    p.set_defaults(func=cmd_flags)
+    flags = p.add_subparsers(dest="flags_command", required=True)
+    listed = flags.add_parser("list", help="Each declared flag with its default, and every rule")
+    setting = flags.add_parser("set", help="Turn a flag on or off for everyone, for an organization or for a user")
+    setting.add_argument("key")
+    setting.add_argument("state", choices=["on", "off"])
+    setting.add_argument(
+        "--percent", type=int, help="With everyone's rule on: the percent of users it admits, 0 to 100"
+    )
+    clearing = flags.add_parser("clear", help="Delete a rule")
+    clearing.add_argument("key")
+    clearing.add_argument("--undeclared", action="store_true", help="Delete a rule of a flag no module declares now")
+    for one in (setting, clearing):
+        subject = one.add_mutually_exclusive_group()
+        subject.add_argument("--org", help="An organization: its Clerk ID (org_...) or its ID in app.organizations")
+        subject.add_argument("--user", help="A user: their ID in this application (the user_id of GET /api/v1/me)")
+    for one in (listed, setting, clearing):
+        one.add_argument(
+            "--allow-remote", action="store_true", help="Permit a non-local database (needs authorization)"
+        )
+    # pack:feature-flags:end
 
     p = sub.add_parser("openapi", help="Write the OpenAPI document")
     p.add_argument("--output", required=True)

@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "import-export"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "import-export"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -89,6 +89,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
       ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
       ["seo", ["sitemap", "robots", "open-graph"], "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data", "None: the app itself"],
+      ["feature-flags", ["flags", "toggles"], "Turn a feature on for one user, one organization or a share of users", "None: the app's own database"],
       ["import-export", ["csv", "import", "export"], "Export a module's rows as a CSV file, and import one through the module's own create", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -123,6 +124,15 @@ test("the manifest holds the public packs in order, then the internal template p
     assert.equal(typeof p.job, "string");
     assert.equal(typeof p.provider, "string");
     assert.equal(typeof p.keys, "string");
+  }
+});
+
+test("a feature guide names its pack's aliases as the manifest has them", () => {
+  for (const { name, aliases } of PACKS.filter((p) => PUBLIC.includes(p.name) && p.aliases.length > 0)) {
+    const guide = path.join(repoRoot, "docs/features", `${name}.md`);
+    if (!existsSync(guide)) continue;
+    const stated = /[Pp]ack (?:is )?`[a-z-]+` \(alias(?:es)? ([^);]*)/.exec(readFileSync(guide, "utf8"));
+    assert.deepEqual([...(stated?.[1].matchAll(/`([a-z0-9-]+)`/g) ?? [])].map((match) => match[1]), aliases, `docs/features/${name}.md`);
   }
 });
 
@@ -736,6 +746,50 @@ test("seo's identifiers match its feature, settings and files, and never what th
     "a SiteHeader",
   ]) {
     assert.doesNotMatch(miss, seo, miss);
+  }
+});
+
+test("feature-flags' identifiers match its contract, table, route and command, and never another program's flags", () => {
+  const flags = PACKS.find((p) => p.name === "feature-flags").identifiers;
+  for (const hit of [
+    "from app.kernel.feature_flags import FeatureFlag, Flags",
+    "flags: Flags  # pack:feature-flags",
+    "app.kernel.feature_flags",
+    "SELECT * FROM app.feature_flag_rules",
+    'dependencies=[kernel.requires_flag(BOARD, context)]',
+    'if flags.enabled(ctx, FeatureFlag("projects.new_board", "The new board")):',
+    "contribution.feature_flags",
+    'import { FlagGate, useFlag } from "@/features/feature-flags";',
+    "const { values } = useFlags();",
+    '{ href: "/feature-flags", label: "Feature flags" },',
+    'client.get("/api/v1/feature-flags")',
+    "await api.featureFlags(orgId)",
+    'Permission("flags:read", personal=True, org_roles=ALL_ROLES)',
+    "FLAGS_READ",
+    "`FLAG-03`",
+    "uv run python -m app.cli flags set projects.new_board on",
+    "`flags clear` deletes it",
+    "class FlagDeclarations:",
+    "app.add_middleware(OneReadPerRequest)",
+    "with one_read_per_request():",
+  ]) {
+    assert.match(hit, flags, hit);
+  }
+  for (const miss of [
+    // PostHog's own flags, which the web's analytics code names in every app that keeps it.
+    "The /flags request (feature flags and remote configuration) is off too",
+    "while feature-flag requests go to the",
+    // The `can` flags the UI reads, a command's options and a pattern's flags.
+    "the `can` flags of the response",
+    "the flags of the command",
+    "re.compile(pattern, flags=re.IGNORECASE)",
+    "class Flags(Protocol):",
+    // Names of tests and of other features.
+    "def test_a_sitemap_that_names_itself_is_read_once() -> None:",
+    "useFlagged(value)",
+    "a flag of the request",
+  ]) {
+    assert.doesNotMatch(miss, flags, miss);
   }
 });
 

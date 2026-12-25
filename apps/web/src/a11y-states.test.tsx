@@ -3,10 +3,12 @@ import path from "node:path";
 
 import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server"; // pack:seo
 
 import { AppSearchDialog, AppSearchPanel } from "@/features/app-search"; // pack:app-search
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
+import { FeatureFlagsPanel, FlagGate } from "@/features/feature-flags"; // pack:feature-flags
 import { FilesPanel } from "@/features/files"; // pack:files
 import { ImportExportButtons, ImportExportPanel } from "@/features/import-export"; // pack:import-export
 import { IntegrationsPanel } from "@/features/integrations";
@@ -20,6 +22,7 @@ import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
 import { ScrapePanel } from "@/features/scrape"; // pack:scrape
 import { ScholarPanel } from "@/features/scholar"; // pack:scholar
 import { TextToolsPanel } from "@/features/nlp"; // pack:nlp
+import { StructuredData } from "@/features/seo"; // pack:seo
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -95,6 +98,7 @@ const api = vi.hoisted(() => ({
   setNotificationPreference: vi.fn(),
   // pack:notifications:end
   appSearch: vi.fn(), // pack:app-search
+  featureFlags: vi.fn(), // pack:feature-flags
   // pack:import-export:start
   rowFormats: vi.fn(),
   exportRows: vi.fn(),
@@ -727,6 +731,7 @@ beforeEach(() => {
   api.setNotificationPreference.mockReset().mockResolvedValue({ ...choice, enabled: false });
   // pack:notifications:end
   api.appSearch.mockReset().mockResolvedValue(appFound); // pack:app-search
+  api.featureFlags.mockReset().mockResolvedValue({ flags: { "feature_flags.example": true } }); // pack:feature-flags
   // pack:import-export:start
   api.rowFormats.mockReset().mockResolvedValue(rowFormats);
   api.exportRows.mockReset().mockResolvedValue(exportedRows(null));
@@ -2610,6 +2615,69 @@ describe("reranking", () => {
 });
 
 // pack:rerank:end
+// pack:feature-flags:start
+describe("feature flags", () => {
+  /** What is read is kept for a context, so each state is shown in an organization of its own. */
+  const shownIn = (organization: string) => {
+    world.organization = { id: organization, name: "Acme" };
+    return render(
+      <FeatureFlagsPanel>
+        <FlagGate flag="feature_flags.example">
+          <p>The line of the flag</p>
+        </FlagGate>
+      </FeatureFlagsPanel>,
+    ).container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.featureFlags.mockReturnValue(never());
+        const container = shownIn("org_flags_loading");
+        await screen.findByText("Loading your feature flags…");
+        return container;
+      },
+    ],
+    [
+      "a list, with the line of the flag",
+      async () => {
+        const container = shownIn("org_flags_listed");
+        await screen.findByText("The line of the flag");
+        return container;
+      },
+    ],
+    [
+      "no public flag",
+      async () => {
+        api.featureFlags.mockResolvedValue({ flags: {} });
+        const container = shownIn("org_flags_none");
+        await screen.findByText("This app has no public flag.");
+        return container;
+      },
+    ],
+    [
+      "a failure with Try again",
+      async () => {
+        api.featureFlags.mockRejectedValue(unavailable);
+        const container = shownIn("org_flags_failed");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "Clerk could not load",
+      async () => {
+        world.clerk = { loaded: false, status: "error" };
+        const container = shownIn("org_flags_clerk");
+        await screen.findByText("Sign-in unavailable");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:feature-flags:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);
@@ -3041,6 +3109,23 @@ describe("billing", () => {
 });
 // pack:stripe:end
 
+// pack:seo:start
+describe("structured data", () => {
+  // The one markup of the search-engine feature a page holds: the block the server writes, which React keeps.
+  it("has no accessibility finding in the page it is served in", async () => {
+    const page = document.body.appendChild(document.createElement("main"));
+    page.innerHTML = renderToString(
+      <>
+        <h1>A page</h1>
+        <StructuredData data={{ "@type": "WebSite", name: "Example App" }} />
+      </>,
+    );
+    expect(page.querySelector('script[type="application/ld+json"]')).not.toBeNull();
+    expect(await accessibilityFindings(page)).toEqual([]);
+    page.remove();
+  });
+});
+// pack:seo:end
 // pack:import-export:start
 describe("import and export", () => {
   beforeEach(() => {
