@@ -9,8 +9,9 @@ import { isIndexingAllowed } from "./indexing";
 const NEEDED = ["/_next/", "/icon.svg", "/favicon.ico", "/sitemap.xml"];
 
 /**
- * The rules that let a crawler fetch one entry of PUBLIC_PAGES and nothing around it: the page itself (`$`), the page
- * with a query string (`?`), then a section's sub-paths, or an exact page's cards.
+ * The rules that let a crawler fetch one entry of PUBLIC_PAGES: the page itself (`$`), the page with a query string
+ * (`?`), then a section's sub-paths, or, for an exact page, every path that begins `<page>/opengraph-image`: its
+ * card's address, with or without the suffix a route group adds.
  */
 function allowed(entry: string): string[] {
   const page = entry.replace(/\/\*$/, "") || "/";

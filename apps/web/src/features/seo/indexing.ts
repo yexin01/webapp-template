@@ -3,7 +3,8 @@ import { isPublicPage, PUBLIC_PAGES } from "@/lib/page-access";
 
 /**
  * The public pages that a search engine should not list, each with the reason, keyed by their entry of
- * PUBLIC_PAGES. Every other public page is in the sitemap, and indexable in a production build.
+ * PUBLIC_PAGES. The sitemap lists every other entry (a section by its root alone), and a production build lets a
+ * search engine index the pages of those entries.
  */
 export const UNLISTED_PUBLIC_PAGES: Partial<Record<(typeof PUBLIC_PAGES)[number], string>> = {
   "/sign-in/*": "A form for people who already have an account: nothing a search is looking for.",

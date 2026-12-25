@@ -7,7 +7,7 @@ A search engine is shown the public pages of the web app and asked to leave the 
 ## What it does
 
 - `/robots.txt`: a production build lets a crawler fetch the public pages and what draws them, asks it to leave everything else alone, and names the sitemap. Any other build asks it to leave the whole site alone.
-- `/sitemap.xml`: the public pages meant to be found, as whole addresses of your site.
+- `/sitemap.xml`: the public pages meant to be found (a section of pages by its root alone), as whole addresses of your site.
 - Every page says `noindex, nofollow`, from the root layout. A public page takes that back with `pageMetadata`, in a production build.
 - A public page's title, description, canonical address, and Open Graph and Twitter tags, with a card of 1200 by 630 drawn from the app's name and one line when the app is built.
 - `Organization` and `WebSite` structured data (JSON-LD) on the home page.
