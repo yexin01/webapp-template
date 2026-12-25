@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from app import doctor
+from app.kernel.errors import ProviderRejectedError
 from app.modules.email.domain import TEST_RECIPIENT, DomainReport, EmailMessage, SendingDomain
 from tests.conftest import Harness
 
@@ -87,6 +88,11 @@ def test_the_email_check_reads_the_domain_then_sends_one_email_to_resends_test_i
         (DomainReport((SendingDomain("example.com", "not_started"),)), "domain_not_verified", "as not started"),
         (DomainReport((SendingDomain("other.example", "verified"),)), "domain_missing", "no domain example.com"),
         (DomainReport((SendingDomain("example.com", "verified", False),)), "sending_disabled", "turned off"),
+        (
+            DomainReport((SendingDomain("example.com", "partially_verified", False),)),
+            "sending_disabled",
+            "turned off",
+        ),
     ],
 )
 def test_the_email_check_stops_at_a_domain_that_cannot_send(
@@ -97,6 +103,42 @@ def test_the_email_check_stops_at_a_domain_that_cannot_send(
     assert (body["outcome"], body["error_code"]) == ("failed", code)
     assert words in body["summary"]
     assert sender.sent == []  # nothing is sent from a domain that cannot send
+
+
+@pytest.mark.parametrize("status", ["partially_verified", "partially_failed"])
+def test_a_partly_verified_domain_is_judged_by_the_test_email(sandbox: Callable[..., Harness], status: str) -> None:
+    """Resend's word covers receiving too, and a second sending record, so it does not say that sending fails."""
+    sender = FakeEmailSender(DomainReport((SendingDomain("example.com", status, True),)))
+    body = check(sandbox(email_sender=sender), "email")
+    assert body["outcome"] == "passed"
+    assert status.replace("_", " ") in body["summary"]
+    assert len(sender.sent) == 1
+
+
+def test_a_partly_verified_domain_whose_test_email_is_refused_names_both(sandbox: Callable[..., Harness]) -> None:
+    """The refusal alone would not say that Resend has the domain down as partly verified."""
+
+    class Refusing(FakeEmailSender):
+        def send(self, sender: str, message: EmailMessage, *, idempotency_key: str) -> str:
+            raise ProviderRejectedError("Resend refused the request (validation_error).")
+
+    report = DomainReport((SendingDomain("example.com", "partially_failed", True),))
+    body = check(sandbox(email_sender=Refusing(report)), "email")
+    assert (body["outcome"], body["error_code"]) == ("failed", "not_configured")
+    assert "partially failed" in body["summary"]
+    assert "Resend refused the request (validation_error)." in body["summary"]
+
+
+def test_a_partly_verified_domain_fails_where_no_test_email_would_tell(sandbox: Callable[..., Harness]) -> None:
+    sender = FakeEmailSender(DomainReport((SendingDomain("example.com", "partially_verified", True),)))
+    h = sandbox(email_sender=sender, email_test_sends=False)
+    out = io.StringIO()
+    assert doctor.run_diagnose(h.container, send_test_events=False, out=out, commit=lambda: "abc1234") == 1
+    text = out.getvalue()
+    assert "FAIL     Resend" in text
+    assert "partially verified" in text
+    assert "--send-test-events" in text
+    assert sender.sent == []
 
 
 def test_resends_testing_domain_is_named_and_sends_nothing(sandbox: Callable[..., Harness]) -> None:
@@ -114,6 +156,15 @@ def test_a_key_that_may_only_send_still_gets_the_test_email(sandbox: Callable[..
     body = check(sandbox(email_sender=sender), "email")
     assert body["outcome"] == "passed"
     assert "may only send" in body["summary"]
+    assert len(sender.sent) == 1
+
+
+def test_a_domain_list_too_long_to_read_is_not_called_missing(sandbox: Callable[..., Harness]) -> None:
+    """The domain may be among those the check did not read: the send to the test inbox is what tells."""
+    sender = FakeEmailSender(DomainReport((SendingDomain("other.example", "verified", True),), truncated=True))
+    body = check(sandbox(email_sender=sender), "email")
+    assert body["outcome"] == "passed"
+    assert "more domains than the check reads" in body["summary"]
     assert len(sender.sent) == 1
 
 

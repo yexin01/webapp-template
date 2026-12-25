@@ -187,3 +187,29 @@ def test_whitespace_controls_around_a_name_are_removed_not_refused(clean_name: C
 def test_a_name_of_only_whitespace_controls_is_empty(clean_name: CleanName) -> None:
     with pytest.raises(InvalidRequestError, match="1 to 120 characters"):
         clean_name("\t\x1c\x1f\n")
+
+
+# Names of which a reader sees nothing: the list would show a row with nothing to read or click. Each is one or more of
+# the characters kept above, or one Python does not count as whitespace.
+NOTHING_TO_SEE = {
+    "combining mark": "\u0301",
+    "braille blank": "\u2800",
+    "hangul filler": "\u3164",
+    "hangul choseong filler": "\u115f",
+    "hangul jungseong filler": "\u1160",
+    "halfwidth hangul filler": "\uffa0",
+    "variation selector": "\ufe0f",
+    "zero-width joiner": "\u200d",
+    "zero-width non-joiner": "\u200c",
+    "tag characters": "\U000e0067\U000e0062",
+    "several, with spaces between": "\u3164 \u200d\ufe0f",
+}
+
+
+# The template's twin does not refuse these yet, so this rule is held for projects alone.
+@pytest.mark.parametrize("name", list(NOTHING_TO_SEE.values()), ids=list(NOTHING_TO_SEE))
+def test_a_name_of_which_nothing_can_be_seen_is_refused(name: str) -> None:
+    with pytest.raises(InvalidRequestError) as caught:
+        projects.clean_name(name)
+    assert (caught.value.code, caught.value.status) == ("INVALID_REQUEST", 400)
+    assert str(caught.value) == "Name must contain a character that can be seen."
