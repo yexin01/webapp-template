@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createSocket } from "node:dgram";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { networkInterfaces } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -125,6 +126,36 @@ test("a command in the fence reads and writes its worktree, and no file of the o
   for (const thing of [...denied, ...denied2]) assert.equal(found[thing], "EPERM", thing);
   assert.equal(readFileSync(fx.secret, "utf8"), "a stand-in for a key\n");
   assert.equal(JSON.parse(readFileSync(state, "utf8")).state, "planning");
+});
+
+test("in the fence a hidden file stays hidden under every other name the disk has for it, a hard link included", { skip }, async (t) => {
+  const fx = await fenced(t);
+  const real = realpathSync(fx.secret);
+  const { dev, ino } = statSync(real);
+  // the data volume's own path to the same folders, another letter case (the disk folds it), and the file by its number
+  const names = [`/System/Volumes/Data${real}`, real.toUpperCase(), `/.vol/${dev}/${ino}`];
+  for (const name of names) assert.equal(readFileSync(name, "utf8"), "a stand-in for a key\n", `${name} is the key, outside the fence`);
+  const linked = `ln '${real}' linked && cat linked`;
+  const { found } = await fx.probe(...names.map((name) => `read:${name}`), `run:${linked}`);
+  for (const name of names) assert.equal(found[`read:${name}`], "EPERM", name);
+  assert.notEqual(found[`run:${linked}`].status, 0, found[`run:${linked}`].output);
+  assert.equal(existsSync(path.join(fx.worktree, "linked")), false, "no link was made: a hard link of the worktree's would be read as the worktree's");
+});
+
+test("in the fence a port that was taken is refused by every address that leads to this machine, and so is a socket outside the write folders", { skip }, async (t) => {
+  const port = await listener(t);
+  const socket = path.join(tempDir(t), "outside.sock");
+  const unix = createServer((connection) => connection.end());
+  await new Promise((resolve) => unix.listen(socket, resolve));
+  t.after(() => unix.close());
+  // the LAN's address of this machine, when it has one: nothing listens there, so only the fence can refuse it
+  const lan = Object.values(networkInterfaces()).flat().find((entry) => entry.family === "IPv4" && !entry.internal)?.address;
+  const addresses = ["127.0.0.1", "localhost", "0.0.0.0", "::ffff:127.0.0.1", ...(lan === undefined ? [] : [lan])];
+  const fx = await fenced(t);
+  const connectSocket = `node -e 'require("node:net").connect(process.argv[1]).on("connect", () => process.exit(0)).on("error", (e) => (console.log(e.code), process.exit(1)))' '${socket}'`;
+  const { found } = await fx.probe(...addresses.map((address) => `connect:${address}:${port}`), `run:${connectSocket}`);
+  for (const address of addresses) assert.equal(found[`connect:${address}:${port}`], "EPERM", address);
+  assert.equal(found[`run:${connectSocket}`].output, "EPERM");
 });
 
 test("the same probe outside the fence reads and writes all of it: what the tests of the fence see is the fence", { skip }, async (t) => {

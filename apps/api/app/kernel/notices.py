@@ -3,7 +3,8 @@
 A module calls ``kernel.notifier.notify(Notice(...))`` from an outbox handler or a job, never from a request, and
 declares the kinds of its notices in ``Contribution.notice_kinds``, so that a user can turn each off. The port is in
 every app: where nothing stores notices, ``NoopNotifier`` is behind it and a module needs no ``if``. What a module is
-handed is a ``NotifierOutlet``, to which a module that stores notices connects.
+handed is a ``NotifierOutlet``, to which a module that stores notices connects, and which refuses a notice sent while
+a request's transaction is open.
 
 The rules of a notice are here, not in what stores it, so that a module that breaks one fails in every app.
 """
@@ -11,7 +12,7 @@ The rules of a notice are here, not in what stores it, so that a module that bre
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
@@ -61,7 +62,9 @@ class Notice:
     """One thing to tell one user.
 
     ``key`` makes it one notice: the same key for the same user is stored once, so a handler that runs twice, as
-    outbox handlers may, tells them once. Build it from what happened, such as the event's id.
+    outbox handlers may, tells them once. Build it from the kind's name and what happened, such as the event's id: one
+    key is one notice whatever its kind and whichever module sent it, so an event's id alone would let one subscriber's
+    notice silently stand in for another's.
 
     ``title`` and ``body`` are plain text: each becomes one line, and what is too long is cut. ``link`` is a path of
     this application. ``org_id`` names the organization the notice is about; its user sees it only while a member.
@@ -114,7 +117,7 @@ class Notifier(Protocol):
         """Tell ``notice.user_id``, once for each ``notice.key``. ``ValueError`` for a kind nobody declared.
 
         It commits on its own, so call it from an outbox handler or a job: a request whose transaction rolls back
-        would have told the user about something that did not happen.
+        would have told the user about something that did not happen. ``RuntimeError`` inside a request's transaction.
         """
         ...
 
@@ -132,13 +135,23 @@ class NoopNotifier:
 class NotifierOutlet:
     """The ``Notifier`` the modules are handed: it passes each notice to what is connected to it, which tells nobody
     until a module that stores notices connects. A module keeps the outlet when it is built, so the order in which the
-    modules are built does not decide which of them reach a user."""
+    modules are built does not decide which of them reach a user.
 
-    def __init__(self, kinds: NoticeKinds) -> None:
+    It refuses a notice sent while a request's transaction is open (``in_request_transaction``): what stores it commits
+    on its own, so it would stay although the request rolled back, and would find no user or membership that the request
+    has not committed yet, and so tell nothing."""
+
+    def __init__(self, kinds: NoticeKinds, in_request_transaction: Callable[[], bool] = lambda: False) -> None:
         self.target: Notifier = NoopNotifier(kinds)
+        self._in_request_transaction = in_request_transaction
 
     def connect(self, notifier: Notifier) -> None:
         self.target = notifier
 
     def notify(self, notice: Notice) -> None:
+        if self._in_request_transaction():
+            raise RuntimeError(
+                f"A notice of {notice.kind!r} was sent inside a request's transaction. Record an event there, "
+                "and send the notice from its outbox handler."
+            )
         self.target.notify(notice)

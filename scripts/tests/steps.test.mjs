@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 
-import { FAIL, NOT_RUN, PASS, SKIPPED, Tail, annotations, formatDuration, plainText, renderTable, resultCounts, runCommand, runSteps, summarizeOutput } from "../lib/steps.mjs";
+import { FAIL, Failures, NOT_RUN, PASS, SKIPPED, Tail, annotations, formatDuration, plainText, renderFailures, renderTable, resultCounts, runCommand, runSteps, summarizeOutput } from "../lib/steps.mjs";
 
 const sink = () => {
   const chunks = [];
@@ -238,4 +238,84 @@ test("a real process: exit status, both streams, and a missing program", async (
   assert.ok(outcome.tail.includes("to stdout") && outcome.tail.includes("to stderr"));
   const missing = await runCommand({ command: "definitely-not-a-program-verify-test", args: [], env: process.env });
   assert.equal(missing.missing, true);
+});
+
+const named = (text) => {
+  const failures = new Failures();
+  text.split("\n").forEach((line) => failures.line(line));
+  return failures.names();
+};
+
+test("what failed is named from each runner's own lines, without the values a message quotes", () => {
+  const output = [
+    "FAILED tests/unit/test_public_http.py::test_every_other_address_is_not_public[3fff::1] - AssertionError: assert not True",
+    "ERROR tests/integration/test_rls.py::TestA::test_b - psycopg.OperationalError: connection to postgresql://u:hunter2@db failed",
+    "ERROR    app.kernel:outbox.py:12 a log line is not a test",
+    "\u001b[31m FAIL \u001b[39m src/features/projects/list.test.tsx > the list > says why it stopped",
+    " FAIL  |unit| src/app/[locale]/page.test.tsx [ src/app/[locale]/page.test.tsx ]",
+    "  1) [desktop] › pages.spec.ts:12:3 › the home page › has a title ────────",
+    "✖ failing tests:",
+    "  ✖ reads the lock (12.5ms)",
+    "✖ reads the lock (12.5ms)",
+    "FAIL the API's startup check refuses the schema owner",
+    "FAIL against 0123456789ab: 2 breaking changes",
+    "core: API tests: FAIL (3m05s) API tests exited 1 (output above)",
+    "      Tests  2 failed | 514 passed (516)",
+  ].join("\n");
+  assert.deepEqual(named(output), [
+    "tests/unit/test_public_http.py::test_every_other_address_is_not_public[3fff::1]",
+    "tests/integration/test_rls.py::TestA::test_b",
+    "src/features/projects/list.test.tsx > the list > says why it stopped",
+    "src/app/[locale]/page.test.tsx [ src/app/[locale]/page.test.tsx ]",
+    "[desktop] › pages.spec.ts:12:3 › the home page › has a title",
+    "reads the lock",
+    "the API's startup check refuses the schema owner",
+    "core: API tests",
+  ]);
+});
+
+test("a name that spells something like a credential is masked, and the list is bounded", () => {
+  const key = ["sk", "live", "51Hx".padEnd(24, "a")].join("_");
+  const [dsn, bearer, provider] = named(
+    [
+      "FAILED tests/unit/test_env.py::test_url[postgresql://admin:s3cret@db.example/app]",
+      `FAILED tests/unit/test_env.py::test_token[${"a1".repeat(20)}]`,
+      `FAILED tests/unit/test_redaction.py::test_key[${key}]`,
+    ].join("\n"),
+  );
+  assert.equal(dsn, "tests/unit/test_env.py::test_url[postgresql://***@db.example/app]");
+  assert.equal(bearer, "tests/unit/test_env.py::test_token[***]");
+  assert.equal(provider, "tests/unit/test_redaction.py::test_key[***]");
+  // A long test name is a name, not a credential: only a parameter id is searched for opaque strings.
+  const long = "tests/unit/test_a.py::test_the_2nd_request_of_a_window_is_refused_with_retry_after";
+  assert.deepEqual(named(`FAILED ${long}`), [long]);
+  const many = named(Array.from({ length: 34 }, (_, i) => `FAILED tests/unit/test_a.py::test_${i}`).join("\n"));
+  assert.equal(many.length, 31);
+  assert.equal(many.at(-1), "and 4 more");
+  // Control characters and backticks cannot end the code block the summary puts the names in.
+  assert.deepEqual(named("✖ a ``` name\u0007"), ["a     name"]);
+  assert.equal(renderFailures("API: **pytest**", ["x"]), "\n**API:   pytest  ** failed:\n\n```text\nx\n```\n");
+});
+
+test("a command's failed tests are collected while it runs, across chunk boundaries and both streams", async () => {
+  const bytes = Buffer.from("✖ first\n");
+  const outcome = await runCommand({
+    command: "x",
+    args: [],
+    stdout: sink(),
+    stderr: sink(),
+    // The mark is three bytes: a chunk can end inside it.
+    spawnImpl: () => fakeChild({ stdout: [bytes.subarray(0, 2), bytes.subarray(2)], stderr: ["FAILED tests/a.py::test_b"], code: 1 }),
+  });
+  assert.deepEqual(outcome.failed, ["first", "tests/a.py::test_b"]);
+  const passed = await runCommand({ command: "x", args: [], stdout: sink(), spawnImpl: () => fakeChild({ stdout: ["1 passed\n"] }) });
+  assert.equal("failed" in passed, false);
+});
+
+test("a failed step carries the names, and its annotation says the first of them", async () => {
+  const lines = [];
+  const failed = ["tests/a.py::test_b", "tests/a.py::test_c[50%]"];
+  const [first] = await runSteps([step("api", 1, { run: async () => ({ code: 1, failed }) })], { ci: true, log: (line) => lines.push(line) });
+  assert.deepEqual(first.failed, failed);
+  assert.equal(lines.at(-1), "::error title=step api::failed: exit 1: tests/a.py::test_b, tests/a.py::test_c[50%25]");
 });

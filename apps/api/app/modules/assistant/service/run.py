@@ -30,12 +30,13 @@ from app.kernel.errors import (
 from app.kernel.model_tools import ModelTool
 from app.kernel.ports import Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
-from app.kernel.text import visible
+from app.kernel.text import shows_something, visible
 from app.modules.assistant.domain import (
     ASSISTANT_USE,
     HISTORY_CHARS,
     HISTORY_MESSAGES,
     MAX_CALLS_PER_STEP,
+    MAX_MESSAGE_CHARS,
     STORED_RESULT_CHARS,
     Call,
     ErrorCode,
@@ -56,11 +57,11 @@ from app.modules.assistant.domain import (
     Text,
     TokenUsage,
     TooManyRunsError,
+    VisibleStream,
     as_shown,
     short_arguments,
     storable,
     title_from,
-    visible_after,
     visible_value,
 )
 from app.modules.assistant.ports import ConversationRepository
@@ -87,6 +88,7 @@ logger = logging.getLogger(__name__)
 FEATURE = "assistant"
 NOT_AVAILABLE = "No language model is configured in this environment."
 NO_TEXT = "The message has no text."
+TOO_LONG = f"The message is too long: {MAX_MESSAGE_CHARS:,} characters at most."
 TOO_MANY_CALLS = "Not run: too many calls were asked for at once. Ask for fewer."
 _FAILURES = {
     ErrorCode.TIME_UP: "The answer took longer than the time allowed.",
@@ -151,8 +153,10 @@ class RunService:
         authorize(ctx, ASSISTANT_USE)
         # Before it is stored or sent: a pasted text may carry instructions that nobody sees.
         text = visible(text)
-        if not text.strip():
+        if not shows_something(text):
             raise InvalidRequestError(NO_TEXT)
+        if len(text) > MAX_MESSAGE_CHARS:  # the route's limit, for a caller of the service (``api.py``)
+            raise InvalidRequestError(TOO_LONG)
         if not self.available:
             raise NotConfiguredError(NOT_AVAILABLE)
         with self.tx.as_tenant(ctx) as t:
@@ -331,7 +335,7 @@ class _Run:
             self.usage = self.usage.plus(
                 result.usage.input_tokens, result.usage.output_tokens, result.usage.cached_input_tokens
             )
-            answered = bool("".join(self.pending_text).strip())
+            answered = shows_something("".join(self.pending_text))
             self._keep_text()
             if result.stop_reason is StopReason.REFUSAL:
                 yield from self._ending(MessageStatus.FAILED, ErrorCode.REFUSED)
@@ -361,14 +365,13 @@ class _Run:
             if not self.started:
                 self.started = True
                 yield RunStarted(self.run.conversation_id, self.run.user_message_id, self.run.message_id)
-            before = ""  # the last character the model sent, so that a cut between two pieces changes nothing
+            clean = VisibleStream()  # so that a cut between two pieces changes nothing
             for event in stream:
                 if not isinstance(event, TextDelta):
                     return event.result  # the whole answer is there, whether or not anyone still reads
                 if self.stop.is_set() or self._out_of_time():
                     return None
-                text, before = visible_after(before, event.text), event.text[-1:] or before
-                if text:
+                if text := clean.add(event.text):
                     self.pending_text.append(text)
                     yield RunText(text)
             raise RuntimeError("the model's stream ended without its answer")

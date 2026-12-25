@@ -214,6 +214,13 @@ def test_the_run_exercised_what_it_claims_to(run: tuple[dict[str, Any], list[Rec
     assert sent["integration_test_sent"]["properties"]["source"] == "api"
     assert all(e["distinct_id"] for e in sent.values())
     assert "email" not in sent["project_created"]["properties"]
+    # What the SDK adds of its own, each named in docs/data-inventory.md: the server's runtime, never its name.
+    added = {key for event in sent.values() for key in event["properties"] if key.startswith("$")}
+    assert {"$lib", "$lib_version", "$geoip_disable"} <= added
+    assert added <= {
+        *("$lib", "$lib_version", "$geoip_disable", "$is_server"),
+        *("$python_runtime", "$python_version", "$os", "$os_version", "$os_distro"),
+    }
     # pack:posthog:end
 
 

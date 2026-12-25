@@ -10,7 +10,6 @@ from __future__ import annotations
 import copy
 import json
 import logging
-import time
 import uuid
 from typing import Any
 
@@ -34,6 +33,7 @@ from app.kernel.infrastructure.sentry import (
 )
 from app.kernel.request_context import bind_tenant
 from tests.conftest import make_settings
+from tests.cpu_budget import within
 
 DSN = "https://public@o0.ingest.example/0"
 TICKET = "CANARYTICKET42"
@@ -252,9 +252,8 @@ class TestScrubTransaction:
         event["request"]["url"] = "https://api.example.com/" + "a/?#" * 250_000
         description, url = "GET /" + "eyJ-" * 250_000, "https://h/?" + "a@" * 500_000
         event["spans"] = [{"description": description, "data": {"url": url, "note": url[8:]}} for _ in range(10)]
-        started = time.thread_time()  # CPU time, which a busy machine does not inflate
-        scrubbed = scrub_transaction(event, {})
-        assert time.thread_time() - started < 0.1
+        # A copy each time: the scrubber changes the event it is given, and a second run would find it short.
+        scrubbed = within(0.1, lambda: scrub_transaction(copy.deepcopy(event), {}))
         assert scrubbed["transaction"] == name
         assert scrubbed["spans"][0]["data"]["url"] == "https://h/"
 
@@ -545,13 +544,14 @@ class TestScrubbingCost:
         # Distinct queries of nearly 4 KB, each holding an address: 4 MB of text in all.
         descriptions = [f"SELECT {i} FROM t WHERE email = '{EMAIL}'" + " AND n = $1" * 360 for i in range(self.SPANS)]
         event = self.transaction(descriptions)
-        copied = copy.deepcopy(event)
-        started = time.thread_time()
-        scrubbed = scrub_transaction(copied, {})
-        seconds = time.thread_time() - started
+
+        def scrub() -> Any:
+            read.clear()  # what this run reads, not what one before it read
+            return scrub_transaction(copy.deepcopy(event), {})
+
+        scrubbed = within(0.1, scrub)
 
         assert sum(map(len, read)) <= MAX_SPAN_TEXT + 64  # the transaction's name and its trace context
-        assert seconds < 0.1
         assert_clean(scrubbed)
         spans = scrubbed["spans"]
         assert spans[0]["description"] == descriptions[0].replace(EMAIL, REDACTED)

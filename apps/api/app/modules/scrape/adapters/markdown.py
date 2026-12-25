@@ -10,12 +10,23 @@ apart. The read's deadline holds here too.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
 from app.kernel.text import one_line, visible
 from app.kernel.web_address import web_address
-from app.modules.scrape.adapters.page_tree import BLOCKS, HEADINGS, SPACE, Clock, Node, Tree, measure, names, walk
+from app.modules.scrape.adapters.page_tree import (
+    BLOCKS,
+    HEADINGS,
+    LISTS,
+    SPACE,
+    Clock,
+    Node,
+    Tree,
+    measure,
+    names,
+    walk,
+)
 from app.modules.scrape.domain import (
     MAX_LINKS,
     MAX_MARKDOWN,
@@ -56,7 +67,6 @@ _CODE_EDGE = "\x01"
 _BACKTICKS = re.compile("`+")
 # A list that Markdown lets stand right under a line of text: a bullet, or a number that is 1.
 _LIST_UNDER_TEXT = re.compile(r"(?:- |1\. )")
-_LISTS = ("ul", "ol", "menu")
 # One thing a list is made of: the mark it stands under, "" where none is written, and the blocks under that mark.
 _Entry = tuple[str, list[str]]
 
@@ -107,11 +117,14 @@ def read_html(html: str, url: str, *, asked: str | None = None, deadline: float 
     itself = frozenset(map(page_form, (url, asked or url)))
     writer = _Writer(_base(tree, url), itself, clock)
     body = next((node for node in walk(tree.root) if node.tag == "body"), tree.root)
-    needs_javascript = tree.has_script and body.size < _ALMOST_NO_TEXT
+    # Not said of a page that was cut: what was never read is not known to be drawn by scripts.
+    needs_javascript = tree.has_script and not tree.truncated and body.size < _ALMOST_NO_TEXT
     # Once more over the whole text: what hides in two pieces of it shows nothing wrong in either (app.kernel.text).
     markdown = "" if needs_javascript else visible(writer.page(body, tree.streamed))
     links = writer.links(tree.root)
     truncated = tree.truncated or writer.cut or len(markdown) > MAX_MARKDOWN
+    # A page of scripts with nothing to write but what surrounds its text, a menu say, draws its text itself too.
+    needs_javascript = needs_javascript or (tree.has_script and not markdown and not truncated)
     return Document(*meta, cut_markdown(markdown, MAX_MARKDOWN), links, truncated, needs_javascript)
 
 
@@ -332,7 +345,7 @@ class _Writer:
             elif child.tag in BLOCKS:
                 end_line()
                 written.extend(self._block(child, marks, within_content))
-            elif child.tag != "a" and child.holds_block:
+            elif child.holds_block and (child.tag != "a" or self._target(child)[1]):
                 end_line()
                 written.extend(self._blocks(child, marks, within_content))
             else:
@@ -345,7 +358,7 @@ class _Writer:
         if tag in HEADINGS:
             heading = _tidy(self._children_inline(node)).replace("\n", " ")
             return [f"{'#' * int(tag[1])} {heading}"] if heading else []
-        if tag in _LISTS:
+        if tag in LISTS:
             written = _as_list(self._entries(node, marks, within_content))
             return [written] if written else []
         if tag == "blockquote":
@@ -369,7 +382,7 @@ class _Writer:
         number = int(start) if len(start) <= 7 and start.isascii() and start.isdigit() else 1
         entries: list[_Entry] = []
         own = False  # whether the last entry is an item of this list: no stray text, nor taken over from a list in it
-        for child in node.children:
+        for child in self._in_list(node, within_content):
             if self._full():
                 break
             if isinstance(child, str):
@@ -379,7 +392,7 @@ class _Writer:
                 continue
             if self._skips(child, within_content):
                 continue
-            if child.tag in _LISTS:
+            if child.tag in LISTS:
                 # A list directly in a list stands under the item before it, as if that item held it. With no item
                 # before it there is nothing to stand under, and what it is made of is this list's own.
                 inner = self._entries(child, marks + 1, within_content)
@@ -399,6 +412,23 @@ class _Writer:
             entries.append((mark if marks < MAX_MARKS else "", [content]))
             own = True
         return entries
+
+    def _in_list(self, node: Node, within_content: bool) -> Iterator[Node | str]:
+        """The children of a list, with those of an element that only stands around its items in that element's place:
+        a browser draws the items as the list's own."""
+        waiting = node.children[::-1]
+        while waiting:
+            child = waiting.pop()
+            if (
+                isinstance(child, str)
+                or not child.holds_item
+                or child.tag == "li"
+                or child.tag in LISTS
+                or (child.tag == "a" and not self._target(child)[1])
+            ):
+                yield child
+            elif not self._skips(child, within_content):
+                waiting.extend(child.children[::-1])
 
     def _code_block(self, node: Node) -> list[str]:
         parts: list[str] = []
@@ -486,13 +516,17 @@ class _Writer:
         pad = " " if "`" in code else ""
         return f"{_CODE_EDGE}{fence}{pad}{code}{pad}{fence}{_CODE_EDGE}"
 
+    def _target(self, node: Node) -> tuple[str | None, bool]:
+        """The web address an ``a`` names, and whether it is only a wrapper: it names none, or the page itself."""
+        href = node.attrs.get("href")
+        url = None if href is None else web_address(href, self._base)
+        return url, url is None or destination(url.partition("#")[0]) in self._itself
+
     def _link(self, node: Node) -> str:
         # A link holds no link: the inner one of two is its text.
-        href = None if self._linking else node.attrs.get("href")
-        url = None if href is None else web_address(href, self._base)
+        url, itself = (None, True) if self._linking else self._target(node)
         if url is None:
             return self._children_inline(node)
-        itself = destination(url.partition("#")[0]) in self._itself
         # Where the text is the page's own address too, neither is written: a result never tells it back.
         if itself and page_form(_one_line(_plain(node))) in self._itself:
             return ""

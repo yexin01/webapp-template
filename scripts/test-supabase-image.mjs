@@ -231,11 +231,13 @@ except UnsafeLoginRoleError:
 finally:
     db.close()
 `;
+  // The script's own answer is the last line that is one. `run` keeps both streams in one string, and a warning
+  // the interpreter writes to stderr may arrive after the answer: the last line of all could be that warning.
   const startupCheck = async (loginUrl) =>
     (await run("uv", ["run", "--frozen", "python", "-c", guard], { cwd: api, env: { LOGIN_URL: loginUrl } }))
-      .trim()
       .split("\n")
-      .at(-1);
+      .map((line) => line.trim())
+      .findLast((line) => line === "refused" || line.startsWith("allowed ")) ?? "no answer";
   expect(
     "the API's startup check accepts app_login",
     await startupCheck(`postgresql://app_login:${loginPassword}@127.0.0.1:${port}/postgres`),

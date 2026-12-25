@@ -374,6 +374,8 @@ try {
     const again = report(init(dir, args));
     check(again?.updated.length === 0 && !again.envCreated, `re-run was not idempotent: ${JSON.stringify(args)}`);
   }
+  // Nothing was left out of this copy, so no command can be left either.
+  check(!init(dir, ["--name", NAME, "--slug", SLUG]).stdout.includes("stopped before it ended"), "a re-run of a copy with every integration named commands to finish");
   check(JSON.stringify(snapshot(dir)) === JSON.stringify(before), "re-run changed files");
 
   // 2b. A re-run with a different identity is refused, not silently ignored.
@@ -810,6 +812,47 @@ try {
     "init-template did not stage dev-docs/evidence/README.md",
   );
 
+  // A run deletes folders, and with them whatever stands in them: what git could not give back stops it first. In
+  // the template's own folders and in a pack's, a file of the adopter's and an edit of a tracked one.
+  {
+    const unsaved = copyTrackedFiles();
+    dirs.push(unsaved);
+    const unsavedGit = (...args) => execFileSync("git", args, { cwd: unsaved, env: isolatedGit, encoding: "utf8" });
+    unsavedGit("init", "-q");
+    unsavedGit("add", "-A");
+    unsavedGit("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "template");
+    const packFolder = PACKS.flatMap((p) => (p.name === "template" ? [] : p.owns)).find((entry) => entry.endsWith("/"));
+    const own = [`proofs/my-notes [1].md`, `${packFolder}my_own file.py`];
+    const edited = unsavedGit("ls-files", "-z", "--", packFolder).split("\0").find((rel) => rel.endsWith(".py"));
+    // The second is what a Mac writes beside a file on some volumes: nobody's work.
+    // And a file git ignores, as a cache beside the code is: it goes with its folder and stops nothing.
+    for (const rel of [...own, "proofs/._notes.md", "proofs/run.log"]) writeFileSync(path.join(unsaved, rel), "mine\n");
+    writeFileSync(path.join(unsaved, edited), `${readFileSync(path.join(unsaved, edited), "utf8")}# mine\n`);
+    const state = () => JSON.stringify(Object.entries(snapshot(unsaved)).filter(([rel]) => !rel.startsWith(".git/")));
+    const untouched = state();
+    const identity = ["--name", NAME, "--slug", SLUG, ...CONTACTS, "--with", "none", "--no-install"];
+    const stopped = init(unsaved, identity);
+    check(
+      stopped.status === 2 && [...own, edited].every((rel) => stopped.stderr.includes(rel)) && !stopped.stderr.includes("._") && !stopped.stderr.includes("run.log") && /nothing was changed/.test(stopped.stderr),
+      `files git could not give back were not named and kept (exit ${stopped.status}): ${stopped.stderr.trim()}`,
+    );
+    check(state() === untouched, "a run stopped for uncommitted files changed files");
+    // A checkout git will not read (here: taken for another user's folder) cannot say what is the adopter's.
+    const unread = init(unsaved, identity, { GIT_TEST_ASSUME_DIFFERENT_OWNER: "1", GIT_CONFIG_NOSYSTEM: "1" });
+    check(
+      unread.status === 2 && /git cannot read this checkout/.test(unread.stderr) && unread.stderr.includes("safe.directory") && state() === untouched,
+      `a run in a checkout git cannot read was not stopped with git's words (exit ${unread.status}): ${unread.stderr.trim()}`,
+    );
+    // Staged is not kept yet: once the deletion is staged too, no tree holds them.
+    unsavedGit("add", "-A");
+    const added = init(unsaved, identity);
+    check(added.status === 2 && [...own, edited].every((rel) => added.stderr.includes(rel)), `staged, uncommitted files were not kept (exit ${added.status}): ${added.stderr.trim()}`);
+    // Committed, they can be had again, and the run goes on.
+    unsavedGit("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "mine");
+    const accepted = init(unsaved, identity);
+    check(accepted.status === 0 && !existsSync(path.join(unsaved, "proofs")), `init failed once the files were committed: ${accepted.stderr.trim()}`);
+  }
+
   // 11. Integrations (REPO-07, REPO-13). `--list` needs no other option; `--with` picks them on the first run only.
   const IDENTITY = ["--name", NAME, "--slug", SLUG, ...CONTACTS];
   // Clerk (core: accepted and ignored) and the manifest's first two integrations. The names come from the manifest, so
@@ -997,6 +1040,11 @@ try {
     report(repeat)?.updated.length === 0 && report(repeat).removed.length === 0,
     `the same --with again was not a no-op: ${repeat.stderr.trim()}`,
   );
+  // It runs no command either, so it names the ones an earlier run that was stopped would have left.
+  check(
+    /stopped before it ended, finish with: pnpm install --lockfile-only && \(cd apps\/api && uv lock\) && /.test(repeat.stdout) && repeat.stdout.includes(API_RULE),
+    `a later run did not name the commands a stopped run leaves:\n${repeat.stdout}`,
+  );
   const another = init(chosen, [...IDENTITY, "--with", "clerk"]);
   check(
     another.status === 2 && another.stderr.includes(CHOSEN.keep.join(", ")),
@@ -1031,6 +1079,9 @@ try {
   offlineGit("remote", "add", "origin", "https://adopter:s3cr3t-t0ken@example.invalid/acme/template.git?private=1");
   const head = offlineGit("rev-parse", "HEAD").trim();
   const failed = init(offline, [...IDENTITY, ...WITH], OFFLINE);
+  // Named before the first of them starts, so that a run killed among them has said what is left.
+  const early = failed.stderr.indexOf("if this run is stopped before it ends, finish with: pnpm install --lockfile-only && ");
+  check(early !== -1 && early < failed.stderr.indexOf("init-template: pnpm install"), `the steps were not named before they started:\n${failed.stderr}`);
   check(
     failed.status === 1 && /^init-template: .+ failed\. Finish with: pnpm install --lockfile-only && /m.test(failed.stderr),
     `a failing consistency step did not stop the run with the commands that finish it (exit ${failed.status}):\n${failed.stderr}`,

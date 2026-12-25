@@ -32,6 +32,20 @@ describe("the route error boundary", () => {
     expect(alert).not.toHaveTextContent("refused");
   });
 
+  // A component can throw anything. A boundary that fails on it is replaced by the app-wide error screen.
+  it.each([
+    ["null", null],
+    ["undefined", undefined],
+    ["a string", "connection refused"],
+    ["an object whose digest is not text", { digest: { nested: true } }],
+  ])("still shows its message when what was thrown is %s", (_label, thrown) => {
+    render(<RouteError error={thrown as unknown as Error} retry={vi.fn()} />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Something went wrong");
+    expect(alert).not.toHaveTextContent("Reference");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
   it("reports each error once", () => {
     const first = failure("a");
     const second = failure("b");

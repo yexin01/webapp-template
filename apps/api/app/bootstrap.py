@@ -342,7 +342,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     built.analytics = analytics
     notice_kinds = NoticeKinds()
     # Tells nobody until a module that stores notices connects to it.
-    notices = NotifierOutlet(notice_kinds)
+    notices = NotifierOutlet(notice_kinds, database.in_request_transaction)
     # pack:feature-flags:start
     # The module that stores the rules connects to the outlet; every module's flags are checked once all are built.
     flag_declarations = FlagDeclarations()

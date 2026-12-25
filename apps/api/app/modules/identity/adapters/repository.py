@@ -113,6 +113,11 @@ class PgIdentityRepository:
         Organizations and memberships are written in two statements, however
         many there are, in a fixed order, so two users' refreshes that create
         the same new organizations cannot deadlock each other.
+
+        The second one holds each organization it writes to (``FOR SHARE``)
+        until the commit, so the organization's deletion waits for it and then
+        removes the rows it wrote; one that is already deleting the
+        organization is waited for, and no row is written.
         """
         row = self._one(
             "SELECT memberships_verified_at, deleted_at FROM app.users WHERE id = %s FOR NO KEY UPDATE", (user_id,)
@@ -140,6 +145,7 @@ class PgIdentityRepository:
             FROM unnest(%s::text[], %s::text[]) AS listed(clerk_org_id, role)
             JOIN app.organizations o ON o.clerk_org_id = listed.clerk_org_id AND o.deleted_at IS NULL
             ORDER BY listed.clerk_org_id
+            FOR SHARE OF o
             ON CONFLICT (org_id, user_id)
             DO UPDATE SET role = EXCLUDED.role, verified_at = EXCLUDED.verified_at
             """,

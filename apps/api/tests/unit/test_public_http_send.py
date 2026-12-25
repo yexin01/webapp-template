@@ -5,7 +5,6 @@ Every receiver is a server on the loopback address (``tests/public_web.py``), as
 
 from __future__ import annotations
 
-import time
 from collections.abc import Mapping
 
 import pytest
@@ -17,13 +16,16 @@ from app.kernel.infrastructure.public_http import (
     PublicHttp,
     TooSlowError,
 )
+from tests.deadlines import AMPLE_SECONDS, socket_waits
 from tests.public_web import USER_AGENT, Authority, Names, Site, client, drip, redirect, reply, web_server
 
 OK = reply(body=b"ok")
 HEADERS = {"Content-Type": "application/json", "webhook-id": "msg_1"}
 
 
-def send(http: PublicHttp, url: str, *, body: bytes = b"{}", headers: Mapping[str, str] = HEADERS, seconds=5.0) -> int:
+def send(
+    http: PublicHttp, url: str, *, body: bytes = b"{}", headers: Mapping[str, str] = HEADERS, seconds=AMPLE_SECONDS
+) -> int:
     return http.send(url, body=body, headers=headers, deadline_seconds=seconds)
 
 
@@ -63,10 +65,8 @@ def test_a_redirect_is_not_followed() -> None:
 def test_the_body_of_the_answer_is_not_read() -> None:
     """50 MB, sent as slowly as a test can stand: the status is all that is waited for."""
     start = reply(200, b"", length=50_000_000)
-    with web_server(lambda _seen: drip(start, b"x" * 1000)) as site:
-        began = time.monotonic()
-        assert send(known(site), f"http://site.test:{site.port}/", seconds=3) == 200
-        assert time.monotonic() - began < 2
+    with web_server(lambda _seen: drip(start, b"x" * 1000)) as site:  # the body takes far longer than the deadline
+        assert send(known(site), f"http://site.test:{site.port}/") == 200
 
 
 @pytest.mark.parametrize(
@@ -77,12 +77,13 @@ def test_the_body_of_the_answer_is_not_read() -> None:
         pytest.param(drip(b"", b""), id="nothing at all"),
     ],
 )
-def test_an_endpoint_that_hangs_is_cut_by_the_deadline(answer) -> None:
-    with web_server(lambda _seen: answer) as site:
-        began = time.monotonic()
-        with pytest.raises(TooSlowError):
-            send(known(site), f"http://site.test:{site.port}/", seconds=0.3)
-        assert time.monotonic() - began < 2
+def test_an_endpoint_that_hangs_is_cut_by_the_deadline(answer, monkeypatch: pytest.MonkeyPatch) -> None:
+    waits = socket_waits(monkeypatch)
+    with web_server(lambda _seen: answer) as site, pytest.raises(TooSlowError):
+        send(known(site), f"http://site.test:{site.port}/", seconds=0.3)
+
+    assert waits
+    assert max(waits) <= 0.3 + 1e-6  # no operation on the socket was allowed past the deadline
 
 
 def test_a_name_that_leads_to_a_private_address_is_refused_and_not_connected_to() -> None:

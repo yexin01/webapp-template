@@ -23,6 +23,9 @@ SENSITIVE_KEYS = frozenset(
         "cookie",
         "set-cookie",
         "x-api-key",
+        "x-goog-api-key",  # pack:llm
+        "x-subscription-token",  # pack:websearch
+        "proxy-authorization",
         "stripe-signature",  # pack:stripe
         "svix-signature",
         "webhook-signature",
@@ -56,10 +59,12 @@ _EMAIL_GLUE = rf"[\d_.%+\-{_ACCENTS}]"
 _EMAIL = re.compile(
     rf"(?<!{_EMAIL_LOCAL}){_EMAIL_LOCAL}+{_EMAIL_DOMAIN}(?:{_EMAIL_GLUE}{_EMAIL_LOCAL}*{_EMAIL_DOMAIN})*"
 )
-# Query parameters holding credentials, one-time tokens, or session IDs: common token names, and every one
-# apps/web/src/lib/redact.ts lists (Clerk's tickets and handshakes, redirect targets that can embed them).
+# Query and fragment parameters holding credentials, one-time tokens, or session IDs: common token names, the
+# signatures of signed storage addresses (each a capability to read or write an object until it expires), and every
+# one apps/web/src/lib/redact.ts lists (Clerk's tickets and handshakes, redirect targets that can embed them).
 _SENSITIVE_QUERY = re.compile(
-    r"(?i)([?&](?:token|access_token|id_token|code|session_id|key|api_key|secret|signature|ticket|password"
+    r"(?i)([?&#](?:token|access_token|refresh_token|id_token|code|session_id|key|api_key|apikey|secret|client_secret"
+    r"|signature|sig|x-(?:amz|goog)-(?:signature|credential|security-token)|ticket|password"
     r"|x-vercel-protection-bypass|redirect_url|__clerk[a-z_]*)=)[^&\s\"']+"
 )
 
@@ -83,11 +88,27 @@ def _dsn_password(match: re.Match[str]) -> str:
     return match[1] + REDACTED + (word[max(across) :] if across else f"@{rest}")
 
 
+# The shapes of keys, each replaced whole. apps/web/src/lib/redact.ts lists the same ones (``KEY_SHAPES``), and its
+# test reads this list. A shape begins at a word boundary of ASCII (they are compiled with ``re.ASCII``), as
+# JavaScript's does: a key begins where no ASCII letter, digit or underscore stands before it. With Python's own
+# boundary, a key written straight after a letter of another script ("密钥sk_live_…", as a sentence without spaces
+# has it) was part of that word, and stayed.
+_KEY_SHAPES = (
+    r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}",  # Clerk's keys and keys of their shape
+    r"\bwhsec_[A-Za-z0-9+/=]{6,}",  # webhook secrets
+    r"\bsk-[A-Za-z0-9_-]{10,}",  # the sk- key shape several providers use
+    # The other keys the secret scanner knows (.gitleaks.toml), and those of the template's providers.
+    r"\bsb_secret_[A-Za-z0-9_-]{20,}|\bsbp_[0-9a-fA-F]{40}",  # Supabase
+    r"\bre_(?:[A-Za-z0-9]{6,12}_[A-Za-z0-9]{20,}|[A-Za-z0-9]{30,})",  # pack:resend
+    r"\bph[xs]_[A-Za-z0-9]{30,}",  # pack:posthog
+    r"\bAIza[A-Za-z0-9_-]{35}",  # pack:llm
+    r"\btvly-[A-Za-z0-9_-]{16,}",  # pack:websearch
+    r"\bfc-[A-Za-z0-9]{24,}",  # pack:scrape
+)
+
 # Each pattern runs in linear time: no long run of characters is rescanned from every position in it.
 _PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
-    (re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}"), REDACTED),  # Clerk's keys and keys of their shape
-    (re.compile(r"\bwhsec_[A-Za-z0-9+/=]{6,}"), REDACTED),  # webhook secrets
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}"), REDACTED),  # the sk- key shape several providers use
+    *((re.compile(shape, re.ASCII), REDACTED) for shape in _KEY_SHAPES),
     # A JWT ([\w-] is [A-Za-z0-9_-]): tried once per run of token characters, from its first "eyJ".
     (
         re.compile(
@@ -95,7 +116,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], .
         ),
         rf"\g<1>{REDACTED}",
     ),
-    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"), REDACTED),
+    # The same boundary, written out: the blank after the word may be one of any script.
+    (re.compile(r"(?i)(?<![A-Za-z0-9_])bearer\s+[A-Za-z0-9._~+/=-]{8,}"), REDACTED),
     # A DSN password goes before email addresses, which would take its tail and leave its start ("Abc$" of
     # "Abc$123xyz@db.example.com"). Each match takes the rest of its word, so none is rescanned.
     (re.compile(r"(?i)(postgres(?:ql)?://[^:/\s]+:)(\S+)"), _dsn_password),
@@ -157,8 +179,15 @@ def redact(value: Any, *, depth: int = 0, text: Callable[[str], str] = redact_te
     return value
 
 
-# The query and fragment of each path or URL that starts a word: "/p?x", "GET /p?x", "https://h/p#x".
-_URL_QUERY = re.compile(r"(?<!\S)((?:/|[a-z][a-z0-9+.-]*://)[^\s?#]*)[?#]\S*", re.IGNORECASE)
+_WORD = re.compile(r"\S+")
+# What may stand before a path or URL in a sentence: "(/p?x)", "'https://h/p?x'", "url=https://h/p?x".
+_OPENERS = "\"'`([{<="
+# A path: a "/" that starts a word or follows an opener, as in 'path=/p?x' and '"url":"/p?x"'.
+_PATH_START = re.compile(rf"(?<![^{re.escape(_OPENERS)}])/")
+# What may stand after it: the marks that close an opener, and the sentence's punctuation.
+_CLOSES = {")": "(", "]": "[", "}": "{", ">": "<", '"': '"', "'": "'", "`": "`"}
+_PUNCTUATION = ",.;:"
+_CLOSERS = "".join(_CLOSES) + _PUNCTUATION
 
 
 def strip_query(url: str) -> str:
@@ -166,6 +195,39 @@ def strip_query(url: str) -> str:
     return url.partition("?")[0].partition("#")[0]
 
 
+def _closing(query: str) -> str:
+    """The marks at the end of a query or fragment that are not its own: the sentence's punctuation, and a bracket or
+    quote that closes nothing the query opened, as the ")" of "(see /p?q=1)" does and the "]" of "?key=[REDACTED]" does
+    not."""
+    spare = {
+        mark: query.count(mark) % 2 if opener == mark else query.count(mark) - query.count(opener)
+        for mark, opener in _CLOSES.items()
+    }
+    kept = []
+    for mark in reversed(query[len(query.rstrip(_CLOSERS)) :]):
+        if mark in _PUNCTUATION:
+            kept.append(mark)
+        elif spare[mark] > 0:
+            spare[mark] -= 1
+            kept.append(mark)
+    return "".join(reversed(kept))
+
+
+def _word_without_query(match: re.Match[str]) -> str:
+    """A word cut before its query or fragment when it holds a path or a URL; what closes it stays. The query is what
+    follows where the path or the URL starts, so a "?" before that ("see?https://...") is not taken for it."""
+    word = match[0]
+    path = _PATH_START.search(word)
+    start = min((at for at in (path.start() if path else -1, word.find("://")) if at >= 0), default=-1)
+    if start < 0:
+        return word
+    cut = min((at for at in (word.find("?", start), word.find("#", start)) if at >= 0), default=-1)
+    if cut < 0:
+        return word
+    return word[:cut] + _closing(word[cut:])
+
+
 def strip_url_queries(text: str) -> str:
-    """``text`` with each path or URL that starts a word cut to its origin and path."""
-    return _URL_QUERY.sub(r"\1", text)
+    """``text`` with each path or URL in it cut to its origin and path: one that starts a word, or one written after a
+    quote, a bracket or a name. An exception's message names its URL in quotes."""
+    return _WORD.sub(_word_without_query, text)

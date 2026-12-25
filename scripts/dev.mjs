@@ -11,7 +11,8 @@
 // once the API is up the CLI forwards webhooks to it.
 // pack:stripe:end
 // Once the servers are up it asks the API for /api/v1/health: uvicorn's reloader stays
-// alive when its worker dies at import, so a dead API is otherwise silent.
+// alive when its worker dies at import, so a dead API is otherwise silent. Then it asks
+// /api/v1/ready once, and says when the database does not answer.
 //
 // Each server starts in its own process group, and stopping signals the whole
 // group, so pnpm, the shell, uvicorn's reloader and worker, and next dev's
@@ -23,7 +24,7 @@ import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import path from "node:path";
 
-import { HEALTH_URL, lastErrorLine, waitForHealth } from "./lib/dev-health.mjs";
+import { databaseAnswers, HEALTH_URL, lastErrorLine, waitForHealth } from "./lib/dev-health.mjs";
 import { startListener } from "./lib/dev-stripe.mjs"; // pack:stripe
 import { prepareLocalEnv } from "./lib/local-env.mjs";
 
@@ -183,6 +184,10 @@ async function main() {
     return;
   }
   console.error("dev: the API is up. Web: http://localhost:3000");
+  if (!(await databaseAnswers()) && !stopping) {
+    console.error("dev: the API cannot reach its database, so most requests will fail: `pnpm db:up`, then `pnpm db:migrate`.");
+  }
+  if (stopping) return;
   // pack:stripe:start
   if (prepared.listen) {
     console.error("dev: forwarding Stripe webhooks to the API with the Stripe CLI (its signing secret is used for this run only).");

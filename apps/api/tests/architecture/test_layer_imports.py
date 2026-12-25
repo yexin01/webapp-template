@@ -62,9 +62,11 @@ DOMAIN = Layer("domain")
 USE_CASE_KERNEL: tuple[str, ...] = ()
 USE_CASE_KERNEL += ("app.kernel.model_tools",)  # pack:assistant
 USE_CASES = Layer("ports, services and probes", third_party=frozenset({"pydantic"}), kernel=USE_CASE_KERNEL)
+# ``pydantic_core`` is pydantic's own core, no vendor's SDK: a validator raises its ``PydanticCustomError`` to say a
+# rule in its own words, without the prefix the library puts before a ``ValueError``'s.
 ROUTES = Layer(
     "routes",
-    third_party=frozenset({"anyio", "fastapi", "pydantic", "starlette"}),
+    third_party=frozenset({"anyio", "fastapi", "pydantic", "pydantic_core", "starlette"}),
     kernel=("app.kernel.http", "app.kernel.request_context"),
 )
 # pack:assistant:start

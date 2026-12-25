@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
@@ -21,13 +21,21 @@ from app.kernel.errors import (
     NotConfiguredError,
     ProviderRejectedError,
 )
+from app.kernel.http import request_scope
 from app.kernel.tenancy import Role
 from app.modules.files.adapters.extractor import ChildProcessExtractor
 from app.modules.files.api import FileCode, FileFailed
 from app.modules.files.domain import Extraction, FileStatus
 from app.modules.files.service import FileService
 from app.modules.identity.domain import ExternalMembership
-from app.modules.llm.domain import BusyError, Caller, ContextTooLongError, Usage
+from app.modules.llm.domain import (
+    BusyError,
+    Caller,
+    ContextTooLongError,
+    EmbeddingPurpose,
+    Embeddings,
+    Usage,
+)
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import Document, DocumentAdded, DocumentCode, PassagesStored
 from app.modules.rag.service import ingestion
@@ -766,6 +774,180 @@ def test_the_job_counts_its_work_to_everyones_day_and_to_nobodys_own(make_harnes
     assert day_total(h) > everyones
 
 
+def a_day_passes(h: Harness) -> None:
+    """For the application's clock, which the budgets and the queue go by, and for the dates of the documents, which
+    the database stamps."""
+    h.clock.advance(days=1)
+    superuser_query(
+        h.database_url,
+        "UPDATE app.rag_documents SET updated_at = updated_at - interval '1 day', ready_at = ready_at - interval '1 day'",
+    )
+
+
+def another_model_and_a_budget_of_one_call_a_day(
+    make_harness: Callable[..., Harness], count: int
+) -> tuple[Harness, Embedder]:
+    """``count`` documents of one passage each, then another model with room for one request a day."""
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    for n in range(count):
+        added(add_text(h, "user_alice", f"Rule {n}", f"Refunds of kind {n} are paid."))
+    new = Embedder("mock-embedding-2")
+    return make_harness(settings_overrides={**JOBS, "llm_tokens_global_per_day": 1}, embedding_model=new), new
+
+
+def statuses(h: Harness) -> list[tuple[str, int]]:
+    return superuser_query(h.database_url, "SELECT status, count(*)::int FROM app.rag_documents GROUP BY 1 ORDER BY 1")
+
+
+def test_the_job_fails_no_document_it_keeps_waiting_for_its_turn(make_harness: Callable[..., Harness]) -> None:
+    """With more to embed than a day's budget allows, most documents wait for more than three days while others go on
+    before them. None of them is stuck: they are embedded in their turn (RAG-03, RAG-06)."""
+    h, new = another_model_and_a_budget_of_one_call_a_day(make_harness, 7)
+
+    failed = 0
+    for _ in range(10):
+        a_day_passes(h)
+        failed += run_job(h)["failed"]
+        drain(h)
+
+    assert (failed, statuses(h)) == (0, [("ready", 7)])
+    assert len(new.embedded_passages()) == 7
+
+
+def test_the_job_gives_up_what_waits_for_a_budget_when_nothing_has_gone_through_for_three_days(
+    make_harness: Callable[..., Harness],
+) -> None:
+    h, new = another_model_and_a_budget_of_one_call_a_day(make_harness, 3)
+    a_day_passes(h)
+    spend(h, "user_alice", 1)  # the day's budget goes elsewhere, this day and each one after it
+    assert run_job(h) == {"reindexed": 3, "failed": 0}
+    failed = []
+    for _ in range(4):
+        a_day_passes(h)
+        spend(h, "user_alice", 1)
+        failed.append(run_job(h)["failed"])
+
+    assert (failed, new.embedded_passages()) == ([0, 0, 3, 0], [])
+    assert superuser_query(h.database_url, "SELECT DISTINCT status, code FROM app.rag_documents") == [
+        ("failed", "budget_exceeded")
+    ]
+
+
+class OneRequestEach(Embedder):
+    """A new model whose quota is gone after one request for each of the documents "First" and "Second". Which request
+    is whose is read from its texts: the two documents' events may be handled side by side, in either order."""
+
+    def __init__(self) -> None:
+        super().__init__("mock-embedding-2")
+        self._served: set[str] = set()
+        self._lock = threading.Lock()
+
+    def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
+        if purpose is not EmbeddingPurpose.QUERY:
+            title = "First" if "First" in texts[0] else "Second"
+            with self._lock:
+                if title in self._served:
+                    raise BudgetExceededError(3600)
+                self._served.add(title)
+        return super().embed(texts, purpose)
+
+
+def test_keeping_a_document_waiting_is_not_taken_for_a_vector_made(make_harness: Callable[..., Harness]) -> None:
+    """Two documents get a part of their vectors, a day apart, and then nothing more is ever embedded: neither may
+    keep the other waiting by the job having kept it (RAG-03, RAG-06)."""
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    for title in ("First", "Second"):
+        added(add_text(h, "user_alice", title, TEXT.replace("Paragraph", title)))
+    h = make_harness(settings_overrides=JOBS, embedding_model=OneRequestEach())
+    assert run_job(h) == {"reindexed": 2, "failed": 0}
+    drain(h)
+    half = "SELECT count(*)::int FROM app.rag_chunks WHERE embedding IS NOT NULL GROUP BY document_id"
+    assert superuser_query(h.database_url, half) == [(2,), (2,)]
+    superuser_query(
+        h.database_url,
+        "UPDATE app.rag_documents SET updated_at = updated_at - interval '1 day' WHERE title = 'First'",
+    )
+
+    failed = 0
+    for _ in range(10):
+        a_day_passes(h)
+        failed += run_job(h)["failed"]
+        drain(h)
+
+    assert (failed, superuser_query(h.database_url, "SELECT DISTINCT status, code FROM app.rag_documents")) == (
+        2,
+        [("failed", "budget_exceeded")],
+    )
+
+
+def test_documents_kept_waiting_hide_no_stuck_one_from_the_job(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the job keeps waiting has not moved, and comes up run after run: what is stuck behind more of those than a
+    run fails still ends."""
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    for n in range(3):
+        added(add_text(h, "user_alice", f"Rule {n}", f"Refunds of kind {n} are paid."))
+    new = Embedder("mock-embedding-2")
+    new.failures = {n: BudgetExceededError(3600) for n in range(1, 100) if n != 5}  # all but the call for "Fresh"
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    assert run_job(h)["reindexed"] == 3
+    h.container.kernel.outbox.drain()
+    added(add_text(h, "user_alice", "Stuck", "Vouchers are never paid."))
+    added(add_text(h, "user_alice", "Fresh", "Invoices are paid at once."))  # through: vectors are being made
+    superuser_query(
+        h.database_url,
+        """UPDATE app.rag_documents SET
+             updated_at = now() - CASE WHEN title = 'Stuck' THEN interval '4 days' ELSE interval '5 days' END,
+             ready_at = ready_at - interval '5 days'
+           WHERE title <> 'Fresh'""",
+    )
+    monkeypatch.setattr(ingestion, "_PER_RUN", 2)
+    asked: list[int] = []
+    embedded_within = PgKnowledgeRepository.embedded_within
+
+    def counted(repository: PgKnowledgeRepository, hours: int) -> bool:
+        asked.append(hours)
+        return embedded_within(repository, hours)
+
+    monkeypatch.setattr(PgKnowledgeRepository, "embedded_within", counted)
+
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
+
+    assert asked == [72]  # one question a run, however many documents it keeps
+    assert superuser_query(h.database_url, "SELECT title, status FROM app.rag_documents ORDER BY title") == [
+        ("Fresh", "ready"),
+        ("Rule 0", "processing"),
+        ("Rule 1", "processing"),
+        ("Rule 2", "processing"),
+        ("Stuck", "failed"),
+    ]
+
+
+def test_the_job_takes_on_no_more_than_it_has_not_finished(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the job has not reached keeps its vectors: they are what a search finds if the model is changed back."""
+    monkeypatch.setattr(ingestion, "_PER_RUN", 3)
+    # One event at a time: a budget is looked at before a call and counted after it, so events handled side by side
+    # could each get the day's one call, and then nothing would be left unfinished.
+    monkeypatch.setattr(request_scope, "SLOW_PLACES", 1)
+    h, _ = another_model_and_a_budget_of_one_call_a_day(make_harness, 7)
+
+    a_day_passes(h)
+    assert run_job(h)["reindexed"] == 3
+    drain(h)  # one of the three is through
+    a_day_passes(h)
+    assert run_job(h)["reindexed"] == 1  # as many as make three again
+
+    assert (
+        superuser_query(
+            h.database_url, "SELECT count(DISTINCT document_id)::int FROM app.rag_chunks WHERE embedding IS NOT NULL"
+        )[0][0]
+        >= 7 - 3
+    )
+
+
 def test_a_document_embedded_again_for_another_model_is_sent_as_it_was(
     make_harness: Callable[..., Harness],
 ) -> None:
@@ -940,8 +1122,10 @@ def test_a_document_given_up_says_what_was_noted_while_the_job_looked(
     superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
     listing = PgKnowledgeRepository.unchanged_for
 
-    def noted_after(repository: PgKnowledgeRepository, hours: int, limit: int) -> list[Document]:
-        found = listing(repository, hours, limit)
+    def noted_after(
+        repository: PgKnowledgeRepository, hours: int, limit: int, after: Document | None = None
+    ) -> list[Document]:
+        found = listing(repository, hours, limit, after)
         # A step of its chain finds the budget used up, after the job has listed the document: a note moves no date.
         superuser_query(h.database_url, "UPDATE app.rag_documents SET code = 'budget_exceeded'")
         return found

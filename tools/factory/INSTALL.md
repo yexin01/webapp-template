@@ -17,7 +17,7 @@ You need macOS (the fence that contains the repositories' commands is made with 
    factory init .
    ```
 
-3. Read the configuration it proposed (its path is printed): the commands it runs, the hosts that the fence lets them reach, the paths that agents may not change, and what makes a feature wait for you.
+3. Read the configuration it proposed (its path is printed): the commands it runs, the hosts that the fence lets them reach, the paths that agents may not change, and what makes a feature wait for you. On a machine that cannot take several checks at once, bound them here: [how much runs at once](README.md#how-much-runs-at-once).
 
 4. See what is missing. Each line that is not `ok` says what to do:
 

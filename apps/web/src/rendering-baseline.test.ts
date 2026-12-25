@@ -5,13 +5,15 @@ import path from "node:path";
 /**
  * The rendering baseline (ADR-0004 §6, ARCH-12): route files in src/app are Server Components that render static
  * content and mount feature client components, and API data loads in the browser. So src/app holds no Route
- * Handler, no Server Action, and no server-side Clerk (`auth()` and the rest of @clerk/nextjs/server), and
- * nothing that makes a page render per request or cache data on the server: the request-time APIs (`cookies`,
- * `headers`, `draftMode`, `connection`), route segment config (`dynamic`, `revalidate`), `"use cache"`,
- * `unstable_noStore`, and a page's `searchParams` prop. `next build` prerenders every other page as static;
- * `/sign-in` and `/sign-up` are rendered on demand (`ƒ` in its output). The proxy (src/proxy.ts) is outside
- * src/app and may use Clerk's server API. Fetching on the server is a deliberate change: it needs an ADR, and
- * an edit to this test.
+ * Handler, no request made with `fetch`, no Server Action, and no server-side Clerk (`auth()` and the rest of
+ * @clerk/nextjs/server), and nothing that makes a page render per request or cache data on the server: the
+ * request-time APIs (`cookies`, `headers`, `draftMode`, `connection`), route segment config (`dynamic`,
+ * `revalidate`, `fetchCache`, the edge `runtime`), `"use cache"`, `unstable_cache`, `unstable_noStore`, and a page's
+ * `searchParams` prop. A Server Component that a page imports from anywhere else would do the same, so the rest
+ * of src is scanned too, all but `fetch` (the browser's API client uses it). `next build` prerenders every other
+ * page as static; `/sign-in` and `/sign-up` are rendered on demand (`ƒ` in its output). The proxy (src/proxy.ts)
+ * is the one place that reads a request on the server. Fetching on the server is a deliberate change: it needs
+ * an ADR, and an edit to this test.
  */
 const ROUTE_HANDLER = /^route\.[cm]?[jt]sx?$/;
 
@@ -24,6 +26,10 @@ const REVALIDATE = "route segment config (export const revalidate)";
 const USE_CACHE = 'a "use cache" directive';
 const NO_STORE = "unstable_noStore";
 const SEARCH_PARAMS = "a read of searchParams (the page renders per request)";
+const FETCH_CACHE = "route segment config (export const fetchCache)";
+const RUNTIME = "the edge runtime (export const runtime)";
+const DATA_CACHE = "unstable_cache";
+const SERVER_FETCH = "a request made in a route file (API data loads in the browser)";
 
 /** Next.js passes the searchParams prop to a page only (page.tsx), so only a page can read it. */
 const PAGE = /^page\.[cm]?[jt]sx?$/;
@@ -40,6 +46,12 @@ const BREAKS_THE_BASELINE: [string, RegExp, RegExp?][] = [
   [REVALIDATE, /\bexport\s+(?:const|let|var)\s+revalidate\b/],
   [USE_CACHE, /(?:^|[{;])\s*["']use cache\b/],
   [NO_STORE, /\bunstable_noStore\b/],
+  [DATA_CACHE, /\bunstable_cache\b/],
+  [FETCH_CACHE, /\bexport\s+(?:const|let|var)\s+fetchCache\b/],
+  // The edge runtime renders a page per request, whatever else the page does. "nodejs", the default, does not.
+  [RUNTIME, /\bexport\s+(?:const|let|var)\s+runtime\s*=\s*["'](?:experimental-)?edge\b/],
+  // `globalThis.fetch(` too; `prefetch(` and `refetch(` are other words.
+  [SERVER_FETCH, /\bfetch\s*\(/],
   // Any mention in a page: Prettier puts a destructured prop on a line of its own (`  searchParams,`). Elsewhere
   // the name can be what useSearchParams() returns, which keeps a page static up to the nearest Suspense boundary.
   [SEARCH_PARAMS, /\bsearchParams\b/, PAGE],
@@ -77,6 +89,13 @@ const RECOGNIZED: [string, string[]][] = [
   ["export const dynamic = 'force-static'", [DYNAMIC]],
   ["export const revalidate = 60;", [REVALIDATE]],
   ["export const revalidate = false;", [REVALIDATE]],
+  ['export const fetchCache = "force-cache";', [FETCH_CACHE]],
+  ['export const runtime = "edge";', [RUNTIME]],
+  ["export const runtime = 'experimental-edge'", [RUNTIME]],
+  ['const projects = await fetch(`${origin}/api/v1/projects`, { cache: "no-store" });', [SERVER_FETCH]],
+  ["await globalThis.fetch(url);", [SERVER_FETCH]],
+  ['import { unstable_cache } from "next/cache";', [DATA_CACHE]],
+  ["const cached = unstable_cache(load);", [DATA_CACHE]],
   ['"use cache";', [USE_CACHE]],
   ["'use cache: remote'", [USE_CACHE]],
   ['async function load() {\n  "use cache";\n}', [USE_CACHE]],
@@ -101,6 +120,10 @@ const NEAR_MISSES: [string, string][] = [
   ["export const dynamicParams = false;", DYNAMIC],
   ["const revalidate = 60;", REVALIDATE],
   ["export const revalidated = true;", REVALIDATE],
+  ["const fetchCache = new Map();", FETCH_CACHE],
+  ['export const runtime = "nodejs";', RUNTIME],
+  ["router.prefetch(href); await refetch();", SERVER_FETCH],
+  ['const cacheLabel = "unstable_cached";', DATA_CACHE],
   ['const directive = "use cache";', USE_CACHE],
   ['// no "use cache" here', USE_CACHE],
   ['const noStoreLabel = "no store";', NO_STORE],
@@ -162,6 +185,18 @@ describe("route files stay static Server Components (ADR-0004 §6)", () => {
       found,
       "Load data in the browser (useApi, useResource). Fetching on the server needs an ADR: see ADR-0004 §6.",
     ).toEqual([]);
+  });
+
+  it("has no server-side request or cache API elsewhere in src, which a page could import", () => {
+    const found = files(srcDir)
+      .filter(isSource)
+      .filter((file) => !file.startsWith(appDir + path.sep) && relative(file) !== "proxy.ts")
+      .flatMap((file) =>
+        findings(path.basename(file), readFileSync(file, "utf8"))
+          .filter(({ what }) => what !== SERVER_FETCH)
+          .map(({ line, what }) => `${relative(file)}:${line} has ${what}`),
+      );
+    expect(found, "Only the proxy reads a request on the server: see ADR-0004 §6.").toEqual([]);
   });
 
   // In a page, where every pattern applies.

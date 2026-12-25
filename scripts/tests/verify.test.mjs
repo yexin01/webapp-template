@@ -8,8 +8,10 @@ import test from "node:test";
 import { stripPacks } from "../lib/packs.mjs"; // pack:template
 import { FAIL, NOT_RUN, PASS, SKIPPED, runCommand } from "../lib/steps.mjs";
 import {
+  CI_PYTHON,
   USAGE,
   UsageError,
+  apiPython,
   catalog,
   contractBase,
   databaseEndpoint,
@@ -49,12 +51,28 @@ test("every step names a script, file and job that exist", () => {
     assert.ok(["api", "web", "secrets", "supabase"].includes(step.job), step.id);
     assert.ok(existsSync(path.join(repo, step.cwd)), `${step.id}: cwd ${step.cwd}`);
     if (step.command === "pnpm") {
-      const [first, workspace, script] = step.args;
+      const [first, workspace] = step.args;
+      const script = step.args.slice(2).find((arg) => !arg.startsWith("-"));
       if (first === "--filter") assert.ok(workspace === "web" && webScripts[script], `${step.id}: apps/${workspace} has no script ${script}`);
       else if (first !== "audit") assert.ok(rootScripts[first], `${step.id}: package.json has no script ${first}`);
     }
     if (step.command === "node" || step.command === "sh") assert.ok(existsSync(path.join(repo, step.args[0])), `${step.id}: ${step.args[0]}`);
   }
+});
+
+// `pnpm --filter <name> run <script>` exits 0 when no package has that name ("No projects matched the filters"), so a
+// web step would PASS without running anything once apps/web's package is renamed. --fail-if-no-match makes it exit 1.
+test("no step or check script filters to a package without failing when nothing matches", () => {
+  const filtered = catalog({ root: repo }).filter((step) => step.command === "pnpm" && step.args.includes("--filter"));
+  assert.ok(filtered.length >= 4, "a control: the web steps filter to the web package");
+  for (const step of filtered) assert.ok(step.args.includes("--fail-if-no-match"), step.id);
+  // The root scripts that check something or build what is checked; `dev:web` and `format` change or serve, and check nothing.
+  const scripts = JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")).scripts;
+  for (const name of ["build", "lint", "typecheck", "test:web", "test:coverage:web", "test:e2e", "contracts"]) {
+    for (const call of scripts[name].match(/pnpm --filter \S+(?: --\S+)*/g) ?? []) assert.match(call, /--fail-if-no-match/, name);
+    assert.match(scripts[name], /pnpm --filter web /, `${name} still filters to the web package`);
+  }
+  assert.match(readFileSync(path.join(repo, "scripts/build-check.mjs"), "utf8"), /\["--filter", "web", "--fail-if-no-match", "build"\]/);
 });
 
 // The factory is the template's own: a copy without tools/factory (init-template removed it) has no tests of it to run.
@@ -85,6 +103,14 @@ test("the API steps are the ones CI runs from apps/api, with the migrations list
     ["api-lint", "api-format", "api-imports", "api-migrations", "api-types", "api-tests", "api-audit"],
   );
   assert.ok(steps.filter((step) => step.job === "api" && step.command === "uv").every((step) => step.cwd === "apps/api"));
+});
+
+test("a focused test left in a file fails the gate, on a developer's machine as on CI", () => {
+  const steps = catalog({ root: repo });
+  // Both runners refuse `.only` by default only where CI is set; the gate does not wait for it.
+  for (const step of steps.filter((candidate) => candidate.summary === "vitest")) assert.ok(step.args.includes("--allowOnly=false"), step.id);
+  for (const step of steps.filter((candidate) => candidate.summary === "playwright")) assert.ok(step.args.includes("--forbid-only"), step.id);
+  assert.ok(steps.some((step) => step.summary === "vitest") && steps.some((step) => step.summary === "playwright"));
 });
 
 test("the end-to-end step is always the account-free tier, and the API tests run no sandbox suite", () => {
@@ -302,6 +328,9 @@ const sink = () => {
   return { lines, fn: (line) => void lines.push(String(line)) };
 };
 
+/** What a test runner that passed prints, whichever it is: a test step passes only with such a line. */
+const PASSING = ["1 passed in 0.10s", "      Tests  1 passed (1)", "  1 passed (1.0s)", "ℹ tests 1", "ℹ pass 1", "ℹ fail 0"];
+
 /** A run function that answers per step id from a table of exit codes. */
 function recorder(codes = {}) {
   const calls = [];
@@ -311,7 +340,7 @@ function recorder(codes = {}) {
       calls.push({ command, args, cwd, env });
       const id = [...Object.keys(codes)].find((name) => args.join(" ").includes(codes[name].match ?? name));
       const code = id === undefined ? 0 : codes[id].code;
-      return { code, tail: id && codes[id].tail ? codes[id].tail : [] };
+      return { code, tail: id && codes[id].tail ? codes[id].tail : code === 0 ? PASSING : [] };
     },
   };
 }
@@ -327,7 +356,7 @@ async function runMain(t, argv, { probe = healthy(), codes = {}, env = {}, appen
 }
 
 test("a passing run exits 0 and ends with the table and PASS", async (t) => {
-  const { status, out, calls } = await runMain(t, ["--quick"], { codes: { vitest: { match: "--filter web test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } } });
+  const { status, out, calls } = await runMain(t, ["--quick"], { codes: { vitest: { match: "--filter web --fail-if-no-match test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } } });
   assert.equal(status, 0);
   assert.equal(calls.length, QUICK.length);
   assert.match(out, /verify: summary for commit abc123def456 \(working tree clean\), Node 24\.1\.0, 2026-10-30/);
@@ -346,7 +375,7 @@ test("the first failing step ends the run: exit 1, the rest NOT RUN, and the com
 });
 
 test("--keep-going runs every step and lists each failure", async (t) => {
-  const { status, out, calls } = await runMain(t, ["--quick", "--keep-going"], { codes: { mypy: { match: "mypy", code: 1 }, eslint: { match: "--filter web lint", code: 2 } } });
+  const { status, out, calls } = await runMain(t, ["--quick", "--keep-going"], { codes: { mypy: { match: "mypy", code: 1 }, eslint: { match: "--filter web --fail-if-no-match lint", code: 2 } } });
   assert.equal(status, 1);
   assert.equal(calls.length, QUICK.length);
   assert.match(out, /verify: FAIL - 2 failed \(api-types, web-lint\)/);
@@ -457,7 +486,7 @@ test("--list, --help and a usage error run nothing", async (t) => {
 });
 
 test("on GitHub Actions the steps are grouped and a failure is annotated", async (t) => {
-  const { out } = await runMain(t, ["--only", "api-types", "--only", "web-lint"], { env: { GITHUB_ACTIONS: "true" }, codes: { eslint: { match: "--filter web lint", code: 1 } } });
+  const { out } = await runMain(t, ["--only", "api-types", "--only", "web-lint"], { env: { GITHUB_ACTIONS: "true" }, codes: { eslint: { match: "--filter web --fail-if-no-match lint", code: 1 } } });
   assert.match(out, /::group::API: mypy \(strict\)\n::endgroup::\n::group::Web: eslint\n::endgroup::\n::error title=Web  eslint::failed: exit 1/);
 });
 
@@ -467,7 +496,7 @@ function runPage(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return path.join(dir, "step-summary.md");
 }
-const web = { vitest: { match: "--filter web test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } };
+const web = { vitest: { match: "--filter web --fail-if-no-match test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } };
 
 test("on GitHub Actions the table and the verdict are also appended to the run page, as Markdown, after what is there", async (t) => {
   const file = runPage(t);
@@ -551,6 +580,83 @@ test("a run page that cannot be written is reported, and the exit status stays t
   const failing = await runMain(t, ["--only", "api-types"], { env, appendFile: unwritable, codes: { mypy: { match: "mypy", code: 1 } } });
   assert.equal(failing.status, 1);
   assert.match(failing.out, /verify: FAIL - 1 failed \(api-types\)/);
+});
+
+test("a test step passes only when its runner says a test passed: exit 0 with no test, or only skips, is a FAIL", async (t) => {
+  const run = async (only, tail) => runMain(t, ["--only", only], { codes: { step: { match: "", code: 0, tail } } });
+  // node --test whose pattern matches no file, as Node 24 and 25 print it: exit 0.
+  const empty = await run("scripts-tests", ["ℹ tests 0", "ℹ suites 0", "ℹ pass 0", "ℹ fail 0"]);
+  assert.equal(empty.status, 1, empty.out);
+  assert.match(empty.out, /scripts-tests\s+web\s+FAIL\s+\S+\s+it exited 0 and no test passed \(0 tests, 0 pass, 0 fail\)/);
+  for (const [only, tail] of [
+    ["api-tests", ["=========== 9 skipped in 1.20s ==========="]],
+    ["web-tests", ["      Tests  19 skipped (19)"]],
+    ["e2e", ["  20 skipped"]],
+    ["scripts-tests", []],
+  ]) {
+    const nothing = await run(only, tail);
+    assert.equal(nothing.status, 1, `${only}: ${nothing.out}`);
+    assert.match(nothing.out, /it exited 0 and (no test passed|printed no result line)/, only);
+  }
+  for (const [only, tail] of [
+    ["api-tests", ["=========== 9 passed, 1 skipped in 1.20s ==========="]],
+    ["web-tests", ["      Tests  19 passed (19)"]],
+    ["e2e", ["  20 skipped", "  40 passed (52.3s)"]],
+    ["scripts-tests", ["# tests 3", "# pass 3", "# fail 0"]],
+  ]) {
+    assert.equal((await run(only, tail)).status, 0, only);
+  }
+});
+
+test("the summary names the API's interpreter, and says when it or Node is not what CI runs", () => {
+  const results = [{ id: "api-tests", job: "api", status: PASS, ms: 1000, detail: "1 passed" }];
+  const heading = (over) => renderSummary({ results, meta: { ...meta(), ...over }, options: options(), totalMs: 1 }).split("\n")[1];
+  assert.equal(heading({ python: CI_PYTHON, nodeInCi: "24" }), `verify: summary for commit abc123def456 (working tree clean), Node 24.1.0, API Python ${CI_PYTHON}, 2026-10-30`);
+  assert.equal(
+    heading({ python: "3.12.3", node: "25.8.2", nodeInCi: "24" }),
+    `verify: summary for commit abc123def456 (working tree clean), Node 25.8.2 (CI runs 24, .nvmrc), API Python 3.12.3 (CI runs ${CI_PYTHON}: pnpm api:sync installs it), 2026-10-30`,
+  );
+  // No environment to ask: nothing is claimed about it.
+  assert.doesNotMatch(heading({ python: null }), /Python/);
+});
+
+test("the API's interpreter is asked of the project's own environment", () => {
+  const asked = [];
+  const answer = (status, stdout) => (command, args) => {
+    asked.push([command, args.at(-1)]);
+    return { status, stdout };
+  };
+  assert.equal(apiPython(repo, answer(0, "3.12.13\n")), "3.12.13");
+  assert.match(asked[0][0], /apps[\\/]api[\\/]\.venv[\\/](bin[\\/]python|Scripts[\\/]python\.exe)$/);
+  assert.match(asked[0][1], /python_version/);
+  assert.equal(apiPython(repo, answer(null, null)), null);
+});
+
+test("the run's page names the tests that failed under the step they failed in", () => {
+  const results = [
+    { id: "api-tests", job: "api", status: FAIL, ms: 1000, detail: "exit 1; 2 failed", failed: ["tests/unit/test_a.py::test_b", "tests/unit/test_a.py::test_c"] },
+    { id: "api-types", job: "api", status: FAIL, ms: 1000, detail: "exit 1" },
+  ];
+  const page = renderMarkdownSummary({ results, meta: meta(), options: options(), totalMs: 2000 });
+  assert.ok(page.endsWith("\n**api-tests** failed:\n\n```text\ntests/unit/test_a.py::test_b\ntests/unit/test_a.py::test_c\n```\n"), page);
+  assert.doesNotMatch(page, /\*\*api-types\*\*/);
+});
+
+test("the history scan is CI's command, with the binary GITLEAKS_BIN names", async (t) => {
+  const ci = /^\s+run: gitleaks (git .+)$/m.exec(readFileSync(path.join(repo, ".github/workflows/ci.yml"), "utf8"))[1];
+  // The shell's words of CI's line: one quoted value, the log options.
+  const words = [...ci.matchAll(/(?:[^\s"]+|"[^"]*")+/g)].map((match) => match[0].replaceAll('"', ""));
+  const step = catalog({ root: repo, env: {} }).find((each) => each.id === "secrets");
+  assert.deepEqual([step.command, ...step.args], ["gitleaks", ...words]);
+
+  const chosen = await runMain(t, ["--only", "secrets"], { env: { GITLEAKS_BIN: "/opt/gitleaks" }, probe: healthy({ versionOf: () => null }) });
+  assert.deepEqual(chosen.calls.map((call) => call.command), ["/opt/gitleaks"], chosen.out);
+});
+
+test("a migration lint that was given no migration fails", async () => {
+  const lint = (migrations) => catalog({ root: repo, migrations }).find((each) => each.id === "api-migrations");
+  assert.equal(lint(["../../supabase/migrations/0001_a.sql"]).check, undefined);
+  assert.match(lint([]).check(["Found 0 issues in 0 files"]), /nothing was linted/);
 });
 
 function gitScratch(t) {
@@ -716,7 +822,7 @@ test("without a scanner the self-test is SKIPPED with the reason, with one it ru
   assert.equal(ran.status, 0);
   assert.deepEqual(ran.calls.map((call) => [call.command, ...call.args]), [
     ["node", "scripts/check-secret-scan.mjs", "--self-test", "--require"],
-    ["gitleaks", "git", "--config", ".gitleaks.toml", "--redact", "--no-banner"],
+    ["gitleaks", "git", "--config", ".gitleaks.toml", "--log-opts=--full-history HEAD", "--redact", "--no-banner", "."],
   ]);
   // The self-test without a scanner, beside a scan that runs: a PASS whose verdict names the skip.
   const alone = await runMain(t, ["--job", "secrets"], { probe: healthy({ secretScanner: () => NO_SCANNER }) });

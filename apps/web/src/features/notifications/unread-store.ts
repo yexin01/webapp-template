@@ -16,6 +16,7 @@ export type Unread = {
 };
 
 let latest: { user: string; value: Unread } | undefined;
+let published = 0;
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -37,8 +38,17 @@ export function publishUnread(
   const newest = answer.items ? (answer.items[0]?.id ?? null) : before;
   const value = { unread: answer.unread, more_unread: answer.more_unread, newest };
   latest = { user, value };
+  published += 1;
   listeners.forEach((listener) => listener());
   return value;
+}
+
+/**
+ * How many answers have been published. An ask compares it before and after: if another answer was published while it
+ * was on its way, such as that of "Mark all as read", its own says what may no longer be so.
+ */
+export function publishedSoFar(): number {
+  return published;
 }
 
 /** The last count learned for `user`; undefined before the first, and never another user's. */

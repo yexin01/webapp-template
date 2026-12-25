@@ -3,7 +3,6 @@ passage can close, and citations only of passages that were given."""
 
 from __future__ import annotations
 
-import time
 from uuid import UUID
 
 import pytest
@@ -18,6 +17,7 @@ from app.modules.rag.domain import (
     keep_citations,
     within,
 )
+from tests import cpu_budget
 
 
 def passage(text: str, *, title: str = "Handbook", label: str = "Page 2") -> Passage:
@@ -216,9 +216,7 @@ def test_the_model_is_told_that_its_answer_is_shown_as_plain_text() -> None:
     ],
 )
 def test_reading_the_citations_of_an_answer_takes_no_longer_than_its_length(answer: str) -> None:
-    started = time.thread_time()
-    keep_citations(answer, 3)
-    assert time.thread_time() - started < 4
+    cpu_budget.within(4, lambda: keep_citations(answer, 3))
 
 
 def test_the_passages_the_model_is_given_are_bounded_and_there_is_at_least_one() -> None:

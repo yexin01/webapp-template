@@ -199,6 +199,8 @@ PERSONAL_DATA_WORDS = frozenset(
 logger = logging.getLogger(__name__)
 
 _ANALYTICS_NAME = re.compile(r"[a-z][a-z0-9_]{2,63}")
+# A property's name may be shorter than an event's: the kernel's own ``ok`` is.
+_ANALYTICS_PROPERTY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
 class AnalyticsEvents:
@@ -219,8 +221,13 @@ class AnalyticsEvents:
         added: dict[str, frozenset[str]] = {}
         for name, properties in events.items():
             problems = [f"event {name!r} is already registered"] if name in self._events else []
-            names = [name, *properties]
-            problems += [f"{n!r} is not lower-case snake case" for n in names if not _ANALYTICS_NAME.fullmatch(n)]
+            if not _ANALYTICS_NAME.fullmatch(name):
+                problems.append(f"{name!r} is not lower-case snake case of 3 to 64 characters")
+            problems += [
+                f"{p!r} is not lower-case snake case of 1 to 64 characters"
+                for p in properties
+                if not _ANALYTICS_PROPERTY.fullmatch(p)
+            ]
             problems += [
                 f"property {p!r} is named like personal data or a secret"
                 for p in properties

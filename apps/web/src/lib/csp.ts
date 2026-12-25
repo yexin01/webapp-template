@@ -73,7 +73,8 @@ export function clerkFrontendApiOrigin(publishableKey: string): string | null {
 function sentryIngestOrigin(dsn: string | undefined): string | null {
   if (!dsn) return null;
   try {
-    return `https://${new URL(dsn).host}`;
+    // The SDK sends with the DSN's own scheme; an origin leaves the key out.
+    return new URL(dsn).origin;
   } catch {
     return null;
   }

@@ -394,7 +394,7 @@ test("files' identifiers match its module, settings, tables, events and routes, 
     "upload_limits=upload_limits,",
     "/api/v1/jobs/sweep-files",
     'const origin = process.env.NEXT_PUBLIC_FILES_ORIGIN;',
-    '"pypdf>=7.2,<8",',
+    '"pypdf>=7.3.1,<8",',
   ]) {
     assert.match(hit, files, hit);
   }
@@ -1634,6 +1634,29 @@ test("this repository's tracked files parse, and the manifest and its test hold 
   for (const rel of ["scripts/lib/packs.mjs", "scripts/lib/pack-markers.mjs", "scripts/tests/packs.test.mjs"]) {
     assert.deepEqual(parseMarkers(readFileSync(path.join(repoRoot, rel), "utf8"), rel), [], rel);
   }
+});
+
+// apps/api and apps/web are linted in every composed copy (test:compose); nothing lints scripts/.
+test("a removal leaves no script with an import that only a removed pack's lines used", () => {
+  const imported = (text) =>
+    [...text.matchAll(/^import\s+(?:(\w+)\s*,?\s*)?(?:\{([^}]*)\}|\*\s+as\s+(\w+))?\s*from\s.*$/gm)].flatMap(([, one, several = "", all]) =>
+      [one, all, ...several.split(",").map((name) => name.trim().split(/\s+as\s+/).at(-1))].filter(Boolean),
+    );
+  const unused = (text) => {
+    const code = text.replace(/^import\s[^\n]*$/gm, "");
+    return imported(text).filter((name) => !new RegExp(`(?<![\\w$])(?<![\\w$)\\]]\\.)${name}(?![\\w$])`).test(code));
+  };
+  const scripts = trackedFiles(repoRoot).filter((rel) => /^scripts\/.*\.mjs$/.test(rel));
+  assert.ok(scripts.length > 20, "found no scripts to check");
+  const left = [];
+  for (const rel of scripts) {
+    const text = readFileSync(path.join(repoRoot, rel), "utf8");
+    const named = [...new Set(linePacks(text, rel).flatMap((packs) => [...packs]))];
+    for (const gone of [...named.map((name) => [name]), named]) {
+      for (const name of unused(stripPacks(text, rel, new Set(gone)))) left.push(`${rel}: ${name}, without ${gone.join(",")}`);
+    }
+  }
+  assert.deepEqual([...new Set(left)], []);
 });
 
 // ---------------------------------------------------------------------------------------------------- removal

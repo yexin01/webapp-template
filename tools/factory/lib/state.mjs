@@ -96,7 +96,7 @@ const HANDLERS = {
     const fromQueued = stage === "plan" || record.kind === "review";
     const resumes = record.state === "interrupted" && record.resume === stageState;
     if (record.state !== stageState && !(fromQueued && record.state === "queued") && !resumes) {
-      const hint = record.state === "parked" ? `answer its questions first: factory answer ${record.id}` : record.state === "failed" ? `retry it first: factory retry ${record.id}` : undefined;
+      const hint = record.state === "parked" ? `answer its questions first: factory answer ${record.id}` : record.state === "failed" ? `a failed feature is retried first: factory retry ${record.id} (phase P3, not built yet)` : undefined;
       refuse(record, event, `${stage} starts in ${stageState}${fromQueued ? " or queued" : ""}, or resumes there after an interruption`, hint);
     }
     if (stage === "merge" && record.hold === true) refuse(record, event, "the feature is held: its merge waits until the owner lifts the hold");

@@ -5,6 +5,7 @@ answer is read, what is retried and what an error becomes. The shapes follow the
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Sequence
 from typing import Any
 
@@ -15,7 +16,7 @@ from app.kernel.errors import (
     DependencyUnavailableError,
     ProviderRejectedError,
 )
-from app.modules.llm.adapters import embeddings
+from app.modules.llm.adapters import embeddings, http
 from app.modules.llm.adapters.embeddings import (
     CompatibleEmbeddings,
     GeminiEmbeddings,
@@ -32,8 +33,10 @@ from app.modules.llm.domain import (
     UnansweredError,
     Usage,
 )
+from tests.deadlines import StandingClock
 from tests.llm_stubs import AMPLE_SECONDS, KEY, Reply, provider_stub
 from tests.stub_server import Recorded
+from tests.waiting import wait_until
 
 DOCUMENT, QUERY = EmbeddingPurpose.DOCUMENT, EmbeddingPurpose.QUERY
 
@@ -70,6 +73,40 @@ def built(
         **kwargs,
     }
     return adapter(**options)
+
+
+# How long a reply that is to come too late is held back at most: longer than any stall of a machine, and under the 40
+# seconds that a question's vector has.
+LATE_SECONDS = 30.0
+
+
+class Late:
+    """A reply that does not come while the test runs, as of a provider that says nothing. In the end it answers well,
+    so that a caller that waits for it gets vectors and fails the test. ``asked`` is set once a request is held."""
+
+    def __init__(self) -> None:
+        self.asked = threading.Event()
+        self._over = threading.Event()
+
+    def __call__(self, _: Recorded) -> Reply:
+        self.asked.set()
+        self._over.wait(LATE_SECONDS)
+        return Reply(body=openai_answer((1.0,)))
+
+    def __enter__(self) -> Late:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._over.set()
+
+
+@pytest.fixture
+def standing_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The adapters' clock stands: what is left of a deadline does not depend on how busy the machine is. A socket's
+    timeout, which is what a silent provider runs into, stays real."""
+    clock = StandingClock()
+    for module in (embeddings, http):
+        monkeypatch.setattr(module, "time", clock)
 
 
 class TestWhatEachProviderIsSent:
@@ -222,10 +259,14 @@ class TestRetries:
             assert built(CompatibleEmbeddings, stub.url, sleeps=sleeps).embed(["a"], QUERY).vectors == ((1.0,),)
         assert (len(stub.requests), len(sleeps)) == (2, 1)
 
+    @pytest.mark.usefixtures("standing_clock")
     def test_a_read_timeout_is_retried_for_an_embedding_changes_nothing(self) -> None:
-        slow = Reply(chunks=[0.5, b"{}"])
-        with provider_stub(slow, Reply(body=openai_answer((1.0,)))) as stub:
-            adapter = built(OpenAIEmbeddings, stub.url, timeout_seconds=0.2)
+        def between_attempts(_delay: float) -> None:
+            assert late.asked.wait(LATE_SECONDS)  # the silent reply is the first request's, not the second's
+            adapter._timeout = AMPLE_SECONDS  # only the first attempt is meant to run out of time
+
+        with Late() as late, provider_stub(late, Reply(body=openai_answer((1.0,)))) as stub:
+            adapter = built(OpenAIEmbeddings, stub.url, timeout_seconds=0.2, sleep=between_attempts)
             assert adapter.embed(["a"], QUERY).vectors == ((1.0,),)
         assert len(stub.requests) == 2
 
@@ -235,11 +276,16 @@ class TestRetries:
             assert built(OpenAIEmbeddings, stub.url).embed(["a"], QUERY).vectors == ((0.5,),)
         assert len(stub.requests) == 2
 
+    @pytest.mark.usefixtures("standing_clock")
     def test_after_two_retries_it_gives_up_as_an_unanswered_call(self) -> None:
-        with provider_stub(Reply(chunks=[0.5, b"{}"])) as stub:
-            adapter = built(OpenAIEmbeddings, stub.url, timeout_seconds=0.1)
+        sleeps: list[float] = []
+        with Late() as late, provider_stub(late) as stub:
+            adapter = built(OpenAIEmbeddings, stub.url, sleeps=sleeps, timeout_seconds=0.1)
             with pytest.raises(UnansweredError):
                 adapter.embed(["a"], QUERY)
+            assert len(sleeps) == 2  # the two waits between three attempts
+            # A stub notes a request on a thread of its own, which may come to it after the client has given up.
+            wait_until(lambda: len(stub.requests) >= 3, "three attempts reach the provider", LATE_SECONDS)
         assert len(stub.requests) == 3
 
     def test_a_server_that_cannot_be_reached_is_no_unanswered_call(self) -> None:
@@ -268,11 +314,15 @@ class TestRetries:
             assert adapter.embed(["a"], DOCUMENT).vectors == ((1.0,),)
         assert (len(stub.requests), sleeps) == (2, [60.0])
 
+    @pytest.mark.usefixtures("standing_clock")
     def test_a_silent_provider_cannot_hold_a_question_for_three_attempts(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(embeddings, "QUERY_SECONDS", 0.2)
-        with provider_stub(Reply(chunks=[0.5, b"{}"])) as stub, pytest.raises(UnansweredError):
-            built(OpenAIEmbeddings, stub.url).embed(["a"], QUERY)
-        assert len(stub.requests) == 1
+        sleeps: list[float] = []
+        with Late() as late, provider_stub(late) as stub:
+            with pytest.raises(UnansweredError):
+                built(OpenAIEmbeddings, stub.url, sleeps=sleeps).embed(["a"], QUERY)
+            assert late.asked.wait(LATE_SECONDS)
+        assert (len(stub.requests), sleeps) == (1, [])
 
     @pytest.mark.parametrize(
         ("headers", "asked"), [({"retry-after": "120"}, 120.0), ({}, None)], ids=["it says how long", "it does not"]

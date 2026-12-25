@@ -8,7 +8,7 @@ from typing import Annotated, Any, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.idempotency import IdempotentCreate, IdempotentCreates, idempotency_responses
@@ -42,6 +42,19 @@ ENDPOINT_ERRORS = errors(401, 403, 404, 429, 503)
 ROTATE_ERRORS = errors(400, 401, 403, 404, 409, 429, 503)
 PAGE_ERRORS = errors(400, 401, 403, 404, 503)
 NOT_A_MEMBER = errors(404)
+# Far more than a server offers: an endpoint's events are a choice among them.
+MAX_EVENT_CHOICES = 100
+
+
+def _few_choices(events: list[str]) -> list[str]:
+    if len(events) > MAX_EVENT_CHOICES:
+        raise ValueError(f"Choose at most {MAX_EVENT_CHOICES} events.")
+    return events
+
+
+# Checked here rather than declared: a "maxItems" added to a published field is a change the contract check calls
+# breaking.
+EventChoices = Annotated[list[str], AfterValidator(_few_choices)]
 
 
 class WebhookEndpoint(BaseModel):
@@ -148,14 +161,14 @@ class WebhookSecret(BaseModel):
 
 class WebhookEndpointCreate(StrictInput):
     url: str = Field(min_length=1, max_length=2048)
-    events: list[str]
+    events: EventChoices
 
 
 class WebhookEndpointChange(StrictInput):
     # What is left out stays as it is, so that turning an endpoint off from a page that is out of date changes nothing
     # else.
     url: str | None = Field(default=None, min_length=1, max_length=2048)
-    events: list[str] | None = None
+    events: EventChoices | None = None
     enabled: bool | None = None
     # The revision the address and the events were read at: a change of either since then answers 409.
     revision: int | None = Field(default=None, ge=1, le=2**31 - 1)

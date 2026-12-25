@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 import uuid
+from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
 from queue import Queue
 from typing import Any
@@ -17,11 +18,13 @@ from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
 from app.kernel.events import SLOW_PLACES
+from app.kernel.http import middleware
 from app.kernel.http.app import build_fastapi
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.infrastructure.observability import AnalyticsEvents, flush_telemetry
 from app.kernel.infrastructure.posthog import _SENDING_THREADS, PostHogAnalytics
 from tests.conftest import make_settings
+from tests.deadlines import AMPLE_SECONDS
 from tests.stub_server import Recorded, stub_server
 from tests.unit.test_analytics_events import NOTE
 
@@ -82,6 +85,26 @@ def sent_uuids(sender: FakeClient, analytics: PostHogAnalytics) -> set[str]:
     """The uuid of every event the sender was given, once every send still running has finished."""
     analytics._sending.shutdown(wait=True)
     return {c["uuid"] for c in sender.captures}
+
+
+def noted_waits(analytics: PostHogAnalytics) -> list[float | None]:
+    """How long every send of one event that is waited for is waited for, from now on."""
+    waits: list[float | None] = []
+    submit = analytics._sending.submit
+
+    def noted(*args: Any, **kwargs: Any) -> Future[Any]:
+        sending = submit(*args, **kwargs)
+        result = sending.result
+
+        def waited(timeout: float | None = None) -> Any:
+            waits.append(timeout)
+            return result(timeout)
+
+        sending.result = waited  # type: ignore[method-assign]
+        return sending
+
+    analytics._sending.submit = noted  # type: ignore[method-assign]
+    return waits
 
 
 def largest_worker_pool() -> int:
@@ -151,14 +174,24 @@ def test_a_handler_confirms_its_own_event_while_requests_keep_queueing() -> None
     """Request-path captures keep the shared queue from draining. An outbox handler's flush
     confirms its own event without waiting for theirs."""
     received: set[str] = set()
+    taken, held_past = threading.Event(), threading.Event()
 
-    def healthy(request: Recorded) -> tuple[int, Any]:
-        time.sleep(0.15)  # a healthy PostHog round trip
-        received.update(e["uuid"] for e in request.json().get("batch", []))
+    def holds_the_traffic(request: Recorded) -> tuple[int, Any]:
+        batch = request.json().get("batch", [])
+        if any(e["event"] == "integration_test_sent" for e in batch):
+            taken.wait(30)  # the other requests' events are not taken while the test runs
+            held_past.set()
+        else:
+            received.update(e["uuid"] for e in batch)
         return 200, {"status": 1}
 
-    with stub_server(healthy) as stub:
-        analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url)
+    with stub_server(holds_the_traffic) as stub:
+        analytics = PostHogAnalytics(
+            api_key="phc_test_only",
+            host=stub.url,
+            flush_timeout_seconds=AMPLE_SECONDS,
+            confirm_timeout_seconds=AMPLE_SECONDS,
+        )
         flowing, stop = threading.Event(), threading.Event()
 
         def requests_capturing() -> None:  # 50 a second, never flushed, as integration_test_sent is
@@ -173,19 +206,19 @@ def test_a_handler_confirms_its_own_event_while_requests_keep_queueing() -> None
         traffic.start()
         event_id = uuid.uuid4()
         try:
-            assert flowing.wait(10)
-            started = time.monotonic()
+            assert flowing.wait(AMPLE_SECONDS)
             analytics.capture(
                 USER, "project_created", {"context": "personal"}, event_id=event_id, occurred_at=OCCURRED_AT
             )
             confirmed = analytics.flush()
-            elapsed = time.monotonic() - started
+            waited_for_the_traffic = held_past.is_set()
         finally:
             stop.set()
-            traffic.join(5)
+            taken.set()
+            traffic.join(AMPLE_SECONDS)
             analytics.shutdown()
     assert confirmed is True
-    assert elapsed < 1, f"the handler waited {elapsed:.1f} s"
+    assert not waited_for_the_traffic, "the handler waited for other requests' events"
     assert str(event_id) in received
 
 
@@ -199,29 +232,24 @@ def test_a_posthog_that_does_not_answer_holds_one_handler_per_cooldown() -> None
 
     def stalled(_request: Recorded) -> tuple[int, Any]:
         arrived.set()
-        answer.wait(10)
+        answer.wait(AMPLE_SECONDS)
         return 200, {"status": 1}
 
     with stub_server(stalled) as stub:
         analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url, confirm_timeout_seconds=confirm_timeout)
-        started = time.monotonic()
+        waits = noted_waits(analytics)
         try:
             confirmed = [handle(analytics) for _ in range(3)]
-            elapsed = time.monotonic() - started
-            assert arrived.wait(5)  # the stub was reached: PostHog just had not answered yet
+            assert arrived.wait(AMPLE_SECONDS)  # the stub was reached: PostHog just had not answered yet
         finally:
             answer.set()
             analytics.shutdown()
     assert confirmed == [False] * 3
-    # The design allows one confirmation wait in all: the first handler's. The other two find the cooldown running
-    # and return at once. This stub never answers, so a handler that sends waits the whole confirm timeout: had a
-    # second one sent too, the total would be 2 x the timeout or more (3 x with all three). "Less than 2 x" is
-    # therefore exactly "at most one waited", and it leaves a whole timeout of slack for a loaded machine (a bound
-    # of 1.5 x would leave half of one).
-    assert elapsed < 2 * confirm_timeout, (
-        f"the handlers waited {elapsed:.1f} s; the confirm timeout is {confirm_timeout} s"
-    )
-    assert len(stub.requests) == 1
+    # The design allows one confirmation wait in all: the first handler's. The other two find the cooldown running,
+    # send nothing and return at once.
+    assert waits == [confirm_timeout]
+    # One event went out. (The SDK may try it again on its own: the same event.)
+    assert len({e["uuid"] for r in stub.requests for e in r.json()["batch"]}) == 1
 
 
 def test_posthog_is_given_longer_to_answer_than_a_handler_waits() -> None:
@@ -241,22 +269,21 @@ def test_a_send_that_outlasts_its_own_timeout_is_given_up_in_time() -> None:
 
     class Stalled(FakeClient):
         def capture(self, event: str, **kwargs: Any) -> str | None:
-            release.wait(10)
+            release.wait(AMPLE_SECONDS)
             return super().capture(event, **kwargs)
 
     analytics = with_clients(FakeClient(), Stalled(), confirm_timeout_seconds=0.2)
-    started = time.monotonic()
+    waits = noted_waits(analytics)
     try:
         analytics.capture(
             USER, "project_created", {"context": "personal"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT
         )
         confirmed = analytics.flush()
-        elapsed = time.monotonic() - started
     finally:
         release.set()
         analytics.shutdown()
-    assert confirmed is False
-    assert elapsed < 2, f"the handler waited {elapsed:.1f} s"
+    assert confirmed is False  # the send was still running: it ends only when the test lets it
+    assert waits == [0.2]
 
 
 def test_while_posthog_does_not_answer_sends_fail_fast_until_it_answers_a_trial() -> None:
@@ -500,7 +527,7 @@ class TestPostHogFlush:
             analytics.capture(uuid.uuid4(), "integration_test_sent", {"source": "api"})
             started = time.monotonic()
             assert analytics.flush() is False
-            assert time.monotonic() - started < 15
+            assert time.monotonic() - started < AMPLE_SECONDS  # it gave up, rather than go on trying
             analytics.shutdown()
 
     def test_unanswered_export_is_not_reported_as_accepted(self, caplog: pytest.LogCaptureFixture) -> None:
@@ -551,10 +578,17 @@ class TestPostHogFlush:
         assert "user_email_changed" not in str([r.body for r in stub.requests])
 
 
-def test_an_analytics_event_a_request_queued_is_exported_before_the_request_returns() -> None:
-    """The production flush against a loopback PostHog: PostHog's own schedule would send it 5 s later."""
+def test_an_analytics_event_a_request_queued_is_exported_before_the_request_returns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The production flush against a loopback PostHog. Nothing else sends the event while the test runs: PostHog's
+    own schedule, every 5 s, is put off, and the request's budget for the flush is ample, so that a busy machine does
+    not make it give up."""
+    monkeypatch.setattr(middleware, "TELEMETRY_FLUSH_SECONDS", AMPLE_SECONDS)
     with stub_server(lambda request: (200, {"status": 1})) as posthog:
-        analytics = PostHogAnalytics(api_key="phc_test_only", host=posthog.url)
+        analytics = PostHogAnalytics(api_key="phc_test_only", host=posthog.url, flush_timeout_seconds=AMPLE_SECONDS)
+        for consumer in analytics._client.consumers or []:
+            consumer.flush_interval = AMPLE_SECONDS
         router = APIRouter()
 
         @router.get("/send-test")
@@ -570,11 +604,9 @@ def test_an_analytics_event_a_request_queued_is_exported_before_the_request_retu
             flush_telemetry=lambda seconds: flush_telemetry(analytics, seconds),
         )
         try:
-            started = time.monotonic()
             assert TestClient(app).get("/api/v1/send-test").status_code == 200
             batches = [r for r in posthog.requests if r.path.startswith("/batch")]
             assert [e["event"] for r in batches for e in r.json()["batch"]] == ["integration_test_sent"]
-            assert time.monotonic() - started < 4  # not the 5 s interval
         finally:
             analytics.shutdown()
 

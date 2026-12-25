@@ -651,6 +651,16 @@ def test_subscribe_keeps_refusing_a_malformed_event_type_or_name_and_a_repeated_
     assert [name for name, _ in handlers.for_type("tests.everything")] == ["tests.reader"]
 
 
+def test_two_event_classes_cannot_share_a_type() -> None:
+    """A module copied from another that kept its event type: every handler of either would get the other's events."""
+    handlers = EventHandlers()
+    handlers.subscribe(Everything, "tests.reader", lambda delivered: None)
+    with pytest.raises(ValueError, match=r"two event classes are named tests\.everything: Everything and Made"):
+        handlers.subscribe(made(("a", int), event_type="tests.everything"), "tests.other", lambda delivered: None)
+    assert [name for name, _ in handlers.for_type("tests.everything")] == ["tests.reader"]
+    handlers.subscribe(Everything, "tests.second", lambda delivered: None)  # the same class takes any number
+
+
 def test_a_handler_gets_the_stored_event_with_its_event_parsed() -> None:
     seen: list[Delivered[Everything]] = []
     handlers = EventHandlers()

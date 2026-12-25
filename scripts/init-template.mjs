@@ -38,7 +38,11 @@
  * stays as inherited reference with the ADRs; drops prose wrapped in
  * template-only markers from the Markdown files; and
  * turns links to the removed files into plain text. A copy that has finished
- * initializing is not touched again, so the adopter's later edits stay.
+ * initializing is not touched again, so the adopter's later edits stay. A run
+ * that would delete a folder holding what git could not give back (a file it
+ * neither tracks nor ignores, a change not committed) stops before it changes
+ * anything, as does one in a checkout git cannot read. A file git ignores goes
+ * with its folder.
  *
  * The optional integrations are the packs of scripts/lib/packs.mjs. They are
  * picked on the first run only (REPO-13): --with keeps the named ones, and what
@@ -58,7 +62,10 @@
  * installed dependencies, the formatting and the generated contract in line,
  * and raises API_VERSION when the contract broke; --no-install prints those
  * commands instead, and a command that fails stops the run with the commands
- * that finish the job (the removal and the record are written by then).
+ * that finish the job (the removal and the record are written by then). A later
+ * run does not repeat those commands (it has nothing left to remove), so a run
+ * that may be stopped among them (a timeout, Ctrl-C) names them before it starts
+ * them, and a later run that removes nothing names them again.
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -472,6 +479,21 @@ const envCreated = !existsSync(envFile);
 const steps = firstRun && !dryRun && selection.remove.length ? CONSISTENCY_STEPS : [];
 
 if (!dryRun) {
+  // A checkout git will not read (git is missing, or the folder is another user's: "dubious ownership") cannot say what
+  // is the adopter's: the run stops instead of deleting what it cannot tell apart.
+  const unread = removals.length && existsSync(path.join(root, ".git")) ? gitRefusal() : null;
+  if (unread) {
+    console.error(`init-template: git cannot read this checkout, so your files cannot be told from the template's and nothing was changed:\n${unread}`);
+    process.exit(2);
+  }
+  const unsaved = removals.length ? unsavedInRemovals() : [];
+  if (unsaved.length) {
+    const more = unsaved.length > 10 ? `\n  and ${unsaved.length - 10} more` : "";
+    console.error(
+      `init-template: the folders the run deletes hold what git could not give back, so nothing was changed:\n  ${unsaved.slice(0, 10).join("\n  ")}${more}\nCommit them, or move them out of the way, then run the same command again.`,
+    );
+    process.exit(2);
+  }
   // Check every target first, so a permission problem changes nothing.
   const targets = [...pending.keys()].map((rel) => [rel, constants.W_OK]);
   for (const rel of removals) {
@@ -556,6 +578,8 @@ else if (composeName === undefined && /^name:/m.test(pending.get("docker-compose
 }
 
 if (steps.length && !noInstall) {
+  // Named before they start: a run that is killed among them has no chance to say what is left.
+  console.error(`init-template: if this run is stopped before it ends, finish with: ${steps.map(shown).join(" && ")}. Then, ${API_RULE}.`);
   const before = read(OPENAPI);
   for (const [index, step] of steps.entries()) {
     if (!run(step)) stop(shown(step), steps.slice(index).map(shown));
@@ -579,6 +603,13 @@ if (steps.length && noInstall) {
   if (envCreated) console.log(`Next: ${setup}`);
 } else if (envCreated) {
   console.log(`Next: run \`pnpm bootstrap\`, then ${setup}`);
+}
+// A later run finds nothing left to remove, and so runs none of the steps; it cannot tell whether an earlier one was
+// stopped among them.
+if (!firstRun && !dryRun && selection.remove.length) {
+  console.log(
+    `This run removes nothing and runs no command. If an earlier one was stopped before it ended, finish with: ${CONSISTENCY_STEPS.map(shown).join(" && ")}. Then, ${API_RULE}.`,
+  );
 }
 
 /**
@@ -615,15 +646,20 @@ function applicableManifest() {
   }));
 }
 
-/**
- * Where the template came from, for the record: the remote `origin` of the git checkout at the root (its own, never a
- * repository around it), as `publicRemote` gives it, and the commit checked out; null for each that is unknown.
- */
-function templateSource() {
-  const git = (...args) => {
-    const result = spawnSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    return result.status === 0 ? result.stdout.trim() : "";
-  };
+/** What git printed, run at the root; "" when it is not installed or refused. */
+function git(...args) {
+  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] });
+  return result.status === 0 ? result.stdout : "";
+}
+
+/** Why git cannot read the repository the root holds, in git's words, or null when it can. */
+function gitRefusal() {
+  const result = spawnSync("git", ["rev-parse", "--git-dir"], { cwd: root, encoding: "utf8" });
+  return result.status === 0 ? null : (result.error?.message ?? result.stderr).trim();
+}
+
+/** Whether the root is a git checkout of its own, never a folder inside a repository around it. */
+function ownCheckout() {
   const real = (file) => {
     try {
       return realpathSync(file);
@@ -631,12 +667,37 @@ function templateSource() {
       return null;
     }
   };
-  const top = git("rev-parse", "--show-toplevel");
-  if (!top || real(top) !== real(root)) return { origin: null, commit: null };
+  const top = git("rev-parse", "--show-toplevel").trim();
+  return top !== "" && real(top) === real(root);
+}
+
+/**
+ * What stands in a folder the run deletes and git could not give back: a file it neither tracks nor ignores, and a
+ * change that is not committed (where there is no commit yet: not staged). An ignored file (a cache, mostly) goes with
+ * its folder. Nothing is said where there is nothing to tell the adopter's files from the template's by: without a
+ * checkout of the project's own, or with one that tracks nothing yet.
+ */
+function unsavedInRemovals() {
+  if (!ownCheckout() || !git("ls-files")) return [];
+  const listed = (...args) => git(...args).split("\0").filter(Boolean);
+  const untracked = listed("ls-files", "-z", "--others", "--exclude-standard");
+  const changed = listed("diff", "-z", "--name-only", "--no-renames", "--diff-filter=d");
+  // Staged and not committed: once the run's deletion is staged too, the file is in no tree git keeps.
+  const staged = git("rev-parse", "--verify", "--quiet", "HEAD") ? listed("diff", "--cached", "-z", "--name-only", "--no-renames", "--diff-filter=d", "HEAD") : [];
+  // `._name` is what a Mac writes beside a file on a volume without extended attributes: nobody's work.
+  return [...new Set([...untracked, ...changed, ...staged])].filter((rel) => removing(rel) && !path.basename(rel).startsWith("._")).sort();
+}
+
+/**
+ * Where the template came from, for the record: the remote `origin` of the git checkout at the root (its own, never a
+ * repository around it), as `publicRemote` gives it, and the commit checked out; null for each that is unknown.
+ */
+function templateSource() {
+  if (!ownCheckout()) return { origin: null, commit: null };
   const commit = git("rev-parse", "HEAD");
   return {
-    origin: publicRemote(git("remote", "get-url", "origin")),
-    commit: /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit) ? commit : null,
+    origin: publicRemote(git("remote", "get-url", "origin").trim()),
+    commit: /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit.trim()) ? commit.trim() : null,
   };
 }
 

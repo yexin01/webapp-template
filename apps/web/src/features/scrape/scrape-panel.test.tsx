@@ -150,6 +150,17 @@ describe("reading a page", () => {
     expect(screen.queryByText("The page has no text.")).toBeNull();
   });
 
+  it("says when none of a page's text could be read, not that it has none", async () => {
+    api.scrapePage.mockResolvedValue({ ...ARTICLE, markdown: "", words: 0, truncated: true });
+
+    await read();
+
+    const article = await screen.findByRole("article");
+    expect(within(article).getByText(/None of the page's text could be read/)).toBeInTheDocument();
+    expect(screen.queryByText("The page has no text.")).toBeNull();
+    expect(screen.queryByText(/first part only/)).toBeNull();
+  });
+
   it("says when a page simply has no text", async () => {
     api.scrapePage.mockResolvedValue({ ...ARTICLE, markdown: "", words: 0, links: [] });
 
@@ -227,6 +238,17 @@ describe("listing a site's pages", () => {
     await list();
 
     expect(await screen.findByText(/The site names no pages/)).toBeInTheDocument();
+  });
+
+  it("says when the listing was cut before any page was found, not that the site names none", async () => {
+    api.listSitePages.mockResolvedValue({ ...SITE, source: "links", pages: [], truncated: true });
+
+    await list();
+
+    const card = await screen.findByRole("region", { name: "Pages of the site" });
+    expect(within(card).getByText(/No page was found in what could be read/)).toBeInTheDocument();
+    expect(screen.queryByText(/The site names no pages/)).toBeNull();
+    expect(announced()).toBe("No page was found in what could be read.");
   });
 });
 
@@ -417,6 +439,7 @@ describe("what a screen reader is told", () => {
     [{ truncated: true }, "Read 5 words, the first part only."],
     [{ markdown: "", words: 0, needs_javascript: true }, "This page needs JavaScript, so no text was read."],
     [{ markdown: "", words: 0 }, "The page has no text."],
+    [{ markdown: "", words: 0, truncated: true }, "None of the page's text could be read."],
   ])("says what was read: %o", async (changes, said) => {
     api.scrapePage.mockResolvedValue({ ...ARTICLE, ...changes });
 

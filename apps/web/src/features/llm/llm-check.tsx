@@ -10,7 +10,7 @@ import { useAction } from "@/ui/use-action";
 
 /**
  * The check's error code while the API runs with LLM_MODE=disabled (apps/api llm domain). The contract types it as a
- * string, so apps/api/tests/unit/test_llm_service.py reads this line and fails if the two differ.
+ * string, so apps/api/tests/unit/test_llm_settings.py reads this line and fails if the two differ.
  */
 const NOT_CONFIGURED = "not_configured";
 

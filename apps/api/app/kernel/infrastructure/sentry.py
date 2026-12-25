@@ -314,7 +314,7 @@ def _scrub_request(request: dict[str, Any], route: str | None, *, unmatched: boo
     headers = request.get("headers")
     if isinstance(headers, dict):
         request["headers"] = {
-            k: (REDACTED if k.lower() in SENSITIVE_KEYS else redact_text(str(v))) for k, v in headers.items()
+            k: (REDACTED if k.lower() in SENSITIVE_KEYS else _scrub_trace_text(str(v))) for k, v in headers.items()
         }
     for key in ("cookies", "data", "env"):
         if key in request:
@@ -405,7 +405,7 @@ def _scrub_common(event: Any, *, keep_trace_data: bool) -> None:
     trace = contexts.pop("trace", None) if isinstance(contexts, dict) else None
     for key in ("extra", "contexts", "tags"):
         if key in event:
-            event[key] = redact(event[key])
+            event[key] = redact(event[key], text=_scrub_trace_text)
     if isinstance(trace, dict):
         if "data" in trace and not keep_trace_data:
             trace["data"] = REDACTED
@@ -441,20 +441,22 @@ def scrub_event(event: Any, _hint: Any) -> Any:
     note_unsent_telemetry()  # the SDK sends in the background: the middleware flushes before the instance idles
     _copy_tagged_fields(event)
     _scrub_common(event, keep_trace_data=False)
+    # A message names the address it failed on: an HTTP client's exception quotes the whole URL, so these are
+    # scrubbed as a span's text is, with no query string and no provider's ID in a path.
     for exc in (event.get("exception") or {}).get("values", []) or []:
         if isinstance(exc.get("value"), str):
-            exc["value"] = redact_text(exc["value"])
+            exc["value"] = _scrub_trace_text(exc["value"])
     for frame in _stack_frames(event):
         frame.pop("vars", None)
         _scrub_frame_paths(frame)
     if isinstance(event.get("message"), str):
-        event["message"] = redact_text(event["message"])
+        event["message"] = _scrub_trace_text(event["message"])
     logentry = event.get("logentry")
     if isinstance(logentry, dict):
         # ``formatted`` is the log message with the call's arguments already filled in.
         for key in ("message", "formatted"):
             if isinstance(logentry.get(key), str):
-                logentry[key] = redact_text(logentry[key])
+                logentry[key] = _scrub_trace_text(logentry[key])
         logentry.pop("params", None)
     return event
 
@@ -514,7 +516,7 @@ def scrub_transaction(event: Any, _hint: Any) -> Any:
 def scrub_breadcrumb(crumb: Any, _hint: Any) -> Any:
     """Sentry ``before_breadcrumb``: redacts the message and data; HTTP data keeps no query string or fragment."""
     if isinstance(crumb.get("message"), str):
-        crumb["message"] = redact_text(crumb["message"])
+        crumb["message"] = _scrub_trace_text(crumb["message"])
     if "data" in crumb:
         crumb["data"] = _scrub_data(crumb["data"])
     return crumb

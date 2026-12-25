@@ -266,8 +266,9 @@ class EventStream(StreamingResponse):
 
 class _AnswerStream(EventStream):
     def __init__(self, content: AsyncIterator[bytes], stop: threading.Event) -> None:
-        # no-transform: a proxy that compresses would hold the events back.
-        super().__init__(content, headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
+        # no-store, as every answer of the API: a conversation is kept by no cache (no-cache would let one keep it
+        # and ask before using it). no-transform: a proxy that compresses would hold the events back.
+        super().__init__(content, headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"})
         self._stop = stop
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

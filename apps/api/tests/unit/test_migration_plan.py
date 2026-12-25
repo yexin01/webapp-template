@@ -96,6 +96,14 @@ def test_versions_are_compared_as_numbers_not_as_text(tmp_path: Path) -> None:
     assert "is numbered before 10," in refusal(probe, {"10": "x"})
 
 
+def test_files_that_share_a_version_are_named(tmp_path: Path) -> None:
+    with pytest.raises(MigrationError) as raised:
+        write(
+            tmp_path, {"1_a.sql": "SELECT 1;", "1_b.sql": "SELECT 2;", "2_c.sql": "SELECT 3;", "3_d.sql": "SELECT 4;"}
+        )
+    assert str(raised.value) == "Migrations share a version: 1_a.sql, 1_b.sql. Give each its own."
+
+
 # -- The plan built from a database's state ------------------------------------------------------------------------
 
 

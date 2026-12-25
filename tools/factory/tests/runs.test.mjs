@@ -8,7 +8,7 @@ import { listChecks } from "../lib/checks.mjs";
 import { FactoryError } from "../lib/cli.mjs";
 import { fnv1a32 } from "../lib/digest.mjs";
 import { git, gitOk, headOf } from "../lib/git.mjs";
-import { readEvents, readJson } from "../lib/store.mjs";
+import { appendEvent, readEvents, readJson } from "../lib/store.mjs";
 import { commitAll } from "./helpers/git.mjs";
 import { FIXED_ISO } from "./helpers/repo.mjs";
 import { LATER, LATER_ISO, LATEST, TASKS, at, cloneRef, factoryCommitElsewhere, fixture, interrupt, question, resultOf, setCheck, toBuild, toVerify } from "./helpers/runs.mjs";
@@ -341,6 +341,18 @@ test("the decisions of a result are logged in the feature's events", async (t) =
     ],
   );
   assert.deepEqual(events.map((event) => event.type), ["start", "decision", "decision", "result"]);
+});
+
+test("a result recorded again after only some of its decisions were written writes the rest, and each once", async (t) => {
+  const fx = await fixture(t);
+  const { record } = await fx.start("plan");
+  const first = { question: "Which delimiter?", options: ["comma", "semicolon"], choice: "comma", reason: "RFC 4180 says so.", undo: "Change DELIMITER." };
+  const second = { question: "Quote every value?", options: ["always", "when needed"], choice: "when needed", reason: "Smaller files.", undo: "Set quoteAll." };
+  // what an attempt leaves that failed between the two (a full disk, say): the first is written, and the run is still active
+  appendEvent(fx.layout.events, { type: "decision", runId: record.run.id, ...first }, LATER);
+  await fx.result(resultOf(record, { decisions: [first, second] }), { now: LATER });
+  const decisions = readEvents(fx.layout.events).events.filter((event) => event.type === "decision");
+  assert.deepEqual(decisions.map((event) => event.question), [first.question, second.question]);
 });
 
 test("an approval is refused for a feature whose branch changes .factory, through a link or in another case; a review record is exempt", async (t) => {

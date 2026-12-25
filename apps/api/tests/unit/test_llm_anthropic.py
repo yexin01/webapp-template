@@ -23,7 +23,7 @@ from app.modules.llm.domain import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import KEY, PIECE, PIECES, WITHIN, Answer, AnthropicDialect, Reply, adapted, provider_stub, sse
+from tests.llm_stubs import KEY, PIECE, PIECES, Answer, AnthropicDialect, Reply, adapted, provider_stub, sse
 
 ANTHROPIC = AnthropicDialect()
 CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
@@ -468,7 +468,6 @@ def test_putting_a_streamed_answer_together_grows_no_faster_than_the_answer(
         {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
         {"type": "message_stop"},
     ]
-    result, seconds = adapted(ANTHROPIC.model("http://127.0.0.1:9"), events)
-    assert seconds < WITHIN
+    result = adapted(ANTHROPIC.model("http://127.0.0.1:9"), events)
     assert result.message.raw
     assert result.message.raw.content[0][key] == PIECE * PIECES

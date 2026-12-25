@@ -16,10 +16,10 @@ import psycopg
 import pytest
 
 
-def wait_for_lock_wait(url: str, *, timeout: float = 5.0, or_until: threading.Event | None = None) -> None:
+def wait_for_lock_wait(url: str, *, timeout: float = 60.0, or_until: threading.Event | None = None) -> None:
     """Return once another session in ``url``'s database waits on a lock, or once ``or_until`` is set.
 
-    Fails the test after ``timeout`` seconds. In a worker thread that failure ends only the
+    Fails the test after ``timeout`` seconds, a limit that only ends a broken test. In a worker thread that failure ends only the
     thread (pytest reports it as a warning), so the test must check what the thread did.
     """
     stop = threading.Event() if or_until is None else or_until

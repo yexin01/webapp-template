@@ -7,11 +7,21 @@ import path from "node:path";
  * Clerk in the browser copies a server rule, and can disagree with it: Clerk's role is live, the API's is
  * a mirror that may be minutes old. Show an action from what the API returned, such as a list's `can`.
  */
+// A membership as Clerk gives it, one of a user's list too, then `.role`, `!.role` or `["role"]`; or a
+// destructuring of one. The scan reads one line at a time.
+const membershipField = (field: string) =>
+  new RegExp(
+    String.raw`[Mm]emberships?(?:\[[^\]]*\])?[?!]?(?:\??\.|\[["'])${field}\b` +
+      String.raw`|\{[^}]*\b${field}\b[^}]*\}\s*=[^;]*[Mm]emberships?\b`,
+  );
+
 const READS_A_ROLE: [string, RegExp][] = [
   ["a Clerk role name", /["'`]org:[a-z_]+(?::[a-z_]+)*["'`]/],
-  ["the membership's role", /\bmembership\??\.role\b/],
+  ["the membership's role", membershipField("role")],
+  ["the membership's permissions", membershipField("permissions")],
+  ["the session token's claims", /\b(?:sessionClaims|org_role|org_permissions)\b/],
   ["orgRole or orgPermissions", /\b(?:orgRole|orgPermissions)\b/],
-  ["a has({ role }) or has({ permission }) check", /\bhas\(\s*\{\s*(?:role|permission)\b/],
+  ["a has({ role }) or has({ permission }) check", /\bhas(?:\?\.)?\(\s*\{\s*(?:role|permission)\b/],
   ["<Protect>, or <Show> gated by a role or permission", /<Protect\b|when=\{\{\s*(?:role|permission)\b/],
 ];
 
@@ -68,6 +78,15 @@ describe("the UI never reads a role (ARCH-03)", () => {
       "<Show when={{ role: 'org:admin' }}>",
       ["a Clerk role name", "<Protect>, or <Show> gated by a role or permission"],
     ],
+    ["const admin = membership!.role;", ["the membership's role"]],
+    ['const role = membership["role"];', ["the membership's role"]],
+    ["user?.organizationMemberships[0]?.role", ["the membership's role"]],
+    ["const { role } = useOrganization().membership ?? {};", ["the membership's role"]],
+    ["membership?.permissions.includes(name)", ["the membership's permissions"]],
+    ["const { permissions = [] } = membership ?? {};", ["the membership's permissions"]],
+    ["const claims = useAuth().sessionClaims;", ["the session token's claims"]],
+    ["if (claims.org_role) {}", ["the session token's claims"]],
+    ["has?.({ permission: name })", ["a has({ role }) or has({ permission }) check"]],
   ])("recognizes %s", (code, expected) => {
     expect(READS_A_ROLE.filter(([, pattern]) => pattern.test(code)).map(([what]) => what)).toEqual(expected);
   });
@@ -77,6 +96,9 @@ describe("the UI never reads a role (ARCH-03)", () => {
       '<Show when="signed-in">{children}</Show>',
       "const { organization } = useOrganization();",
       "const orgId = organization?.id ?? null;",
+      "const { organization, membership } = useOrganization();",
+      "Clerk memberships), so none survive an account switch.",
+      "const { data } = useOrganization({ memberships: true });",
     ]) {
       expect(READS_A_ROLE.filter(([, pattern]) => pattern.test(code))).toEqual([]);
     }

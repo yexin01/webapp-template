@@ -43,6 +43,9 @@ _UNREACHABLE = "The site could not be reached."
 _UNREADABLE = "The site's answer cannot be read."
 _TOO_LONG = f"The address is too long (at most {MAX_URL_LENGTH:,} characters)."
 _BAD_CERTIFICATE = "The site's certificate does not prove that it is that site."
+_NOT_LOOKED_UP = "The host name could not be looked up just now."
+# The resolver's failures that are its own, or this machine's, and say nothing about the name it was asked for.
+_LOOKUP_FAILURES = frozenset({socket.EAI_AGAIN, socket.EAI_FAIL, socket.EAI_MEMORY})
 
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 # The headers ``PublicHttp`` writes on every request, which a caller of ``send`` may not add to.
@@ -54,11 +57,46 @@ _HEADER_VALUE = re.compile(r"(?:[!-~]+(?:[ \t]+[!-~]+)*)?")
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 # The last label of a host that a resolver reads as an IPv4 address.
 _NUMBER = re.compile(r"[0-9]+|0x[0-9a-f]*")
-# Not on the public internet, though ``ipaddress`` calls them global: Azure's host address, reachable from its machines,
-# and the IETF's own block, which holds Oracle's metadata address and was global to Python 3.12.0 to 3.12.3.
-_ALSO_PRIVATE = (ipaddress.IPv4Network("168.63.129.16/32"), ipaddress.IPv4Network("192.0.0.0/24"))
-_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+# Which addresses are on the public internet, after IANA's special-purpose address registries for IPv4 and IPv6
+# (https://www.iana.org/assignments/iana-ipv4-special-registry/ and .../iana-ipv6-special-registry/, read 2026-12-25),
+# with multicast and the address of a cloud's host. Written here, so that the answer is the same on every Python:
+# ``ipaddress`` has its own copy of the registries, which differs from one patch release to the next.
+# Public on purpose, being globally reachable unicast: AS112 and AMT (192.31.196.0/24, 192.52.193.0/24,
+# 192.175.48.0/24, 2620:4f:8000::/48). Refused though the registries call them globally reachable, being no web server:
+# the anycast services and identifiers inside the IETF's own blocks (192.0.0.0/24, 2001::/23).
+_NOT_PUBLIC_IPV4 = tuple(
+    ipaddress.IPv4Network(block)
+    for block in (
+        "0.0.0.0/8",  # "this network"
+        "10.0.0.0/8",  # private
+        "100.64.0.0/10",  # a provider's side of carrier-grade NAT, a cloud's metadata address among it
+        "127.0.0.0/8",  # loopback
+        "168.63.129.16/32",  # Azure's host, reachable from its machines
+        "169.254.0.0/16",  # link local, the metadata address of most clouds among it
+        "172.16.0.0/12",  # private
+        "192.0.0.0/24",  # the IETF's own, Oracle's metadata address among it
+        "192.0.2.0/24",  # documentation
+        "192.88.99.0/24",  # the relays of 6to4, deprecated, and of 6a44
+        "192.168.0.0/16",  # private
+        "198.18.0.0/15",  # benchmarking
+        "198.51.100.0/24",  # documentation
+        "203.0.113.0/24",  # documentation
+        "224.0.0.0/4",  # multicast
+        "240.0.0.0/4",  # reserved, the broadcast address among it
+    )
+)
+# Of IPv6 only global unicast can be public. That leaves out, with all else outside it, the loopback, unspecified,
+# unique local, link local, site local, multicast, IPv4-compatible and translated addresses, and segment routing.
 _GLOBAL_UNICAST = ipaddress.IPv6Network("2000::/3")
+_NOT_PUBLIC_IPV6 = tuple(
+    ipaddress.IPv6Network(block)
+    for block in (
+        "2001::/23",  # the IETF's own, Teredo and benchmarking among it
+        "2001:db8::/32",  # documentation
+        "3fff::/20",  # documentation
+    )
+)
+_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
 # The bits before the IPv4 address in an ISATAP address, whose two forms differ in the "globally unique" bit.
 _ISATAP = frozenset({0x0000_5EFE, 0x0200_5EFE})
 # How much more than ``max_bytes`` may be read: a compressed body can go on for ever and produce nothing.
@@ -67,6 +105,9 @@ _STEP = 65_536
 # A lookup waits in a thread of its own, because ``getaddrinfo`` takes no time limit. At most this many at once: one
 # that hangs holds its place until the system's resolver gives up.
 _LOOKUPS = threading.BoundedSemaphore(32)
+# A name answers with as many addresses as its owner likes, thousands of them, and each one tried is a packet sent to
+# somebody. All are checked; this many are tried.
+_MAX_ATTEMPTS = 16
 
 Resolve = Callable[[str, int], list[str]]
 BeforeRequest = Callable[[str, float], None]
@@ -95,8 +136,9 @@ def is_public_address(address: str) -> bool:
         parsed = ipaddress.ip_address(address)
     except ValueError:
         return False
+    # Nothing here asks ``ipaddress`` whether an address is global or private: its answer depends on the Python.
     if isinstance(parsed, ipaddress.IPv4Address):
-        return parsed.is_global and not parsed.is_multicast and not any(parsed in net for net in _ALSO_PRIVATE)
+        return not any(parsed in block for block in _NOT_PUBLIC_IPV4)
     if parsed.scope_id is not None:
         return False
     # IPv6 that stands for an IPv4 address is judged by that address.
@@ -104,14 +146,11 @@ def is_public_address(address: str) -> bool:
         return is_public_address(str(parsed.ipv4_mapped))
     if parsed in _NAT64:
         return is_public_address(str(ipaddress.IPv4Address(int(parsed) & 0xFFFFFFFF)))
-    # Only global unicast, which leaves out multicast, and more that ``ipaddress`` calls global: site-local and
-    # IPv4-compatible addresses.
-    if parsed not in _GLOBAL_UNICAST or not parsed.is_global:
+    if parsed not in _GLOBAL_UNICAST or any(parsed in block for block in _NOT_PUBLIC_IPV6):
         return False
     number = int(parsed)
     isatap = ipaddress.IPv4Address(number & 0xFFFFFFFF) if (number >> 32) & 0xFFFFFFFF in _ISATAP else None
-    carried = (parsed.sixtofour, isatap, *(parsed.teredo or ()))
-    return all(is_public_address(str(inner)) for inner in carried if inner is not None)
+    return all(is_public_address(str(inner)) for inner in (parsed.sixtofour, isatap) if inner is not None)
 
 
 def resolve_host(host: str, port: int) -> list[str]:
@@ -142,13 +181,22 @@ class PublicHttp:
         ports: Mapping[str, int] = DEFAULT_PORTS,
         ssl_context: ssl.SSLContext | None = None,
     ) -> None:
-        if not (user_agent and user_agent.isascii() and user_agent.isprintable()):
+        # A header's value cannot begin or end with a blank, and a value pasted into a settings page often does.
+        agent = user_agent.strip(" ")
+        if not (agent and agent.isascii() and agent.isprintable()):
             raise ValueError("The user agent must be printable ASCII.")
-        self.user_agent = user_agent
+        self.user_agent = agent
         self._check = check
         self._resolve = resolve
         self._ports = dict(ports)
         self._ssl_context = ssl_context
+
+    def _tls(self) -> ssl.SSLContext:
+        """What proves a site's name. Made at the first https request, then shared by all: reading the trusted
+        certificates takes some 10 ms of processor, which httpcore's own pool pays once too."""
+        if self._ssl_context is None:
+            self._ssl_context = httpcore.default_ssl_context()
+        return self._ssl_context
 
     def normalize_url(self, url: str) -> str:
         """The form in which an address is requested; ``InvalidRequestError`` for one that never is.
@@ -305,11 +353,13 @@ class PublicHttp:
             try:
                 found = _within(deadline, lambda: self._resolve(host, port))
             except socket.gaierror as error:
-                if error.errno == socket.EAI_AGAIN:
-                    raise DependencyUnavailableError("The host name could not be looked up just now.") from None
+                if error.errno in _LOOKUP_FAILURES:
+                    raise DependencyUnavailableError(_NOT_LOOKED_UP) from None
                 raise InvalidRequestError(NOT_PUBLIC) from None
-            except (OSError, UnicodeError):
+            except UnicodeError:  # a name that cannot be encoded for the lookup
                 raise InvalidRequestError(NOT_PUBLIC) from None
+            except OSError:  # what ``getaddrinfo`` raises for EAI_SYSTEM: too many open files, for one
+                raise DependencyUnavailableError(_NOT_LOOKED_UP) from None
         if not found or not all(self._check(address) for address in found):
             raise InvalidRequestError(NOT_PUBLIC)
         return found
@@ -349,7 +399,7 @@ class PublicHttp:
         # A bare connection, not a pool or a client: it reads no proxy from the environment and keeps no cookie.
         connection = httpcore.HTTPConnection(
             request.url.origin,
-            ssl_context=self._ssl_context,
+            ssl_context=self._tls() if request.url.scheme == b"https" else None,
             network_backend=_CheckedBackend(self._addresses, deadline),
         )
         try:
@@ -404,7 +454,11 @@ def _within(deadline: float, look_up: Callable[[], list[str]]) -> list[str]:
         finally:
             _LOOKUPS.release()
 
-    threading.Thread(target=run, name="public-http-lookup", daemon=True).start()
+    try:
+        threading.Thread(target=run, name="public-http-lookup", daemon=True).start()
+    except BaseException:  # ``run`` never ran, so its place is given back here
+        _LOOKUPS.release()
+        raise
     try:
         return answer.result(timeout=_left(deadline))
     except TimeoutError:
@@ -458,7 +512,7 @@ class _CheckedBackend(httpcore.NetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.NetworkStream:
-        addresses = self._addresses_of(host, port, self._deadline)
+        addresses = self._addresses_of(host, port, self._deadline)[:_MAX_ATTEMPTS]
         direct = httpcore.SyncBackend()
         while True:
             address, *addresses = addresses
