@@ -26,6 +26,7 @@ from app.modules.__module__.domain import (
     clean_name,
 )
 from app.modules.identity.domain import ExternalMembership
+from tests import row_format_rules  # pack:import-export
 from tests import search_source_rules  # pack:app-search
 from tests.conftest import Harness, superuser_query
 from tests.database_roles import api_role, api_role_rolled_back, api_role_with_update_grant, one_id
@@ -359,6 +360,51 @@ def test_a_search_reads_as_the_caller_read_only_and_ends_within_two_seconds(
 
 
 # pack:app-search:end
+# pack:import-export:start
+def add_row(harness: Harness, user: str, org: str | None, name: str) -> None:
+    path = PERSONAL if org is None else f"/api/v1/orgs/{org}/__path__"
+    created = harness.client.post(path, json={"name": name}, headers=harness.login(user))
+    assert created.status_code == 201, created.text
+
+
+# What the module's row format (service.row_format) says of its rows, for the rules every format keeps
+# (tests/row_format_rules.py): an export holds what the list routes list, an import makes each row with the create.
+ROWS = row_format_rules.Rows(
+    kind="__module__",
+    column="name",
+    listed="GET /api/v1/__path__",
+    created="POST /api/v1/__path__",
+    event="__module__.created",
+    add=add_row,
+)
+
+
+def test_the_row_format_asks_the_permissions_of_the_routes(harness: Harness) -> None:
+    """CSV-02."""
+    row_format_rules.assert_the_format_asks_what_the_routes_ask(harness, ROWS)
+
+
+def test_an_export_holds_only_what_the_caller_may_list(harness: Harness) -> None:
+    """CSV-02, TEN-01: of the context it is asked in, and nothing of another user or organization."""
+    row_format_rules.assert_an_export_holds_only_what_the_caller_may_list(harness, ROWS)
+
+
+def test_an_import_makes_each_row_with_the_create(harness: Harness) -> None:
+    """CSV-02, CSV-05: with the create's events, in the context it is asked in."""
+    row_format_rules.assert_an_import_makes_each_row_with_the_create(harness, ROWS)
+
+
+def test_an_import_that_fails_writes_nothing(harness: Harness) -> None:
+    """CSV-05: every row or none, as the create writes through the request's transaction."""
+    row_format_rules.assert_an_import_that_fails_writes_nothing(harness, ROWS)
+
+
+def test_an_export_can_be_imported_again(harness: Harness) -> None:
+    """CSV-03, CSV-04: formulas and quotes come back as they were."""
+    row_format_rules.assert_an_export_can_be_imported_again(harness, ROWS)
+
+
+# pack:import-export:end
 def test_name_is_validated(harness: Harness, people: dict[str, Any]) -> None:
     for name in ("", "   ", "x" * 121):
         r = harness.client.post(PERSONAL, json={"name": name}, headers=people["admin"])

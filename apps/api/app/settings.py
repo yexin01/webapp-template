@@ -31,6 +31,7 @@ from app.modules.email.settings import EmailSettings, email_problems, email_rese
 from app.modules.files.settings import FilesSettings, files_problems, files_reservations  # pack:files
 from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET_THREADS  # re-exported
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
+from app.modules.import_export.settings import ImportExportSettings, import_export_reservations  # pack:import-export
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
 from app.modules.nlp.settings import NlpSettings, nlp_reservations  # pack:nlp
@@ -76,6 +77,7 @@ class Settings(
     OutgoingWebhooksSettings,  # pack:outgoing-webhooks
     RerankSettings,  # pack:rerank
     AppSearchSettings,  # pack:app-search
+    ImportExportSettings,  # pack:import-export
 ):
     @model_validator(mode="after")
     def _validate(self) -> Self:
@@ -121,6 +123,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *scholar_reservations(s),  # pack:scholar
         *assistant_reservations(s),  # pack:assistant
         *rerank_reservations(s),  # pack:rerank
+        *import_export_reservations(s),  # pack:import-export
     ]
 
 

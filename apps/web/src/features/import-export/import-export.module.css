@@ -1,0 +1,59 @@
+/* Only the import and export use these: the design system's own classes are in app/globals.css. */
+.actions {
+  margin-top: 1rem;
+}
+
+.actions:empty {
+  display: none;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.said:empty {
+  margin: 0;
+}
+
+.dialog {
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1.25rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.columns {
+  margin: 0 0 1rem;
+  padding-inline-start: 1.25rem;
+}
+
+/* The cells wrap, so that a table needs no scrolling on a narrow screen (WCAG 1.4.10). */
+.table {
+  width: 100%;
+  margin: 1rem 0;
+  border-collapse: collapse;
+}
+
+.table caption {
+  text-align: start;
+  font-weight: 600;
+}
+
+.table th,
+.table td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}

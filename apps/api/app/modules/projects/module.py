@@ -43,5 +43,6 @@ def build_projects(kernel: Kernel, auth: AuthDeps) -> ProjectsModule:
         # pack:outgoing-webhooks:end
         search_sources=[service.search_source()],  # pack:app-search
         first_steps=[service.first_step()],  # pack:first-steps
+        row_formats=[service.row_format()],  # pack:import-export
     )
     return ProjectsModule(service, contribution)

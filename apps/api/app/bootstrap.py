@@ -73,6 +73,7 @@ from app.modules.feature_flags.module import FeatureFlagsModule, build_feature_f
 from app.modules.files.module import FilesModule, build_files  # pack:files
 from app.modules.first_steps.module import FirstStepsModule, build_first_steps  # pack:first-steps
 from app.modules.identity.module import IdentityModule, build_identity
+from app.modules.import_export.module import ImportExportModule, build_import_export  # pack:import-export
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
@@ -121,6 +122,7 @@ class Container:
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     app_search: AppSearchModule  # pack:app-search
     first_steps: FirstStepsModule  # pack:first-steps
+    import_export: ImportExportModule  # pack:import-export
     closers: list[Callable[[], None]] = field(default_factory=list)
 
     # pack:first-steps:start
@@ -469,6 +471,11 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # It lists the first steps of every module, registered below once every module is built.
     first_steps = built.add(build_first_steps(kernel, identity.auth))
     # pack:first-steps:end
+    # pack:import-export:start
+    # It writes and reads the files of every module's rows, those built after it too: their formats are registered
+    # below, once every module is built.
+    import_export = built.add(build_import_export(settings, kernel, identity.auth))
+    # pack:import-export:end
     container = Container(
         settings=settings,
         kernel=kernel,
@@ -490,6 +497,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         app_search=app_search,  # pack:app-search
         first_steps=first_steps,  # pack:first-steps
+        import_export=import_export,  # pack:import-export
         closers=closers,
     )
     built.container = container  # from here on, the container closes what composition opened
@@ -510,6 +518,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         if contribution.first_steps:
             first_steps.steps.register(container.module_of(contribution), contribution.first_steps)
         # pack:first-steps:end
+        import_export.formats.register(contribution.row_formats)  # pack:import-export
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:
@@ -577,6 +586,14 @@ def declarations(contributions: Iterable[Contribution]) -> list[tuple[str, Permi
         # pack:first-steps:start
         found += [(f"first step {step.key!r}", step.permission) for step in contribution.first_steps]
         # pack:first-steps:end
+        # pack:import-export:start
+        found += [
+            (f"row format {declared.kind!r}", permission)
+            for declared in contribution.row_formats
+            for permission in (declared.read_permission, declared.create_permission)
+            if permission is not None
+        ]
+        # pack:import-export:end
     return found
 
 

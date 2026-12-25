@@ -261,6 +261,14 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("GET", f"{base}/first-steps", 200, headers=a)
         sweep("PUT", f"{base}/first-steps/dismissal", 200, json={"dismissed": True}, headers=a)
     # pack:first-steps:end
+    # pack:import-export:start
+    for base in (api, f"{api}/orgs/{ORG}"):
+        sweep("GET", f"{base}/row-formats", 200, headers=a)
+        sweep("GET", f"{base}/exports/projects", 200, headers=a)
+        rows = {"text": "name\r\nswept\r\n"}
+        sweep("POST", f"{base}/imports/projects/check", 200, json=rows, headers=a)
+        sweep("POST", f"{base}/imports/projects", 201, json=rows, headers=a)
+    # pack:import-export:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -324,6 +332,12 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     for operation, more in text_operations.items():
         sweep("POST", f"{api}/orgs/{OTHER_ORG}/nlp/{operation}", 404, json={"text": words, **more}, headers=a)
     # pack:nlp:end
+    # pack:import-export:start
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/row-formats", 404, headers=a)
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/exports/projects", 404, headers=a)
+    for imports in ("/check", ""):
+        sweep("POST", f"{api}/orgs/{OTHER_ORG}/imports/projects{imports}", 404, json={"text": "name\r\n"}, headers=a)
+    # pack:import-export:end
     # pack:scrape:start
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape/pages", 404, json=page, headers=a)

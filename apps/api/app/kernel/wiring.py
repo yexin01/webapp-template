@@ -34,6 +34,7 @@ from app.kernel.model_tools import ModelTool  # pack:assistant
 from app.kernel.notices import NoticeKind, NoticeKinds, Notifier
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
+from app.kernel.row_formats import RowFormat  # pack:import-export
 from app.kernel.search_sources import SearchSource  # pack:app-search
 
 R = TypeVar("R")
@@ -166,6 +167,11 @@ class Contribution:
     # under the module's name, and the first_steps module lists them (``app.kernel.first_steps``).
     first_steps: list[FirstStep] = field(default_factory=list)
     # pack:first-steps:end
+    # pack:import-export:start
+    # How the module's rows are written to a CSV file and read back (CSV-01). Startup checks them, and the
+    # import_export module serves each one to the callers who may read or create its rows (``app.kernel.row_formats``).
+    row_formats: list[RowFormat] = field(default_factory=list)
+    # pack:import-export:end
 
 
 class Overrides(Mapping[str, Any]):

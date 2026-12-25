@@ -108,6 +108,7 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
           };
         },
         // pack:first-steps:end
+        rowFormats: async () => ({ formats: [] }), // pack:import-export
       };
     },
   };

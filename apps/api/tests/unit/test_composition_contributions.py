@@ -416,6 +416,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "scholar",  # pack:scholar
             "nlp",  # pack:nlp
             "first_steps",  # pack:first-steps
+            "import_export",  # pack:import-export
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.
@@ -683,6 +684,7 @@ BUILDERS = [
     "build_outgoing_webhooks",  # pack:outgoing-webhooks
     "build_app_search",  # pack:app-search
     "build_first_steps",  # pack:first-steps
+    "build_import_export",  # pack:import-export
 ]
 
 

@@ -57,5 +57,6 @@ def build___module__(kernel: Kernel, auth: AuthDeps) -> __Module__Module:
         ],
         # pack:outgoing-webhooks:end
         search_sources=[service.search_source()],  # pack:app-search
+        row_formats=[service.row_format()],  # pack:import-export
     )
     return __Module__Module(service, contribution)

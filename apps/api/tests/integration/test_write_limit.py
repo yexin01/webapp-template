@@ -186,6 +186,10 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     page = {"url": "https://example.com/article"}
     assert h.client.post("/api/v1/scrape", json=page, headers=headers).status_code == 200
     # pack:scrape:end
+    # pack:import-export:start
+    rows = {"text": "name\r\nx\r\n"}
+    assert h.client.post("/api/v1/imports/projects/check", json=rows, headers=headers).status_code == 200
+    # pack:import-export:end
     # The portal answers 409: no billing account yet.  # pack:stripe
     assert h.client.post("/api/v1/billing/portal", headers=headers).status_code == 409  # pack:stripe
     assert h.client.post("/api/v1/billing/sync", headers=headers).status_code == 200  # pack:stripe
@@ -208,6 +212,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
         "billing-sync",  # pack:stripe
         "diagnostics",
         "writes",
+        "import-export",  # pack:import-export
     } <= kinds
 
 
@@ -289,6 +294,13 @@ NOT_COUNTED = {
         for operation in ("summarize", "classify", "extract", "translate", "redact")
     },
     # pack:nlp:end
+    # pack:import-export:start
+    # A check writes nothing. An import is counted as every write is, and has a limit of its own besides.
+    **{
+        ("POST", path): "its own limit: IMPORT_EXPORT_CHECKS_PER_USER_PER_MINUTE"
+        for path in ("/api/v1/imports/{kind}/check", "/api/v1/orgs/{org_id}/imports/{kind}/check")
+    },
+    # pack:import-export:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

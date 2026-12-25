@@ -11,6 +11,7 @@ from app.kernel.events import Delivered
 from app.kernel.first_steps import FirstStep  # pack:first-steps
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Analytics, Transactions, Tx
+from app.kernel.row_formats import Column, Row, RowFormat  # pack:import-export
 from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.projects.domain import (
@@ -74,6 +75,33 @@ class ProjectService:
         )
 
     # pack:first-steps:end
+    # pack:import-export:start
+    def file_rows(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> tuple[Row, ...]:
+        """A page of ``list``, as the rows of a file."""
+        return tuple(
+            Row({"name": p.name, "id": str(p.id), "created_at": p.created_at}, PageCursor(p.created_at, p.id))
+            for p in self.list(ctx, limit, after)
+        )
+
+    def row_format(self) -> RowFormat:
+        """How projects are written to a CSV file and read back (CSV-01): an export is what ``list`` reads, and an
+        import makes each row's name a project with ``create``. The id and the creation time are only written."""
+        return RowFormat(
+            kind="projects",
+            label="Projects",
+            columns=(
+                Column("name", "string", required=True),
+                Column("id", "string", exported_only=True),
+                Column("created_at", "datetime", exported_only=True),
+            ),
+            read_permission=PROJECT_READ,
+            page=self.file_rows,
+            create_permission=PROJECT_CREATE,
+            check=lambda values: clean_name(values["name"]),
+            create=lambda ctx, values: self.create(ctx, values["name"]),
+        )
+
+    # pack:import-export:end
     def capabilities(self, ctx: TenantContext) -> Capabilities:
         """The UI shows actions from this, never from a role: one flag per action a route enforces."""
         return Capabilities(create=is_allowed(ctx, PROJECT_CREATE), delete=is_allowed(ctx, PROJECT_DELETE))
