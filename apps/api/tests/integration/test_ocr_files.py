@@ -103,6 +103,16 @@ def pages_used(h: Harness, headers: dict[str, str]) -> int:
     return int(body["pages_used_today"])
 
 
+def pages_counted(h: Harness) -> int:
+    """The pages counted for users, whichever the day: the clock stands at the time of day the test runs at, so
+    ``drain_later`` can pass midnight, where the day's count that the route gives starts again."""
+    [(total,)] = superuser_query(
+        h.database_url,
+        "SELECT coalesce(sum(hits), 0) FROM app.rate_limit_counters WHERE bucket_key LIKE 'ocr:pages:user:%%'",
+    )
+    return int(total)
+
+
 def drain_later(h: Harness, seconds: int = 3_700) -> None:
     h.clock.advance(seconds=seconds)
     run_job(h, "drain-outbox")
@@ -370,7 +380,7 @@ def test_a_call_that_may_have_been_billed_is_never_sent_again(scans: Callable[..
     file = put_file(h, alice, name="scan.pdf", media_type=PDF_TYPE, content=SCAN)
     assert status_of(h, alice, file["id"]) == ("failed", "processing_failed")
     drain_later(h)
-    assert (len(recognizer.calls), pages_used(h, alice)) == (1, 2)  # what may have been billed stays counted
+    assert (len(recognizer.calls), pages_counted(h)) == (1, 2)  # what may have been billed stays counted
     assert outbox_of(h, "files.uploaded") == [{"status": "processed", "attempts": 1}]
 
 
