@@ -363,14 +363,16 @@ export const PACKS = [
     job: "Read-only access for AI agents",
     provider: "MCP with Clerk OAuth",
     keys: "MCP_ENABLED (Clerk OAuth, no new account)",
-    // The endpoint, the agent-tool contract the modules contribute through, the identity module's access-token
-    // verifier, and their tests.
+    // The endpoint, the contracts the modules contribute tools, resources and prompts through, the identity module's
+    // access-token verifier, and their tests.
     owns: [
       "apps/api/app/modules/mcp/",
       "apps/api/app/kernel/http/agent_tools.py",
+      "apps/api/app/kernel/http/agent_resources.py",
       "apps/api/app/modules/identity/adapters/clerk_access_tokens.py",
       "apps/api/tests/mcp_client.py",
       "apps/api/tests/unit/test_agent_auth.py",
+      "apps/api/tests/unit/test_agent_resources.py",
       "apps/api/tests/unit/test_agent_tools.py",
       "apps/api/tests/unit/test_clerk_access_tokens.py",
       "apps/api/tests/unit/test_mcp_protocol.py",
@@ -380,13 +382,14 @@ export const PACKS = [
       "apps/api/tests/integration/test_mcp_read_only.py",
       "apps/api/tests/integration/test_mcp_tools.py",
     ],
-    // `mcp` in any name (`McpModule`, `build_mcp`, `MCP_ENABLED`, `/api/v1/mcp`), the agent-tool machinery the modules
-    // contribute through, the access-token verifier, and the pack's words. Never the MCP that stays in every app: Next.js's
-    // own endpoint in `next dev` (NEXT_DEV_MCP_ENABLED, `devMcpServer`, `mcpServer`, `/_next/mcp`, next-devtools-mcp), a
-    // coding agent's client configuration and the servers it connects (`.mcp.json`, `claude mcp add`, a provider's MCP
-    // server), PostHog's `capture_webmcp`, and not "agent tooling" or a coding agent's.
+    // `mcp` in any name (`McpModule`, `build_mcp`, `MCP_ENABLED`, `/api/v1/mcp`), the agent tools, resources and
+    // prompts the modules contribute, the access-token verifier, and the pack's words. Never the MCP that stays in
+    // every app: Next.js's own endpoint in `next dev` (NEXT_DEV_MCP_ENABLED, `devMcpServer`, `mcpServer`,
+    // `/_next/mcp`, next-devtools-mcp), a coding agent's client configuration and the servers it connects
+    // (`.mcp.json`, `claude mcp add`, a provider's MCP server), PostHog's `capture_webmcp`, and not "agent tooling"
+    // or a coding agent's.
     identifiers:
-      /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
+      /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier|resource|prompt)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_(?:tools|resources|prompts)\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
     name: "websearch",
