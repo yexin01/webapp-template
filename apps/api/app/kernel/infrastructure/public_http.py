@@ -105,6 +105,9 @@ _STEP = 65_536
 # A lookup waits in a thread of its own, because ``getaddrinfo`` takes no time limit. At most this many at once: one
 # that hangs holds its place until the system's resolver gives up.
 _LOOKUPS = threading.BoundedSemaphore(32)
+# A name answers with as many addresses as its owner likes, thousands of them, and each one tried is a packet sent to
+# somebody. All are checked; this many are tried.
+_MAX_ATTEMPTS = 16
 
 Resolve = Callable[[str, int], list[str]]
 BeforeRequest = Callable[[str, float], None]
@@ -502,7 +505,7 @@ class _CheckedBackend(httpcore.NetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.NetworkStream:
-        addresses = self._addresses_of(host, port, self._deadline)
+        addresses = self._addresses_of(host, port, self._deadline)[:_MAX_ATTEMPTS]
         direct = httpcore.SyncBackend()
         while True:
             address, *addresses = addresses

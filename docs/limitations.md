@@ -248,6 +248,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A service of yours that listens on a public address is reached like any other (T-30).
 - Which addresses are public is the lists in `public_http.py`, after IANA's special-purpose address registries as read on 2026-12-25, not what your Python's `ipaddress` says: a block reserved later is refused only once the lists are updated.
 - A lookup that hangs is given up at the deadline, but the system's resolver keeps one of 32 lookup places until it answers.
+- A request tries at most 16 of the addresses a name answers with, though every one of them is checked: a name whose first 16 are all out of reach is reported unreachable.
 
 <!-- pack:scrape:start -->
 **Web page reading**

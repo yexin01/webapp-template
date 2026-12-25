@@ -17,6 +17,7 @@ import tracemalloc
 import zlib
 from types import SimpleNamespace
 
+import httpcore
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
@@ -596,6 +597,26 @@ def test_the_next_checked_address_is_tried_when_one_does_not_answer() -> None:
         http = client(names, http=site, check=lambda address: address == "::1" or loopback_allowed(address))
 
         assert get(http, "http://site.test/").status == 200
+
+
+def test_one_request_tries_only_so_many_addresses_of_a_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A name answers with as many addresses as its owner likes, thousands of them, and each one tried is a packet
+    sent to somebody: one request is not turned into a sweep of them."""
+    tried: list[str] = []
+
+    class Refused:
+        def connect_tcp(self, host: str, port: int, timeout: float | None = None) -> None:
+            tried.append(host)
+            raise httpcore.ConnectError("refused")
+
+    monkeypatch.setattr(public_http.httpcore, "SyncBackend", Refused)
+    many = [f"93.184.{third}.{fourth}" for third in range(4) for fourth in range(1, 251)]
+    http = client(Names({"site.test": many}))
+
+    with pytest.raises(DependencyUnavailableError, match="reached"):
+        get(http, "http://site.test/")
+
+    assert tried == many[:16]
 
 
 @pytest.mark.parametrize("answers", [[], ["fe80::1%4"], ["not an address"]])
