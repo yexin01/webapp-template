@@ -41,8 +41,8 @@ class RerankSettings(BaseModel):
     # In place of the provider's own address, without the provider's path: a gateway, a regional endpoint, or the
     # server of one's own, which has no other.
     rerank_base_url: str | None = None
-    # For all attempts of one call together. Waits to connect and for the answer's headers can pass it: each is
-    # bounded by the time left, not their sum (adapters/http.py).
+    # For all attempts of one call together. Not a hard bound: looking the provider's name up, and waits to connect and
+    # for the answer that add up, can pass it (adapters/http.py).
     rerank_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
     # What is sent of each document, from its start. A provider cuts or refuses what its model cannot read.
     rerank_max_document_characters: int = Field(default=4_000, ge=100, le=32_000)

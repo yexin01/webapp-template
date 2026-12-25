@@ -8,9 +8,12 @@ of failure. An adapter only says how its provider words a request, an answer and
   exponential, spread by jitter. Never after a read timeout or a lost connection, never after another ``5xx``, and
   never after a ``200`` that cannot be used: each of those may have been run and billed (ADR-0010 G5, item 4).
 - **Deadline:** one for a call and its retries: the configured time, or the caller's if that is shorter; with none
-  left, nothing is sent. It is not a watchdog: each wait to connect and for the answer's headers is bounded by the
-  time left when the attempt starts, not their sum, so a provider that sends them in trickles can hold a call past
-  it. The body is checked against it between its pieces.
+  left, no attempt starts. It is not a watchdog. Connecting to one address of the provider's name takes at most
+  ``_CONNECT_SECONDS`` of what is left (the addresses are tried one after another), each later wait (to send, for the
+  answer's headers, for each piece of the body) at most what was left when the attempt started, and the lookup of the
+  name has no bound of the call's. So a name with several silent addresses, a slow lookup or a provider that sends in
+  trickles can hold a call past it: a request that goes out late is still run, may be billed, and its answer is
+  dropped. The body is checked against it between its pieces.
 - **The answer** (RRK-04) is read up to ``MAX_RESPONSE_BYTES``, never unpacked, and must be an order of the documents
   that were sent (``domain.checked``): otherwise it is the provider's failure.
 - **The address** is ``https``, or ``http`` to this machine: the key, the query and the documents are never sent in
@@ -57,6 +60,9 @@ MAX_RETRIES = 2
 # The statuses that say a request was not accepted, so that sending it again cannot be billed twice.
 _NOT_ACCEPTED = frozenset({429, 503})
 _BACKOFF_SECONDS = 0.5
+# The longest wait to connect to one address of the provider's name (the TLS handshake too): a silent first address
+# must leave time to try the next.
+_CONNECT_SECONDS = 3.0
 _CODE = re.compile(r"[A-Z0-9_]{1,64}")
 # Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
 _RANDOM = random.SystemRandom()
@@ -283,7 +289,7 @@ class HttpReranker:
 
     def _fetch(self, body: dict[str, Any], deadline: float) -> Any:
         """What the provider's ``200`` holds for a POST of ``body``, as parsed JSON. ``deadline`` is for all attempts
-        together, with the exception the module's docstring names: connecting, and waiting for the answer's headers."""
+        together, with the exceptions the module's docstring names: the lookup of the name, and waits that add up."""
         content = _encoded(body)
         attempt = 0
         while True:
@@ -318,8 +324,9 @@ class HttpReranker:
 
     def _send(self, content: bytes, deadline: float) -> tuple[int, Mapping[str, str], bytes]:
         left = max(deadline - time.monotonic(), 0.001)
+        timeout = httpx.Timeout(left, connect=min(left, _CONNECT_SECONDS))
         try:
-            with self._client.stream("POST", self.path, content=content, timeout=left) as response:
+            with self._client.stream("POST", self.path, content=content, timeout=timeout) as response:
                 if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
                     raise _UnusableError("answer_compressed")
                 read = bytearray()

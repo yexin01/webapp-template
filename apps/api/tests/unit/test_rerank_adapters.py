@@ -722,6 +722,22 @@ class TestCalls:
         answering("cohere", handler).rerank(QUERY, DOCUMENTS, timeout_seconds=given)
         assert timeouts == [pytest.approx(used, abs=0.5)]
 
+    @pytest.mark.parametrize(("given", "connect"), [(None, 3.0), (25.0, 3.0), (3.0, 3.0), (2.0, 2.0)])
+    def test_connecting_to_one_address_has_a_bound_of_its_own(
+        self, monkeypatch: pytest.MonkeyPatch, given: float | None, connect: float
+    ) -> None:
+        """RRK-03: the addresses of a provider's name are tried one after another, each for as long as connecting may
+        take, so a silent one leaves time for the next."""
+        monkeypatch.setattr(adapter_http, "time", SimpleNamespace(monotonic=lambda: 1_000.0, time=time.time))
+        connects: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            connects.append(request.extensions["timeout"]["connect"])
+            return httpx.Response(200, json=COHERE_ANSWER)
+
+        answering("cohere", handler).rerank(QUERY, DOCUMENTS, timeout_seconds=given)
+        assert connects == [connect]
+
     @pytest.mark.parametrize("left", [0.0, -2.0])
     def test_nothing_is_sent_with_no_time_left(self, left: float) -> None:
         """A call that could not be read to its end is not paid for."""

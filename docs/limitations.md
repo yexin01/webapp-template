@@ -297,7 +297,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 **Reranking**
 
 - A provider that is busy (its own `429`) answers `503 DEPENDENCY_UNAVAILABLE` after two more tries, not `429`: a `429` of the API is one of the application's own limits.
-- The time of a call is not a watchdog: the waits to connect and for the answer's headers are each bounded by the time left, not their sum, so a provider that answers in trickles can hold a call, and one of the places in flight, past `RERANK_TIMEOUT_SECONDS`.
+- The time of a call is not a watchdog, and a deadline that holds whatever the provider and the resolver do is not built. Connecting to each address of the provider's name takes at most 3 s of what is left, and each later wait (to send, for the headers, for each piece of the answer) at most what was left when the attempt started, not their sum; looking the name up has no bound of the call's. So a name with several silent addresses, a slow lookup or a provider that answers in trickles can hold a call, and one of the places in flight, past `RERANK_TIMEOUT_SECONDS`: a request that goes out late is still run and may be billed, and its answer is dropped.
 - A text is cut by characters, not by tokens. What becomes of one that is still too long for the model is the provider's choice: the hosted ones cut it, and a server that refuses it makes the call a `400`.
 - A score is passed on as the provider gave it: nothing makes the scores of two providers, two models or two calls comparable, and nothing is dropped for a low one.
 - The places in flight (`RERANK_MAX_CONCURRENT_CALLS`) are per API instance; the counts of a minute and of a day hold across instances.
