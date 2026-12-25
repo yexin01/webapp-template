@@ -190,6 +190,26 @@ def test_a_module_that_took_the_outlet_reaches_what_is_connected_to_it_later() -
     assert stored.told == [sent]
 
 
+def test_the_outlet_refuses_a_notice_inside_a_requests_transaction_in_every_app() -> None:
+    """NTF-02: also where nothing stores notices, so that the mistake shows in the app it is written in."""
+    told: list[Notice] = []
+
+    class Recording:
+        def notify(self, notice: Notice) -> None:
+            told.append(notice)
+
+    inside = [True]
+    outlet = NotifierOutlet(declared(KIND), lambda: inside[0])
+    with pytest.raises(RuntimeError, match=r"'tests\.happened' was sent inside a request"):
+        outlet.notify(notice())
+    outlet.connect(Recording())
+    with pytest.raises(RuntimeError, match="inside a request"):
+        outlet.notify(notice())
+    inside[0] = False
+    outlet.notify(notice())
+    assert len(told) == 1
+
+
 def test_an_outlet_with_nothing_connected_keeps_the_rules_of_the_port() -> None:
     with pytest.raises(ValueError, match=r"no module declared the notice kind 'tests\.nobody'"):
         NotifierOutlet(declared(KIND)).notify(notice(kind="tests.nobody"))

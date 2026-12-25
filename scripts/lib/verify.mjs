@@ -18,7 +18,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { findScanner } from "../check-secret-scan.mjs";
-import { FAIL, NOT_RUN, PASS, SKIPPED, formatDuration, renderTable, runCommand, runSteps, summarizeOutput } from "./steps.mjs";
+import { FAIL, NOT_RUN, PASS, SKIPPED, formatDuration, ranNothing, renderFailures, renderTable, runCommand, runSteps, summarizeOutput } from "./steps.mjs";
 import { gitRepositoryProblem, untrackedFilesProblem } from "./tracked-copy.mjs";
 
 export const JOBS = ["api", "web", "secrets", "supabase"];
@@ -27,6 +27,9 @@ const DEFAULT_JOBS = ["api", "web", "secrets"];
 
 export class UsageError extends Error {}
 
+/** The kinds of summary that count tests: such a step passes only when its runner says that a test passed. */
+const TEST_RUNNERS = new Set(["pytest", "vitest", "playwright", "node-test"]);
+
 export const USAGE = `Usage: pnpm verify [options]
 
 Runs the checks of CI's api, web and secrets jobs, in CI's order, and ends with a PASS/FAIL table. The other
@@ -34,8 +37,13 @@ CI jobs are separate commands: the Supabase image (--job supabase, or pnpm test:
 configuration (pnpm test:vercel-build).
 
 Exit status: 0 when no step failed and at least one passed; 1 when a step failed; 2 when nothing ran (a usage
-error, a failed preflight check, or every selected step skipped: that is NOTHING RAN, never PASS).
+error, a failed preflight check, or every selected step skipped: that is NOTHING RAN, never PASS). A test step
+fails when its runner reports no passed test, even with exit status 0.
 Where GITHUB_STEP_SUMMARY names a file (GitHub Actions does), the table is also appended to it as Markdown.
+
+Run one gate at a time on a machine. A run starts up to 4 pytest workers (PYTEST_XDIST_AUTO_NUM_WORKERS lowers
+that), vitest's own workers, the type checkers and a build, and the API tests of every checkout share one database
+server: several runs at once can exhaust memory and fail timing tests that pass alone.
 
   --job <name>   run one CI job: api, web, secrets, or supabase (repeatable; default: api, web, secrets)
   --quick        only lint, format, types and the API and web tests (pnpm verify:quick)
@@ -98,6 +106,22 @@ export function parseArguments(argv) {
   };
 }
 
+/**
+ * The Python release that CI runs (each setup-uv step names it) and that `pnpm api:sync` installs, so a developer
+ * runs the tests on the interpreter CI runs them on. apps/api/.python-version says only 3.12: the deployment platform
+ * reads that file too, documents major.minor there and picks its own 3.12 release. uv takes a system Python before
+ * it downloads one, so without this pin CI ran Ubuntu's 3.12.3 while a developer ran 3.12.13.
+ * apps/api/tests/unit/test_ci_workflows.py and scripts/tests/uv-lock.test.mjs hold the places that name it together.
+ */
+export const CI_PYTHON = "3.12.13";
+
+/** The release of the interpreter in apps/api/.venv, which the uv steps run on; null when there is none to ask. */
+export function apiPython(root, run = spawnSync) {
+  const python = path.join(root, "apps/api/.venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const result = run(python, ["-c", "import platform; print(platform.python_version())"], { encoding: "utf8", timeout: 20_000 });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
 /** The migrations as paths relative to apps/api, in order (squawk takes files, and no shell expands a glob here). */
 function migrationFiles(root) {
   const dir = path.join(root, "supabase/migrations");
@@ -120,7 +144,7 @@ API_TEST_ENV.STRIPE_SANDBOX_TESTS = ""; // pack:stripe
  * `needs`: the tools the step uses, which the preflight checks ("tracked": every file is in git, for a step that
  * works on a copy of the tracked files). `summary`: how to read the runner's result line.
  */
-export function catalog({ root, migrations = migrationFiles(root) }) {
+export function catalog({ root, migrations = migrationFiles(root), env = process.env }) {
   // --locked: a uv.lock that pyproject.toml has moved past fails the step. A plain `uv run` would re-lock and go on.
   const uv = (id, label, args, extra = {}) => ({ id, job: "api", label, command: "uv", args: ["run", "--locked", ...args], cwd: "apps/api", needs: ["uv"], ...extra });
   const pnpm = (id, label, args, extra = {}) => ({ id, job: "web", label, command: "pnpm", args, cwd: ".", needs: ["pnpm"], ...extra });
@@ -133,7 +157,11 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
     uv("api-lint", "API: ruff check", ["ruff", "check", "app", "tests", "index.py", "../../perf"], { quick: true }),
     uv("api-format", "API: ruff format --check", ["ruff", "format", "--check", "app", "tests", "index.py", "../../perf"], { quick: true }),
     uv("api-imports", "API: import boundaries (lint-imports)", ["lint-imports"], { quick: true }),
-    uv("api-migrations", "API: migration lint (squawk)", ["squawk", "--config", "../../.squawk.toml", ...migrations], { quick: true }),
+    uv("api-migrations", "API: migration lint (squawk)", ["squawk", "--config", "../../.squawk.toml", ...migrations], {
+      quick: true,
+      // Given no file, squawk reads its input, finds 0 issues in 0 files and exits 0: moved migrations would pass.
+      ...(migrations.length ? {} : { check: () => "no .sql file in supabase/migrations, so nothing was linted" }),
+    }),
     uv("api-types", "API: mypy (strict)", ["mypy"], { quick: true }),
     // In parallel, as `pnpm test:api` runs it (package.json): up to 4 workers. The flags are here and there, not in
     // pyproject's addopts, because several tests run pytest in a subprocess and would inherit them.
@@ -145,10 +173,12 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
       env: API_TEST_ENV,
     }),
     { id: "api-audit", job: "api", label: "API: dependency audit (locked versions)", command: "sh", args: ["scripts/pip-audit-locked.sh"], cwd: ".", needs: ["uv"], network: true },
-    pnpm("web-format", "Web: prettier --check", ["--filter", "web", "format:check"], { quick: true }),
-    pnpm("web-lint", "Web: eslint", ["--filter", "web", "lint"], { quick: true }),
-    pnpm("web-types", "Web: tsc", ["--filter", "web", "typecheck"], { quick: true }),
-    pnpm("web-tests", "Web: vitest", ["--filter", "web", "test"], { quick: true, summary: "vitest" }),
+    pnpm("web-format", "Web: prettier --check", ["--filter", "web", "--fail-if-no-match", "format:check"], { quick: true }),
+    pnpm("web-lint", "Web: eslint", ["--filter", "web", "--fail-if-no-match", "lint"], { quick: true }),
+    pnpm("web-types", "Web: tsc", ["--filter", "web", "--fail-if-no-match", "typecheck"], { quick: true }),
+    // A focused test (`it.only`, `test.only`) left in a file runs alone and passes, so the gate refuses it here and
+    // below, as CI does: both runners would allow it where CI is not set.
+    pnpm("web-tests", "Web: vitest", ["--filter", "web", "--fail-if-no-match", "test", "--allowOnly=false"], { quick: true, summary: "vitest" }),
     // pack:template:start
     // Each integration pack's code and text only where the manifest (scripts/lib/packs.mjs) says. The template's own
     // tooling: an app made from the template has neither this step nor the script.
@@ -171,7 +201,7 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
     node("web-audit", "web", "Web: dependency audit (production; malware (CWE-506) anywhere)", ["scripts/npm-audit-bulk.mjs"], { network: true }),
     node("licenses-self-test", "web", "Licenses: scanner self-test", ["scripts/check-licenses.mjs", "--self-test"]),
     pnpm("licenses", "Licenses: allowlist", ["security:licenses"], { needs: ["pnpm", "uv"] }),
-    pnpm("e2e", "End-to-end (account-free)", ["test:e2e"], {
+    pnpm("e2e", "End-to-end (account-free)", ["test:e2e", "--forbid-only"], {
       needs: ["pnpm", "uv", "chromium"],
       summary: "playwright",
       // Whatever the shell exports, this is the account-free tier; `pnpm verify:sandbox` runs the other.
@@ -184,8 +214,10 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
       id: "secrets",
       job: "secrets",
       label: "Secret scan (gitleaks)",
-      command: "gitleaks",
-      args: ["git", "--config", ".gitleaks.toml", "--redact", "--no-banner"],
+      // CI's command: the history reachable from this commit, not every branch and stash of this clone. GITLEAKS_BIN
+      // names the binary, as it does for the self-test.
+      command: env.GITLEAKS_BIN || "gitleaks",
+      args: ["git", "--config", ".gitleaks.toml", "--log-opts=--full-history HEAD", "--redact", "--no-banner", "."],
       cwd: ".",
       needs: ["gitleaks"],
     },
@@ -491,8 +523,14 @@ export function gather({ root, env }) {
     commit: git(["rev-parse", "--short=12", "HEAD"]) ?? "unknown",
     dirty: changed === null ? null : changed.length > 0,
     node: process.versions.node,
+    nodeInCi: readOrNull(path.join(root, ".nvmrc")),
+    python: apiPython(root),
     date: new Date().toISOString().slice(0, 10),
   };
+}
+
+function readOrNull(file) {
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
 }
 
 const SUMMARY_COLUMNS = ["step", "job", "result", "time", "detail"];
@@ -501,7 +539,12 @@ const summaryRows = (results) => results.map((result) => [result.id, result.job 
 /** The line above the table: the commit and the tree state are what make a summary usable as evidence. */
 function summaryHeading(meta) {
   const tree = meta.dirty === null ? "working tree unknown" : meta.dirty ? "working tree has uncommitted changes" : "working tree clean";
-  return `verify: summary for commit ${meta.commit} (${tree}), Node ${meta.node}, ${meta.date}`;
+  // A result on another interpreter than CI's says less about what CI will say, so the summary names the difference.
+  const otherNode = meta.nodeInCi && meta.node.split(".")[0] !== meta.nodeInCi.replace(/^v/, "").split(".")[0];
+  const node = `Node ${meta.node}${otherNode ? ` (CI runs ${meta.nodeInCi}, .nvmrc)` : ""}`;
+  const otherPython = meta.python && meta.python !== CI_PYTHON;
+  const python = meta.python ? `, API Python ${meta.python}${otherPython ? ` (CI runs ${CI_PYTHON}: pnpm api:sync installs it)` : ""}` : "";
+  return `verify: summary for commit ${meta.commit} (${tree}), ${node}${python}, ${meta.date}`;
 }
 
 /** The verdict that ends the run, one line per entry: FAIL (with the command to run again), NOTHING RAN, or PASS. */
@@ -550,6 +593,7 @@ export function renderMarkdownSummary({ results, meta, options, totalMs }) {
     ...summaryRows(results).map(row),
     "",
     ...verdictLines({ results, options, totalMs }).flatMap((line) => [line, ""]),
+    ...results.filter((result) => result.failed).map((result) => renderFailures(result.id, result.failed)),
   ].join("\n");
 }
 
@@ -588,8 +632,9 @@ export async function main(
 
   let steps;
   try {
-    steps = planSteps(catalog({ root }), options, {
-      gitleaks: Boolean(probe.versionOf("gitleaks", ["version"])),
+    steps = planSteps(catalog({ root, env }), options, {
+      // A GITLEAKS_BIN that cannot run fails the step, as it fails the self-test: it is an explicit choice.
+      gitleaks: Boolean(env.GITLEAKS_BIN) || Boolean(probe.versionOf("gitleaks", ["version"])),
       contractBase: () => probe.contractBase(),
       secretScanner: () => probe.secretScanner(),
     });
@@ -623,6 +668,7 @@ export async function main(
       label: step.label,
       skip: step.skip,
       summarize: step.summary ? (tail) => summarizeOutput(step.summary, tail) : undefined,
+      check: step.check ?? (TEST_RUNNERS.has(step.summary) ? (tail) => ranNothing(step.summary, tail) : undefined),
       run: () =>
         run({
           command: step.command,

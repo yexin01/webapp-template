@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
@@ -110,6 +111,19 @@ def test_the_words_that_close_an_answer_count_in_what_fits() -> None:
     turns = [user("q" * 10), reply(call("a"), result("a", "r" * 10)), user("n")]
     without_them = 10 + len("{}") + 10 + 1
     assert shape(build_history(turns, budget=without_them)) == [("user", ["n"])]
+
+
+def test_a_declined_turn_is_left_out_whole_and_takes_nothing_of_what_fits() -> None:
+    """Its question, its calls and their results: what was declined may have come from any of them."""
+    declined = replace(
+        reply(Text("I will not"), call("a"), result("a", "r" * 400)),
+        status=MessageStatus.FAILED,
+        error_code="refused",
+    )
+    failed = replace(reply(Text("half")), status=MessageStatus.FAILED, error_code="DEPENDENCY_UNAVAILABLE")
+    turns = [user("one"), failed, user("declined"), declined, user("two")]
+    history = build_history(turns, budget=len("one" + "half" + "two"))
+    assert shape(history) == [("user", ["one"]), ("assistant", ["half"]), ("user", ["two"])]
 
 
 def test_a_piece_of_only_whitespace_is_not_sent_again() -> None:
@@ -291,6 +305,7 @@ def test_a_stream_cut_into_pieces_reads_as_the_whole_answer_does(pieces: list[st
 
 def test_a_title_is_the_first_line_that_shows_something() -> None:
     assert title_from("\u200b\n  What\u00ad is   new? \nmore") == "What is new?"
+    assert title_from("\u200d\n \u0301 \u2800\nWhat is new?") == "What is new?"  # a joiner, an accent, a blank pattern
     assert title_from("x" * 200) == "x" * (MAX_TITLE_CHARS - 1) + "…"
 
 

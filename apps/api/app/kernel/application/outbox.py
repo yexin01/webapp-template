@@ -18,6 +18,9 @@ re-runs every handler for that event, which is why handlers must be idempotent.
 A handler that did not try, because it is not yet the event's time, raises
 ``PutOffError``: the event goes back with the attempts it had, due when the
 handler says, and is once more one that no worker has tried, if it never failed.
+An event of a type that no code here declares, as a release that was rolled back
+leaves behind, is kept the same way for a release that knows it, up to the same
+age; after that it fails like any other, and ends ``dead``.
 
 A drain claims the events no worker has tried yet before the retries, each
 kind in the order it fell due (``PgKernelStore.claim_outbox``; ARCH-15, decided
@@ -83,6 +86,9 @@ _RETRY_DOUBLINGS = 7
 _PRUNE_BATCH = 1_000
 _EXPIRED_BATCH = 100  # expired leases recorded per drain; the next drain continues
 _LEASE_EXPIRED = "lease expired: the worker stopped or timed out"
+# How long an event of a type that no code here declares waits before it is looked at again, and what its row says.
+UNKNOWN_TYPE_WAIT = timedelta(hours=1)
+_UNKNOWN_TYPE = "no code of this release declares the event type"
 
 
 class RecordedEvent(NamedTuple):
@@ -150,7 +156,8 @@ class DrainReport:
     # run finds nothing due. Only the job's drain sets it: the pass after a response stops without a word, because
     # another pass or the job goes on.
     budget_spent: bool = False
-    # Rounds in which a handler put the event off (``PutOffError``). Nothing is logged for them.
+    # Rounds in which a handler put the event off (``PutOffError``, nothing logged), or in which an event of a type
+    # that no code here declares was kept for a release that knows it (logged).
     put_off: int = 0
     failures: list[str] = field(default_factory=list)
 
@@ -374,9 +381,27 @@ class OutboxDispatcher:
     def _handle(self, event: StoredEvent, report: DrainReport) -> None:
         """Run a leased event's handlers and commit the outcome."""
         report.claimed += 1
+        if not self._handlers.knows(event.event_type):
+            self._keep_unknown(event, report)
+            return
         failed, put_off = self._run_handlers(event)
         with self._tx.as_system() as t:
             self._record_outcome(t.repo, event, failed, put_off, report)
+
+    def _keep_unknown(self, event: StoredEvent, report: DrainReport) -> None:
+        """Keep an event of a type that no code here declares: another release recorded it, most often a newer one that
+        was rolled back. Marked processed, it would be gone. It waits without spending an attempt, and once it is too
+        old to be put off it fails like any other, to end dead, where somebody sees it."""
+        logger.warning("outbox_event_type_unknown", extra={"event_id": str(event.id), "event_type": event.event_type})
+        with self._tx.as_system() as t:
+            now = self._clock.now()
+            if now - event.occurred_at <= PUT_OFF_LIMIT:
+                if t.repo.put_off_outbox(event.id, event.attempts, _UNKNOWN_TYPE, now + UNKNOWN_TYPE_WAIT):
+                    report.put_off += 1
+                else:
+                    report.superseded += 1
+            elif self._fail(t.repo, event.id, event.attempts, _UNKNOWN_TYPE, report, event_type=event.event_type):
+                report.failures.append(f"{event.event_type}:{event.id}")
 
     def _claim_next(self, store: KernelStore, ids: Sequence[UUID] | None, *, leave_slow: bool) -> StoredEvent | None:
         """The next event of a drain. The job takes one that is slow only when no other is due."""

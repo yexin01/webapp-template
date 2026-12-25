@@ -15,7 +15,7 @@ from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import ConflictError, RateLimitedError
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 
 ASSISTANT_USE = Permission("assistant:use", personal=True, org_roles=ALL_ROLES)
 
@@ -296,6 +296,6 @@ def _cut_title(line: str) -> str:
 
 
 def title_from(text: str) -> str:
-    """A conversation's title: the first line of its first message."""
-    first = next((line for line in visible(text).split("\n") if line.strip()), "")
+    """A conversation's title: the first line of its first message of which something can be seen."""
+    first = next((line for line in visible(text).split("\n") if shows_something(line)), "")
     return one_line(first, MAX_TITLE_CHARS)

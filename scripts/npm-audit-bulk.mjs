@@ -8,7 +8,8 @@
 // Two requests, two rules:
 //   - The production tree installed for apps/web (`pnpm list --prod --recursive`, so run `pnpm install` first):
 //     any advisory of any severity fails the run, like pip-audit. Optional native packages for other platforms
-//     are not installed, so they are not checked here; CI audits the linux x64 tree that Vercel builds.
+//     are not installed, so they are not checked here; CI audits the linux x64 tree that Vercel builds. An installed
+//     version that the lockfile does not record fails the run: the install is out of date.
 //   - Every other package version in pnpm-lock.yaml: the development tools (lint, test, build, the Vercel CLI),
 //     which run in CI and on every contributor's machine but never ship, and the other platforms' packages.
 //     Malware (an advisory with CWE-506, embedded malicious code) fails the run, as it does in production. Any
@@ -150,7 +151,13 @@ export function judge(production, developmentOnly) {
 export async function audit({ projects, lockfile, registry }) {
   const production = collectPackages(projects);
   if (countVersions(production) === 0) throw new Error("no production packages found (run `pnpm install` first)");
-  const developmentOnly = withoutVersions(lockfilePackages(lockfile), production);
+  const locked = lockfilePackages(lockfile);
+  // An install left behind by a later lockfile would audit the old versions as production, and only report the new ones.
+  const stale = Object.entries(withoutVersions(production, locked)).flatMap(([name, versions]) => versions.map((v) => `${name}@${v}`));
+  if (stale.length) {
+    throw new Error(`the installed packages are not the ones pnpm-lock.yaml records (${stale.slice(0, 3).join(", ")}${stale.length > 3 ? ", ..." : ""}): run \`pnpm install\` first`);
+  }
+  const developmentOnly = withoutVersions(locked, production);
   const productionAnswer = await fetchAdvisories(production, registry);
   const developmentAnswer = countVersions(developmentOnly) ? await fetchAdvisories(developmentOnly, registry) : {};
   return { production, developmentOnly, verdict: judge(productionAnswer, developmentAnswer) };
@@ -334,6 +341,13 @@ async function selfTest() {
 
     const { verdict: clean } = await run("clean");
     expect(clean.production.length + clean.malware.length + clean.reported.length === 0, "a clean answer reported advisories");
+
+    const newer = lockfile.replaceAll("b@2.0.0", "b@2.0.1");
+    const behind = await audit({ projects: tree, lockfile: newer, registry }).then(
+      () => "accepted",
+      (error) => error.message,
+    );
+    expect(behind.includes("b@2.0.0"), `an install older than the lockfile was audited: ${behind}`);
 
     for (const bad of ["gone", "nonsense", "development gone"]) {
       const outcome = await run(bad).then(

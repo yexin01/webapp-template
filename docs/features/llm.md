@@ -143,7 +143,7 @@ class DigestsService:
         return self._embeddings.embed_documents(Caller.of(ctx, "digests"), texts)
 ```
 
-- `generate` returns the whole answer. `stream(caller, request)` yields `TextDelta` events and last a `Completed` one with the whole answer. `generate_object(caller, request, Schema)` returns a validated Pydantic object, after one repair round if the first answer does not fit. With `timeout_seconds` on the request the two questions share it; without it each may take `LLM_ANSWER_TIMEOUT_SECONDS`, so a call that needs the repair can take twice that.
+- `generate` returns the whole answer. `stream(caller, request)` yields `TextDelta` events and last a `Completed` one with the whole answer. `generate_object(caller, request, Schema)` returns a validated Pydantic object, after one repair round if the first answer does not fit. An answer that does not fit because it was cut at its token limit gets no repair round (`llm_object_cut` in the log): allow a longer answer, or ask for less. With `timeout_seconds` on the request the two questions share it; without it each may take `LLM_ANSWER_TIMEOUT_SECONDS`, so a call that needs the repair can take twice that.
 - **Read a stream to its end, or close it** (`with contextlib.closing(model.stream(caller, request)) as events:`). Closing is what counts an answer you stop reading: a stream that is only dropped gives its place back when Python collects it, logs `llm_stream_dropped`, and is **not counted**, because a garbage collector can run on any thread, the event loop's included, and asks nothing of the database there.
 - `embed_query(caller, text)` embeds a question, `embed_documents` the texts that will be searched; some models treat them differently.
 - For a long list, take the vectors one request at a time: `for part in embeddings.embed_in_batches(caller, texts):`. The parts come in the order of the texts. Store each before asking for the next, and a later failure or a used-up budget loses nothing you paid for; stop asking and nothing more is sent. `embed_documents` is all of them or nothing.
@@ -391,7 +391,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product, with the tokens counted to whoever asked |
 | `features/llm/llm-check.test.tsx`, `features/llm/usage-panel.test.tsx` | The template's web kit | A new check hides the earlier answer, two clicks start one check, and the day's count is said in words |
 
-For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py` and `service/embeddings.py`, their tests (`test_llm_embeddings.py`, `test_llm_usage_meter.py`), and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`. Keep `service/usage.py`: `generation.py` imports it, and a `LanguageModelService` built without a meter counts nothing, so no daily budget holds either.
+For text generation only, leave out `adapters/embeddings.py`, `service/embeddings.py` and `test_llm_embeddings.py`, and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`, and the lines of the wiring above that build `vectors` and `embeddings`. `test_language_model.py`, `test_llm_http.py` and `test_llm_usage_meter.py` stay: delete from them the cases that build an `EmbeddingService` or an embeddings adapter. Keep both `usage.py` files: they count the text calls and hold the daily budgets.
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The counts are in a table of users and organizations: that is where the last row applies.
 
@@ -431,9 +431,12 @@ Around the files, do what the index lists under [What the template does around e
 | A stream dropped without being closed | Its place is given back and `llm_stream_dropped` logged; it is not counted | `test_one_that_is_only_dropped_gives_its_place_back_and_asks_the_database_nothing` |
 | The count cannot be written | The answer is kept, `llm_usage_not_recorded` is logged | `test_a_record_that_cannot_be_written_does_not_lose_the_answer` |
 | A call that could not be counted at all | Refused before the provider | `test_a_call_that_could_not_be_counted_is_not_made` |
+| An answer that fails to be read in a way nobody foresaw | Counted, and the error is raised as it is | `test_a_whole_call_that_fails_in_no_foreseen_way_counts_what_was_sent` |
+| Tool arguments nested deeper than Python recurses | Read, like any others | `test_arguments_nested_past_what_python_recurses_are_read` |
+| An object asked for, its answer cut at the token limit | Not asked for again; `llm_object_cut` is logged | `test_an_answer_cut_at_its_limit_is_not_asked_for_again` |
 | A user asks for another's use | There is no way to: the route takes no ID, and row-level security shows a user's own rows | `test_a_request_sees_its_users_rows_only_and_never_everyones_total` |
 
-The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_meter.py` and `tests/integration/test_llm_usage.py`; those of the adapters and the order of the checks are beside them (`test_chat_model_contract.py`, `test_llm_http.py`, `test_llm_<provider>.py`, `integration/test_llm_limits.py`).
+The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_meter.py` and `tests/integration/test_llm_usage.py`; those of the adapters and the order of the checks are beside them (`test_chat_model_contract.py`, `test_language_model.py`, `test_llm_http.py`, `test_llm_<provider>.py`, `integration/test_llm_limits.py`).
 
 ## Extend it
 

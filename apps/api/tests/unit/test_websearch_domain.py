@@ -61,6 +61,13 @@ class TestQuery:
         with pytest.raises(InvalidRequestError):
             WebSearch(query=query)
 
+    @pytest.mark.parametrize("query", ["\u200d", "\u200c \u200f", "\u0301", "\u00a0\ufe0f", "\u2800"], ids=ascii)
+    def test_one_of_which_nothing_can_be_seen_is_empty_and_refused(self, query: str) -> None:
+        """WEB-02: a query of characters that show nothing would spend a search on nothing."""
+        assert normalize_query(query) == ""
+        with pytest.raises(InvalidRequestError):
+            WebSearch(query=query)
+
     def test_its_length_is_counted_after_normalization(self) -> None:
         """WEB-02: 1 to 400 characters after normalization."""
         assert len(WebSearch(query="a" * MAX_QUERY_LENGTH).query) == MAX_QUERY_LENGTH
@@ -274,6 +281,35 @@ class TestText:
             )
             assert built is not None
             assert (built.title, built.snippet) == ("example.com", "")
+
+    @pytest.mark.parametrize(
+        "unseen",
+        [
+            "\u200d",  # a joiner with nothing to join
+            "&zwj;",
+            "\u200f",
+            "\u061c\u0301",  # a directional mark and a lone combining accent
+            "&nbsp;&#xFE0F;",  # a space and a variation selector
+            "\u3000\u180e",
+            "<b>\u200c</b>",
+            "\u200c \u200c",
+            "\u2800\u2800",  # the braille pattern without dots
+        ],
+        ids=ascii,
+    )
+    def test_text_of_which_nothing_can_be_seen_is_empty(self, unseen: str) -> None:
+        """WEB-04: a title of characters that show nothing alone would be a link without a name."""
+        built = result("https://www.example.com/a", title=unseen, snippet=unseen)
+        assert (built.title, built.snippet) == ("example.com", "")
+
+    @pytest.mark.parametrize(
+        "seen",
+        ["\u2764\ufe0f", "a\u0301", "\U0001fae9", "\ue000", "\u2026", "&lt;"],
+        ids=ascii,
+    )
+    def test_what_can_be_seen_stays(self, seen: str) -> None:
+        """WEB-04: an emoji newer than this Python's Unicode tables, or a character of private use, shows a glyph."""
+        assert result("https://example.com/a", title=seen).title != "example.com"
 
 
 class TestDates:

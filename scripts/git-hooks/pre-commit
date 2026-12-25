@@ -41,7 +41,9 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   echo "pre-commit: gitleaks is not installed; scanning the staged changes with $GITLEAKS_IMAGE." >&2
   # The scan reads the diff on stdin: nothing is mounted but the rules, and the container has no network.
   # .gitleaksignore only lists fingerprints of reviewed findings, so its own changes are not scanned.
-  git diff --cached --no-color -U0 -- . ':(exclude).gitleaksignore' |
+  # --no-ext-diff and --no-textconv: a diff tool configured for reading (diff.external, a textconv filter) would
+  # give the scanner its own rendering, which can wrap a secret apart or leave the change out.
+  git diff --cached --no-ext-diff --no-textconv --no-color -U0 -- . ':(exclude).gitleaksignore' |
     docker run --rm -i --network none -v "$PWD/.gitleaks.toml:/gitleaks.toml:ro" "$GITLEAKS_IMAGE" \
       stdin --config /gitleaks.toml --redact --no-banner || refuse_finding
   exit 0

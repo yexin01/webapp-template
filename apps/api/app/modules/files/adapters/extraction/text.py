@@ -26,6 +26,7 @@ _FLAVOURS = {
     "application/json": "application/json",
     "text/tab-separated-values": "text/tab-separated-values",
 }
+_PIECE = 1 << 20
 _SKIPPED = frozenset({"script", "style", "template"})
 _BLOCKS = frozenset(
     [
@@ -122,14 +123,28 @@ def _utf16_without_a_mark(data: bytes) -> str | None:
 
 
 def _decode_otherwise(data: bytes) -> str:
-    """Not UTF-8: as an HTML page declares, else as Windows-1252, which most of what is left is."""
+    """Not all UTF-8: as an HTML page declares; as UTF-8 with the bad bytes marked, if more of it reads as UTF-8 than
+    does not (a stray byte, a character cut off at the end); else as Windows-1252, which most of what is left is."""
     declared = _CHARSET.search(data[:4096])
     if declared:
         try:
             return data.decode(declared.group(1).decode())
         except (LookupError, UnicodeDecodeError, ValueError):
             pass
-    return data.decode("cp1252", errors="replace")
+    return data.decode("utf-8" if _mostly_utf8(data) else "cp1252", errors="replace")
+
+
+def _mostly_utf8(data: bytes) -> bool:
+    """Whether more characters past ASCII read as UTF-8 than bytes do not. Counted a piece at a time: the reading
+    process may not have room to hold a large file decoded twice."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    good = bad = 0
+    for start in range(0, len(data), _PIECE):
+        text = decoder.decode(data[start : start + _PIECE], final=start + _PIECE >= len(data))
+        marked = text.count("\ufffd")
+        bad += marked
+        good += len(text) - len(text.encode("ascii", "ignore")) - marked
+    return good > bad
 
 
 class _Html(HTMLParser):

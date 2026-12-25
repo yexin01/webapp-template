@@ -18,6 +18,7 @@ from app.modules.assistant.domain import (
     REPLAYED_USER_CHARS,
     STORED_RESULT_CHARS,
     Call,
+    ErrorCode,
     MessageRole,
     Part,
     Result,
@@ -37,14 +38,20 @@ _INTERRUPTED = "(This answer was interrupted.)"
 
 def build_history(messages: Sequence[StoredMessage], budget: int = HISTORY_CHARS) -> list[Message]:
     """``messages``, oldest first and ending with the question to answer, as turns that fit in ``budget``
-    characters. The question itself is sent however long it is."""
+    characters. The question itself is sent however long it is.
+
+    A turn that the model or its provider declined is left out whole, its question and its results too: sent again it
+    would be declined again, and with it every later question of the conversation."""
     turns: list[list[Message]] = []
     ids = _Ids()
     for stored in messages:
         if stored.role is MessageRole.USER:
             turns.append([Message.user(stored.text)])
         elif turns:  # an answer whose question is not in the window is dropped
-            turns[-1].extend(_replayed(stored.parts, ids))
+            if stored.error_code == ErrorCode.REFUSED:
+                turns.pop()
+            else:
+                turns[-1].extend(_replayed(stored.parts, ids))
     sizes = [sum(_size(message) for message in turn) for turn in turns]
     while len(turns) > 1 and sum(sizes) > budget:
         turns.pop(0)

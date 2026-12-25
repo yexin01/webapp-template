@@ -589,6 +589,29 @@ def test_how_an_answer_that_is_no_answer_ends(
     assert "".join(part["text"] for part in stored["parts"]) == text
 
 
+def test_a_turn_the_model_declined_is_not_sent_again(make_harness: Callable[..., Harness]) -> None:
+    """A provider that declined a turn would decline every later question that carries it: Anthropic says to take the
+    declined turn out of the history, and a content filter's verdict on the same words does not change."""
+    declined = "words that the provider declines"
+
+    def provider(request: ChatRequest) -> ChatResult:
+        if declined in str(request.messages):
+            return says("", StopReason.REFUSAL)
+        return says("fine")
+
+    harness, model = harness_with(make_harness, provider, provider, provider)
+    conversation = start(harness)
+    events_of(post(harness, conversation, "one"))
+    assert events_of(post(harness, conversation, declined))[-1]["code"] == "refused"
+
+    events = events_of(post(harness, conversation, "two"))
+
+    assert events[-1]["type"] == "completed"
+    assert declined not in str(model.requests[2].messages)
+    # What the user reads keeps the declined question and how it ended.
+    assert [item["error_code"] for item in messages(harness, conversation)] == [None, None, None, "refused", None, None]
+
+
 def test_an_answer_that_breaks_off_keeps_what_was_said_and_says_nothing_of_why(
     make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
 ) -> None:

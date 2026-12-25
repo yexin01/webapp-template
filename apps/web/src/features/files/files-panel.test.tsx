@@ -5,6 +5,7 @@ import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { FIRST_LOOK_MS } from "@/lib/api/use-processing-refresh";
 
+import { formatBytes } from "./describe";
 import { FilesPanel } from "./files-panel";
 import { PROGRESS_EVERY_MS } from "./upload-area";
 import { FakeXhr } from "./xhr.testing";
@@ -981,3 +982,10 @@ describe("words written right to left (Hebrew, Arabic)", () => {
     expect(said?.querySelector("bdi")).toHaveTextContent("חדש.txt");
   });
 });
+
+it.each([
+  [999, "999 B"],
+  [999_499, "999 kB"],
+  [999_500, "1 MB"],
+  [999_960_000, "1 GB"],
+])("says %i bytes as %s", (bytes, said) => expect(formatBytes(bytes)).toBe(said));
