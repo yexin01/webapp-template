@@ -243,7 +243,11 @@ import { pageMetadata } from "@/features/seo";
 
 import { POSTS } from "./posts";
 
-export const metadata = pageMetadata({ title: "Blog", description: "News about the product.", path: "/blog" });
+export const metadata = pageMetadata({
+  title: "Blog",
+  description: "News about the product.",
+  path: "/blog",
+});
 
 export default function BlogPage() {
   return (
