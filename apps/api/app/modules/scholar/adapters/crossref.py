@@ -2,16 +2,24 @@
 
 Facts this relies on, read on 2026-12-25 at https://www.crossref.org/documentation/retrieve-metadata/rest-api/, its
 pages ``access-and-authentication``, ``rest-api-filters`` and ``tips-for-using-the-crossref-rest-api``,
-https://www.crossref.org/documentation/retrieve-metadata/retraction-watch/ and the Swagger document those name as the
-reference, https://api.crossref.org/swagger-docs (version 4.11.3):
+https://www.crossref.org/documentation/retrieve-metadata/retraction-watch/, the Swagger document those name as the
+reference, https://api.crossref.org/swagger-docs (version 4.11.3), the older description at
+https://github.com/CrossRef/rest-api-doc and Crossref's support at https://community.crossref.org/t/2587:
 
-``GET https://api.crossref.org/works`` with ``query``, ``rows``, ``select`` (the document lists the fields that can be
-asked for, and every one asked for here is among them), ``sort`` (``issued``, ``is-referenced-by-count``; relevance
-without it) with ``order``, and ``filter`` (joined by commas: ``from-pub-date`` and ``until-pub-date``, "on or after"
-and "on or before the given date", and ``has-license:true``). ``GET /works/{doi}`` is one work, where the document's
-example writes the DOI's slash as ``%2F``, or a 404; "some records redirect and will return a 301 response", which is
-a DOI that became another's alias. That redirect is not followed (it would send the key wherever it points), so such a
-DOI is answered as one that Crossref has no work for.
+``GET https://api.crossref.org/works`` with ``query``, ``rows`` (at most 1,000), ``select`` (the document lists the
+fields that can be asked for, and every one asked for here is among them) and ``filter`` (joined by commas:
+``from-pub-date`` and ``until-pub-date``, "on or after" and "on or before the given date", and ``has-license:true``).
+
+A query matches a work that holds any one of its words (the support's answer), and the works come in order of
+relevance. A ``sort`` replaces that order (the older description: "If the API call includes a query, then the sort
+order will be by the relevance score", and "Sort sets the field by which results will be sorted"), and the most cited
+of all that any word matched are works on anything. So no ``sort`` is sent: for the newest or the most cited, the
+hundred most relevant works are asked for and put in that order here.
+
+``GET /works/{doi}`` is one work, where the Swagger document's example writes the DOI's slash as ``%2F``, or a 404;
+"some records redirect and will return a 301 response", which is a DOI that became another's alias. That redirect is
+not followed (it would send the key wherever it points), so such a DOI is answered as one that Crossref has no work
+for.
 
 No key is needed. A contact address in the ``User-Agent`` header (``mailto:``) moves the caller to the "polite" pool,
 and a Metadata Plus key goes in ``crossref-api-key: Bearer <key>``. At once, Crossref takes one request from a caller
@@ -50,6 +58,7 @@ from app.modules.scholar.domain import (
     doi_address,
     doi_or_none,
     partial_date,
+    sorted_works,
 )
 
 BASE_URL = "https://api.crossref.org"
@@ -61,7 +70,9 @@ _FIELDS = (
     "DOI,title,subtitle,author,issued,container-title,type,abstract,URL,is-referenced-by-count,page,article-number,"
     "volume,issue,publisher,updated-by,license"
 )
-_SORT = {WorkSort.NEWEST: "issued", WorkSort.MOST_CITED: "is-referenced-by-count"}
+# Of how many of the most relevant works an order is made here: the newest or the most cited of fewer would miss too
+# many. More than any search asks for, three times over (``_ROWS_PER_FREE_WORK``).
+_ORDERED_HERE = 100
 _TYPES = {
     "journal-article": WorkType.ARTICLE,
     "proceedings-article": WorkType.ARTICLE,
@@ -188,6 +199,8 @@ class CrossrefIndex(HttpScholarIndex):
 
     def search(self, search: WorkSearch) -> tuple[Work, ...]:
         rows = search.count * _ROWS_PER_FREE_WORK if search.open_access else search.count
+        if search.sort is not WorkSort.RELEVANCE:
+            rows = _ORDERED_HERE
         params = {"query": search.query, "rows": str(rows), "select": _FIELDS}
         filters = [
             f"from-pub-date:{search.year_from:04d}-01-01" if search.year_from is not None else "",
@@ -196,11 +209,8 @@ class CrossrefIndex(HttpScholarIndex):
         ]
         if any(filters):
             params["filter"] = ",".join(part for part in filters if part)
-        if search.sort in _SORT:
-            params["sort"] = _SORT[search.sort]
-            params["order"] = "desc"
         found = self._fetch("/works", params) or {}
-        return self._works(an_object(found.get("message")).get("items"), _work, most=rows)
+        return sorted_works(self._works(an_object(found.get("message")).get("items"), _work, most=rows), search.sort)
 
     def lookup(self, doi: str) -> Work | None:
         found = self._fetch(f"/works/{self._doi(doi, slashes=False)}", {}, lookup=True)

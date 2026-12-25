@@ -297,7 +297,7 @@ Around the files, do what the index lists under [What the template does around e
 | A lookup | `/works/doi:` and the DOI | `/works/` and the DOI, its slash as `%2F` | `/paper/DOI:` and the DOI |
 | The years | its own (`filter`) | its own (`filter`) | its own (`year`) |
 | Only works free to read | its own (`open_access.is_oa`) | **decided here**: it is asked for three times as many works that have a licence, and a work counts when a Creative Commons licence covers its published version from the first day | its own (`openAccessPdf`) |
-| Newest, most cited | its own (`sort`) | its own (`sort`, `order`) | **made here**, of its 100 most relevant works |
+| Newest, most cited | its own (`sort`) | **made here**, of its 100 most relevant works: its `sort` would replace the order by relevance | **made here**, of its 100 most relevant works |
 | Retracted | says so; its searches leave such works out, a lookup returns them | read from a notice of retraction in the record | does not say: `null` |
 | An abstract | rebuilt from its inverted index | JATS markup, made plain | plain text |
 | A used-up allowance | `429` with `daily_budget`, or one that asks for more than a minute's wait; `402` | `402` | `402` |

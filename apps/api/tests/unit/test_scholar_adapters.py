@@ -613,27 +613,44 @@ class TestCrossref:
 
     def test_the_filters_are_crossref_s_own(self) -> None:
         """SCH-02: whole years. Crossref says which works have a licence, not which are free to read, so more are asked
-        for than are wanted."""
+        for than are wanted, and a hundred when they are put in an order here."""
         search = WorkSearch(query="x", count=5, year_from=2019, year_to=2021, open_access=True)
         _, params = sent(self.request_for(search))
         assert params["filter"] == "from-pub-date:2019-01-01,until-pub-date:2021-12-31,has-license:true"
         assert params["rows"] == "15"
         _, params = sent(self.request_for(WorkSearch(query="x", count=25, open_access=True)))
         assert (params["filter"], params["rows"]) == ("has-license:true", "75")
+        newest = WorkSearch(query="x", count=25, open_access=True, sort=WorkSort.NEWEST)
+        assert sent(self.request_for(newest))[1]["rows"] == "100"
         assert "filter" not in sent(self.request_for(WorkSearch(query="x")))[1]
 
     @pytest.mark.parametrize(
-        ("sort", "words"),
+        ("sort", "ids"),
         [
-            (WorkSort.RELEVANCE, (None, None)),
-            (WorkSort.NEWEST, ("issued", "desc")),
-            (WorkSort.MOST_CITED, ("is-referenced-by-count", "desc")),
+            (WorkSort.RELEVANCE, ["10.5555/a", "10.5555/b"]),
+            (WorkSort.NEWEST, ["10.5555/c", "10.5555/b", "10.5555/a", "10.5555/d"]),
+            (WorkSort.MOST_CITED, ["10.5555/b", "10.5555/c", "10.5555/a", "10.5555/d"]),
         ],
     )
-    def test_the_order_is_crossref_s_own(self, sort: WorkSort, words: tuple[str | None, str | None]) -> None:
-        """SCH-02."""
-        _, params = sent(self.request_for(WorkSearch(query="x", sort=sort)))
-        assert (params.get("sort"), params.get("order")) == words
+    def test_no_order_is_sent_and_it_is_made_here_of_the_hundred_most_relevant(
+        self, sort: WorkSort, ids: list[str]
+    ) -> None:
+        """SCH-02: a query matches a work that holds any one of its words, and ``sort`` replaces the order by
+        relevance: the newest or most cited of all of those would be works on anything. A work without a date, or a
+        count, comes last."""
+        records = [
+            {"DOI": "10.5555/a", "issued": {"date-parts": [[2019, 5, 1]]}, "is-referenced-by-count": 5},
+            {"DOI": "10.5555/b", "issued": {"date-parts": [[2021]]}, "is-referenced-by-count": 90},
+            {"DOI": "10.5555/c", "issued": {"date-parts": [[2021, 3, 9]]}, "is-referenced-by-count": 7},
+            {"DOI": "10.5555/d"},
+        ]
+        with stub_server(lambda _r: (200, answer("crossref", records))) as stub:
+            works = index("crossref", stub.url).search(WorkSearch(query="x", count=2, sort=sort))
+        [request] = stub.requests
+        _, params = sent(request)
+        assert [work.id for work in works] == ids
+        assert not {"sort", "order"} & params.keys()
+        assert params["rows"] == ("2" if sort is WorkSort.RELEVANCE else "100")
 
     def test_a_lookup_writes_the_slash_of_a_doi_as_an_escape(self) -> None:
         """SCH-02: as the reference's example does."""
@@ -1595,12 +1612,15 @@ class TestAnAnswerOfMoreThanWasAskedFor:
         works = built.search(WorkSearch(query=QUERY, count=2, open_access=True))
         assert [work.title for work in works] == [f"Work {number}" for number in range(1, 7)]
 
-    def test_semantic_scholar_is_read_as_far_as_its_hundred_when_the_order_is_made_here(self) -> None:
-        records = [
-            titled("semantic_scholar", number, f"Work {number}") | {"year": 1000 + number} for number in range(1, 501)
-        ]
-        body = answer("semantic_scholar", records)
-        built = answering("semantic_scholar", lambda _r: httpx.Response(200, json=body))
+    @pytest.mark.parametrize("provider", ["crossref", "semantic_scholar"])
+    def test_as_far_as_a_hundred_are_read_when_the_order_is_made_here(self, provider: str) -> None:
+        def dated(number: int) -> dict[str, Any]:
+            year = 1000 + number
+            return {"issued": {"date-parts": [[year]]}} if provider == "crossref" else {"year": year}
+
+        records = [titled(provider, number, f"Work {number}") | dated(number) for number in range(1, 501)]
+        body = answer(provider, records)
+        built = answering(provider, lambda _r: httpx.Response(200, json=body))
         works = built.search(WorkSearch(query=QUERY, count=2, sort=WorkSort.NEWEST))
         assert len(works) == 100
         assert works[0].title == "Work 100"  # the newest of the hundred that were read, not of the five hundred
