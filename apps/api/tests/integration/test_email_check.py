@@ -117,6 +117,15 @@ def test_a_key_that_may_only_send_still_gets_the_test_email(sandbox: Callable[..
     assert len(sender.sent) == 1
 
 
+def test_a_domain_list_too_long_to_read_is_not_called_missing(sandbox: Callable[..., Harness]) -> None:
+    """The domain may be among those the check did not read: the send to the test inbox is what tells."""
+    sender = FakeEmailSender(DomainReport((SendingDomain("other.example", "verified", True),), truncated=True))
+    body = check(sandbox(email_sender=sender), "email")
+    assert body["outcome"] == "passed"
+    assert "more domains than the check reads" in body["summary"]
+    assert len(sender.sent) == 1
+
+
 def test_the_sandbox_check_never_reaches_a_real_inbox(sandbox: Callable[..., Harness]) -> None:
     """The check's own email goes to Resend's test inbox, which the sandbox policy always allows."""
     sender = FakeEmailSender()

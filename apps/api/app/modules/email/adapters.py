@@ -3,9 +3,10 @@
 Facts from Resend's API reference (read 2026-11-04; not exercised against an account here): HTTPS only at
 ``https://api.resend.com``; ``Authorization: Bearer re_...``; a request without a ``User-Agent`` is refused
 with 403; ``POST /emails`` answers ``{"id": ...}`` and takes an ``Idempotency-Key`` of up to 256 characters,
-kept for 24 hours (a repeat with the same payload returns the first ID); ``GET /domains`` lists every domain
-when no ``limit`` is given; a key with sending access only gets ``401 restricted_api_key`` there; 10 requests a
-second per team, with ``retry-after`` on a 429.
+kept for 24 hours (a repeat with the same payload returns the first ID); ``GET /domains`` takes ``limit`` (at most
+100) and ``after``, and says ``has_more`` (read 2026-12-25; without a ``limit`` it returns every domain until
+2027-03-09 and 100 from then on); a key with sending access only gets ``401 restricted_api_key`` there; 10 requests
+a second per team, with ``retry-after`` on a 429.
 
 Attempts share the timeout. A send is retried at most twice, and only when a repeat cannot send a second email:
 the idempotency key makes Resend return the first email for a repeat, so a lost connection, a read timeout, an
@@ -39,6 +40,8 @@ RESEND_API = "https://api.resend.com"
 USER_AGENT = f"python-httpx/{httpx.__version__}"
 _MAX_RETRIES = 2
 _MAX_BACKOFF_SECONDS = 5.0
+_DOMAINS_PER_PAGE = 100  # Resend's maximum
+_MAX_DOMAIN_PAGES = 10
 _RETRIED_STATUSES = frozenset({409, 429, 500, 502, 503, 504})
 _QUOTA_ERRORS = frozenset({"daily_quota_exceeded", "monthly_quota_exceeded"})
 _ERROR_NAME = re.compile(r"[a-z_]{1,64}")
@@ -145,39 +148,40 @@ class ResendEmailSender:
             body["reply_to"] = message.reply_to
         if message.tags:
             body["tags"] = [{"name": name, "value": value} for name, value in message.tags]
-        response = self._request("send", "POST", "/emails", json=body, headers={"Idempotency-Key": idempotency_key})
+        deadline = time.monotonic() + self._timeout
+        headers = {"Idempotency-Key": idempotency_key}
+        response = self._request("send", "POST", "/emails", deadline, json=body, headers=headers)
         email_id = _json(response).get("id")
         if not isinstance(email_id, str) or not email_id:
             raise DependencyUnavailableError("Email is temporarily unavailable.")
         return email_id
 
     def domains(self) -> DomainReport:
-        response = self._request("domains", "GET", "/domains", sending_only_ok=True)
-        if response.status_code == 401:  # restricted_api_key: the key is valid and may only send
-            return DomainReport(sending_only_key=True)
-        rows = _json(response).get("data")
-        if not isinstance(rows, list):  # a proxy's page or a changed API, not an account without domains
-            raise DependencyUnavailableError("Email is temporarily unavailable.")
+        """Every domain of the account, page by page within one timeout, up to ``_MAX_DOMAIN_PAGES`` of them."""
+        deadline = time.monotonic() + self._timeout
         found: list[SendingDomain] = []
-        for row in rows:
-            if not isinstance(row, dict) or not isinstance(row.get("name"), str):
-                continue
-            capabilities = row.get("capabilities")
-            sending = capabilities.get("sending") if isinstance(capabilities, dict) else None
-            status = row.get("status")
-            found.append(
-                SendingDomain(
-                    name=row["name"],
-                    status=status if isinstance(status, str) and _DOMAIN_STATUS.fullmatch(status) else "unknown",
-                    sending=None if sending not in ("enabled", "disabled") else sending == "enabled",
-                )
-            )
-        return DomainReport(tuple(found))
+        after: str | None = None
+        for _ in range(_MAX_DOMAIN_PAGES):
+            params = {"limit": str(_DOMAINS_PER_PAGE)} | ({"after": after} if after else {})
+            response = self._request("domains", "GET", "/domains", deadline, params=params, sending_only_ok=True)
+            if response.status_code == 401:  # restricted_api_key: the key is valid and may only send
+                return DomainReport(sending_only_key=True)
+            body = _json(response)
+            rows = body.get("data")
+            if not isinstance(rows, list):  # a proxy's page or a changed API, not an account without domains
+                raise DependencyUnavailableError("Email is temporarily unavailable.")
+            found.extend(_sending_domains(rows))
+            if body.get("has_more") is not True:
+                return DomainReport(tuple(found))
+            last = rows[-1] if rows else None
+            after = last.get("id") if isinstance(last, dict) else None
+            if not isinstance(after, str) or not after:
+                break
+        return DomainReport(tuple(found), truncated=True)
 
     def _request(
-        self, action: str, method: str, path: str, *, sending_only_ok: bool = False, **kwargs: Any
+        self, action: str, method: str, path: str, deadline: float, *, sending_only_ok: bool = False, **kwargs: Any
     ) -> httpx.Response:
-        deadline = time.monotonic() + self._timeout
         for attempt in range(_MAX_RETRIES + 1):
             delay: float | None
             refused: Exception | None = None
@@ -206,6 +210,25 @@ class ResendEmailSender:
                 raise refused or DependencyUnavailableError("Email is temporarily unavailable.")
             self._sleep(delay)
         raise DependencyUnavailableError("Email is temporarily unavailable.")  # pragma: no cover - the loop raises
+
+
+def _sending_domains(rows: list[Any]) -> list[SendingDomain]:
+    """The rows of one page of ``GET /domains`` that name a domain."""
+    found: list[SendingDomain] = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            continue
+        capabilities = row.get("capabilities")
+        sending = capabilities.get("sending") if isinstance(capabilities, dict) else None
+        status = row.get("status")
+        found.append(
+            SendingDomain(
+                name=row["name"],
+                status=status if isinstance(status, str) and _DOMAIN_STATUS.fullmatch(status) else "unknown",
+                sending=None if sending not in ("enabled", "disabled") else sending == "enabled",
+            )
+        )
+    return found
 
 
 def _json(response: httpx.Response) -> dict[str, Any]:

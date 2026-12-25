@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -544,7 +545,7 @@ def test_retries_stop_at_two_and_within_the_timeout(resend: Any) -> None:
 
 def test_the_domains_are_read_as_resend_lists_them(resend: Any) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert (request.method, request.url.path, request.url.query) == ("GET", "/domains", b"")
+        assert (request.method, request.url.path, request.url.query) == ("GET", "/domains", b"limit=100")
         return httpx.Response(
             200,
             json={
@@ -573,6 +574,53 @@ def test_the_domains_are_read_as_resend_lists_them(resend: Any) -> None:
         )
     )
     assert report.find("EXAMPLE.com") == SendingDomain("example.com", "verified", True)
+
+
+def domain_page(*names: str, has_more: bool, first: int = 1) -> httpx.Response:
+    rows = [{"id": f"d{first + i}", "name": name, "status": "verified"} for i, name in enumerate(names)]
+    return httpx.Response(200, json={"object": "list", "has_more": has_more, "data": rows})
+
+
+def test_the_domains_are_read_page_by_page_within_one_timeout(resend: Any) -> None:
+    """From 2027-03-09 Resend returns 100 domains when no ``limit`` is given, so every page is asked for."""
+    queries: list[bytes] = []
+    budgets: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        queries.append(request.url.query)
+        budgets.append(request.extensions["timeout"]["read"])
+        if "after" not in request.url.params:
+            time.sleep(0.05)
+            return domain_page("a.example", "b.example", has_more=True)
+        return domain_page("example.com", has_more=False, first=3)
+
+    sender, _ = resend(handler)
+    report = sender.domains()
+    assert queries == [b"limit=100", b"limit=100&after=d2"]
+    assert [d.name for d in report.domains] == ["a.example", "b.example", "example.com"]
+    assert not report.truncated
+    assert budgets[1] <= budgets[0] - 0.05  # the pages share the timeout
+
+
+def test_a_domain_list_that_does_not_end_is_cut_and_says_so(resend: Any) -> None:
+    asked: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params.get("after"))
+        return domain_page(f"n{len(asked)}.example", has_more=True, first=len(asked))
+
+    sender, _ = resend(handler)
+    report = sender.domains()
+    assert asked == [None, *(f"d{n}" for n in range(1, 10))]
+    assert report.truncated
+    assert len(report.domains) == 10
+
+
+def test_a_page_that_names_no_next_one_ends_the_list_as_cut(resend: Any) -> None:
+    body = {"has_more": True, "data": [{"name": "a.example", "status": "verified"}]}  # a row without an id
+    sender, _ = resend(lambda request: httpx.Response(200, json=body))
+    report = sender.domains()
+    assert report == DomainReport((SendingDomain("a.example", "verified", None),), truncated=True)
 
 
 def undecodable() -> httpx.Response:

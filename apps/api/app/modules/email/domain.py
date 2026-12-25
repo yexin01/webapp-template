@@ -141,10 +141,13 @@ class SendingDomain:
 
 @dataclass(frozen=True, slots=True)
 class DomainReport:
-    """The account's domains, or, for a key that may only send, nothing: such a key cannot list them."""
+    """The account's domains, or, for a key that may only send, nothing: such a key cannot list them.
+
+    ``truncated`` says the list was cut before its end, so a domain that is not in it may still exist."""
 
     domains: tuple[SendingDomain, ...] = ()
     sending_only_key: bool = False
+    truncated: bool = False
 
     def find(self, name: str) -> SendingDomain | None:
         wanted = name.lower()
