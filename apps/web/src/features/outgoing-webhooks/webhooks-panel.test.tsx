@@ -551,6 +551,14 @@ describe("deliveries", () => {
     expect(rows[3]).toHaveTextContent("Not sent (mock mode)");
   });
 
+  it("ask for no test where none can be sent", async () => {
+    api.listWebhookEndpoints.mockResolvedValue(listing([endpoint()], { sending: "off" }));
+    api.listWebhookDeliveries.mockResolvedValue(page([]));
+    await renderPanel();
+    await userEvent.click(button(`Deliveries ${URL_A}`));
+    expect(await screen.findByText("Nothing was sent yet.")).toBeInTheDocument();
+  });
+
   it("say when one was given up without ever being sent", async () => {
     const never = { response_status: null, failure: "paused" as const, attempts: 0 };
     api.listWebhookDeliveries.mockResolvedValue(page([delivery({ ...never, status: "failed" })]));
