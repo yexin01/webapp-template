@@ -106,7 +106,7 @@ GET /api/v1/llm/usage
  "features": [{"feature": "digests", "used": 53}]}
 ```
 
-It reads the caller's own tokens of today in every workspace, and no one else's. A session that someone else started (impersonation) is refused `403`.
+It reads the caller's own tokens of today in every workspace, and no one else's. A session that someone else started (impersonation) is refused `403`, unless `CLERK_ALLOW_IMPERSONATION=true`.
 
 ```http
 POST /api/v1/llm/check
@@ -161,11 +161,12 @@ from app.kernel.authorization import Access
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.http.schemas import errors
+from app.kernel.strict_input import StrictInput
 from app.kernel.tenancy import TenantContext
 from app.modules.digests.service import DigestsService
 
 
-class Text(BaseModel):
+class Text(StrictInput):  # every request body is one: a test fails a route whose body is not
     text: str
 
 
@@ -191,7 +192,7 @@ def build_router(service: DigestsService, auth: AuthDeps, write_limit: Any) -> A
     return router
 ```
 
-Wire it in `module.py` (`build_router(service, auth, kernel.limit_writes(auth))`) and in `app/bootstrap.py`, after the lines that build `llm`: hand `llm.language_model` and `llm.embeddings` to your builder. In the mock mode this answers without a key. A module from `pnpm new:module` runs its routes inside a request transaction: take the call out of it, as above, and declare the threads as a `Reservation` of 0 request threads ([architecture.md](../architecture.md#calling-a-language-model)).
+Wire it in `module.py` (`build_router(service, auth, kernel.limit_writes(auth))`) and in `app/bootstrap.py`, after the lines that build `llm`: hand `llm.language_model` and `llm.embeddings` to your builder. Then run `pnpm contracts`: the committed OpenAPI document must hold the new route. In the mock mode this answers without a key. A module from `pnpm new:module` runs its routes inside a request transaction: take the call out of it, as above, and declare the threads as a `Reservation` of 0 request threads ([architecture.md](../architecture.md#calling-a-language-model)).
 
 What a caller sees when a call fails: `NotConfiguredError` (`503 NOT_CONFIGURED`: nothing configured, or the provider refused the key or the model), `DependencyUnavailableError` (`503`: down, busy or unreadable; a provider that is still busy after the retries is its subclass `BusyError`, with `retry_after_seconds` when the provider named a time, for work that can come back later: nothing ran), `BudgetExceededError` (`429 BUDGET_EXCEEDED` with `Retry-After`: the day's tokens, or the provider's own quota), `RateLimitedError` (`429`: too many calls this minute, or too many in flight), `ContextTooLongError` (`400 CONTEXT_TOO_LONG`: a caller that can shorten what it sends catches it and tries again).
 
@@ -451,7 +452,7 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 4. Add its dialect to `tests/llm_stubs.py`, so that `test_chat_model_contract.py` runs every case against it, a test file of its own for the request it sends, and its name to `PROVIDERS` in `test_llm_settings.py`.
    Add the file to the pack's `owns` in `scripts/lib/packs.mjs`. <!-- pack:template -->
 
-**Another tool** for a model is the caller's: pass a `ToolSpec` in the request, run the tool when the answer holds a `ToolCall`, and send its `ToolResult` back in the next user message. The `raw` content of the answer goes back with it, unchanged.
+**Another tool** for a model is the caller's: pass a `ToolSpec` in the request, run the tool when the answer holds a `ToolCall`, and send its `ToolResult` back in the next user message. The next request holds the earlier messages, then `result.message` as it came (its `raw` content goes back with it, unchanged), then `Message(Role.USER, …)` with one `ToolResult` for every call, under the same system text and tools. Never run a call marked `malformed` (its arguments were not a JSON object): answer it with `is_error=True`. Bound the loop, and end it with `tool_choice=ToolChoice.NONE` and the tools still listed, never by leaving them out.
 
 ## Limits and cost
 
