@@ -495,7 +495,7 @@ class IdentitySyncService:
             external_user_id = _str(event.data.get("id"))
             if external_user_id is None or not is_valid_external_user_id(external_user_id):
                 return EventStatus.IGNORED, None
-            repo.forget_sign_in_state(external_user_id)
+            repo.invalidate_sign_in_state(external_user_id, now)
             return EventStatus.PROCESSED, None
 
         # pack:api-keys:end

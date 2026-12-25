@@ -49,12 +49,12 @@ class IdentityRepository(Protocol):
 
     # pack:api-keys:start
     def get_sign_in_state(self, user_id: UUID) -> tuple[bool, datetime] | None:
-        """Whether the user was barred from signing in, and when that was read; ``None`` when never read, or when a
-        new read was asked for."""
+        """Whether the user was barred from signing in, and when that read started; ``None`` when nothing was read since
+        the provider last reported a change of the user."""
         ...
 
     def record_sign_in_state(self, user_id: UUID, barred: bool, read_at: datetime) -> None: ...
-    def forget_sign_in_state(self, external_user_id: str) -> None: ...
+    def invalidate_sign_in_state(self, external_user_id: str, at: datetime) -> None: ...
 
     # pack:api-keys:end
 

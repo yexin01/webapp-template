@@ -846,7 +846,8 @@ test("api-keys' identifiers match its module, table, routes, names and key shape
     "if not self._may_sign_in(key.user_id, key.external_user_id):",
     "self.directory.user_may_sign_in(external_user_id)",
     "ALTER TABLE app.users ADD COLUMN sign_in_barred boolean",
-    "repo.forget_sign_in_state(external_user_id)",
+    "repo.invalidate_sign_in_state(external_user_id, now)",
+    "ADD COLUMN sign_in_invalidated_at timestamptz",
   ]) {
     assert.ok(apiKeys.test(own), `not matched: ${own}`);
   }

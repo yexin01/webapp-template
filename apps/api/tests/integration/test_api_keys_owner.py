@@ -160,6 +160,7 @@ def test_a_user_updated_webhook_makes_the_next_request_read_again(make_harness: 
 
     harness.directory.barred.add("user_alice")
     assert clerk_send(harness, "user.updated", {"id": "user_alice"}).status_code == 200
+    harness.clock.advance(seconds=1)  # time passes: only a read that starts after the report is kept
     assert refusal(get(harness, PROJECTS, token)) == unknown_token_refusal(harness)
 
 
@@ -171,8 +172,68 @@ def test_what_a_user_updated_webhook_says_is_not_believed(make_harness: Make) ->
 
     event = {"id": "user_alice", "banned": True, "locked": True}
     assert clerk_send(harness, "user.updated", event).status_code == 200
+    harness.clock.advance(seconds=1)
     assert get(harness, PROJECTS, token).status_code == 200  # the directory was read again, and says the user may
     assert harness.directory.account_reads == 2
+
+
+def test_a_webhook_during_a_read_discards_what_the_read_saw(
+    make_harness: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read under way when Clerk reports a change may have seen the user as before it: it is not kept, and the request
+    that made it is refused with 503, not honoured on it."""
+    harness = make_harness(ON, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
+    alice, _ = world(harness)
+    token = make_key(harness, alice)["key"]
+    reading, answer = threading.Event(), threading.Event()
+    directory = harness.directory
+    real = directory.user_may_sign_in
+
+    def slow(external_user_id: str) -> bool:
+        said = real(external_user_id)  # as Clerk had it before the ban
+        reading.set()
+        assert answer.wait(timeout=30)
+        return said
+
+    monkeypatch.setattr(directory, "user_may_sign_in", slow)
+    answers: list[tuple[int, str | None]] = []
+    request = threading.Thread(target=lambda: answers.append(status(harness, PROJECTS, token)))
+    request.start()
+    try:
+        assert reading.wait(timeout=30)
+        directory.barred.add("user_alice")
+        harness.clock.advance(seconds=1)
+        assert clerk_send(harness, "user.updated", {"id": "user_alice"}).status_code == 200
+    finally:
+        answer.set()
+        request.join(timeout=30)
+    monkeypatch.setattr(directory, "user_may_sign_in", real)
+    assert answers == [(503, "DEPENDENCY_UNAVAILABLE")]
+    harness.clock.advance(seconds=1)
+    assert refusal(get(harness, PROJECTS, token)) == unknown_token_refusal(harness)
+
+
+def test_only_a_read_that_starts_after_the_latest_report_is_trusted(make_harness: Make) -> None:
+    """What was read at the time of a report, or before it, is no longer trusted; and a report never moves back, when an
+    instance whose clock is behind handles a later delivery."""
+    harness = make_harness(ON, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
+    alice, _ = world(harness)
+    token = make_key(harness, alice)["key"]
+    assert get(harness, PROJECTS, token).status_code == 200
+
+    def report() -> None:
+        assert clerk_send(harness, "user.updated", {"id": "user_alice"}).status_code == 200
+
+    report()  # at the instant of the read above
+    assert status(harness, PROJECTS, token) == (503, "DEPENDENCY_UNAVAILABLE")  # nor can a read made now be kept
+    harness.clock.advance(seconds=10)
+    assert get(harness, PROJECTS, token).status_code == 200
+
+    report()
+    harness.clock.advance(seconds=-5)
+    report()  # handled by a clock that is behind: the report stays where it was
+    harness.clock.advance(seconds=1)
+    assert status(harness, PROJECTS, token) == (503, "DEPENDENCY_UNAVAILABLE")
 
 
 @pytest.mark.parametrize("barred", [True, False], ids=["barred", "outage"])

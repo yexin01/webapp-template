@@ -236,21 +236,35 @@ class PgIdentityRepository:
     # -- Whether the provider lets the user sign in ---------------------------------
 
     def get_sign_in_state(self, user_id: UUID) -> tuple[bool, datetime] | None:
-        row = self._one("SELECT sign_in_barred, sign_in_checked_at FROM app.users WHERE id = %s", (user_id,))
-        if row is None or row["sign_in_checked_at"] is None:
+        row = self._one(
+            "SELECT sign_in_barred, sign_in_checked_at, sign_in_invalidated_at FROM app.users WHERE id = %s",
+            (user_id,),
+        )
+        if row is None or (checked_at := row["sign_in_checked_at"]) is None:
             return None
-        return row["sign_in_barred"], row["sign_in_checked_at"]
+        invalidated_at = row["sign_in_invalidated_at"]
+        if invalidated_at is not None and checked_at <= invalidated_at:
+            return None
+        return row["sign_in_barred"], checked_at
 
     def record_sign_in_state(self, user_id: UUID, barred: bool, read_at: datetime) -> None:
-        """What a read that started at ``read_at`` said; an older read that finishes later changes nothing."""
+        """What a read that started at ``read_at`` said: kept only if it started after the latest report of a change,
+        and after the read already kept, so that a slow read never overrides a newer one."""
         self._exec(
-            "UPDATE app.users SET sign_in_barred = %s, sign_in_checked_at = %s "
-            "WHERE id = %s AND (sign_in_checked_at IS NULL OR sign_in_checked_at < %s)",
-            (barred, read_at, user_id, read_at),
+            "UPDATE app.users SET sign_in_barred = %s, sign_in_checked_at = %s WHERE id = %s "
+            "AND (sign_in_checked_at IS NULL OR sign_in_checked_at < %s) "
+            "AND (sign_in_invalidated_at IS NULL OR sign_in_invalidated_at < %s)",
+            (barred, read_at, user_id, read_at, read_at),
         )
 
-    def forget_sign_in_state(self, external_user_id: str) -> None:
-        self._exec("UPDATE app.users SET sign_in_checked_at = NULL WHERE clerk_user_id = %s", (external_user_id,))
+    def invalidate_sign_in_state(self, external_user_id: str, at: datetime) -> None:
+        """The provider reported a change of the user at ``at``: what was read then or before is no longer trusted.
+        The time is never erased, and GREATEST (which ignores NULL) never moves it back."""
+        self._exec(
+            "UPDATE app.users SET sign_in_invalidated_at = GREATEST(sign_in_invalidated_at, %s) "
+            "WHERE clerk_user_id = %s",
+            (at, external_user_id),
+        )
 
     # pack:api-keys:end
 

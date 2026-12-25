@@ -381,7 +381,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A key works for whoever holds it, until it is revoked or expires. No list of addresses and no second factor binds it to its program.
 - A ban, a lock, a deprovisioning or a deletion at Clerk reaches a key when the API next reads the user: at most `MEMBERSHIP_MAX_STALENESS_SECONDS` (300 s) after its last read, or at the next request once Clerk's `user.updated` or `user.deleted` has arrived. Until then the key works. A session ends within about a minute.
 - Past that bound, a Clerk that cannot be read refuses every key (`503`): an outage of Clerk's API longer than the bound stops them.
-- With `user.updated` subscribed, each of its deliveries adds a row to `identity_events`, which nothing prunes.
+- With `user.updated` subscribed, a delivery that arrives while a user is being read from Clerk makes that request `503` (the next one reads again), so a program that updates users very often can make their keys answer `503`; and each delivery adds a row to `identity_events`, which nothing prunes.
 - Clerk locks an account after failed sign-ins (by default 10, for one hour), so anyone who knows a user's sign-in identifier can stop that user's keys for the lock's length. Fail closed was chosen.
 - What the API takes from Clerk's user (`banned`, `locked`, `deprovisioned`, and a `404` for a user Clerk no longer knows) is from the documentation of the Backend API's user object and its specification (read 2026-12-25), never observed against a real instance.
 - A key comes back when its owner may sign in again, and when a removed member is added again, until it is revoked or expires: to end a user's keys for good, revoke them (`python -m app.cli api-keys revoke --user <id>`).
