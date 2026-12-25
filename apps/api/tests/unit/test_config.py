@@ -171,6 +171,7 @@ PERCENT_ESCAPE = ("it has a '%' that is not followed by two hex digits", "Encode
 NOT_A_NUMBER = ("the port is not a number",)
 NOT_UTF8 = ("a percent-escape in it decodes to bytes that are not UTF-8",)
 AT_SIGN = ("the host or the database name contains an '@'",)
+LINE_BREAK = ("it has a line break or a tab in it",)
 
 
 def unknown_parameter(key: str) -> tuple[str, ...]:
@@ -181,6 +182,13 @@ def unknown_parameter(key: str) -> tuple[str, ...]:
 # pieces a password splits into) contains "leak" or is "4821". The one thing a message may name is the key of a query
 # parameter that other clients use and libpq does not know (FOREIGN_PARAMETERS), and those keys never contain "leak".
 URL_FAULTS = [
+    # A line break or a tab in a URL is not a separator: libpq keeps it, as the last character of the database name,
+    # the password, the host or a parameter, and every connection then fails. A value read from a file ends in one.
+    pytest.param("postgresql://LEAKU:LEAKA@leakhost.invalid/leakdb\n", LINE_BREAK, id="trailing-newline"),
+    pytest.param("postgresql://LEAKU:LEAKB@leakhost.invalid/leakdb\r\n", LINE_BREAK, id="trailing-crlf"),
+    pytest.param("postgresql://LEAKU:LEAKC@leakhost.invalid/leakdb?sslmode=require\t", LINE_BREAK, id="tab-in-query"),
+    pytest.param("postgresql://LEAKU:LEAKD\n@leakhost.invalid/leakdb", LINE_BREAK, id="wrapped-password"),
+    pytest.param("postgresql://LEAKU:LEAKE@leakhost.invalid\n/leakdb", LINE_BREAK, id="wrapped-host"),
     # A "%" that starts no escape, in the password and elsewhere: libpq's reason quotes the part it is in.
     pytest.param(
         "postgresql://LEAKU:pa%ssw0rdLEAKA@leakhost.invalid/leakdb", PERCENT_ESCAPE, id="percent-escape-in-the-password"
@@ -490,6 +498,7 @@ def test_a_driver_only_query_parameter_is_refused_with_a_message_that_names_the_
         "postgresql://u:p@db.example.com/app?ssl=true",  # libpq's spelling of sslmode=require for JDBC URLs
         "postgresql://u:p@db.example.com/app?requiressl=1",
         "host=localhost user=u password=100% dbname=app",  # "%" starts no escape outside a URL
+        "host=localhost port=5432 dbname=app user=u\n",  # between keys and values a newline is a space
     ],
 )
 def test_well_formed_database_urls_are_accepted(url: str) -> None:

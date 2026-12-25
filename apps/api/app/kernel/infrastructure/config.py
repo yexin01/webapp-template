@@ -97,6 +97,8 @@ def database_url_invalid(name: str) -> str:
 
 # libpq reads a string that starts with one of these as a URL, and any other string as key=value pairs.
 _URL_PREFIXES = ("postgresql://", "postgres://")
+# In a URL libpq keeps these as part of the value they are in. (Between the pairs of a key=value string they separate.)
+_LINE_BREAK_OR_TAB = re.compile(r"[\r\n\t]")
 # A "%" that two hex digits do not follow. libpq decodes percent-escapes in every part of a URL, and in nothing else.
 _BAD_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 # libpq's scan for the user information: up to the first "@" or "/", and it is user information only if that is an "@".
@@ -154,6 +156,12 @@ def database_url_problem(name: str, url: str) -> str | None:
     what libpq returns, and the decoder's own message quotes the byte and where it is: that fault is named, and
     nothing of the decoder's message is shown.
     """
+    if url.startswith(_URL_PREFIXES) and _LINE_BREAK_OR_TAB.search(url):
+        return _not_a_valid_url(
+            name,
+            "it has a line break or a tab in it, which would become part of a value. Remove it (a value read from a "
+            "file, or pasted from a wrapped line, often carries one)",
+        )
     if url.startswith(_URL_PREFIXES) and _BAD_PERCENT_ESCAPE.search(url):
         return _not_a_valid_url(
             name,
