@@ -37,7 +37,8 @@ from app.modules.scholar.domain import NOT_A_DOI, Work, WorkPartError, doi_in_pa
 logger = logging.getLogger(__name__)
 
 # Twenty-five works with a hundred authors each, and the institutions of each author, are a megabyte or two. More
-# than this is not read.
+# than this is not read. Read into objects, a byte of an answer can take 25 of memory (measured: an answer of empty
+# objects), so this bound is about 200 MB for each call in flight.
 MAX_RESPONSE_BYTES = 8_000_000
 _MAX_RETRIES = 2
 # A search and a lookup only read, so trying one again costs at most a second request.

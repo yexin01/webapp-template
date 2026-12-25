@@ -385,6 +385,8 @@ What the indexes' own pages said about their allowances, as read on 2026-12-25; 
 
 The application's limits bound its own calls only, and they do not follow an index's pace: an index that slows the caller down (`429`) is tried again twice and then answered as `503`.
 
+Memory: an answer is read up to 8 MB. Read into objects, a byte of an answer can take 25 bytes of memory (measured on 1 MB of empty objects, the costliest answer found), so an index that sent 8 MB of them would take about 200 MB until the works are made, for each call in flight; `SCHOLAR_MAX_CONCURRENT_SEARCHES` is how many there are. The size of a real answer was never measured.
+
 The terms under which each index gives its records (what may be kept or passed on, and what must be attributed) were not read for this pack: read them before real users search. The pack's search keeps no work. Code of your own that stores one is bound by those terms.
 The assistant is such code: it keeps what its tools returned in the conversation. <!-- pack:assistant -->
 
