@@ -70,7 +70,8 @@ def test_a_text_answer_is_kept_without_what_shows_nothing_and_the_space_around_i
     assert checked_text("  A summ\u200bary.\r\nTwo lines. \n", cut=False) == "A summary.\nTwo lines."
 
 
-@pytest.mark.parametrize("answer", ["", "  \n", "\u200b\u2060"])
+# The last two are a space that is not ASCII and a selector after it, which selects nothing there.
+@pytest.mark.parametrize("answer", ["", "  \n", "\u200b\u2060", "\u00a0\ufe0f", "\u3000\U000e0100\n"], ids=ascii)
 def test_an_empty_text_answer_is_unusable(answer: str) -> None:
     assert problems(checked_text, answer, cut=False) == ("The answer is empty.",)
 
@@ -274,6 +275,7 @@ def test_a_value_is_cleaned_and_a_choice_is_written_as_the_request_wrote_it() ->
     assert values["items"] == 3
     assert isinstance(values["items"], int)
     assert values["total"] == 7
+    assert checked_values(answered(customer="\u00a0\ufe0fAda\u3000\ufe0f"), FIELDS)["customer"] == "Ada"
 
 
 @pytest.mark.parametrize(
@@ -310,6 +312,9 @@ def test_a_value_is_cleaned_and_a_choice_is_written_as_the_request_wrote_it() ->
         ({"amounts": None}, '"amounts" is required: the list has at least one value from the text.'),
         ({"customer": None}, '"customer" is required: it is a text from the text, not null and not empty.'),
         ({"customer": "  "}, '"customer" is required: it is a text from the text, not null and not empty.'),
+        # A space that is not ASCII and a selector after it: nothing of it shows.
+        ({"customer": "\u00a0\ufe0f"}, '"customer" is required: it is a text from the text, not null and not empty.'),
+        ({"tags": ["a", "\u00a0\ufe0f"]}, '"tags" is a list of values that are each a text, none of them empty.'),
         ({"total": None}, '"total" is required: it is a number from the text, not null and not empty.'),
     ],
 )
@@ -323,6 +328,34 @@ def test_a_number_larger_than_a_number_holds_is_unusable() -> None:
     assert problems(checked_values, answer, FIELDS) == ('"total" is a number.',)
     assert problems(checked_values, answer.replace("1e999", "-1e999"), FIELDS) == ('"total" is a number.',)
     assert problems(checked_values, answer.replace("1e999", "Infinity"), FIELDS)[0].startswith("The answer is not one")
+
+
+def test_a_whole_number_of_more_digits_than_a_number_holds_is_unusable_and_never_a_failure_of_the_application() -> None:
+    """JSON sets no limit to the digits of a whole number, and a parser reads four hundred of them as an ``int``. A
+    text can make a model write one. Asked whether it is finite, such an ``int`` raised ``OverflowError``, so the
+    request ended as a 500 where the answer is one that cannot be used."""
+    huge = "1" + "0" * 400
+    as_number = answered(total=0).replace('"total": 0', f'"total": {huge}')
+    assert problems(checked_values, as_number, FIELDS) == ('"total" is a number.',)
+    assert problems(checked_values, as_number.replace(huge, f"-{huge}"), FIELDS) == ('"total" is a number.',)
+    as_integer = answered(items=0).replace('"items": 0', f'"items": {huge}')
+    assert problems(checked_values, as_integer, FIELDS) == ('"items" is a whole number.',)
+    in_a_list = answered(amounts=[0]).replace('"amounts": [0]', f'"amounts": [1, {huge}]')
+    assert problems(checked_values, in_a_list, FIELDS) == (
+        '"amounts" is a list of values that are each a number, none of them empty.',
+    )
+
+
+def test_a_whole_number_is_kept_as_long_as_a_number_holds_it() -> None:
+    """The bound is the one of every reader of JSON that has one kind of number: a power of two below 2**1024."""
+    most = 2**1023
+    answer = answered(total=0, items=0, amounts=[0])
+    for name in ("total", "items"):
+        answer = answer.replace(f'"{name}": 0', f'"{name}": {most}')
+    values = checked_values(answer.replace('"amounts": [0]', f'"amounts": [-{most}]'), FIELDS)
+    assert (values["total"], values["items"], values["amounts"]) == (most, most, (-most,))
+    too_large = answered(items=0).replace('"items": 0', f'"items": {2 * most}')
+    assert problems(checked_values, too_large, FIELDS) == ('"items" is a whole number.',)
 
 
 def test_a_missing_field_and_an_extra_one_are_unusable() -> None:

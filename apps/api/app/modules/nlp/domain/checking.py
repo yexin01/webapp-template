@@ -18,8 +18,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from app.kernel.text import one_line, visible
-from app.modules.nlp.domain.model import Field, FieldType, Label, Scalar, Value
+from app.modules.nlp.domain.model import Field, FieldType, Label, Scalar, Value, shown, whole_line
 
 MAX_PROBLEMS = 10  # of one answer that the model is told
 
@@ -44,7 +43,7 @@ class Unusable(Exception):  # noqa: N818 - an answer, not an error of the applic
 def checked_text(answer: str, *, cut: bool, most: int | None = None) -> str:
     """A summary or a translation: without the characters that show nothing, not empty, not ``cut`` at the limit of
     its tokens, and no longer than ``most`` characters when a length was asked for."""
-    text = visible(answer).strip()
+    text = shown(answer)
     if not text:
         raise Unusable(_EMPTY)
     if cut:
@@ -87,7 +86,7 @@ def checked_labels(answer: str, labels: Sequence[Label], multiple: bool, *, cut:
 
 
 def _folded(name: str) -> str:
-    return one_line(name, len(name) + 1).casefold()
+    return whole_line(name).casefold()
 
 
 # -- Fields ----------------------------------------------------------------------------------------------------------
@@ -184,16 +183,16 @@ def _one(field: Field, raw: object) -> Scalar | None:
             if isinstance(raw, bool):
                 return raw
         case FieldType.NUMBER:
-            if isinstance(raw, int | float) and not isinstance(raw, bool) and math.isfinite(raw):
+            if isinstance(raw, int | float) and not isinstance(raw, bool) and _held(raw):
                 return raw
         case FieldType.INTEGER:
-            if isinstance(raw, int) and not isinstance(raw, bool):
+            if isinstance(raw, int) and not isinstance(raw, bool) and _held(raw):
                 return raw
             if isinstance(raw, float) and raw.is_integer():
                 return int(raw)
         case FieldType.STRING:
             if isinstance(raw, str):
-                return visible(raw).strip() or None
+                return shown(raw) or None
         case FieldType.DATE:
             if isinstance(raw, str):
                 written = raw.strip()
@@ -211,6 +210,16 @@ def _one(field: Field, raw: object) -> Scalar | None:
     raise wrong
 
 
+def _held(number: float) -> bool:
+    """Whether the one kind of number JSON's readers have, a double, holds ``number``. JSON sets no limit to the
+    digits of a whole number and the parser reads hundreds of them as an ``int``: of one that no double holds the
+    question alone raises, and a client that reads numbers as JavaScript does would be given infinity."""
+    try:
+        return math.isfinite(number)
+    except OverflowError:
+        return False
+
+
 def _exists(year: int, month: int, day: int) -> bool:
     try:
         datetime.date(year, month, day)
@@ -226,7 +235,7 @@ def checked_object(answer: str, *, cut: bool = False) -> Mapping[str, object]:
     """The one JSON object the answer is, with or without a fence of Markdown around it. Not one with a key twice (a
     reader would see the first value, and a parser keeps the last) or with a number JSON does not have. What its
     keys and values are is for the caller to check."""
-    text = _unfenced(visible(answer).strip())
+    text = _unfenced(shown(answer))
     if not text:
         raise Unusable(_EMPTY)
     if cut:

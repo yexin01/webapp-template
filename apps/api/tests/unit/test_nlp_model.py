@@ -3,9 +3,15 @@ that no error repeats what was sent (TXT-06)."""
 
 from __future__ import annotations
 
+import itertools
+import sys
+import time
+import unicodedata
+
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
+from app.kernel.text import visible
 from app.modules.nlp.domain import (
     LANGUAGES,
     MAX_DESCRIPTION_LENGTH,
@@ -28,8 +34,18 @@ from app.modules.nlp.domain import (
     output_tokens_for,
     part_words_for,
 )
+from app.modules.nlp.domain.model import shown, whole_line
 
 SECRET = "Ada Lovelace 4111"  # what a request holds, and what no message may repeat
+# A space that is not ASCII and a variation selector after it, which selects nothing there: the kernel's rule for
+# what shows nothing keeps the pair, and takes the selector out once the space before it is gone.
+NBSP, WIDE, SELECTOR, SELECTOR_17 = "\u00a0", "\u3000", "\ufe0f", "\U000e0100"
+
+
+def named(value: object) -> str:
+    """A text as the name of a case: in ASCII, and of a long one its start and its length."""
+    written = ascii(value)
+    return written if len(written) <= 48 else f"{written[:48]} of {len(str(value))}"
 
 
 def refusal(call: object, *arguments: object) -> str:
@@ -50,9 +66,79 @@ def test_a_text_is_read_without_what_shows_nothing_and_without_the_space_around_
     assert clean_text("  a\u200bb\r\nc \n", 10) == "ab\nc"
 
 
-@pytest.mark.parametrize("text", ["", "   ", "\n\t", "\u200b\u2060", "\x00"])
+@pytest.mark.parametrize(
+    "text",
+    ["", "   ", "\n\t", "\u200b\u2060", "\x00", NBSP + SELECTOR, f"{WIDE}{SELECTOR_17}\n", (NBSP + SELECTOR) * 500],
+    ids=named,
+)
 def test_a_text_that_shows_nothing_is_refused(text: str) -> None:
     assert refusal(clean_text, text, 10) == "The text is empty."
+
+
+@pytest.mark.parametrize("text", ["\u200d", "\u0301"], ids=named)
+def test_a_joiner_or_an_accent_alone_is_taken_as_a_text(text: str) -> None:
+    """What the guide says the pack does not do: scripts and emoji need these between their letters, so the kernel
+    keeps one, and the pack does not ask whether anything of a text can be seen."""
+    assert clean_text(text, 10) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "cleaned"),
+    [
+        (f"{NBSP}{SELECTOR} text", "text"),
+        (f"{WIDE}{SELECTOR_17}abc", "abc"),
+        (f"text{NBSP}{SELECTOR}", "text"),
+        ((NBSP + SELECTOR) * 40 + "x" + (NBSP + SELECTOR) * 40, "x"),
+        (f"a{NBSP}{SELECTOR}b", f"a{NBSP}b"),
+        (f"{NBSP}\u2764{SELECTOR}", f"\u2764{SELECTOR}"),  # a heart in its emoji form: there the selector selects
+        (f" 1{SELECTOR}\u20e3 ", f"1{SELECTOR}\u20e3"),  # a keycap
+        (f"\u00e9{SELECTOR}{NBSP}z", f"\u00e9{SELECTOR}{NBSP}z"),
+    ],
+    ids=named,
+)
+def test_a_text_cleaned_twice_is_the_text_cleaned_once(text: str, cleaned: str) -> None:
+    """The route cleans a text to count it, the service cleans what it is given, and a text of another module is
+    cleaned once: each has to read the same text. A selector after a space selects nothing, and with the space
+    around the text gone a second cleaning took out what the first had kept and counted."""
+    assert clean_text(text, 100) == cleaned
+    assert clean_text(cleaned, 100) == cleaned
+
+
+def test_every_short_text_of_spaces_selectors_and_joiners_is_the_same_cleaned_twice() -> None:
+    """Every text of up to four of these: three kinds of space, a line break, two selectors, a joiner, a letter
+    with and without an accent, and a digit, which a keycap starts with. As a text and as a line."""
+    alphabet = (NBSP, WIDE, " ", "\n", SELECTOR, SELECTOR_17, "\u200d", "a", "\u00e9", "1")
+    differing = []
+    for length in range(1, 5):
+        for letters in itertools.product(alphabet, repeat=length):
+            once, line = shown("".join(letters)), whole_line("".join(letters))
+            if not (shown(once) == once == visible(once) and whole_line(line) == line == shown(line)):
+                differing.append(ascii("".join(letters)))
+    assert differing == []
+
+
+def test_the_selectors_that_go_after_a_space_are_the_kernels() -> None:
+    """The pack names the selectors once more, to take one out after a space. To the kernel a selector is what goes
+    at the start of a text and stays after a letter that is not ASCII: of the marks and the format characters, the
+    kinds a selector is of, the pack takes out after a space exactly those."""
+    differing = []
+    for code in range(sys.maxunicode + 1):
+        mark = chr(code)
+        if unicodedata.category(mark) not in ("Mn", "Me", "Cf") or visible(f"\u00e9{mark}x") != f"\u00e9{mark}x":
+            continue  # no mark, or one that never stays
+        if (visible(f"{mark}x") == "x") != (shown(f"\u00e9{NBSP}{mark}x") == f"\u00e9{NBSP}x"):
+            differing.append(f"U+{code:04X}")
+    assert differing == []
+
+
+def test_cleaning_a_text_takes_time_that_grows_with_it_and_no_faster() -> None:
+    """Pairs of which each cleaning of the kernel's takes one off the start: cleaning until nothing changes would
+    read the text once for each pair. The most characters a request may hold. Processor time of this thread."""
+    text = (NBSP + SELECTOR) * 200_000
+    started = time.thread_time()
+    message = refusal(clean_text, text, 200_000)
+    assert time.thread_time() - started < 2.0
+    assert message == "The text is empty."
 
 
 def test_a_text_is_counted_after_it_is_cleaned() -> None:
@@ -101,6 +187,21 @@ def test_a_name_or_a_description_that_is_too_long_is_refused_and_never_cut() -> 
         "A value of field 1 is empty or longer than 60 characters."
     )
     assert clean_labels([Label("a"), Label("b", "word " * 40)])[1].description == ("word " * 40).strip()
+
+
+def test_a_name_cleaned_twice_is_the_name_cleaned_once_and_one_that_shows_nothing_is_no_name() -> None:
+    """A line makes one space of every run of whitespace, so there a selector that stood after a space that is not
+    ASCII came to stand after one that is, where a second cleaning took it out."""
+    labels = clean_labels([Label(f"urgent{NBSP}{SELECTOR}now", f"an{WIDE}{SELECTOR_17}answer"), Label("later")])
+    assert labels == (Label("urgent now", "an answer"), Label("later", ""))
+    assert clean_labels(labels) == labels
+    assert refusal(clean_labels, [Label("a"), Label(NBSP + SELECTOR)]) == "Label 2 needs a name of 1 to 60 characters."
+    choice = Field(
+        "state", FieldType.CHOICE, f"{NBSP}{SELECTOR}", values=(f"open{NBSP}{SELECTOR}", f"{WIDE}{SELECTOR}no")
+    )
+    assert clean_fields([choice]) == (Field("state", FieldType.CHOICE, "", values=("open", "no")),)
+    nothing = Field("state", FieldType.CHOICE, values=("open", NBSP + SELECTOR))
+    assert refusal(clean_fields, [nothing]) == "A value of field 1 is empty or longer than 60 characters."
 
 
 def test_a_label_at_its_bounds_is_taken() -> None:

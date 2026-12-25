@@ -58,13 +58,15 @@ from app.modules.nlp.domain import (
 )
 from app.modules.nlp.service import TextService
 
-# What an operation that asks the model can answer (besides 422, and the 413 and 500 of any operation): 400 a text
-# the model declined to work on, or one longer than the model reads at once; 429 every place taken, the caller's
-# operations of the minute, or a limit or a budget of the model's; 503 no model configured, a provider that cannot
-# be reached, an answer that failed its check twice, or a text that needs more time than a request has. Redaction
-# asks no model. An organization route also answers 404 to a caller who is not a member (TEN-05).
+# What an operation that asks the model can answer (besides 422, and the 413 and 500 of any operation): 400 a body
+# the framework could not read (JSON that is not UTF-8), a text the model declined to work on, or one longer than
+# the model reads at once; 429 every place taken, the caller's operations of the minute, or a limit or a budget of
+# the model's; 503 no model configured, a provider that cannot be reached, an answer that failed its check twice,
+# or a text that needs more time than a request has. Redaction asks no model: its 400 is the body that could not be
+# read, which every route that takes a body answers. An organization route also answers 404 to a caller who is not
+# a member (TEN-05).
 MODEL_ERRORS = errors(400, 401, 403, 429, 503)
-REDACTION_ERRORS = errors(401, 403, 429, 503)
+REDACTION_ERRORS = errors(400, 401, 403, 429, 503)
 LANGUAGE_ERRORS = errors(401, 403, 503)
 NOT_A_MEMBER = errors(404)
 

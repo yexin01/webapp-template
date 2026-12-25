@@ -20,10 +20,12 @@ from app.modules.llm.api import ChatRequest, ChatResult, StopReason
 from app.modules.nlp.domain import LANGUAGES, OUT_OF_TIME, REFUSED, SUMMARY_NOW, TRANSLATION_NOW, UNUSABLE
 from tests.conftest import Harness
 from tests.llm_fakes import ScriptedChatModel, Step, says
+from tests.openapi_contract import Contract
 
 pytestmark = pytest.mark.db
 
 API = "/api/v1"
+CONTRACT = Contract()
 ACME = "org_acme"
 GUIDE = Path(__file__).parents[4] / "docs/features/nlp.md"
 MOCK = "This is the mock model: LLM_MODE is mock, so no provider was called. You wrote: "
@@ -242,6 +244,7 @@ OUT_OF_BOUNDS: list[tuple[str, dict[str, Any]]] = [
     ("summarize", {}),
     ("summarize", {"text": ""}),
     ("summarize", {"text": " \u200b\n"}),
+    ("summarize", {"text": "\u00a0\ufe0f"}),  # a space and a selector after it, which selects nothing there
     ("summarize", {"text": "x" * 200_001}),
     ("summarize", {"text": 7}),
     ("summarize", {"text": TEXT, "length": "huge"}),
@@ -256,6 +259,7 @@ OUT_OF_BOUNDS: list[tuple[str, dict[str, Any]]] = [
     ("classify", {"text": TEXT, "labels": [{"name": f"label {n}"} for n in range(51)]}),
     ("classify", {"text": TEXT, "labels": [{"name": "same"}, {"name": "SAME"}]}),
     ("classify", {"text": TEXT, "labels": [{"name": "  "}, {"name": "b"}]}),
+    ("classify", {"text": TEXT, "labels": [{"name": "\u00a0\ufe0f"}, {"name": "b"}]}),
     ("classify", {"text": TEXT, "labels": [{"name": "x" * 61}, {"name": "b"}]}),
     ("classify", {"text": TEXT, "labels": [{"name": "a", "description": "d" * 201}, {"name": "b"}]}),
     ("classify", {"text": TEXT, "labels": [{"name": "a", "weight": 2}, {"name": "b"}]}),
@@ -284,6 +288,7 @@ OUT_OF_BOUNDS: list[tuple[str, dict[str, Any]]] = [
     ("translate", {"text": "x" * 50_001, "target": "de"}),
     ("redact", {}),
     ("redact", {"text": "\n"}),
+    ("redact", {"text": "\u3000\U000e0100\n"}),
     ("redact", {"text": "x" * 200_001}),
     ("redact", {"text": TEXT, "kinds": []}),
     ("redact", {"text": TEXT, "kinds": ["email", "email"]}),
@@ -322,6 +327,29 @@ def test_a_refused_request_repeats_nothing_of_what_was_sent(harness: Harness) ->
     for refused in refusals:
         assert refused.status_code == 422
         assert "diagnosis" not in refused.text.lower()
+
+
+@every_operation
+@both_contexts
+def test_a_body_that_cannot_be_read_is_the_400_the_contract_declares(
+    make_harness: Callable[..., Harness], operation: str, context: str
+) -> None:
+    """API-07: the framework refuses a body it cannot read (JSON that is not UTF-8) before a rule of the pack sees
+    it, on every operation, redaction included. The contract declares that answer for each of them, no model is
+    asked and nothing of the caller's minute is used."""
+    model = ScriptedChatModel()
+    h = make_harness({"nlp_calls_per_user_per_minute": 1}, chat_model=model)
+    alice = member(h)
+    unreadable = {**alice, "content-type": "application/json"}
+
+    unread = h.client.post(path(operation, context), content=b'{"text": "\xff\xfe\x80"}', headers=unreadable)
+
+    assert problem(unread) == (400, "INVALID_REQUEST")
+    declared = CONTRACT.operation("POST", path(operation, context))
+    assert declared is not None
+    assert "400" in declared.spec["responses"], sorted(declared.spec["responses"])
+    assert model.requests == []
+    assert run(h, alice, "redact").status_code == 200  # the one operation of this minute was not used up
 
 
 # -- The order of the limits (TXT-02) --------------------------------------------------------------------------------
@@ -425,6 +453,32 @@ def test_a_second_answer_that_passes_the_check_is_the_answer(make_harness: Calla
     h = make_harness(chat_model=model)
     answer = run(h, member(h), "classify").json()
     assert (answer["labels"], answer["run"]["calls"], answer["run"]["input_tokens"]) == (["hours"], 2, 20)
+
+
+def test_a_whole_number_no_number_holds_is_an_answer_that_cannot_be_used(make_harness: Callable[..., Harness]) -> None:
+    """TXT-04: JSON sets no limit to the digits of a whole number, and a text can make a model write four hundred of
+    them. That is an answer that failed its check, a 503 like any other and never a failure of the application; the
+    largest whole number that a number holds is returned as it was written."""
+    fields = [{"name": "total", "type": "number"}, {"name": "items", "type": "integer"}]
+    huge = "1" + "0" * 400
+    most = 2**1023
+    model = ScriptedChatModel(
+        says(f'{{"total": {huge}, "items": 1}}'),
+        says(f'{{"total": 1, "items": {huge}}}'),
+        says(f'{{"total": {most}, "items": {most}}}'),
+    )
+    h = make_harness(chat_model=model)
+    alice = member(h)
+
+    failed = run(h, alice, "extract", fields=fields)
+    kept = run(h, alice, "extract", fields=fields)
+
+    assert problem(failed) == (503, "DEPENDENCY_UNAVAILABLE")
+    assert failed.json()["detail"] == UNUSABLE
+    assert huge not in failed.text
+    assert kept.status_code == 200
+    assert kept.json()["values"] == {"total": most, "items": most}
+    assert len(model.requests) == 3
 
 
 @every_model_operation
