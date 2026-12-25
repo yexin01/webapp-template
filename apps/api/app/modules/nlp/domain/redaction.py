@@ -18,7 +18,10 @@ the earlier its kind looks.
 
 Every pattern starts only where a run of its characters starts, and what it tries from there is bounded, so the work
 grows with the length of the text and no faster. Where something else follows a match, the match ends there: it is
-not refused for it. Standard library and kernel only.
+not refused for it. What is taken off a run of digits because it has the form of something else (the hour of a time,
+the minutes before a number) can make a match shorter, and is never the reason that there is none: where the rest
+is no match and the whole run is one, the whole run is taken. A date as ISO 8601 writes it is the one form that is
+never a part of a number. Standard library and kernel only.
 """
 
 from __future__ import annotations
@@ -26,7 +29,8 @@ from __future__ import annotations
 import ipaddress
 import re
 import unicodedata
-from collections.abc import Callable, Collection, Iterator, Mapping
+from bisect import bisect_right
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import accumulate
@@ -71,13 +75,19 @@ def redact(text: str, kinds: Collection[Kind] = ALL_KINDS) -> Redacted:
 
     The text is first cleaned of the characters that hide or reorder text (the kernel's ``visible``), and comes back
     without them. The few the kernel keeps, because a script or an emoji needs them, stay where nothing is taken out.
+
+    A kind that is not asked for leaves nothing in clear that another kind asked for would take: a number that is a
+    phone number after a plus when phone numbers are looked for is a card number when they are not.
     """
     text = visible(text)
     read, places = _as_read(text)
+    phones = Kind.PHONE in kinds
     claimed: list[tuple[int, int, Kind]] = []
     for kind, find in _PASSES:
         if kind not in kinds:
             continue
+        if phones:
+            find = _BESIDE_PHONES.get(find, find)
         found: list[tuple[int, int, Kind]] = []
         at = 0
         for start, end, _ in (*claimed, (len(read), len(read), kind)):
@@ -170,7 +180,10 @@ def _at(text: str, index: int) -> str:
 
 
 def _in_a_word(character: str) -> bool:
-    return character.isalnum() or character == "_"
+    """Whether ``character`` is one that the name of a program or an order number is written with. The letters of
+    other scripts are not: a text written without spaces between its words (Chinese, Japanese, Korean) has a letter
+    directly before a number and directly after it."""
+    return character.isascii() and (character.isalnum() or character == "_")
 
 
 def _digit(character: str) -> bool:
@@ -204,8 +217,8 @@ _IBAN_LENGTHS = {
     )
     for country in countries.split()
 }
-# Where a run of letters and digits starts, or directly after the word IBAN.
-_IBAN_START = re.compile(r"(?:(?<![^\W_])|(?<=[Ii][Bb][Aa][Nn]))[A-Za-z]{2}[0-9]{2}")
+# Where a run of ASCII letters and digits starts, or directly after the word IBAN.
+_IBAN_START = re.compile(r"(?:(?<![A-Za-z0-9])|(?<=[Ii][Bb][Aa][Nn]))[A-Za-z]{2}[0-9]{2}")
 # After the country and the check digits: the rest of that country's length. Before any character there may be a
 # space or two, a dash, or the end of a line.
 _IBAN_REST = {
@@ -219,8 +232,8 @@ def _ibans(text: str) -> Iterator[Span]:
     and the checksum of ISO 7064 (mod 97-10). Unbroken, in groups with spaces or dashes, or over the end of a line,
     in either case.
 
-    It starts where a run of letters and digits starts, or directly after the word IBAN, and ends with its country's
-    length whatever follows: the checksum, which one text in ninety-seven passes, is the evidence.
+    It starts where a run of ASCII letters and digits starts, or directly after the word IBAN, and ends with its
+    country's length whatever follows: the checksum, which one text in ninety-seven passes, is the evidence.
     """
     after = 0
     for start in _IBAN_START.finditer(text):
@@ -260,7 +273,11 @@ _EMAIL = re.compile(
 def _emails(text: str) -> Iterator[Span]:
     """Email addresses. One ends at its last label, whatever follows (an underscore, a dash, a digit), and starts at
     most 64 characters before its at sign, the most a local part has. An apostrophe is a part of one (o'brien@) and
-    not its start, where it is a quotation mark."""
+    not its start, where it is a quotation mark.
+
+    A local part has no space in it. So of a number written in groups directly before an at sign
+    (``020 7946 0958@example.com``) the last group is the address's, and the groups before it are left to the kinds
+    that look after this one, which do not see a number in them."""
     for found in _EMAIL.finditer(text):
         start = max(found.start(), found.end("local") - _LONGEST_LOCAL_PART)
         while text[start] == "'" and start + 1 < found.end("local"):
@@ -281,8 +298,8 @@ def _v6(text: str) -> Iterator[Span]:
     """IPv6 addresses, as ``ipaddress`` parses them (whether a text is an address; never which kind of address it
     is): compressed, with an IPv4 tail, with a zone. The brackets around one stay.
 
-    A letter directly before or after one refuses it, unlike the other kinds: the names of a program have the same
-    form (``fd::File``), and half a name under a mark helps nobody.
+    An ASCII letter directly before or after one refuses it, unlike the other kinds: the names of a program have
+    the same form (``fd::File``), and half a name under a mark helps nobody.
     """
     for run in _V6_RUN.finditer(text):
         start, end = run.span()
@@ -311,7 +328,7 @@ def _v6(text: str) -> Iterator[Span]:
 
 def _v4(text: str) -> Iterator[Span]:
     """IPv4 addresses: four parts from 0 to 255 of three digits at most, that are not part of a longer dotted number
-    (``1.2.3.4.5``) and do not follow a letter (``v1.2.3.4``). What follows one ends it."""
+    (``1.2.3.4.5``) and do not follow an ASCII letter (``v1.2.3.4``). What follows one ends it."""
     for run in _DOTTED.finditer(text):
         start, end = run.span()
         if end - start not in _V4_LENGTH or (start and _in_a_word(text[start - 1])):
@@ -330,49 +347,77 @@ _FIRST_GROUPS = 3  # every group of a card but its last has at least three digit
 _GROUPS = re.compile(r"(?<![0-9])[0-9]+(?:[ -][0-9]+)*")
 _BETWEEN_GROUPS = re.compile(r"[ -]")
 _DOUBLED = str.maketrans(_DIGITS, "0246813579")  # a digit, and the sum of the digits of its double
-_PHONE_FIRST = 8  # after a plus, the first eight digits are a phone number's
-_LONGER_THAN_A_PHONE = 16  # and a number of fifteen digits at most is one
 
 
-def _cards(text: str) -> Iterator[Span]:
+def _cards(text: str, phones: Sequence[Span] = ()) -> Iterator[Span]:
     """Card numbers: 13 to 19 digits that pass the Luhn checksum and do not start with 0, unbroken or in groups.
 
     A card is some whole groups of a run: from the left the first group that starts one, and of the numbers that
     start there the longest. So an expiry date, a security code or an order number beside it does not hide it, and
-    sixteen digits inside a longer unbroken number are no card. No card is made of the digits around a decimal
-    point or of one digit repeated (sixteen zeros pass the checksum). After a plus, what could be a phone number is
-    one: no card starts in its first eight digits, but for one of sixteen digits or more from the plus on.
+    sixteen digits inside a longer unbroken number are no card. No card is one digit repeated (sixteen zeros pass
+    the checksum).
+
+    What stands before or after the run changes nothing, with one exception: one unbroken number directly after a
+    digit and a point is the fraction of a decimal number (``0.4111111111111111``), and a fraction printed in full
+    passes the checksum one time in ten.
+
+    ``phones`` are the phone numbers that will be taken after this pass (``_cards_beside_phones``), in their order.
     """
+    phone_starts = [start for start, _ in phones]
     for run in _GROUPS.finditer(text):
         first, last = run.span()
         if last - first < _CARD_DIGITS.start:
             continue
         groups = _BETWEEN_GROUPS.split(run.group())
+        if len(groups) == 1 and first >= 2 and text[first - 1] == "." and text[first - 2] in _DIGITS:
+            continue
         starts = list(accumulate((len(group) + 1 for group in groups), initial=first))
-        # The digits after a decimal point, and those before one.
-        skipped = {0} if first >= 2 and text[first - 1] == "." and text[first - 2] in _DIGITS else set()
-        if last + 1 < len(text) and text[last] == "." and text[last + 1] in _DIGITS:
-            skipped.add(len(groups) - 1)
-        barred = 0  # how many groups hold the first digits of a phone number
-        if first and text[first - 1] == "+":
-            digits = 0
-            while barred < len(groups) and digits < _PHONE_FIRST:
-                digits += len(groups[barred])
-                barred += 1
         at = 0
         while at < len(groups):
-            least = _LONGER_THAN_A_PHONE if barred and at == 0 else _CARD_DIGITS.start
-            end = None if at in skipped or 0 < at < barred else _card_ends(groups, at, skipped, least)
+            end = _card_ends(groups, at)
             if end is None:
                 at += 1
-            else:
-                yield starts[at], starts[end - 1] + len(groups[end - 1])
-                at = end
+                continue
+            start, stop = starts[at], starts[end - 1] + len(groups[end - 1])
+            phone = bisect_right(phone_starts, start) - 1
+            if phone >= 0 and phones[phone][1] > start:  # it starts inside a phone number
+                ends = phones[phone][1]
+                if ends >= stop or _card_starts_later(groups, starts, at, ends):
+                    at += 1
+                    continue
+            yield start, stop
+            at = end
 
 
-def _card_ends(groups: list[str], at: int, skipped: set[int], least: int) -> int | None:
-    """The index after the last group of the longest card of ``least`` digits or more that starts with group ``at``,
-    if one does."""
+def _cards_beside_phones(text: str) -> Iterator[Span]:
+    """Card numbers where phone numbers are looked for after them.
+
+    A plus says that a phone number starts, so what the phone finder takes from a plus on is left to it
+    (``_with_a_plus`` itself is asked, so that the two cannot disagree): fifteen digits that pass the checksum are a
+    phone number after a plus. A number that reaches past what the phone finder takes is a card
+    (``+1 4111 1111 1111 1111``: seventeen digits are no phone number), and of several such numbers the one that
+    starts last: a phone number and a card side by side are each whole, though the last groups of the one pass the
+    checksum with the first groups of the other one time in ten.
+
+    Without phone numbers among the kinds a plus changes nothing (``redact``): nobody would take what is left.
+    """
+    return _cards(text, list(_with_a_plus(text)))
+
+
+def _card_starts_later(groups: list[str], starts: list[int], at: int, phone_ends: int) -> bool:
+    """Whether a card that reaches past the phone number that ends at ``phone_ends`` starts after group ``at``: in
+    that number, or directly after it."""
+    for index in range(at + 1, len(groups)):
+        end = _card_ends(groups, index)
+        if end is not None and starts[end - 1] + len(groups[end - 1]) > phone_ends:
+            return True
+        if starts[index] >= phone_ends:
+            break
+    return False
+
+
+def _card_ends(groups: list[str], at: int) -> int | None:
+    """The index after the last group of the longest card that starts with group ``at``, if one does."""
     if groups[at][0] == "0":
         return None
     digits = 0
@@ -380,9 +425,9 @@ def _card_ends(groups: list[str], at: int, skipped: set[int], least: int) -> int
     for index in range(at, len(groups)):
         size = len(groups[index])
         digits += size
-        if digits > _LONGEST_CARD or index in skipped:
+        if digits > _LONGEST_CARD:
             break
-        if digits >= least and digits in _CARD_DIGITS and _is_card("".join(groups[at : index + 1])):
+        if digits in _CARD_DIGITS and _is_card("".join(groups[at : index + 1])):
             best = index + 1
         if size < _FIRST_GROUPS:  # a short group can only be the last one
             break
@@ -404,39 +449,59 @@ _WHOLE = 10  # a number with a plus that has this many digits can be whole
 _FEWEST_NATIONAL = 9
 _UNBROKEN = range(10, 13)
 # +44 20 7946 0958, +1 (202) 555-0100, +1.202.555.0100, +49 30 / 1234567: a plus, then groups of digits with a
-# space, a dash, a dot, a slash or a parenthesis between them.
-_PLUS = re.compile(r"(?<![\w+])\+[0-9]+(?:(?: ?\(|\) ?| ?/ ?|[ .-])[0-9]+)*")
-_JOINS = "./-"  # what joins two groups of digits into one thing: a date, a decimal number, the end of a number
+# space, a dash, a dot, a slash or a parenthesis between them. Not the plus of a sum, directly after a digit.
+_PLUS = re.compile(r"(?<![0-9])\+[0-9]+(?:(?: ?\(|\) ?| ?/ ?|[ .-])[0-9]+)*")
 # 020 7946 0958, (202) 555-0100, 030/1234567: groups of digits with one space or one dash between them. The first one
-# may stand in parentheses, or before a slash when it starts with 0, as an area code is written.
-_NATIONAL = re.compile(r"(?<!\w)(?:\([0-9]{1,5}\) ?|0[0-9]{1,5} ?/ ?)?[0-9]+(?:[ -][0-9]+)*")
+# may stand in parentheses, or before a slash when it starts with 0, as an area code is written. A run starts where
+# digits start, and at an opening parenthesis whatever stands before it (1(202) 555-0100).
+_NATIONAL = re.compile(r"(?:(?<![0-9])|(?=\())(?:\([0-9]{1,5}\) ?|0[0-9]{1,5} ?/ ?)?[0-9]+(?:[ -][0-9]+)*")
+_SLASH_AHEAD = re.compile(r" ?/ ?[0-9]")
 _DIGIT_GROUP = re.compile(r"[0-9]+")
 # A date as ISO 8601 writes it is no part of a phone number.
 _DATE = re.compile(r"(?<![0-9])[12][0-9]{3}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?![0-9])")
+# A date with its year, as it stands after a number: 25.12.2026, 12/25/2026, 2026-12-25.
+_DATE_AHEAD = re.compile(
+    r"(?:(?:19|20)[0-9]{2}([./-])[0-9]{1,2}\1[0-9]{1,2}|[0-9]{1,2}([./-])[0-9]{1,2}\2(?:19|20)[0-9]{2})(?![0-9])"
+)
+# The forms of a time, 10:30 and 10:30:00. An hour has one or two digits and is 23 at most, and two digits follow
+# its colon. Minutes and seconds are two digits after an hour and a colon, or after an hour, minutes and a colon;
+# the hour starts a word of its own, or follows the T of a timestamp.
+_LAST_HOUR = 23
+_MINUTES_AHEAD = re.compile(r":[0-5][0-9](?![0-9])")
+_CLOCK_BEHIND = re.compile(r"(?:(?<![0-9A-Za-z_.:])|(?<=[0-9]T))(?:[01]?[0-9]|2[0-3])(?::[0-5][0-9])?:\Z")
+_LONGEST_CLOCK = len("10:30:")
 
 
 def _with_a_plus(text: str) -> Iterator[Span]:
-    """Phone numbers with a plus: 8 to 15 digits, in whole groups from the plus on.
+    """Phone numbers with a plus: 8 to 15 digits, in whole groups from the plus on. A plus directly after a digit
+    is the plus of a sum (``1+2025550100``); after anything else it starts a number (``Tel+44 20 7946 0958``).
 
     The plus says that a number starts, and nothing says where it ends, so it ends where something else starts: at
-    the hour of a time (``+44 20 7946 0958 10:30``), and, once it has ten digits, at a group that a dot, a dash or a
-    slash joins to the next (a date, a decimal number).
+    the time after it (``+44 20 7946 0958 10:30``), at the group that would make it longer than fifteen digits, and,
+    once it has ten digits, at a date with its year (``+44 20 7946 0958 25.12.2026``).
     """
     for run in _PLUS.finditer(text):
-        end = digits = 0
-        inside = False  # whether the group before is joined to this one
-        for group in _DIGIT_GROUP.finditer(text, run.start(), run.end()):
-            after = group.end()
-            joins = after < run.end() and text[after : after + 2].lstrip()[:1] in _JOINS
-            if digits + after - group.start() >= _PLUS_DIGITS.stop or (joins and not inside and digits >= _WHOLE):
-                break
-            if _at(text, after) == ":" and _digit(_at(text, after + 1)):
-                break
-            digits += after - group.start()
-            end = after
-            inside = joins
-        if digits in _PLUS_DIGITS:
+        groups = [group.span() for group in _DIGIT_GROUP.finditer(text, run.start(), run.end())]
+        before = _before_the_time(text, groups)
+        end = _plus_ends(text, groups[:before])
+        if end is None and before < len(groups):
+            end = _plus_ends(text, groups)
+        if end is not None:
             yield run.start(), end
+
+
+def _plus_ends(text: str, groups: list[Span]) -> int | None:
+    """Where the number of ``groups`` after a plus ends, when it is one."""
+    digits = 0
+    end = None
+    for since, to in groups:
+        if digits + to - since >= _PLUS_DIGITS.stop:
+            break
+        if digits >= _WHOLE and text[since - 1] == " " and _DATE_AHEAD.match(text, since):
+            break
+        digits += to - since
+        end = to
+    return end if digits in _PLUS_DIGITS else None
 
 
 def _national(text: str) -> Iterator[Span]:
@@ -445,49 +510,136 @@ def _national(text: str) -> Iterator[Span]:
     write a number from within the country.
 
     Nothing but its form says that such a number is one, and a run of digits that holds a number and more is taken
-    whole: a number beside it cannot be told from a part of it. What belongs to something else is left out of the
-    run first: a date, the hour of a time, the whole part of a decimal number, and the groups joined to a name
-    (``ORD-2024-000123456``, ``#12345-678``).
+    whole: a number beside it cannot be told from a part of it. A comma or a point after it ends it, whatever
+    follows (a row of a table has its numbers between commas). What has the form of something else is left out of
+    the run: a date as ISO 8601 writes it, the time after the number (``020 7946 0958 10:30``) and the minutes of
+    the time before it (``10:30 020 7946 0958``). And a run without a space that is joined to what stands before it
+    is left alone, as the end of a name (``ORD-2024-000123456``, ``#12345-678901``, ``SKU12345-678901``) or the
+    fraction of a decimal number (``0.0123456789``). With a space in it, such a run is a number after a label
+    (``T-020 7946 0958``, ``Tel020 7946 0958``).
+
+    Not found, by this design: an unbroken number that does not start with one 0 (``2025550100``); groups with
+    points between them and no plus (``202.555.0100``); a number joined to a word before it without a space in it
+    (``cell-202-555-0100``, ``Fax/07700900123``); and the last group of a number when it has the form of an hour
+    before a colon and two digits and the groups before it are a number without it (``01 23 45 67 89 18:30`` keeps
+    its ``18``, as ``020 7946 0958 10:30`` keeps its ``10``).
+
+    Taken for a number, though it may be none: an amount of nine digits or more written with spaces
+    (``123 456 789,50``), a row of numbers (``12 13 14 15 16``), a name with numbers that goes on after a space
+    (``#12345-678 2 items``), and a date and a time written with spaces (``2024 12 31 23:59``). The form does not
+    tell them from a number, and a number left in clear costs more than a mark too many.
     """
-    for run in _NATIONAL.finditer(text):
+    at = 0
+    while (run := _NATIONAL.search(text, at)) is not None:
         first, last = run.span()
-        if last - first <= _FEWEST_NATIONAL:
-            continue
-        at = first
-        for date in _DATE.finditer(text, first, last):
-            yield from _number(text, at, date.start())
-            at = date.end()
-        yield from _number(text, at, last)
+        found: list[Span] = []
+        rest = _NATIONAL.search(text, first + 2) if _starts_with_minutes(text, first, last) else None
+        if rest is not None:  # what follows the minutes is a run of its own
+            found, at = _of_the_run(text, *rest.span())
+        if not found:
+            found, at = _of_the_run(text, first, last)
+        yield from found
+
+
+def _of_the_run(text: str, first: int, last: int) -> tuple[list[Span], int]:
+    """The phone numbers of the run ``text[first:last]``, and where the next run is looked for.
+
+    A run ends before a slash. When its last group is an area code before one (``34 030/1234567``), a number starts
+    there: it is a run of its own when the groups before it are a number (``020 7946 0958 030/1234567``), and a part
+    of this run when they are not.
+    """
+    code = _area_code_at_the_end(text, first, last)
+    if code is not None:
+        found = list(_numbers(text, first, code[0]))
+        if found:
+            return found, code[0]
+        last = code[1]
+    return list(_numbers(text, first, last)), last
+
+
+def _area_code_at_the_end(text: str, first: int, last: int) -> Span | None:
+    """The run that starts with the last group of ``text[first:last]``, when that group is an area code before a
+    slash, other groups stand before it, and the run is a number."""
+    if not _SLASH_AHEAD.match(text, last):
+        return None
+    start = last
+    while start > first and text[start - 1] in _DIGITS:
+        start -= 1
+    run = _NATIONAL.match(text, start) if start > first else None
+    if run is None or run.end() <= last or next(_numbers(text, *run.span()), None) is None:
+        return None
+    return run.span()
+
+
+def _numbers(text: str, first: int, last: int) -> Iterator[Span]:
+    """The phone numbers of the run ``text[first:last]``: one, or one on each side of a date."""
+    if last - first <= _FEWEST_NATIONAL:
+        return
+    at = first
+    for date in _DATE.finditer(text, first, last):
+        yield from _number(text, at, date.start())
+        at = date.end()
+    yield from _number(text, at, last)
 
 
 def _number(text: str, first: int, last: int) -> Iterator[Span]:
-    """The phone number that the groups of ``text[first:last]`` are, without those that belong to something else."""
+    """The phone number that the groups of ``text[first:last]`` are, without those that belong to a time."""
     groups = [group.span() for group in _DIGIT_GROUP.finditer(text, first, last)]
     if not groups:
         return
-    low, high = 0, len(groups)
     start = first if text[first] == "(" else groups[0][0]
-    before, earlier = _at(text, start - 1), _at(text, start - 2)
-    if before == "#" or (before in ("-", "/") and _in_a_word(earlier)) or (before in (".", ":") and _digit(earlier)):
-        # The first group is the end of a name, of a decimal number or of a time, and so is every group a dash joins
-        # to it.
-        low = 1
-        while low < high and text[groups[low][0] - 1] == "-":
-            low += 1
-    after = groups[-1][1]
-    if _at(text, after) in (".", ",", ":") and _digit(_at(text, after + 1)):
-        # The last group is the whole part of a decimal number or the hour of a time.
-        high -= 1
-        while high > low and text[groups[high][0] - 1] == "-":
-            high -= 1
-    kept = groups[low:high]
-    if len(kept) == 1:
-        since, to = kept[0]
-        if to - since not in _UNBROKEN or text[since] != "0" or text[since + 1] == "0":
+    kept = groups[: _before_the_time(text, groups)]
+    if start == groups[0][0] and " " not in text[start : (kept or groups)[-1][1]]:
+        before, earlier = _at(text, start - 1), _at(text, start - 2)
+        if (
+            before == "#"
+            or _in_a_word(before)
+            or (before in ("-", "/") and _in_a_word(earlier))
+            or (before == "." and _digit(earlier))
+        ):
+            # The end of a name or of a decimal number, which has no space in it. With one, the run is a number
+            # after a label (``T-020 7946 0958``) or after the number of a list item (``1.020 7946 0958``).
             return
-    elif sum(to - since for since, to in kept) < _FEWEST_NATIONAL:
-        return
-    yield (start if low == 0 else kept[0][0]), kept[-1][1]
+    if _is_number(text, kept):
+        yield start, kept[-1][1]
+    elif len(kept) < len(groups) and _is_number(text, groups):
+        yield start, groups[-1][1]
+
+
+def _is_number(text: str, groups: list[Span]) -> bool:
+    """Whether ``groups`` have the form of a phone number without a plus."""
+    if len(groups) == 1:
+        since, to = groups[0]
+        return to - since in _UNBROKEN and text[since] == "0" and text[since + 1] != "0"
+    return sum(to - since for since, to in groups) >= _FEWEST_NATIONAL
+
+
+def _before_the_time(text: str, groups: list[Span]) -> int:
+    """How many of ``groups`` stand before the time that ends the run: all of them when none does.
+
+    The last group is the hour of a time when it has the form of one and a colon and two digits follow it. The
+    hours that a dash joins to it are of the same time (``9-10:30``). A time stands apart from the number, after a
+    space: an hour joined to the number by anything else is a group of the number.
+    """
+    last = len(groups) - 1
+    if last < 0 or not (_is_hour(text, groups[last]) and _MINUTES_AHEAD.match(text, groups[last][1])):
+        return len(groups)
+    while last and text[groups[last][0] - 1] == "-" and _is_hour(text, groups[last - 1]):
+        last -= 1
+    return last if last == 0 or text[groups[last][0] - 1] == " " else len(groups)
+
+
+def _is_hour(text: str, group: Span) -> bool:
+    since, to = group
+    return to - since <= 2 and int(text[since:to]) <= _LAST_HOUR
+
+
+def _starts_with_minutes(text: str, first: int, last: int) -> bool:
+    """Whether the run ``text[first:last]`` goes on after a first group that is the minutes or the seconds of the
+    time that stands directly before it."""
+    if last - first < 4 or text[first] not in "012345" or _digit(text[first + 2]) or text[first + 1] not in _DIGITS:
+        return False
+    return _CLOCK_BEHIND.search(text, max(0, first - _LONGEST_CLOCK), first) is not None
 
 
 _PASSES: tuple[tuple[Kind, Finder], ...] = (
@@ -499,3 +651,5 @@ _PASSES: tuple[tuple[Kind, Finder], ...] = (
     (Kind.PHONE, _with_a_plus),
     (Kind.PHONE, _national),
 )
+# The finder that stands in for another when phone numbers are among the kinds asked for.
+_BESIDE_PHONES: dict[Finder, Finder] = {_cards: _cards_beside_phones}

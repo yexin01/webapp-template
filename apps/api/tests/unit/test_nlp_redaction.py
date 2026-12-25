@@ -2,13 +2,16 @@
 are exact, and that the work grows with the text and no faster.
 
 Every value here is documented test data: the card networks' published test numbers, the examples of the IBAN
-registry, ``example.com`` and its relatives (RFC 2606), telephone numbers reserved for drama and tests, and the
-address blocks reserved for documentation (RFC 5737, RFC 3849).
+registry, ``example.com`` and its relatives (RFC 2606), telephone numbers reserved for drama and tests or that
+count up or down as the placeholder of a form does, and the address blocks reserved for documentation (RFC 5737,
+RFC 3849).
 """
 
 from __future__ import annotations
 
+import re
 import time
+from collections.abc import Collection, Iterator
 
 import pytest
 
@@ -64,8 +67,7 @@ def test_a_card_number_is_found_however_its_groups_are_written(number: str) -> N
         "4111  1111  1111  1111",  # two spaces between groups
         "4111 - 1111 - 1111 - 1111",
         "4111.1111.1111.1111",
-        "0.4111111111111111",  # the digits after a decimal point
-        "4111111111111111.5",
+        "0.4111111111111111",  # the fraction of a decimal number, which a float printed in full is
         "0000 0000 0000 0000",  # one digit repeated passes the checksum and is no card
         "0000 0000 0000 0018",  # passes it too, and no card number starts with 0
         "4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1",  # groups of one digit
@@ -95,6 +97,10 @@ def test_what_follows_a_card_number_ends_it() -> None:
     assert only(Kind.CARD, "card4111111111111111_") == "card[card]_"
     assert only(Kind.CARD, "4111 1111 1111 1111.") == "[card]."
     assert only(Kind.CARD, "4111 1111 1111 1111.com") == "[card].com"
+    assert only(Kind.CARD, "4111111111111111.5") == "[card].5"
+    assert only(Kind.CARD, "4111 1111 1111 1111.5") == "[card].5"
+    assert only(Kind.CARD, "4111 1111 1111 1111:30") == "[card]:30"
+    assert only(Kind.CARD, "4111 1111 1111 1111,45") == "[card],45"
     # The mark of a footnote is no digit of the number before it, and stays.
     assert only(Kind.CARD, "4111 1111 1111 1111\u00b9") == "[card]\u00b9"
     assert only(Kind.CARD, "4111 1111 1111 111\u00b9") == "4111 1111 1111 111\u00b9"
@@ -105,7 +111,69 @@ def test_after_a_plus_a_number_is_a_card_only_when_it_is_too_long_for_a_phone_nu
     assert redact("+4111 1111 1111 1111") == Redacted("+[card]", counts(card=1))
     assert redact("+4111111111111111") == Redacted("+[card]", counts(card=1))
     assert redact("+3782 822463 10005") == Redacted("[phone]", counts(phone=1))  # fifteen digits that pass
+    assert redact("+378282246310005") == Redacted("[phone]", counts(phone=1))
     assert redact("+4222222222222") == Redacted("[phone]", counts(phone=1))  # thirteen
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("+378282246310005", "+[card]"),
+        ("+3782 822463 10005", "+[card]"),
+        ("+4222222222222", "+[card]"),
+        ("+1 4222222222222", "+1 [card]"),
+        ("+1 4111 1111 1111 1111", "+1 [card]"),
+        ("+4111 1111 1111 1111", "+[card]"),
+    ],
+)
+def test_a_plus_changes_nothing_about_a_card_when_phone_numbers_are_not_asked_for(text: str, expected: str) -> None:
+    """What the caller did not ask for is no reason to leave a number in clear: nobody would take what the card
+    finder left to the phone finder."""
+    assert redact(text, [Kind.CARD]) == Redacted(expected, counts(card=1))
+    assert redact(text, [Kind.CARD, Kind.EMAIL, Kind.IBAN, Kind.IP]) == Redacted(expected, counts(card=1))
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "found"),
+    [
+        # Seventeen and eighteen digits from the plus on are no phone number, and the phone finder would stop inside
+        # the card.
+        ("+1 4111 1111 1111 1111", "+1 [card]", {"card": 1}),
+        ("+44 4111 1111 1111 1111", "+44 [card]", {"card": 1}),
+        ("+1 4111-1111-1111-1111", "+1 [card]", {"card": 1}),
+        # The phone finder takes all of these, whatever follows them.
+        ("+1 4222222222222", "[phone]", {"phone": 1}),
+        ("+1 4222222222222:30", "[phone]:30", {"phone": 1}),
+        ("+1 4222222222222,45", "[phone],45", {"phone": 1}),
+        ("+1 4222222222222.5", "[phone]", {"phone": 1}),
+        ("+378282246310005:30", "[phone]:30", {"phone": 1}),
+        # A time after it is not the phone number's, and a card is not a part of a time.
+        ("+1 4222222222222 10:30", "[phone] 10:30", {"phone": 1}),
+        # A phone number and a card side by side: each is whole.
+        ("+44 20 7946 0958 4111 1111 1111 1111", "[phone] [card]", {"phone": 1, "card": 1}),
+        ("+1 202 555 0100 4111-1111-1111-1111", "[phone] [card]", {"phone": 1, "card": 1}),
+    ],
+)
+def test_after_a_plus_a_card_is_left_to_the_phone_finder_only_where_that_takes_all_of_it(
+    text: str, expected: str, found: dict[str, int]
+) -> None:
+    assert redact(text) == Redacted(expected, counts(**found))
+
+
+def luhn(digits: str) -> bool:
+    doubled = [int(digit) * 2 for digit in digits[-2::-2]]
+    return (sum(map(int, digits[-1::-2])) + sum(double // 10 + double % 10 for double in doubled)) % 10 == 0
+
+
+def test_a_phone_number_and_a_card_side_by_side_are_each_whole_when_their_digits_pass_the_checksum_together() -> None:
+    """One time in ten, the last groups of a phone number and the first groups of the card after it pass the
+    checksum together. After a plus the phone finder says where the phone number ends, and a card starts there."""
+    card = "4111 1111 1111 1111"
+    phones = [f"+1 202 555 01{last:02d}" for last in range(100)]  # the numbers reserved for drama
+    together = [phone for phone in phones if luhn(f"555 01{phone[-2:]} 4111 1111 1111".replace(" ", ""))]
+    assert together  # 555 01xx 4111 1111 1111 is fifteen digits in whole groups: a card by its form
+    for phone in phones:
+        assert redact(f"{phone} {card}") == Redacted("[phone] [card]", counts(phone=1, card=1)), phone
 
 
 # -- IBANs -----------------------------------------------------------------------------------------------------------
@@ -352,9 +420,16 @@ def test_a_phone_number_is_found(number: str) -> None:
         "0012345678",  # an identifier filled up with zeros
         "012345678",  # nine digits
         "0123456789012",  # thirteen
-        "0.0123456789",  # the digits after a decimal point
-        "123 456 789.50",  # amounts, with a decimal point and with a decimal comma
-        "123 456 789,50",
+        "0.0123456789",  # the fraction of a decimal number
+        "1.07700900123",
+        "202.555.0100",  # groups with points between them, and no plus
+        "cell-202-555-0100",  # joined to a word before it, without a space in it: the form of a name
+        "Fax/07700900123",
+        "x202-555-0100",
+        "Tel07700900123",
+        "SKU12345-678901",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "ref T-2024-000123456",
         "05/12/2026",
         "https://example.com/2024/0123456789/",
     ],
@@ -371,9 +446,11 @@ def test_what_is_no_phone_number_is_left_alone(text: str) -> None:
         ("10:30 020 7946 0958", "10:30 [phone]"),  # a time before it, and after it
         ("020 7946 0958 10:30", "[phone] 10:30"),
         ("+44 20 7946 0958 10:30", "[phone] 10:30"),
-        ("3.5 020 7946 0958", "3.5 [phone]"),  # a decimal number
-        ("020 7946 0958 3.5", "[phone] 3.5"),
-        ("+44 20 7946 0958 9.30", "[phone] 9.30"),
+        ("10:30:15 020 7946 0958", "10:30:15 [phone]"),
+        ("2026-12-25T10:30 020 7946 0958", "2026-12-25T10:30 [phone]"),
+        ("020 7946 0958 9-10:30", "[phone] 9-10:30"),  # the hours of a time
+        ("+44 20 7946 0958 9-10:30", "[phone] 9-10:30"),
+        ("020 7946 0958 23:59", "[phone] 23:59"),
         ("+44 20 7946 0958 25.12.2026", "[phone] 25.12.2026"),  # a date written with dots
         ("+1 202 555 0100 2026-12-25", "[phone] 2026-12-25"),
         ("+12025550100 12/25/2026", "[phone] 12/25/2026"),
@@ -406,6 +483,147 @@ def test_a_run_of_digits_that_holds_a_phone_number_and_more_is_taken_whole(text:
     """Without a plus nothing says where a number starts or ends in such a run, and a part of one left in the text
     would be worse than a postcode under the mark."""
     assert redact(f"see {text} there", [Kind.PHONE]) == Redacted("see [phone] there", counts(phone=1))
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A row of a table has its numbers between commas: a comma ends a number and takes nothing from it.
+        ("Ann Lee,202-555-0100,45", "Ann Lee,[phone],45"),
+        ("Ann Lee,020 7946 0958,45", "Ann Lee,[phone],45"),
+        ("Jan,123 456 789,34", "Jan,[phone],34"),
+        ("(202) 555-0100,45", "[phone],45"),
+        ("202-555-0100,2024", "[phone],2024"),
+        ("020 7946 0958,020 7946 0959", "[phone],[phone]"),
+        ("0044 20 7946 0958,45", "[phone],45"),
+        ("0049 151 2345 6789,3", "[phone],3"),
+        # A point: nothing tells a number and a decimal from a number whose last group has a fraction after it.
+        ("202-555-0100.5", "[phone].5"),
+        ("0044 20 7946 0958.5", "[phone].5"),
+        ("020 7946 0958 3.5", "[phone].5"),
+        ("+44 20 7946 0958.5", "[phone]"),
+        ("+44 20 7946 0958 9.30", "[phone]"),
+        # A colon: a group of three digits or more is no hour, and neither is one above 23.
+        ("202-555-0100:30", "[phone]:30"),
+        ("06 12 34 56 78:30", "[phone]:30"),
+        ("+44 20 7946 0958:30", "[phone]:30"),
+        ("020 7946 0958 10:300", "[phone]:300"),  # and three digits after it are no minutes
+        ("020 7946 0958-10:30", "[phone]:30"),  # an hour stands apart from the number
+    ],
+)
+def test_what_follows_a_phone_number_ends_it_and_takes_nothing_from_it(text: str, expected: str) -> None:
+    assert redact(text).text == expected
+    assert only(Kind.PHONE, text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Without its last group, which has the form of an hour, the rest is no number: so the run is one.
+        ("06 12 34 56 18:30", "[phone]:30"),
+        ("+1 202 555 18:30", "[phone]:30"),
+        ("01-02-03-04-05:30", "[phone]:30"),
+        # A date and a time written with spaces have the form of such a number, and nothing tells them from one.
+        ("2024 12 31 23:59", "[phone]:59"),
+        # Without the minutes of the time before it, the rest is no number.
+        ("10:30 12 34 56 78", "10:[phone]"),
+    ],
+)
+def test_what_is_taken_off_a_run_is_never_the_reason_that_nothing_is_found(text: str, expected: str) -> None:
+    """The hour of a time after a number and the minutes before one make a match shorter. Where the rest is no
+    number and the whole run is one, the whole run is taken: when the form does not settle it, the number is not left
+    in clear."""
+    assert only(Kind.PHONE, text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A name has no space in it, so a run that goes on after one is a number after a label.
+        ("T-020 7946 0958", "T-[phone]"),
+        ("Fax/020 7946 0958", "Fax/[phone]"),
+        ("Mob-98765 43210", "Mob-[phone]"),
+        ("T-0044 20 7946 0958", "T-[phone]"),
+        ("T-(202) 555-0100", "T-[phone]"),
+        ("Fax/030 / 12 34 56 78", "Fax/[phone]"),
+        # And neither has a decimal number: this is a number after the number of a list item.
+        ("1.020 7946 0958", "1.[phone]"),
+        ("1.0044 20 7946 0958", "1.[phone]"),
+        ("3.5 020 7946 0958", "3.[phone]"),
+        # Minutes are two digits after an hour that starts a word: these are no times.
+        ("Tel1:020 7946 0958", "Tel1:[phone]"),
+        ("Tel1:07700900123", "Tel1:[phone]"),
+        ("Tel1:01 99 00 12 34", "Tel1:[phone]"),
+        ("12:020 7946 0958", "12:[phone]"),
+        # The cost of it: a name with numbers that goes on after a space is taken with what follows it.
+        ("#12345-678 2 items", "#[phone] items"),
+        ("ORD-2024-000123456 12 34", "ORD-[phone]"),
+        # A time after a name is not what follows it, and the name stays one.
+        ("ORD-2024-000123456 10:30", "ORD-2024-000123456 10:30"),
+        ("cell-202-555-0100 9-10:30", "cell-202-555-0100 9-10:30"),
+        ("T-020 7946 0958 10:30", "T-[phone] 10:30"),
+    ],
+)
+def test_what_stands_before_a_phone_number_takes_nothing_from_it(text: str, expected: str) -> None:
+    assert only(Kind.PHONE, text) == expected
+    assert redact(text).text == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A label written without a space before the number, and a second plus.
+        ("Tel020 7946 0958", "Tel[phone]"),
+        ("x0044 20 7946 0958", "x[phone]"),
+        ("Tel+44 20 7946 0958", "Tel[phone]"),
+        ("Tel+442079460958", "Tel[phone]"),
+        ("++44 20 7946 0958", "+[phone]"),
+        # An area code in parentheses starts a number whatever stands before it.
+        ("1(202) 555-0100", "1[phone]"),
+        ("Tel(202) 555-0100", "Tel[phone]"),
+        ("10:30(202) 555-0100", "10:30[phone]"),
+        # An area code before a slash starts a number after other groups too.
+        ("Ann 34 030/1234567", "Ann [phone]"),
+        ("1 030/1234567", "[phone]"),
+        ("020 7946 0958 030/1234567", "[phone] [phone]"),
+        ("10:30 020 7946 0958 030 / 12 34 56 78", "10:30 [phone] [phone]"),
+        ("10:30 030/1234567", "10:30 [phone]"),
+        ("020 7946 0958/1234567", "[phone]"),
+    ],
+)
+def test_a_phone_number_is_found_where_it_is_written_against_what_stands_before_it(text: str, expected: str) -> None:
+    assert only(Kind.PHONE, text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "\u96fb\u8a71\u756a\u53f7\u306f090-1234-5678\u3067\u3059",
+            "\u96fb\u8a71\u756a\u53f7\u306f[phone]\u3067\u3059",
+        ),
+        ("\u7535\u8bdd02079460958\u3002", "\u7535\u8bdd[phone]\u3002"),
+        ("\u96fb\u8a71+81 90 1234 5678\u307e\u3067", "\u96fb\u8a71[phone]\u307e\u3067"),
+        ("\uc804\ud654010-1234-5678\uc785\ub2c8\ub2e4", "\uc804\ud654[phone]\uc785\ub2c8\ub2e4"),
+        ("\u53e3\u5ea7DE89 3704 0044 0532 0130 00\u3067\u3059", "\u53e3\u5ea7[iban]\u3067\u3059"),
+        ("\u30ab\u30fc\u30c94111 1111 1111 1111\u3067\u3059", "\u30ab\u30fc\u30c9[card]\u3067\u3059"),
+        ("IP\u306f192.0.2.1\u3067\u3059", "IP\u306f[ip]\u3067\u3059"),
+        ("\u30a2\u30c9\u30ec\u30b9\u306f2001:db8::1\u3067\u3059", "\u30a2\u30c9\u30ec\u30b9\u306f[ip]\u3067\u3059"),
+    ],
+    ids=["ja-phone", "zh-phone", "ja-plus", "ko-phone", "ja-iban", "ja-card", "ja-ipv4", "ja-ipv6"],
+)
+def test_a_match_is_found_in_a_text_written_without_spaces_between_its_words(text: str, expected: str) -> None:
+    """Chinese, Japanese and Korean put a letter directly before a number and directly after it. Only the letters
+    that a name of a program or an order number is written with (ASCII) say that a run of digits belongs to a name."""
+    assert redact(text).text == expected
+
+
+def test_an_amount_written_with_spaces_is_taken_for_a_phone_number() -> None:
+    """The cost of redacting when the form does not settle it: nine digits or more in groups are a number, with a
+    decimal comma after them (it is the comma of a table too) and with a decimal point."""
+    assert only(Kind.PHONE, "It was 123 456 789,50 then") == "It was [phone],50 then"
+    assert only(Kind.PHONE, "It was 123 456 789.50 then") == "It was [phone].50 then"
+    assert only(Kind.PHONE, "It was 12 345,50 then") == "It was 12 345,50 then"
 
 
 # -- IP addresses ----------------------------------------------------------------------------------------------------
@@ -635,6 +853,217 @@ def test_the_same_text_gives_the_same_answer() -> None:
     assert redact(text).counts == counts(email=50, card=50, ip=50)
 
 
+# -- Whatever stands directly before and after a number --------------------------------------------------------------
+
+BEFORE = ["", "Ann,", "34,", "1.", "Tel1:", "T-", "10:30 ", "Tel", "\u96fb\u8a71"]
+AFTER = ["", ",45", ",2024", ";", ".5", ":30", " 10:30", ","]
+MARK = re.compile(r"\[(?:iban|email|ip|card|phone)\]")
+# The last groups of a number when they have the form of hours and stand apart from it: 0958 10, 0958 9-10.
+HOURS_APART = re.compile(r" (?:[01]?[0-9]|2[0-3])(?:-(?:[01]?[0-9]|2[0-3]))*\Z")
+SPACES, DASHES, BOTH = (" ",), ("-",), (" ", "-")
+
+
+def groupings(digits: str, least: int = 1, most: int | None = None) -> Iterator[list[str]]:
+    """Every way to cut ``digits`` into groups (``most`` of them at most), each of ``least`` digits or more but for
+    the last one."""
+    yield [digits]
+    if most == 1:
+        return
+    for size in range(least, len(digits)):
+        for rest in groupings(digits[size:], least, most and most - 1):
+            yield [digits[:size], *rest]
+
+
+def written(groups: list[str], between: tuple[str, ...]) -> str:
+    """The groups with the signs of ``between`` in turn."""
+    pieces = [groups[0]]
+    for index, group in enumerate(groups[1:]):
+        pieces += (between[index % len(between)], group)
+    return "".join(pieces)
+
+
+def beside(after: list[str]) -> list[tuple[str, str]]:
+    """Each thing before a number and each thing after it, one at a time."""
+    return [(before, "") for before in BEFORE] + [("", then) for then in after if then]
+
+
+def around(after: list[str]) -> list[tuple[str, str]]:
+    """Each thing before a number with each thing after it."""
+    return [(before, then) for before in BEFORE for then in after]
+
+
+def hidden(before: str, number: str, after: str, kinds: Collection[Kind] = ALL_KINDS) -> bool:
+    """Whether no digit of ``number`` is left in the answer for ``before + number + after``.
+
+    The answer is the text with marks where matches stood. So what is before its first mark is the start of the
+    text, and what of it is longer than ``before`` is of the number; what is after its last mark is the end of the
+    text, and what of it is longer than ``after`` is of the number; and between two marks only the comma before a
+    second number can stand.
+    """
+    pieces = MARK.split(redact(before + number + after, kinds).text)
+    if len(pieces) == 1:  # no mark at all
+        return False
+    head, *between, tail = pieces
+    of_the_number = head[len(before) :] + "".join(between) + tail[: max(0, len(tail) - len(after))]
+    return not any(map(str.isdigit, of_the_number))
+
+
+def ends_with_the_hour_of_a_time(number: str, after: str) -> bool:
+    """``020 7946 0958 10:30`` is a number and a time. So the last groups of a number, when they have the form of
+    hours, stand apart from it and are followed by a colon and two digits, are read as a time wherever the groups
+    before them are a number without them: those digits stay, and no form tells the two readings apart."""
+    hours = HOURS_APART.search(number)
+    if not after.startswith(":30") or hours is None:
+        return False
+    rest = re.findall("[0-9]+", number[: hours.start()])
+    digits = sum(map(len, rest))
+    if number.startswith("+"):
+        return digits in range(8, 16)
+    if len(rest) == 1:  # unbroken: ten to twelve digits after one 0
+        return digits in range(10, 13) and re.match("0[1-9]", number) is not None
+    return digits >= 9
+
+
+def is_the_end_of_what_stands_before(before: str, number: str) -> bool:
+    """A run of digits without a space in it that is joined to a word (``T-202-555-0100``, ``Tel202-555-0100``) is
+    the end of a name, as ``ORD-2024-000123456`` is, and directly after a digit and a point (``1.202-555-0100``,
+    ``1.07700900123``) it is the fraction of a decimal number or the rest of a version. A plus says that a number
+    starts, whatever stands before it, and so does a parenthesis."""
+    return before in ("T-", "1.", "Tel") and " " not in number and number[0] not in "+("
+
+
+PHONES_AFTER = [*AFTER, ",020 7946 0959", ",+44 20 7946 0959"]
+PHONES_AS_WRITTEN = [
+    "202-555-0100",
+    "202 555 0100",
+    "020 7946 0958",
+    "0044 20 7946 0958",
+    "0049 151 2345 6789",
+    "06 12 34 56 78",
+    "01 99 00 12 34",
+    "98765 43210",
+    "123 456 789",
+    "090-1234-5678",
+    "07700900123",  # unbroken, with the 0 a number has within its country
+    "0301234567",
+    "(202) 555-0100",  # an area code as it is written apart
+    "(202) 555 0100",
+    "(020) 7946 0958",
+    "030/1234567",
+    "030 / 12 34 56 78",
+    "0171/1234567",
+    "+44 20 7946 0958",
+    "+442079460958",
+    "+1 (202) 555-0100",
+    "+1-202-555-0100",
+    "+1.202.555.0100",
+    "+33 1 99 00 12 34",
+    "+44 (0)20 7946 0958",
+    "+49 30/1234567",
+    "+49 30 / 1234567",
+    "+49 (0) 30 1234567",
+    "+44 20 7946 0958/59",
+]
+
+
+def phone_cases() -> Iterator[tuple[str, str, str]]:
+    """A number in every grouping the two finders take, and what stands before and after it.
+
+    Without a plus: every way to cut ten digits into two groups or more, with spaces and with dashes, and with both
+    in turn for four groups at most. With a plus: every way to cut eleven digits into four groups at most, with
+    spaces, with dashes and with points. Each of these with each thing before it and each thing after it, one at a
+    time. And the forms a number is written in, with each thing before and each thing after at once.
+    """
+    one_at_a_time = beside(PHONES_AFTER)
+    for groups in groupings("2025550100"):
+        if len(groups) > 1:
+            for between in (SPACES, DASHES, BOTH) if len(groups) <= 4 else (SPACES, DASHES):
+                yield from ((before, written(groups, between), after) for before, after in one_at_a_time)
+    for groups in groupings("12025550100", most=4):
+        for between in (SPACES, DASHES, (".",)):
+            yield from ((before, "+" + written(groups, between), after) for before, after in one_at_a_time)
+    for number in PHONES_AS_WRITTEN:
+        yield from ((before, number, after) for before, after in around(PHONES_AFTER))
+
+
+# How many cases there are, and how many of them are left out for each of the two readings named above: a change
+# of the finders that makes a reading wider shows here.
+PHONE_CASES = (32832, 366, 1713)
+
+
+def test_no_digit_of_a_phone_number_is_left_whatever_stands_directly_before_and_after_it() -> None:
+    left = []
+    as_a_time = as_a_name = cases = 0
+    for before, number, after in phone_cases():
+        cases += 1
+        if ends_with_the_hour_of_a_time(number, after):
+            as_a_time += 1
+        elif is_the_end_of_what_stands_before(before, number):
+            as_a_name += 1
+        elif not hidden(before, number, after):
+            left.append(f"{before}{number}{after} -> {redact(before + number + after).text}")
+    assert left == []
+    assert (cases, as_a_time, as_a_name) == PHONE_CASES
+
+
+CARDS_AFTER = [*AFTER, ",5555 5555 5555 4444"]
+CARDS_AS_WRITTEN = [
+    "4012888888881881",
+    "4012 8888 8888 1881",
+    "4012-8888-8888-1881",
+    "378282246310005",
+    "3782 822463 10005",
+    "4222222222222",
+    "3056 9309 0259 04",
+    "6205500000000000004",
+]
+
+
+def card_cases() -> Iterator[tuple[str, str, str]]:
+    """A card number in every grouping the finder takes, and what stands before and after it.
+
+    Every way to cut sixteen digits into groups of three digits or more (the last one may be shorter), with spaces,
+    with dashes and with both in turn, and the same with spaces for fifteen and for thirteen digits. Each of these
+    with each thing before it and each thing after it, one at a time. And the forms a card number is written in,
+    with each thing before and each thing after at once.
+    """
+    one_at_a_time = beside(CARDS_AFTER)
+    for groups in groupings("4012888888881881", least=3):
+        for number in sorted({written(groups, between) for between in (SPACES, DASHES, BOTH)}):
+            yield from ((before, number, after) for before, after in one_at_a_time)
+    for digits in ("378282246310005", "4222222222222"):
+        for groups in groupings(digits, least=3):
+            yield from ((before, written(groups, SPACES), after) for before, after in one_at_a_time)
+    for number in CARDS_AS_WRITTEN:
+        yield from ((before, number, after) for before, after in around(CARDS_AFTER))
+
+
+def is_the_fraction_of_a_decimal_number(before: str, number: str) -> bool:
+    """One unbroken number directly after a digit and a point: ``0.4012888888881881`` is a number printed in full,
+    and one in ten of those passes the checksum."""
+    return before == "1." and number.isdigit()
+
+
+# How many cases there are, and how many of them are left out for the reading named above.
+CARD_CASES = (13245, 39)
+
+
+@pytest.mark.parametrize("kinds", [ALL_KINDS, (Kind.CARD,)], ids=["all kinds", "cards alone"])
+def test_no_digit_of_a_card_number_is_left_whatever_stands_directly_before_and_after_it(
+    kinds: tuple[Kind, ...],
+) -> None:
+    left = []
+    as_a_fraction = cases = 0
+    for before, number, after in card_cases():
+        cases += 1
+        if is_the_fraction_of_a_decimal_number(before, number):
+            as_a_fraction += 1
+        elif not hidden(before, number, after, kinds):
+            left.append(f"{before}{number}{after} -> {redact(before + number + after, kinds).text}")
+    assert left == []
+    assert (cases, as_a_fraction) == CARD_CASES
+
+
 # -- The work grows with the text ------------------------------------------------------------------------------------
 
 
@@ -681,6 +1110,17 @@ def spent(text: str) -> float:
         "1\u0301" * 100_000,  # an accent on every digit
         "1\u30fc" * 100_000,
         "0123456789 " * 18_000,
+        "+4111 1111 1111 1111 " * 9_000,  # a card after a plus: the phone finder is asked each time
+        "+1 202 555 0100 4111 1111 1111 1111 " * 5_000,
+        "12-" * 66_000 + "12:30",  # hours joined by dashes, to the start of the text
+        "10:30 " * 33_000,
+        "T-1 " * 50_000,
+        "1.1 " * 50_000,
+        "1 030/1234567 " * 15_000,  # an area code before a slash after another group, each time
+        "01 " * 66_000 + "01/1234567",
+        "01 02/" * 33_000,
+        "1(" * 100_000,
+        "x+1" * 66_000,
     ],
     ids=lambda text: f"{text[:6]!r}x{len(text)}",
 )
