@@ -286,11 +286,11 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Done when:** as Task 1, with the removal check of `no-import-export` (with the generator's gates, and those gates on the complete app too). After the merge, the orchestrator runs `pnpm test:compose --selection no-import-export` and `pnpm test:new-module`.
 
-### Task 9: more formats in `files`
+### Task 10: more formats in `files`
 
-**Goal:** design §14: text from EPUB, OpenDocument, RTF and email files, in the `files` pack, with the standard library.
+**Goal:** design §15: text from EPUB, OpenDocument, RTF and email files, in the `files` pack, with the standard library.
 
-**Read first:** design §3 and §14; ADR-0010 G13; `adapters/extraction/` whole (`common.py` holds every bound, `office.py` how a ZIP of XML is read, `text.py` how HTML and text are); `domain.py` (`DECLARED_TYPES`); `adapters/child.py`; the files tests and `tests/files_documents.py`; T-31 and FILE-05 to FILE-09 in the specification; the formats' own specifications, read and dated (EPUB 3.3, ODF 1.3, the RTF specification).
+**Read first:** design §3 and §15; ADR-0010 G14; `adapters/extraction/` whole (`common.py` holds every bound, `office.py` how a ZIP of XML is read, `text.py` how HTML and text are); `domain.py` (`DECLARED_TYPES`); `adapters/child.py`; the files tests and `tests/files_documents.py`; T-31 and FILE-05 to FILE-09 in the specification; the formats' own specifications, read and dated (EPUB 3.3, ODF 1.3, the RTF specification).
 
 **Build**
 
@@ -299,7 +299,7 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 3. `DECLARED_TYPES`, the page's declared types for `.eml` and `.rtf`, the guide, `docs/limitations.md`, the pack's `job` sentence and the README's catalogue, FILE-10 to FILE-13, T-31 and the matrix.
 4. Time and memory of each reader on the largest input its bounds allow, measured.
 
-**Edge cases, each with a test:** design §14's list.
+**Edge cases, each with a test:** design §15's list.
 
 **Requirement IDs:** FILE-10 to FILE-13 (§10.5).
 

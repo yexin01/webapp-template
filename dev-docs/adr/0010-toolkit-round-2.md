@@ -126,10 +126,10 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 8. An import only creates. Updating the rows that are already there needs a key to match them by and a rule for a row that changed meanwhile, which is each module's own decision.
 9. The pack's name is `import-export`: `csv` is a format the `files` pack reads, and is in its files (G1, item 3). `csv`, `import` and `export` are aliases.
 
-## G13 — More formats in `files`
+## G14 — More formats in `files`
 
 1. In `files`, not a pack of their own: leaving "EPUB" alone out of an app is no adopter's wish, and a format is a few dozen to a few hundred lines. Alternative: a pack per family. Cost of reversal: manifest entries, markers and a check of each.
-2. No older Office (`.doc`, `.xls`, `.ppt`) and no Outlook `.msg`: binary formats that need parsers of their own; they stay `unsupported_type`. Alternative: a converter (LibreOffice) or a library, which is a service or a dependency.
+2. No older Office (`.doc`, `.xls`, `.ppt`) and no Outlook `.msg`: binary formats that need parsers of their own. Declared as what they are, `POST /files` refuses them (400); sent as `application/octet-stream` (or as `application/vnd.ms-excel`, as Windows calls a `.xls`), they end `unsupported` with `unsupported_type`. Alternative: a converter (LibreOffice) or a library, which is a service or a dependency.
 3. No dependency: the standard library only. Alternative: `ebooklib`, `odfpy`, `striprtf` and the like. Cost of reversal: replace a reader.
 4. Attachments are named and never read: an attachment is a file of its own. Alternative: read each within the message's bounds, with every reader recursing into every other.
 5. An email is read as one only when it is declared `message/rfc822`; the page declares that for `.eml`. Alternative: guess it from header lines, which would take any text that begins with "Subject:" for mail. Cost of reversal: one condition.
@@ -137,6 +137,8 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 7. An ODF manifest's document type without declarations is taken off before it is parsed: TextEdit and OpenOffice.org write one, and nothing it names is loaded. This narrows FILE-06's "XML with a document type is refused" for that one file. Alternative: refuse such files (`unsafe_xml`), which fails TextEdit's ODT files. Cost of reversal: three lines.
 8. Text a document hides is read, as a Word file's is (hidden runs); text it deletes (RTF's `\deleted`, ODF's tracked deletions) is not. Alternative: leave hidden text out in every reader.
 9. The bounds are fixed numbers in the readers, not settings: 2,000 chapters, sheets and slides; a chain of fallbacks of 32; a package name of 1,000 characters and a manifest of 10,000 items; RTF groups 500 deep; an email of 500 parts, 30 deep, 2,000,000 lines, messages within messages 5 deep, headers of 20,000 characters and 100 different charsets. Alternative: settings, each passed to the child process.
+10. A ZIP that holds `vbaProject.bin` is `macros` whatever its `mimetype` entry says, and whether or not it holds Office parts: the entry is the file's own claim, and an added one would let a `.docm` in. Alternative: check Office documents only. Cost of reversal: one condition.
+11. A charset that decodes no charset (`unicode_escape`, `raw_unicode_escape`, `punycode`, `idna`) is never used, whether a header or an HTML file's markup names it: it would turn written text into other text. HTML and text files used them before this change. Alternative: keep them for markup. Cost of reversal: one call.
 
 ## Open for the owner
 
