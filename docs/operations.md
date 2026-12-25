@@ -411,7 +411,7 @@ Loggers: `app.access` and `app.errors` are the request middleware's; every other
 
 | Event | Level | Logger | Fields | When it is written |
 | --- | --- | --- | --- | --- |
-| `request` | INFO | `app.access` | `method`, `path` (the route's template, or `unmatched`), `status`, `duration_ms` (until the response was sent, without the event handlers that run after it) | After every HTTP request, whatever its outcome (the access log). |
+| `request` | INFO | `app.access` | `method`, `path` (the route's whole template, its `/api/v1` prefix included, or `unmatched`), `status`, `duration_ms` (until the response was sent, without the event handlers that run after it) | After every HTTP request, whatever its outcome (the access log). |
 | `unhandled_exception` | ERROR, `exc_type` | `app.errors` (the `500` middleware inside CORS, or the request middleware for an exception raised outside it); `kernel.http.problem` (Starlette's last resort, when neither saw it) | none | An exception no handler turned into a response; the client gets the `500` problem, with the CORS headers any other response to its origin carries (since 2026-12-16). The `problem` handler's line is a last resort when neither middleware saw it. |
 | `unhandled_exception` | ERROR, `exc_type` | As above | none | An MCP tool whose use case writes, with `exc_type` `ReadOnlyTransactionError` (its transactions are read-only). | <!-- pack:mcp -->
 | `dependency_or_configuration_error` | WARNING | `kernel.http.problem` | `code`, `cause_type` | A `5xx` the API chose (a dependency down, a setting missing) in a route. It is also passed to `report_server_error`. |

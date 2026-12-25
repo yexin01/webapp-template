@@ -479,3 +479,31 @@ def test_a_document_without_a_protected_operation_declares_no_scheme() -> None:
     document = build_fastapi(settings=make_settings(), title="t", routers=[router], worker_threads=4).openapi()
     assert document["paths"]["/api/v1/public"]["get"]["security"] == []
     assert "securitySchemes" not in document.get("components", {})
+
+
+# -- The access log (OBS-04) -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "logged"),
+    [
+        ("GET", "/api/v1/things/abc", "/api/v1/things/{thing_id}"),
+        ("DELETE", "/api/v1/things/abc", "/api/v1/things/{thing_id}"),  # 405: the route that has the path
+        ("GET", "/api/v1/things/abc/nothing", "unmatched"),
+    ],
+)
+def test_the_access_log_names_a_route_by_its_whole_template(
+    method: str, path: str, logged: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With the prefixes of the routers that include it: an operator filters on the path a client calls."""
+    things = APIRouter(prefix="/things")
+
+    @things.get("/{thing_id}")
+    def get_thing(thing_id: str) -> dict[str, str]:
+        return {"id": thing_id}
+
+    app = build_fastapi(settings=make_settings(), title="t", routers=[things], worker_threads=2)
+    with caplog.at_level(logging.INFO, logger="app.access"), TestClient(app) as client:
+        client.request(method, path)
+    [line] = [r for r in caplog.records if r.name == "app.access"]
+    assert line.__dict__["path"] == logged

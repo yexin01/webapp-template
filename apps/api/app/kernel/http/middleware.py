@@ -76,6 +76,14 @@ class UnhandledExceptionMiddleware:
         await _answer_unhandled_exceptions(self.app, scope, receive, send)
 
 
+def _route_template(scope: Scope) -> str:
+    """The template of the route that took the request, with the prefixes of the routers that include it (FastAPI
+    records it on its scope: the route itself keeps its own path alone, as Sentry's FastAPI integration reads it
+    too), or ``unmatched``."""
+    effective = scope.get("fastapi", {}).get("effective_route_context")
+    return getattr(effective, "path", None) or getattr(scope.get("route"), "path", None) or "unmatched"
+
+
 class RequestContextMiddleware:
     """Assigns a request ID, adds security headers, and writes an access log line.
 
@@ -141,13 +149,12 @@ class RequestContextMiddleware:
         try:
             await _answer_unhandled_exceptions(self.app, scope, receive, send_wrapper)
         finally:
-            route = scope.get("route")
             ended = time.monotonic() if answered is None else answered
             logger.info(
                 "request",
                 extra={
                     "method": scope.get("method"),
-                    "path": getattr(route, "path", None) or "unmatched",
+                    "path": _route_template(scope),
                     "status": status_holder["status"],
                     "duration_ms": int((ended - started) * 1000),
                 },
