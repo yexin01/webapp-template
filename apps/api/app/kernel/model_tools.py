@@ -8,7 +8,9 @@ still decides through ``authorize()``: a tool can do nothing its user could not 
 Two declarations keep text from outside from steering what the assistant does:
 
 - ``untrusted`` marks a result that holds text someone else wrote (a web page, a file, another member's project name).
-  The assistant hands it to the model as data, inside a wrapper that says so.
+  The assistant hands it to the model as data, inside a wrapper that says so. It is true unless the tool says
+  otherwise, so that forgetting it is the safe mistake: say ``untrusted=False`` only for a result that holds nothing
+  anyone wrote (the time).
 - ``opens`` names the argument that is an address the tool will request. A model that a page has talked into it could
   put what it read into such an address and so send it out; the assistant therefore accepts only an address the user
   wrote or an earlier result contained.
@@ -59,7 +61,7 @@ class ModelTool:
     input: type[StrictInput]
     requirement: Permission | Access
     run: Callable[[TenantContext, Any], BaseModel | str]
-    untrusted: bool = False
+    untrusted: bool = True
     opens: str | None = None
     documents: Callable[[Any], Sequence[str]] | None = None
 
