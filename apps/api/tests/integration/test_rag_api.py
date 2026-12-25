@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from dataclasses import replace  # pack:scrape
 from typing import Any
 from uuid import uuid4
 
@@ -509,6 +510,22 @@ def test_a_page_longer_than_is_read_is_added_in_its_first_part_and_says_so(
 
     assert (r.status_code, r.json()["truncated"]) == (201, True), r.text
     assert add_page(harness, "user_alice", ARTICLE).json()["truncated"] is False
+
+
+def test_an_address_too_long_to_keep_after_a_redirect_leaves_the_one_asked_for(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cut to what the column holds, it would be the address of another page, or of none."""
+    read = mock_reader.MockReader.read
+
+    def redirected(reader: mock_reader.MockReader, url: str) -> object:
+        return replace(read(reader, url), final_url=f"{url}?session={'x' * 2_000}")
+
+    monkeypatch.setattr(mock_reader.MockReader, "read", redirected)
+
+    r = add_page(harness, "user_alice", ARTICLE)
+
+    assert (r.status_code, r.json()["document"]["url"]) == (201, ARTICLE), r.text
 
 
 @pytest.mark.parametrize(

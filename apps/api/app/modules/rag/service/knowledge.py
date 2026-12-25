@@ -193,7 +193,8 @@ class KnowledgeService:
             DocumentSource.URL,
             title,
             DocumentStatus.PROCESSING,
-            url=page.final_url[:MAX_URL_LENGTH],
+            # An address too long to keep would be another page's if it were cut: the one asked for is kept then.
+            url=page.final_url if len(page.final_url) <= MAX_URL_LENGTH else url,
             source_text=text,
             content_hash=content_hash([("", text)]),
         )
