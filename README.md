@@ -16,7 +16,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **Scholarly works** found through OpenAlex, Crossref or Semantic Scholar, looked up by DOI, and cited as BibTeX, RIS, CSL-JSON or APA | `scholar` | [Scholarly works](docs/features/scholar.md) | <!-- pack:scholar -->
 | **Search over your app's own rows**: one box on every page finds what the signed-in person may list, in every module | `app-search` | [Search over the app's rows](docs/features/app-search.md) | <!-- pack:app-search -->
 | **Text tools**: a text summarized, sorted into labels, read for fields or translated by the language model, each answer checked; its email addresses and its phone, card and account numbers taken out by pattern | `nlp` | [Text tools](docs/features/nlp.md) | <!-- pack:nlp -->
-| **Found by search engines, shared as a card**: `robots.txt`, a sitemap, canonical addresses, social cards and structured data; nothing behind the sign-in indexed | `seo` | [Public pages for search engines](docs/features/seo.md) | <!-- pack:seo -->
+| **Found by search engines, shared as a card**: `robots.txt`, a sitemap, canonical addresses, social cards and structured data; crawlers asked to leave what is behind the sign-in alone | `seo` | [Public pages for search engines](docs/features/seo.md) | <!-- pack:seo -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
