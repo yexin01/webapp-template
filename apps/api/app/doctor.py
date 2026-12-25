@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib
 import logging
 import pkgutil
+import platform
 import re
 import shutil
 import subprocess
@@ -209,6 +210,12 @@ def _in_words(items: Sequence[str]) -> str:
     return f"{', '.join(items[:-1])} and {items[-1]}" if len(items) > 1 else "".join(items)
 
 
+def _interpreter() -> str:
+    """The interpreter the probes ran on, in full: a patch release changes what parts of the standard library answer,
+    and CI pins one that an adopter's machine or a deployment need not run."""
+    return f"{sys.version.split()[0]} ({platform.python_implementation()}, {sys.platform})"
+
+
 def evidence_block(
     settings: Settings,
     results: Sequence[CheckResult],
@@ -240,7 +247,7 @@ def evidence_block(
         "| Requirements | DEC-006, TEST-04 (integration verification) |",
         f"| Date | {today} |",
         f"| Commit | {commit} |",
-        f"| Environment | APP_ENV={settings.app_env.value} |",
+        f"| Environment | APP_ENV={settings.app_env.value}; API Python {_interpreter()} |",
         f"| Command | `{command}` (`python -m app.cli diagnose`) |",
         f"| Providers contacted | {', '.join(contacted) or 'none'} |",
         f"| Test events sent | {events} |",
