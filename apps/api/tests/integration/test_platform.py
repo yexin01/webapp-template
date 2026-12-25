@@ -10,8 +10,8 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +32,7 @@ from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
 from tests.api_surface import SURFACE
 from tests.conftest import Harness, superuser_query
-from tests.promptness import fastest_async
+from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
 
@@ -545,110 +545,123 @@ def test_readiness_reports_database_unavailable(make_harness: Any) -> None:
     assert "127.0.0.1" not in r.text
 
 
+# Only a broken product comes near these: a right one answers as soon as nothing holds it, so a slow machine has the
+# whole of them to spare. One that waits for a request thread, or for what a test holds back, waits for good.
+NEVER_ANSWERS_SECONDS = 30.0
+GIVE_UP_SECONDS = 60.0
+
+
+@asynccontextmanager
+async def no_request_thread_free() -> AsyncIterator[None]:
+    """Takes every request thread that is free (a place of AnyIO's default limiter), starting none, until the block
+    ends: whatever needs one meanwhile waits for it, however long that is."""
+    import anyio
+
+    threads = anyio.to_thread.current_default_thread_limiter()
+    takers = [object() for _ in range(int(threads.available_tokens))]
+    for taker in takers:
+        await threads.acquire_on_behalf_of(taker)
+    try:
+        yield
+    finally:
+        for taker in takers:
+            threads.release_on_behalf_of(taker)
+
+
 def test_a_readiness_flood_holds_one_thread_and_liveness_stays_fast(make_harness: Any) -> None:
     """API-06: concurrent /ready calls share one database check per instance, so a flood of them
-    (anonymous, during an outage) holds at most one thread, and /health never waits for a thread."""
+    (anonymous, during an outage) holds at most one thread, and /health never waits for a thread.
+
+    The first check is held back until the test has looked, with every caller waiting for it: nothing asserted here
+    depends on how long anything takes."""
     import threading
 
     import anyio
     import httpx
 
+    from app.kernel.errors import DependencyUnavailableError
     from app.kernel.infrastructure.db import REQUEST_THREADS, Database
     from tests.integration.test_request_admission import silent_database
 
-    inside = peak = checks = 0
+    callers = REQUEST_THREADS + 5
+    checks = 0
     lock = threading.Lock()
-    checking = threading.Event()
+    checking, go_on = threading.Event(), threading.Event()
     statuses: list[tuple[int, Any]] = []
-    slowest = longest_check = 0.0
-    connect_timeout = 1.0
     with silent_database() as url:
-        database = Database(
-            url, api_pool_size=5, worker_pool_size=3, connect_timeout=connect_timeout, statement_timeout_ms=1000
-        )
+        database = Database(url, api_pool_size=5, worker_pool_size=3, connect_timeout=1.0, statement_timeout_ms=1000)
         transaction = database.transaction
 
         @contextmanager
         def counted(role: str, context: Any) -> Iterator[Any]:
-            nonlocal inside, peak, checks, longest_check
+            nonlocal checks
             with lock:
-                inside += 1
                 checks += 1
-                peak = max(peak, inside)
+                first = checks == 1
+            if not first:  # only a product that does not share the check: fail it at once, so the flood ends and counts
+                raise DependencyUnavailableError()
             checking.set()
-            started = time.monotonic()
-            try:
-                with transaction(role, context) as conn:
-                    yield conn
-            finally:
-                with lock:
-                    inside -= 1
-                    longest_check = max(longest_check, time.monotonic() - started)
+            go_on.wait(GIVE_UP_SECONDS)
+            with transaction(role, context) as conn:  # the database never answers: the connect timeout ends this
+                yield conn
 
         database.transaction = counted  # type: ignore[method-assign]
         h = make_harness(database=database)
 
-        async def main() -> float:
-            anyio.to_thread.current_default_thread_limiter().total_tokens = REQUEST_THREADS  # as at startup
+        async def main() -> tuple[int, int | None, int]:
+            threads = anyio.to_thread.current_default_thread_limiter()
+            threads.total_tokens = REQUEST_THREADS  # as at startup
             transport = httpx.ASGITransport(app=h.client.app)
             async with httpx.AsyncClient(transport=transport, base_url="http://api.test") as client:
 
                 async def ready() -> None:
-                    nonlocal slowest
-                    started = time.monotonic()
                     response = await client.get("/api/v1/ready")
-                    slowest = max(slowest, time.monotonic() - started)
                     statuses.append((response.status_code, response.json()))
 
-                with anyio.fail_after(30):
+                health = None
+                with anyio.fail_after(GIVE_UP_SECONDS):
                     async with anyio.create_task_group() as tg:
-                        for _ in range(REQUEST_THREADS + 5):
-                            tg.start_soon(ready)
-                        while not checking.is_set():
-                            await anyio.sleep(0.01)
+                        try:
+                            for _ in range(callers):
+                                tg.start_soon(ready)
+                            while not checking.is_set():
+                                await anyio.sleep(0.01)
+                            await anyio.wait_all_tasks_blocked()  # every caller has arrived, and waits
+                            held_by_the_flood = int(threads.borrowed_tokens)
+                            with anyio.move_on_after(NEVER_ANSWERS_SECONDS):
+                                async with no_request_thread_free():
+                                    health = (await client.get("/api/v1/health")).status_code
+                            answered_meanwhile = len(statuses)
+                        finally:
+                            go_on.set()
+                return held_by_the_flood, health, answered_meanwhile
 
-                        async def health() -> None:
-                            assert (await client.get("/api/v1/health")).status_code == 200
-
-                        # While the flood still waits for its check: the fastest of a few (tests.promptness).
-                        return await fastest_async(health, limit=0.5)
-
-        health_seconds = anyio.run(main)
-    assert health_seconds < 0.5, f"/health took {health_seconds:.2f} s"
-    assert peak == 1, f"{peak} threads checked the database at once"
-    # Each caller waited for at most the check in progress, not for the checks of those ahead of it. A check takes the
-    # connect timeout, and longer on a busy machine, so the callers are measured against the checks.
-    assert checks <= 2, f"{checks} checks of the database for {REQUEST_THREADS + 5} callers"
-    assert slowest < 2 * longest_check + 1, f"the slowest /ready took {slowest:.1f} s, a check {longest_check:.1f} s"
+        held_by_the_flood, health, answered_meanwhile = anyio.run(main)
+    assert checks == 1, f"{checks} checks of the database for {callers} callers"
+    assert held_by_the_flood == 0, f"the flood holds {held_by_the_flood} request threads"
+    assert health == 200, "/health had no answer while the flood waited for its check and no request thread was free"
+    assert answered_meanwhile == 0, f"{answered_meanwhile} /ready calls answered while the only check was still held"
     not_ready = {"status": "not_ready", "checks": {"database": "unavailable"}}
-    assert statuses == [(503, not_ready)] * (REQUEST_THREADS + 5)
+    assert statuses == [(503, not_ready)] * callers
 
 
 def get_while_every_request_thread_is_busy(app: Any, path: str) -> int:
-    """The status of ``GET path`` while every request thread (AnyIO's default limiter) is held."""
-    import threading
-
+    """The status of ``GET path`` while no request thread is free. They stay taken for as long as the request runs, so
+    one that needs a request thread never answers, however long it is given."""
     import anyio
     import httpx
 
-    async def main() -> int:
-        threads = anyio.to_thread.current_default_thread_limiter()
-        threads.total_tokens = 2
-        release = threading.Event()
-        async with anyio.create_task_group() as tg:
-            try:
-                for _ in range(threads.total_tokens):
-                    tg.start_soon(anyio.to_thread.run_sync, release.wait, 10)
-                while threads.borrowed_tokens < threads.total_tokens:
-                    await anyio.sleep(0.01)
-                transport = httpx.ASGITransport(app=app)
-                async with httpx.AsyncClient(transport=transport, base_url="http://api.test") as client:
-                    with anyio.fail_after(2):
-                        return (await client.get(path)).status_code
-            finally:
-                release.set()
+    async def main() -> int | None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://api.test") as client:
+            with anyio.move_on_after(GIVE_UP_SECONDS):
+                async with no_request_thread_free():
+                    return (await client.get(path)).status_code
+        return None
 
-    return anyio.run(main)
+    status = anyio.run(main)
+    assert status is not None, f"GET {path} had no answer while every request thread was busy: it waits for one"
+    return status
 
 
 def test_liveness_needs_no_thread(harness: Harness) -> None:
@@ -657,10 +670,13 @@ def test_liveness_needs_no_thread(harness: Harness) -> None:
     assert get_while_every_request_thread_is_busy(harness.client.app, "/api/v1/health") == 200
 
 
-def test_readiness_checks_the_database_on_a_thread_of_its_own(harness: Harness) -> None:
+def test_readiness_checks_the_database_on_a_thread_of_its_own(make_harness: Any) -> None:
     """API-06: the database check needs a thread, but never one of the request threads, so /ready
     still answers when they are all busy, for example with threads waiting for connections."""
-    assert get_while_every_request_thread_is_busy(harness.client.app, "/api/v1/ready") == 200
+    # The check waits for its connection as long as the connect timeout: a busy machine can take more than the 5 s of
+    # the default to open the first one, and /ready would then say 503.
+    h = make_harness({"database_connect_timeout_seconds": 30})
+    assert get_while_every_request_thread_is_busy(h.client.app, "/api/v1/ready") == 200
 
 
 # -- Telemetry leakage (OBS-08) -------------------------------------------------
@@ -865,12 +881,16 @@ def test_a_migration_numbered_before_an_applied_one_is_refused(db: str, tmp_path
 
 
 def test_concurrent_migration_runs_apply_each_migration_once(db: str, tmp_path: Path) -> None:
+    """Three runs at once. The test holds the migration lock until all three wait for it, and holds the new migration
+    back until all three wait again: they overlap however slowly each one starts."""
     import threading
 
     for src in migrations.discover():
         (tmp_path / src.path.name).write_text(src.path.read_text())
     (tmp_path / "29991231000000_concurrent.sql").write_text(
-        "SELECT pg_sleep(0.3); CREATE TABLE app.concurrent_probe (id int);\n"
+        # No limit on the wait for what the test holds: the runner sets one on a migration's waits.
+        "SET LOCAL lock_timeout = 0; SELECT pg_advisory_xact_lock(hashtextextended('app_test_held_back', 0)); "
+        "CREATE TABLE app.concurrent_probe (id int);\n"
     )
     results: list[list[str]] = []
     errors: list[BaseException] = []
@@ -881,15 +901,38 @@ def test_concurrent_migration_runs_apply_each_migration_once(db: str, tmp_path: 
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
-    threads = [threading.Thread(target=run) for _ in range(3)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(30)
+    def waiting_on_a_lock(statement: str = "") -> int:
+        query = (
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+            "AND wait_event = 'advisory' AND strpos(query, %s) > 0"
+        )
+        return int(superuser_query(db, query, (statement,))[0][0])
+
+    threads = [threading.Thread(target=run, daemon=True) for _ in range(3)]
     try:
+        with psycopg.connect(db) as held_back, psycopg.connect(db) as earlier_run:
+            held_back.execute("SELECT pg_advisory_xact_lock(hashtextextended('app_test_held_back', 0))")
+            earlier_run.execute(migrations._LOCK)
+            for t in threads:
+                t.start()
+            wait_until(
+                lambda: waiting_on_a_lock() == 3, "the runs did not wait for the migration lock", GIVE_UP_SECONDS
+            )
+            earlier_run.commit()  # each run now reads the ledger, before any of them applies the new migration
+            wait_until(
+                lambda: waiting_on_a_lock() == 3 and waiting_on_a_lock("app_test_held_back") > 0,
+                "the runs did not meet at the new migration",
+                GIVE_UP_SECONDS,
+            )
+            held_back.commit()
+        for t in threads:
+            t.join(GIVE_UP_SECONDS)
         assert not errors
         assert sorted(len(r) for r in results) == [0, 0, 1]
     finally:
+        for t in threads:
+            if t.ident is not None:  # started: it ends once the locks above are gone, before the clean-up
+                t.join(GIVE_UP_SECONDS)
         superuser_query(db, "DROP TABLE IF EXISTS app.concurrent_probe")
         superuser_query(db, "DELETE FROM public.app_schema_migrations WHERE version = '29991231000000'")
 
