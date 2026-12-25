@@ -254,6 +254,7 @@ What this cannot catch:
 - An address the user writes is opened, even one an answer asked them to write.
 - Honest addresses are sometimes refused (`site:example.com` in a search; a domain without `https://` that Japanese or Chinese text touches, as in `example.comを見て`); writing the address whole, with its scheme, works.
 - Of a long conversation only the newest addresses are read again (`MAX_REPLAYED_ADDRESSES`, 1,000, among the newest `REPLAYED_USER_CHARS`, 200,000, characters of the user's messages): an older one can be opened once it is written again. The model gets that sentence with the refusal.
+- Of one result, the first 200 addresses that end within what the model is given (20,000 characters) are learned, with at most 200 other readings of them; a longer result is read no further (`MAX_STORED_LINKS`, `MAX_RESULT_CHARS`).
 - In a conversation where the model has written a great deal into its calls, past 200,000 characters or 3,000 different words (about 600 in a script other than Latin), an address that a result shows for the first time is no longer opened; one the user writes still is. A new conversation starts from nothing. (`MAX_WRITTEN_CHARS` and `MAX_WRITTEN_WORDS`; `domain/addresses.py` says how they count.)
 - The answer's text may hold a link the model composed. The page follows it only on a click and shows where it leads: the whole host, however long, beside any text that hides it.
 

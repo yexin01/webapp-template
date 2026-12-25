@@ -12,7 +12,6 @@ import logging
 import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from itertools import islice
 from pathlib import PurePath
 from typing import Any
 
@@ -156,7 +155,7 @@ class ToolGate:
         # Before anything is learned from the result: a tool that cannot say its documents failed.
         documents = () if tool.documents is None else document_titles(tool.documents(value))
         # Before the cut, so that an address cut through is not read as another one.
-        found = dict(islice(found_in(content, end=MAX_RESULT_CHARS).items(), MAX_STORED_LINKS))
+        found = found_in(content, end=MAX_RESULT_CHARS, most=MAX_STORED_LINKS)
         learned = self._addresses.learn_from_result(found)
         shown = {opened(url) for url in found}
         links = tuple(url for url in learned if url in shown)

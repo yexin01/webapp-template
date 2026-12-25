@@ -7,9 +7,14 @@ that carries what it read, and it cannot make one of its own look like one it wa
 from __future__ import annotations
 
 import copy
+import re
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
+from app.kernel.web_address import MAX_ADDRESS_LENGTH
+from app.modules.assistant.domain import addresses as reader
 from app.modules.assistant.domain.addresses import (
     MAX_SEARCHED_PARAMETERS,
     MAX_WRITTEN_CHARS,
@@ -859,3 +864,121 @@ def test_words_are_counted_over_all_the_calls(monkeypatch: pytest.MonkeyPatch) -
     for number in range(11):
         addresses.note_arguments({"query": f"w{number}"})
     assert addresses.learn_from_result(["https://found.example/"]) == []
+
+
+# What a stranger can put into a result to make reading it for addresses cost more than the addresses are worth.
+HOSTILE = {
+    "glued": "https://a\u3002" * 16_000,
+    "spaced": "https://a.example/x " * 16_000,
+    "links": "[t](https://a.example/y)\u2019s " * 16_000,
+    "brackets": ("https://a.example/(" + "(" * 5 + ")" * 7) * 8_000,  # each ends at its last bracket
+}
+
+
+def calls_of(monkeypatch: pytest.MonkeyPatch, name: str) -> list[tuple[Any, ...]]:
+    """What ``reader.name`` is called with from here on: the work done, counted, which no slow machine changes."""
+    calls: list[tuple[Any, ...]] = []
+    real = getattr(reader, name)
+    monkeypatch.setattr(reader, name, lambda *args: calls.append(args) or real(*args))
+    return calls
+
+
+@pytest.mark.parametrize("text", HOSTILE.values(), ids=HOSTILE)
+def test_nothing_that_begins_at_or_after_the_end_is_read(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    expected = found_in(text[:4_000], end=2_000)
+    read = calls_of(monkeypatch, "_readings")
+    assert found_in(text, end=2_000) == expected
+    assert 0 < len(read) <= 250  # no two addresses of these texts begin less than 8 characters apart
+
+
+def test_the_next_glued_address_of_a_run_is_looked_for_only_as_far_as_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    pattern, looked = reader._GLUED, []
+
+    class Counted:
+        def finditer(self, run: str) -> Iterator[re.Match[str]]:
+            for found in pattern.finditer(run):
+                looked.append(found)
+                yield found
+
+    monkeypatch.setattr(reader, "_GLUED", Counted())
+    found_in(HOSTILE["glued"], end=2_000)
+    assert 0 < len(looked) <= 250
+
+
+@pytest.mark.parametrize("text", HOSTILE.values(), ids=HOSTILE)
+def test_an_address_that_a_text_repeats_is_looked_up_once(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    asked = calls_of(monkeypatch, "normalized")
+    assert found_in(text)
+    assert len(asked) == len(set(asked)) <= 4
+
+
+def test_no_more_addresses_are_read_than_were_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "".join(f"https://a.example/{number} " for number in range(16_000))
+    asked, read = calls_of(monkeypatch, "normalized"), calls_of(monkeypatch, "_readings")
+    found = found_in(text, most=200)
+    assert list(found) == [f"https://a.example/{number}" for number in range(200)]
+    assert (len(asked), len(read)) == (201, 201)
+
+
+def test_no_more_other_readings_are_read_than_addresses_were_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One address shown, and every time another reading of it."""
+    text = "".join(f"https://a.example/x\u3002{number} " for number in range(16_000))
+    asked = calls_of(monkeypatch, "normalized")
+    found = found_in(text, most=200)
+    assert list(found) == ["https://a.example/x"]
+    assert list(found["https://a.example/x"]) == [f"https://a.example/x\u3002{number}" for number in range(200)]
+    assert len(asked) == 201
+
+
+@pytest.mark.parametrize("piece", ["\u00e9", "(\u65e5", "()"], ids=["letters", "unspaced", "brackets"])
+def test_an_address_longer_than_any_is_not_looked_through_for_where_a_sentence_goes_on(
+    monkeypatch: pytest.MonkeyPatch, piece: str
+) -> None:
+    asked = calls_of(monkeypatch, "_goes_on")
+    assert found_in("https://a.example/" + piece * 100_000) == {}
+    assert len(asked) <= MAX_ADDRESS_LENGTH
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://a\u3002" * 200_000,
+        "https://a.example/x " * 100_000,
+        ("https://a.example/(" + "(" * 5 + ")" * 7) * 70_000,
+        "https://a.example/" + "\u00e9" * 2_000_000,
+    ],
+    ids=["glued", "spaced", "brackets", "one-address"],
+)
+def test_reading_to_an_end_takes_no_longer_for_a_longer_text(text: str) -> None:
+    """Some 2,000,000 characters, a hundred times what the assistant keeps of a result: it reads to there, and the rest
+    is at most scanned for where an address ends."""
+    within(0.3, lambda: found_in(text, end=20_000, most=200))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://a.example/x\u3002 and " + "z" * 3_000,
+        "https://a.example/x\u3002" + "\u65e5" * 3_000 + "https://b.example/",
+        "https://a.example/x" + "." * 3_000,
+        "https://a.example/x" + "." * 3_000 + "y",
+        "https://a.example/x" + "\u65e5" * 3_000 + ")https://b.example/",
+        "https://a.example/x" + "." * 3_000 + "\u3002",
+        "https://a.example\u65e5" + "(" * 3_000 + ".",
+    ],
+    ids=[
+        "then-words",
+        "a-paragraph",
+        "dots",
+        "dots-and-a-letter",
+        "a-bracket-far-off",
+        "dots-and-a-mark",
+        "a-dot-far-off",
+    ],
+)
+def test_an_address_in_a_long_run_is_read_as_in_a_short_one(text: str) -> None:
+    """What a long run holds besides an address changes nothing: the address before a sentence goes on, the one that
+    follows such a sentence, and none where all of it is longer than an address may be."""
+    short = text.replace("." * 3_000, "." * 3).replace("\u65e5" * 3_000, "\u65e5" * 3).replace("(" * 3_000, "(((")
+    expected = [url for url in urls_in(short) if len(url) < 100 and "y" not in url and "\u65e5" not in url]
+    assert [url for url in urls_in(text) if len(url) < 100] == expected
