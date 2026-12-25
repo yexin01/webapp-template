@@ -32,6 +32,7 @@ for (const path of [
   "/webhooks", // pack:outgoing-webhooks
   "/rerank", // pack:rerank
   "/search", // pack:app-search
+  "/first-steps", // pack:first-steps
   "/integrations",
   "/files", // pack:files
 ]) {

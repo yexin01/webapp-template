@@ -347,6 +347,22 @@ describe("api client", () => {
   );
   // pack:app-search:end
 
+  // pack:first-steps:start
+  it.each([
+    ["the caller's own", null, "/api/v1/first-steps"],
+    ["an organization's", "org_1", "/api/v1/orgs/org_1/first-steps"],
+  ])("reads %s first steps and puts their list away", async (_whose, orgId, address) => {
+    const fetchMock = mockFetch(200, { steps: [], complete: false, dismissed: false });
+    const client = createApiClient(async () => "t");
+    await client.firstSteps(orgId);
+    await client.setFirstStepsDismissed(orgId, true);
+    expect(requestedUrls).toEqual([address, `${address}/dismissal`]);
+    const change = sentRequest(fetchMock, 1);
+    expect(change.method).toBe("PUT");
+    expect(await change.text()).toBe(JSON.stringify({ dismissed: true }));
+  });
+  // pack:first-steps:end
+
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });

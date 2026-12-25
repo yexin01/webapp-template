@@ -19,6 +19,13 @@ const server = vi.hoisted(() => ({
   // What the API says the caller may do; it is all that decides what the page offers.
   can: { create: true, delete: true },
   listCalls: [] as string[],
+  // pack:first-steps:start
+  // How the API answers about the first steps: "list" answers with what the projects say, "pending" never answers.
+  stepsAnswer: "list" as "list" | "pending" | "fails",
+  stepsCalls: 0,
+  // Set by a test once the first project is there, as the API would see it.
+  firstProjectMade: false,
+  // pack:first-steps:end
   // pack:stripe:start
   plans: { user_a: "pro", user_b: "free" } as Record<string, "pro" | "free">,
   entitlementCalls: 0,
@@ -77,6 +84,30 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
           organization_scoped: false,
         }),
         llmCheck: async () => ({}), // pack:llm
+        // pack:first-steps:start
+        firstSteps: async () => {
+          server.stepsCalls += 1;
+          const user = await caller();
+          if (server.stepsAnswer === "pending") await new Promise<void>(() => undefined);
+          if (server.stepsAnswer === "fails") throw new Error("The list of first steps is down.");
+          const made = server.firstProjectMade || (server.projects[user] ?? []).length > 0;
+          const step = (key: string, title: string, path: string, done: boolean) => ({
+            key,
+            title,
+            description: title,
+            path,
+            done,
+          });
+          return {
+            steps: [
+              step("projects.create", "Create a project", "/dashboard", made),
+              step("things.share", "Share a thing", "/things", false),
+            ],
+            complete: false,
+            dismissed: false,
+          };
+        },
+        // pack:first-steps:end
       };
     },
   };
@@ -90,6 +121,11 @@ beforeEach(() => {
   clerk.membership = null;
   server.can = { create: true, delete: true };
   server.listCalls = [];
+  // pack:first-steps:start
+  server.stepsAnswer = "list";
+  server.stepsCalls = 0;
+  server.firstProjectMade = false;
+  // pack:first-steps:end
   // pack:stripe:start
   server.entitlementCalls = 0;
   server.orgPlans = {};
@@ -111,6 +147,38 @@ beforeEach(() => {
 });
 
 describe("workspace", () => {
+  // pack:first-steps:start
+  const firstSteps = () => screen.queryByRole("region", { name: "Get started" });
+
+  it("shows the steps still to take, and asks again once the first project is there", async () => {
+    auth.userId = "user_b";
+    render(<Workspace />);
+    expect(await screen.findByRole("region", { name: "Get started" })).toHaveTextContent("0 of 2 done");
+    expect(await screen.findByText("No projects yet")).toBeInTheDocument();
+    server.firstProjectMade = true;
+
+    await userEvent.type(screen.getByLabelText("New project name"), "First one");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => expect(firstSteps()).toHaveTextContent("1 of 2 done"));
+    expect(server.stepsCalls).toBe(2);
+  });
+
+  it.each(["pending", "fails"] as const)(
+    "works whole, with no card, while the first steps request is %s",
+    async (answer) => {
+      server.stepsAnswer = answer;
+      render(<Workspace />);
+      expect(await screen.findByText("A's secret project")).toBeInTheDocument();
+      await userEvent.type(screen.getByLabelText("New project name"), "Another");
+      await userEvent.click(screen.getByRole("button", { name: "Create" }));
+      expect(await screen.findByText("Another")).toBeInTheDocument();
+      expect(firstSteps()).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+  // pack:first-steps:end
+
   // pack:llm:start
   it("shows the LLM connectivity check only to a user the API lets use the operator tools", async () => {
     const { unmount } = render(<Workspace />);
@@ -229,6 +297,7 @@ describe("workspace", () => {
       act(() => screen.getByRole("button", { name: "Try again" }).click());
       expect(reloadPage).toHaveBeenCalledOnce();
       expect(server.entitlementCalls).toBe(0); // pack:stripe
+      expect(server.stepsCalls).toBe(0); // pack:first-steps
     } finally {
       vi.useRealTimers();
       vi.restoreAllMocks();
@@ -248,5 +317,6 @@ describe("workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(server.listCalls).toEqual(["user_a"]);
     expect(server.entitlementCalls).toBe(1); // pack:stripe
+    expect(server.stepsCalls).toBe(1); // pack:first-steps
   });
 });
