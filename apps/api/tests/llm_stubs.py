@@ -17,6 +17,9 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar
 
+import httpx
+import pytest
+
 from app.modules.llm.adapters import (
     AnthropicProvider,
     GeminiProvider,
@@ -24,9 +27,11 @@ from app.modules.llm.adapters import (
     OpenAICompatibleProvider,
     OpenAIProvider,
 )
+from app.modules.llm.adapters import http as llm_http
 from app.modules.llm.adapters.http import ServerSentEvent
 from app.modules.llm.domain import ChatResult
 from tests.cpu_budget import within
+from tests.deadlines import StandingClock
 from tests.stub_server import Recorded
 
 KEY = "llm-key-not-real-" + "k" * 12
@@ -42,6 +47,25 @@ WITHIN = 3.0
 # The limits of a call and of a check where a test proves nothing about time: a busy machine must not reach them. A test
 # of a limit passes its own.
 AMPLE_SECONDS = 60.0
+
+
+def every_piece_takes_an_hour(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """From now on the adapters' clock moves an hour with every piece of a body that is read, so that a deadline
+    passes with no wait, and a busy machine changes nothing. What comes back gets an entry for each body that was
+    read to its end."""
+    clock = StandingClock()
+    monkeypatch.setattr(llm_http, "time", clock)
+    pieces_of = llm_http.raw_chunks
+    ended: list[bool] = []
+
+    def slow(response: httpx.Response) -> Iterator[bytes]:
+        for piece in pieces_of(response):
+            clock.advance(3600.0)
+            yield piece
+        ended.append(True)
+
+    monkeypatch.setattr(llm_http, "raw_chunks", slow)
+    return ended
 
 
 def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> ChatResult:
@@ -60,14 +84,14 @@ def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> ChatResult:
 @dataclass(frozen=True)
 class Reply:
     """One response: ``body`` as JSON (or ``text`` as it is), or ``chunks`` written one by one, where a number is a
-    pause in seconds, after which the connection closes. ``truncated`` announces more bytes than are sent, so the
+    pause in seconds and a function is called (to hold the rest back), after which the connection closes. ``truncated`` announces more bytes than are sent, so the
     client loses the connection in the middle of the body. ``hang_up`` closes it once the request is read, with no
     answer at all."""
 
     status: int = 200
     body: Any = None
     text: str | None = None
-    chunks: Sequence[bytes | float] | None = None
+    chunks: Sequence[bytes | float | Callable[[], object]] | None = None
     headers: Mapping[str, str] = field(default_factory=dict)
     truncated: bool = False
     hang_up: bool = False
@@ -130,6 +154,8 @@ def provider_stub(*replies: Respond) -> Iterator[Stub]:
                 if isinstance(chunk, bytes):
                     self.wfile.write(chunk)
                     self.wfile.flush()
+                elif callable(chunk):
+                    chunk()
                 else:
                     time.sleep(chunk)
 

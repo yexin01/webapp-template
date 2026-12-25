@@ -9,6 +9,7 @@ import gzip
 import json
 import logging
 import socket
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -50,7 +51,9 @@ from app.modules.llm.domain import (
     ToolResult,
     UnansweredError,
 )
+from app.modules.llm.service import generation
 from tests.cpu_budget import within
+from tests.deadlines import AMPLE_SECONDS, StandingClock, socket_waits
 from tests.llm_stubs import (
     KEY,
     Answer,
@@ -61,6 +64,7 @@ from tests.llm_stubs import (
     OpenAIDialect,
     Recorded,
     Reply,
+    every_piece_takes_an_hour,
     provider_stub,
 )
 
@@ -478,11 +482,6 @@ def unsupported(parameter: str, message: str = "") -> Reply:
     return Reply(status=400, body={"error": {"type": "invalid_request_error", "message": said, "param": parameter}})
 
 
-def dripped(start: bytes, end: bytes) -> list[bytes | float]:
-    """A body of eight pauses, each short enough for one read, and two seconds together."""
-    return [start, *[piece for _ in range(8) for piece in (0.25, b" ")], end]
-
-
 def held_back(seconds: float, reply: Reply) -> Callable[[Recorded], Reply]:
     """``reply`` once ``seconds`` have passed: not even its status has arrived until then."""
 
@@ -522,22 +521,20 @@ class TestALostAnswer:
 class TestTheDeadline:
     """LLM-03: one deadline over a call, its retries included."""
 
-    def test_a_refusal_that_arrives_slowly_is_read_no_further(self) -> None:
-        started = time.monotonic()
-        outcome, waits, sent = sleeps_of(
-            Reply(status=400, chunks=dripped(b'{"error":', b"{}}")), GOOD, answer_timeout_seconds=0.5
-        )
-        assert time.monotonic() - started < 1.5
+    def test_a_refusal_that_arrives_slowly_is_read_no_further(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        ended = every_piece_takes_an_hour(monkeypatch)
+        # Read whole, it would say that the request is too long for the model.
+        told = {"error": {"type": "invalid_request_error", "message": "prompt is too long: 9 tokens > 8 maximum"}}
+        outcome, waits, sent = sleeps_of(Reply(status=400, body=told), GOOD, answer_timeout_seconds=AMPLE_SECONDS)
         assert type(outcome) is ProviderRejectedError  # the status still says what happened
-        assert (waits, sent) == ([], 1)
+        assert (waits, sent, ended) == ([], 1, [])
 
-    def test_a_list_of_models_that_arrives_slowly_is_read_no_further(self) -> None:
-        listed = Reply(chunks=dripped(b'{"data": [', b'{"id": "model-x"}]}'))
+    def test_a_list_of_models_that_arrives_slowly_is_read_no_further(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        ended = every_piece_takes_an_hour(monkeypatch)
+        listed = Reply(body={"data": [{"id": "model-x"}]})  # read whole, it names the model
         with provider_stub(Reply(status=404, body={}), listed) as stub:
-            started = time.monotonic()
-            result = COMPATIBLE.model(stub.url, timeout_seconds=0.5).check()
-            assert time.monotonic() - started < 1.5
-        assert (result.ok, len(stub.requests)) == (False, 2)
+            result = COMPATIBLE.model(stub.url).check()
+        assert (result.ok, len(stub.requests), ended) == (False, 2, [])
 
     def test_nothing_is_retried_once_the_deadline_has_passed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A wait that took longer than it was asked to, as on a loaded machine."""
@@ -578,7 +575,7 @@ class TestTheDeadline:
         ids=["the caller's", "the configured one caps a longer one", "left out"],
     )
     def test_a_call_ends_at_the_shorter_of_the_two_limits(
-        self, stream: bool, configured: float, given: float | None
+        self, stream: bool, configured: float, given: float | None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def late(_request: Recorded) -> Reply:
             time.sleep(3)
@@ -587,10 +584,11 @@ class TestTheDeadline:
         request = replace(HELLO, timeout_seconds=given)
         with provider_stub(late) as stub:
             model = ANTHROPIC.model(stub.url, answer_timeout_seconds=configured)
-            started = time.monotonic()
+            waits = socket_waits(monkeypatch)
             with pytest.raises(DependencyUnavailableError):
                 list(model.stream(request)) if stream else model.complete(request)
-            assert time.monotonic() - started < 2.5
+        assert waits
+        assert max(waits) <= 0.3 + 1e-6  # no connect, write or read was allowed longer
         assert len(stub.requests) == 1
 
     @pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
@@ -611,24 +609,32 @@ class TestTheDeadline:
         assert isinstance(outcome, DependencyUnavailableError)
         assert (waits, sent) == ([], 1)
 
-    def test_the_second_question_for_an_object_has_only_the_time_that_is_left(self) -> None:
-        """A stub that answers each question in time by itself, and the second one too late for both together."""
+    def test_the_second_question_for_an_object_has_only_the_time_that_is_left(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A stub that answers each question in time by itself, and the second one too late for both together, by a
+        clock that only the stub moves."""
 
         class City(BaseModel):
             name: str
 
+        clock = StandingClock()
+        monkeypatch.setattr(llm_http, "time", clock)
+        monkeypatch.setattr(generation, "time", clock)
+
         def first(_request: Recorded) -> Reply:
-            time.sleep(0.5)
+            clock.advance(AMPLE_SECONDS - 10)
             return ANTHROPIC.reply(Answer(text="no"), stream=False)
 
         def second(_request: Recorded) -> Reply:
-            time.sleep(1.8)
+            clock.advance(20)
             return ANTHROPIC.reply(Answer(text='{"name": "Rome"}'), stream=False)
 
         with provider_stub(first, second) as stub:
             service = LanguageModelService(ANTHROPIC.model(stub.url))
+            asked = replace(HELLO, timeout_seconds=AMPLE_SECONDS)
             with pytest.raises(DependencyUnavailableError):
-                service.generate_object(Caller(uuid4(), None, "test"), replace(HELLO, timeout_seconds=2.0), City)
+                service.generate_object(Caller(uuid4(), None, "test"), asked, City)
         assert len(stub.requests) == 2
 
 
@@ -842,12 +848,20 @@ class TestStreams:
 
     def test_text_is_passed_on_before_the_answer_ends(self) -> None:
         events = ANTHROPIC.events(Answer(text="Hello there"))
-        with provider_stub(Reply(chunks=[*events[:4], 2.0, *events[4:]])) as stub:
-            started = time.monotonic()
+        release, sent_the_rest = threading.Event(), threading.Event()
+
+        def hold_the_rest() -> None:
+            release.wait(30)
+            sent_the_rest.set()
+
+        with provider_stub(Reply(chunks=[*events[:4], hold_the_rest, *events[4:]])) as stub:
             stream = ANTHROPIC.model(stub.url).stream(HELLO)
-            assert next(event for event in stream if not isinstance(event, Counted)) == TextDelta("Hel")
-            assert time.monotonic() - started < 1.5
-            stream.close()
+            try:
+                assert next(event for event in stream if not isinstance(event, Counted)) == TextDelta("Hel")
+                assert not sent_the_rest.is_set()  # it arrived while the rest was held back
+            finally:
+                release.set()
+                stream.close()
 
     def test_half_a_tool_result_character_is_still_sent(self) -> None:
         """A tool may return half a surrogate pair, which UTF-8 cannot hold: it is written as an escape."""

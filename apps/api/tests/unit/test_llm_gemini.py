@@ -3,7 +3,6 @@ LLM-13, LLM-16). ``test_llm_http.py`` holds what every adapter shares."""
 
 from __future__ import annotations
 
-import time
 from typing import Any, ClassVar
 
 import pytest
@@ -27,7 +26,18 @@ from app.modules.llm.domain import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import KEY, PIECE, PIECES, Answer, GeminiDialect, Reply, adapted, provider_stub, sse
+from tests.llm_stubs import (
+    KEY,
+    PIECE,
+    PIECES,
+    Answer,
+    GeminiDialect,
+    Reply,
+    adapted,
+    every_piece_takes_an_hour,
+    provider_stub,
+    sse,
+)
 
 GEMINI = GeminiDialect()
 CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
@@ -284,13 +294,14 @@ def test_a_wrong_key_is_a_400_that_says_so(reason: str, code: str) -> None:
             model.complete(ASK)
 
 
-def test_the_check_reads_a_400_no_longer_than_its_deadline_allows() -> None:
-    chunks: list[bytes | float] = [b'{"error":', *[x for _ in range(8) for x in (0.25, b" ")], b"{}}"]
-    with provider_stub(Reply(status=400, chunks=chunks)) as stub:
-        started = time.monotonic()
-        result = GEMINI.model(stub.url, timeout_seconds=0.5).check()
-        assert time.monotonic() - started < 1.5
-    assert result.error_code == "invalid_request"
+def test_the_check_reads_a_400_no_longer_than_its_deadline_allows(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended = every_piece_takes_an_hour(monkeypatch)
+    # Read whole, it would say that the key is wrong.
+    info = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID"}
+    error = {"code": 400, "status": "INVALID_ARGUMENT", "message": "API key not valid.", "details": [info]}
+    with provider_stub(Reply(status=400, body={"error": error})) as stub:
+        result = GEMINI.model(stub.url).check()
+    assert (result.error_code, ended) == ("invalid_request", [])
 
 
 def limited(*details: dict[str, Any]) -> Reply:
