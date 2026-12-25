@@ -6,7 +6,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, field_validator
 
 from app.kernel.http.schemas import StrictInput
-from app.kernel.model_tools import ModelTool
+from app.kernel.model_tools import ModelTool, fitting
 from app.kernel.tenancy import TenantContext
 from app.modules.app_search.domain import (
     DEFAULT_LIMIT,
@@ -20,9 +20,6 @@ from app.modules.app_search.domain import (
     query_problem,
 )
 from app.modules.app_search.service import AppSearchService
-
-# The most one result is as JSON, under what the assistant keeps of a result: a longer one would be cut there.
-MAX_RESULT_CHARACTERS = 18_000
 
 
 class SearchTheApp(StrictInput):
@@ -57,14 +54,10 @@ class FoundRows(BaseModel):
 
 
 def _fitting(found: list[FoundRow], more_kinds: list[str], failed_kinds: list[str]) -> FoundRows:
-    """The first of ``found`` whose JSON stays within ``MAX_RESULT_CHARACTERS``."""
+    """The first of ``found`` that one result has room for (``fitting``)."""
+    # No shorter with this count than with any it ends with.
     result = FoundRows(left_out=len(found), more_kinds=more_kinds, failed_kinds=failed_kinds, results=[])
-    size = len(result.model_dump_json())  # no shorter than with any count it ends with
-    for row in found:
-        size += len(row.model_dump_json()) + 1  # and the comma before it
-        if size > MAX_RESULT_CHARACTERS:
-            break
-        result.results.append(row)
+    result.results = fitting(result, found)
     result.left_out = len(found) - len(result.results)
     return result
 

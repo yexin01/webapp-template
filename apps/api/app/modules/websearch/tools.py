@@ -8,7 +8,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 
 from app.kernel.http.schemas import StrictInput
-from app.kernel.model_tools import ModelTool
+from app.kernel.model_tools import ModelTool, fitting
 from app.kernel.tenancy import TenantContext
 from app.modules.websearch.domain import (
     MAX_QUERY_LENGTH,
@@ -18,9 +18,6 @@ from app.modules.websearch.domain import (
     normalize_query,
 )
 from app.modules.websearch.service import WebSearchService
-
-# The most one result is as JSON, under what the assistant keeps of a result: a longer one would be cut there.
-MAX_RESULT_CHARACTERS = 18_000
 
 
 class SearchTheWeb(StrictInput):
@@ -53,14 +50,9 @@ class FoundPages(BaseModel):
 
 
 def _fitting(found: list[FoundPage]) -> FoundPages:
-    """The first of ``found`` whose JSON stays within ``MAX_RESULT_CHARACTERS``. One page of a search always does."""
-    result = FoundPages(left_out=len(found), results=[])
-    size = len(result.model_dump_json())  # no shorter than with any count it ends with
-    for page in found:
-        size += len(page.model_dump_json()) + 1  # and the comma before it
-        if size > MAX_RESULT_CHARACTERS:
-            break
-        result.results.append(page)
+    """The first of ``found`` that one result has room for (``fitting``). One page of a search always does."""
+    result = FoundPages(left_out=len(found), results=[])  # no shorter than with any count it ends with
+    result.results = fitting(result, found)
     result.left_out = len(found) - len(result.results)
     return result
 

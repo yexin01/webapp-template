@@ -6,7 +6,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, field_validator
 
 from app.kernel.http.schemas import StrictInput
-from app.kernel.model_tools import ModelTool
+from app.kernel.model_tools import ModelTool, fitting
 from app.kernel.tenancy import TenantContext
 from app.modules.scholar.domain import (
     MAX_QUERY_LENGTH,
@@ -21,8 +21,6 @@ from app.modules.scholar.domain import (
 )
 from app.modules.scholar.service import ScholarService
 
-# The most one result is as JSON, under what the assistant keeps of a result: a longer one would be cut there.
-MAX_RESULT_CHARACTERS = 18_000
 # What the model reads of a work: its first authors by name, and the start of its abstract.
 NAMED_AUTHORS = 3
 MAX_ABSTRACT_CHARACTERS = 600
@@ -78,14 +76,9 @@ def _paper(work: Work) -> FoundPaper:
 
 
 def _fitting(found: list[FoundPaper]) -> FoundPapers:
-    """The first of ``found`` whose JSON stays within ``MAX_RESULT_CHARACTERS``. One work of a search always does."""
-    result = FoundPapers(left_out=len(found), results=[])
-    size = len(result.model_dump_json())  # no shorter than with any count it ends with
-    for paper in found:
-        size += len(paper.model_dump_json()) + 1  # and the comma before it
-        if size > MAX_RESULT_CHARACTERS:
-            break
-        result.results.append(paper)
+    """The first of ``found`` that one result has room for (``fitting``). One work of a search always does."""
+    result = FoundPapers(left_out=len(found), results=[])  # no shorter than with any count it ends with
+    result.results = fitting(result, found)
     result.left_out = len(found) - len(result.results)
     return result
 

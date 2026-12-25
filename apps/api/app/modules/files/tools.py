@@ -9,14 +9,11 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.kernel.http.schemas import StrictInput
-from app.kernel.model_tools import ModelTool
+from app.kernel.model_tools import MAX_RESULT_CHARACTERS, ModelTool, fitting
 from app.kernel.tenancy import TenantContext
 from app.modules.files.domain import FILE_READ, FileCode, FilePart, FileStatus
 from app.modules.files.service import MAX_TEXT_PARTS, FileService
 
-# The most one result is as JSON, under what the assistant keeps of a result: a longer one would be cut there, and what
-# was cut away could not be asked for. The next call goes on where this one stopped.
-MAX_RESULT_CHARACTERS = 18_000
 # How far back a cut goes so as not to part a character from the marks written after it.
 _MARKS_AT_A_CUT = 32
 
@@ -98,9 +95,8 @@ def build_model_tools(files: FileService) -> list[ModelTool]:
     def list_files(ctx: TenantContext, args: ListFiles) -> ListedFiles:
         found = files.list(ctx, args.limit + 1, None)
         result = ListedFiles(has_more=False, files=[])
-        size = _size(result)
-        for f in found[: args.limit]:
-            entry = ListedFile(
+        entries = (
+            ListedFile(
                 id=f.id,
                 name=f.name,
                 media_type=f.media_type,
@@ -108,10 +104,9 @@ def build_model_tools(files: FileService) -> list[ModelTool]:
                 characters=f.characters,
                 created_at=f.created_at,
             )
-            size += _size(entry) + 1  # and the comma before it
-            if size > MAX_RESULT_CHARACTERS:  # long names: fewer of them, and ``has_more`` says so
-                break
-            result.files.append(entry)
+            for f in found[: args.limit]
+        )
+        result.files = fitting(result, entries)  # long names: fewer of them, and ``has_more`` says so
         result.has_more = len(found) > len(result.files)
         return result
 
