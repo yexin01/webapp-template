@@ -531,14 +531,26 @@ def test_a_model_that_reads_less_at_once_is_asked_again_with_fewer_passages(
 
 
 def test_a_model_too_small_for_one_passage_refuses_the_question(make_harness: Callable[..., Harness]) -> None:
-    model = ScriptedChatModel(ContextTooLongError(), ContextTooLongError())
+    model = ScriptedChatModel(ContextTooLongError())
     h = make_harness(chat_model=model)
     added(add_text(h, "user_alice", "Money", REFUNDS))
 
     r = ask(h, "user_alice", "when are refunds paid?")
 
     assert (r.status_code, r.json()["code"]) == (400, "CONTEXT_TOO_LONG")
-    assert len(model.requests) == 2  # once more, never a third time
+    assert len(model.requests) == 1  # there is nothing fewer to send
+
+
+def test_a_model_is_asked_twice_at_most(make_harness: Callable[..., Harness]) -> None:
+    model = ScriptedChatModel(ContextTooLongError(), ContextTooLongError())
+    h = make_harness({"rag_answer_min_similarity": -1.0}, chat_model=model)
+    for n in range(8):
+        added(add_text(h, "user_alice", f"Rule {n}", f"Refunds of kind {n}. " + "refund rules " * 130))
+
+    r = ask(h, "user_alice", "refunds")
+
+    assert (r.status_code, r.json()["code"]) == (400, "CONTEXT_TOO_LONG")
+    assert len(model.requests) == 2
 
 
 def test_an_answer_asks_for_no_token_limit_of_its_own(make_harness: Callable[..., Harness]) -> None:

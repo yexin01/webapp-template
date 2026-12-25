@@ -305,8 +305,11 @@ class KnowledgeService:
             result = self._ask_model(ctx, question, given, started)
         except ContextTooLongError:
             # A model that reads less at once than the passages make (a small one, or a low LLM_MAX_INPUT_CHARACTERS):
-            # the question is short, so there is nothing for its asker to shorten. Once more, with fewer.
-            given = within(near, MAX_PASSAGE_CHARACTERS // 4)
+            # the question is short, so there is nothing for its asker to shorten. Once more, where fewer can be sent.
+            fewer = within(near, MAX_PASSAGE_CHARACTERS // 4)
+            if len(fewer) == len(given):
+                raise
+            given = fewer
             result = self._ask_model(ctx, question, given, started)
         if result.stop_reason is StopReason.REFUSAL:
             return Answer(DECLINED, (), cut=False, found=True, waiting_for_reindex=found.waiting_for_reindex)
