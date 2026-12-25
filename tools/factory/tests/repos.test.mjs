@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
 import { FactoryError } from "../lib/cli.mjs";
-import { addWorktree, gitOk, hasRef, headOf } from "../lib/git.mjs";
+import { GitError, addWorktree, gitOk, hasRef, headOf } from "../lib/git.mjs";
 import { repoLayout } from "../lib/paths.mjs";
 import { ensureClone, findRepo, listRepos, syncCloneMain } from "../lib/repos.mjs";
 import { readJson, writeJsonAtomic } from "../lib/store.mjs";
@@ -128,6 +128,19 @@ test("ensureClone clones the checkout once, with no hard links, on the main bran
   const objects = readdirSync(path.join(first.clone, ".git", "objects"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
   assert.ok(objects.length > 0);
   for (const entry of objects) assert.equal(lstatSync(path.join(entry.parentPath, entry.name)).nlink, 1, `${entry.name} is not a link to a file of the checkout`);
+});
+
+test("a clone that was killed while it was made is not taken for the clone: the next call makes a whole one", (t) => {
+  const files = { ".gitattributes": "*.boom filter=boom\n", "m.boom": "x\n", "z.txt": "last\n" };
+  const { root, checkout } = makeCheckout(t, { files });
+  const home = path.join(root, "factory-home");
+  // git is killed while it writes the working tree (its filter kills it), as by a machine that ran out of memory
+  const dying = gitEnv({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "filter.boom.smudge", GIT_CONFIG_VALUE_0: "kill -9 $PPID" });
+  assert.throws(() => ensureClone({ home, checkout, name: "app", mainBranch: "main", env: dying }), GitError);
+  assert.equal(existsSync(repoLayout(home, "app").clone), false, "there is no clone");
+  const { clone, created } = ensureClone({ home, checkout, name: "app", mainBranch: "main", env });
+  assert.equal(created, true);
+  assert.equal(readFileSync(path.join(clone, "z.txt"), "utf8"), "last\n");
 });
 
 test("ensureClone refuses a clone of another checkout, and a folder that is not a repository", (t) => {

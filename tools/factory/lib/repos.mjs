@@ -167,8 +167,14 @@ export function ensureClone({ home, checkout, name, mainBranch, env }) {
   if (inspectClone({ clone, checkout, name, env })) return { clone, created: false };
   requireBranch(checkout, mainBranch, env);
   mkdirSync(path.dirname(clone), { recursive: true });
+  // Made under another name and moved into place, as the agents' repository is. A clone that was killed half way (out
+  // of memory, the machine stopped) would else be taken for the whole one, its working tree short of files, the
+  // committed configuration among them.
+  const making = `${clone}.new`;
+  rmSync(making, { recursive: true, force: true });
   // the one place that names the branch short: `--branch` takes a branch before a tag of the same name
-  gitOk(["--no-optional-locks", "clone", "--no-local", "--single-branch", "--origin", OWNER_REMOTE, "--branch", mainBranch, "--", checkout, clone], { cwd: path.dirname(clone), env });
+  gitOk(["--no-optional-locks", "clone", "--no-local", "--single-branch", "--origin", OWNER_REMOTE, "--branch", mainBranch, "--", checkout, making], { cwd: path.dirname(clone), env });
+  renameSync(making, clone);
   return { clone, created: true };
 }
 
