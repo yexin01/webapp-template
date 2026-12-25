@@ -231,3 +231,32 @@ scenario("a command whose reader goes away is told so, as in a pipeline, and fac
   assert.equal(stderr, "");
   assert.deepEqual(readdirSync(path.join(dir, "locks")), [], "the lock is given back");
 });
+
+scenario("a reader slower than the command makes the command wait, and gets all of it", async (_procs, dir) => {
+  const size = 32 * 1024 * 1024;
+  let reading = false;
+  let held = null; // the answer to the one write the reader has been given while it reads nothing
+  let received = 0;
+  const reader = new Writable({
+    write(chunk, _encoding, done) {
+      received += chunk.length;
+      if (reading) done();
+      else held = done;
+    },
+  });
+  let status = null;
+  const running = runPassedThrough(["head", "-c", String(size), "/dev/zero"], { io: { stdout: reader, stderr: reader }, cwd: dir, env: process.env }).then((ended) => (status = ended));
+  try {
+    await until(() => held !== null, 60_000);
+    // time in which a passthrough that does not wait reads it all; one that waits cannot end however long this is
+    await sleep(2000);
+    assert.equal(status, null, "the command has not ended: it cannot write on");
+    assert.ok(reader.writableLength < 1024 * 1024, `${reader.writableLength} bytes are held for the reader`);
+  } finally {
+    reading = true;
+    held?.();
+  }
+  assert.equal(await running, 0);
+  await until(() => reader.writableLength === 0);
+  assert.equal(received, size);
+});
