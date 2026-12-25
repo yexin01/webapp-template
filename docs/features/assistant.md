@@ -98,7 +98,7 @@ What refuses a message is an ordinary error before the stream begins:
 | `429` | `RATE_LIMITED`, `BUDGET_EXCEEDED` | Too many messages or answers at once, or the model's budget; `Retry-After` |
 | `503` | `NOT_CONFIGURED`, `DEPENDENCY_UNAVAILABLE` | No model; the model's provider does not answer |
 
-Send the same `id` again when you do not know whether the message arrived: it is never answered twice (`409`). A refusal before the model's first answer removes the message, so the same `id` works then. A caller that goes away stops the run; what was said is kept, as `cancelled`.
+Send the same `id` again when you do not know whether the message arrived: it is never answered twice (`409`). A refusal before the model's first answer removes the message, so the same `id` works then. A caller that goes away stops the run; what was said is kept, as `cancelled`. The run notices at the model's next piece of text, or between its steps and tools: a model that thinks for long before it writes is still asked (and billed) until then or until the call's time is up, and a new message in the conversation gets `409` meanwhile.
 
 ### From another module, or a job
 
