@@ -955,8 +955,19 @@ def test_no_part_of_an_ip_address_is_left_where_an_email_address_takes_one_of_it
     assert redact(text).text == expected
 
 
-def test_a_colon_between_an_ip_address_and_a_phone_number_hides_neither() -> None:
-    assert redact("2001:db8::1\uff1a05222551395").text == "[ip]\uff1a[phone]"
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a@x.com\u3002bbbbbb@y.com", "[email]"),
+        ("a@x.com\uff0ebbbbbb@y.com", "[email]"),
+        ("\u5f20\u4f1f@\u4f8b\u5b50.\u4e2d\u56fd\u3002ada@example.com", "[email]"),
+        ("2001:db8::1\uff1a05222551395", "[ip]\uff1a[phone]"),
+    ],
+)
+def test_a_stop_or_a_colon_between_two_matches_hides_neither(text: str, expected: str) -> None:
+    """A stop of Chinese or Japanese before an ASCII letter may be a point of the address before it, or end it: an
+    email address is looked for with it read both ways, and what either reading finds is taken."""
+    assert redact(text).text == expected
 
 
 # -- Together --------------------------------------------------------------------------------------------------------
@@ -1404,6 +1415,56 @@ def test_no_digit_of_a_phone_number_is_left_beside_a_card_or_another_number() ->
     assert left[:10] == []
 
 
+# A value of every kind, some of them twice: an address written out in full and one that is compressed among them.
+OF_EVERY_KIND = [
+    "DE89 3704 0044 0532 0130 00",
+    "GB29NWBK60161331926819",
+    "ada@example.com",
+    "\u5f20\u4f1f@\u4f8b\u5b50.\u4e2d\u56fd",
+    "192.0.2.1",
+    "2001:db8::5991:f542",
+    "fe80::1",
+    "2001:db8:1:2:3:4:5:6",
+    "4111111111111111",
+    "4012 8888 8888 1881",
+    "3782-822463-10005",
+    "+44 20 7946 0958",
+    "020 7946 0958",
+    "07700900123",
+    "(202) 555-0153",
+]
+WORDS_BESIDE = ["", "x", "tel", "IP", "no", "\u7535\u8bdd", "12", "2024"]
+
+
+def shown(text: str, answer: str) -> set[int]:
+    """The places of ``text`` that ``answer`` still shows: the answer is the text with marks where matches stood."""
+    pieces = MARK.split(answer)
+    if len(pieces) == 1:
+        return set(range(len(text)))
+    places = set(range(len(pieces[0])))
+    at = len(pieces[0])
+    for piece in pieces[1:-1]:
+        at = text.index(piece, at + 1)
+        places |= set(range(at, at + len(piece)))
+        at += len(piece)
+    return places | set(range(len(text) - len(pieces[-1]), len(text)))
+
+
+@pytest.mark.parametrize("separator", ["\uff1a", ":", "\u3002", "\uff0e"], ids=lambda c: f"U+{ord(c):04X}")
+def test_no_letter_or_digit_of_a_value_is_left_beside_a_colon_or_a_stop(separator: str) -> None:
+    left = []
+    for value in OF_EVERY_KIND:
+        for neighbour in [*WORDS_BESIDE, *OF_EVERY_KIND]:
+            before, after = neighbour + separator, separator + neighbour
+            for start, end in ((before, ""), ("", after), (before, after)):
+                text = start + value + end
+                answer = redact(text).text
+                of_the_value = shown(text, answer) & set(range(len(start), len(start) + len(value)))
+                if any(text[at].isalnum() for at in of_the_value):
+                    left.append(f"{text} -> {answer}")
+    assert left[:10] == []
+
+
 def test_no_digit_of_an_iban_is_left_beside_any_number() -> None:
     left = []
     neighbours = [*numbers(Random(20261225))][::3] + CARDS_BESIDE
@@ -1548,6 +1609,7 @@ def spent(text: str) -> float:
         "::." * 66_000,
         "1.1::" * 40_000,
         "::ffff:" + "1." * 100_000,  # one dotted number after an address could start to end
+        "a@b.cd\u3002" * 28_000,  # addresses that only one reading of the stops tells apart
     ],
     ids=lambda text: f"{text[:6]!r}x{len(text)}",
 )

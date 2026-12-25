@@ -14,9 +14,9 @@ itself: a mark replaces all that its match covered there, the hidden characters 
 
 A kind looks only at what the kinds before it left (``_PASSES``), each piece on its own, so a match never overlaps
 another and a number is not lost because another kind took a part of the run it stands in. The more a form proves,
-the earlier its kind looks. A full stop of Chinese or Japanese beside a number may end a sentence or be a point of the
-number, so an IP address, a card and a phone number are looked for with it read both ways, and what either reading
-finds is marked (``_in_each``).
+the earlier its kind looks. A full stop of Chinese or Japanese may end a sentence or be a point of what stands before
+it. So an IP address, a card and a phone number are looked for with it read both ways, and an email address with it
+read as is decided for it and as that end: what any reading finds is marked (``_in_each``).
 
 Every pattern starts only where a run of its characters starts, and what it tries from there is bounded, so the work
 grows with the length of the text and no faster. Where something else follows a match, the match ends there: it is
@@ -91,8 +91,12 @@ def redact(text: str, kinds: Collection[RedactionKind] = ALL_KINDS) -> Redacted:
     text = visible(text)
     read, places = _as_read(text)
     read, either = _full_stops(text, read, places)
-    # What a number is looked for in: the stops as they are written, which ends what stands before them, and as points.
-    numbers = (either, either.replace(_STOP, ".")) if _STOP in either else (either,)
+    # A text with a stop of Chinese or Japanese is read in two ways, and one without has one reading. A number is looked
+    # for with each stop as the mark that ends what stands before it and as a point, anything else with each as it was
+    # decided and as that mark.
+    stops = _STOP in either
+    numbers = (either, either.replace(_STOP, ".")) if stops else (either,)
+    others = (read, either) if stops else (read,)
     phones = RedactionKind.PHONE in kinds
     claimed: list[Claim] = []
     for kind, find in _PASSES:
@@ -100,7 +104,7 @@ def redact(text: str, kinds: Collection[RedactionKind] = ALL_KINDS) -> Redacted:
             continue
         if phones:
             find = _BESIDE_PHONES.get(find, find)
-        copies = numbers if kind in _NUMBERS else (read,)
+        copies = numbers if kind in _NUMBERS else others
         found = [(first, last, kind) for first, last in _in_each(copies, claimed, find)]
         if found:
             claimed = sorted(claimed + found)
@@ -274,10 +278,11 @@ _READ_AS_THEIR_CHARACTER = frozenset({"", "<font>", "<wide>", "<narrow>", "<smal
 _LONG_VOWEL_MARK = re.compile(r"(?<=[0-9])\u30fc(?=[0-9])")
 # The full stops of Chinese and Japanese: the ideographic one, the full-width point and the half-width form. For an
 # email address one is read as the point that a host name may be written with, and where it is none, as the comma it is
-# told from: a mark that ends what stands before it. A number is looked for with each read both ways (``_STOP``).
+# told from: a mark that ends what stands before it. An email address is looked for in that reading and with each as
+# such a mark (``_STOP``), and a number with each as such a mark and as a point.
 _FULL_STOPS = re.compile("[\u3002\uff0e\uff61]")
 _NO_POINT = "\u3001"
-_STOP = "\u3002"  # each of them, in the copy of the text that numbers are looked for in
+_STOP = "\u3002"  # each of them, in the copy of the text where every one is a mark that ends what stands before it
 
 
 class _AsRead(dict[int, int]):
@@ -330,7 +335,7 @@ def _as_read(text: str) -> tuple[str, list[int] | None]:
 
 def _full_stops(text: str, read: str, places: list[int] | None) -> tuple[str, str]:
     """``read``, the copy of ``text``, with each full stop of Chinese or Japanese that ends a sentence read as one
-    again, and the same copy with every one of them as ``_STOP``, for the numbers.
+    again, and the same copy with every one of them as ``_STOP``.
 
     Such a stop is a point where an ASCII letter follows it, and after an at sign while the host has no point yet, where
     a letter of any script follows (``用户@例子。中国``). The full-width one is a point before a digit too. The copy has
