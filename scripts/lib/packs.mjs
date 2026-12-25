@@ -616,7 +616,7 @@ export const PACKS = [
   }),
   pack({
     name: "first-steps",
-    aliases: ["onboarding", "checklist"],
+    aliases: ["onboarding", "getting-started", "checklist"],
     job: "A short list of first steps for a new user, taken from the modules",
     provider: "None: the app's own database",
     keys: "None",

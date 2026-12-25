@@ -1,6 +1,6 @@
 # A short list of first steps
 
-A new user, or a new organization, sees on the dashboard what to do first, and what is done already: the checklist other starters call onboarding. A module says what its step is and how to tell that it was taken. The pack is `first-steps` (aliases `onboarding`, `checklist`). It has no provider, no key, no mode and no setting; it stores one thing, that a user put the list away.
+A new user, or a new organization, sees on the dashboard what to do first, and what is done already: the checklist other starters call onboarding. A module says what its step is and how to tell that it was taken. The pack is `first-steps` (aliases `onboarding`, `getting-started`, `checklist`). It has no provider, no key, no mode and no setting; it stores one thing, that a user put the list away.
 
 Requirements: STEP-01 to STEP-05 ([specification §10.16](../../dev-docs/engineering-implementation-plan.md)).
 
@@ -56,7 +56,7 @@ PUT /api/v1/first-steps/dismissal
 
 - `steps` are in the order the modules are composed. `complete` is true when every listed step is done, and false for a list with no step.
 - The same `PUT` twice changes nothing more and answers the same.
-- **Refusals.** `400` `INVALID_REQUEST` for a body that cannot be read. `401` without a valid token. `403` `FORBIDDEN` for a session that someone else started (impersonation), and for a role without `first_steps:use`, which every role has as shipped. `404` `NOT_FOUND` on an organization's route for a caller who is not a member. `422` `VALIDATION_FAILED` for a body that is not exactly `dismissed`. `429` `RATE_LIMITED` with `Retry-After` past the user's writes per minute (`WRITES_PER_USER_PER_MINUTE`), which a `PUT` counts among. `503` while the database does not answer or the server has no place or connection free for the request in time, and on an organization's route when the caller's memberships must be read again from Clerk and cannot be.
+- **Refusals.** `400` `INVALID_REQUEST` for a body that cannot be read. `401` without a valid token. `403` `FORBIDDEN` for a session that someone else started (impersonation), and for a role without `first_steps:use`, which every role has as shipped. `404` `NOT_FOUND` on an organization's route for a caller who is not a member. `422` `VALIDATION_FAILED` for a body that is not exactly `dismissed`. `429` `RATE_LIMITED` with `Retry-After` past the user's writes per minute (`WRITES_PER_USER_PER_MINUTE`), which a `PUT` counts among. `503` while the database does not answer or the server has no place or connection free for the request in time, and on an organization's route when the caller's memberships must be read again from Clerk and cannot be. A read keeps its place while that happens, so a slow Clerk can fill the places, and then the list, personal ones too, answers `503`.
 - A check that fails fails the whole request (`500`, or `503` for the database): the dashboard then shows no card, and the page `/first-steps` shows the error with a way to try again.
 
 ### A step from a module of your own
@@ -304,7 +304,7 @@ What to put in place elsewhere:
 - **No wizard** that a new account must walk through, **no tour** that points at parts of a page, and **no record** of what a user did: a list, whose steps a person takes in any order, on the pages where the work is done.
 - A step can open again because its state is read, not recorded: what is deleted is missing again.
 - No step is skipped or ticked by hand; a user can only put the whole list away.
-- No step for naming an organization, inviting members or choosing a plan: those are screens of Clerk or of a payment provider, and each product's own sign-up.
+- The template ships no step for naming an organization, inviting members or choosing a plan: those are screens of Clerk or of a payment provider, and each product's own sign-up. A product adds its own as above.
 - No email, no notification, no tool for a model and no analytics event.
 
 ## Evidence
