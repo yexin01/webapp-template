@@ -141,6 +141,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 20,
             "title": "Kinds",
             "type": "array"
           },
@@ -419,6 +420,7 @@
             "items": {
               "$ref": "#/components/schemas/ClassifyLabel"
             },
+            "maxItems": 50,
             "title": "Labels",
             "type": "array"
           },
@@ -911,6 +913,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 50,
             "title": "Values",
             "type": "array"
           }
@@ -929,6 +932,7 @@
             "items": {
               "$ref": "#/components/schemas/ExtractField"
             },
+            "maxItems": 30,
             "title": "Fields",
             "type": "array"
           },
@@ -2376,6 +2380,7 @@
             "items": {
               "$ref": "#/components/schemas/RedactionKind"
             },
+            "maxItems": 5,
             "title": "Kinds",
             "type": "array"
           },
@@ -2478,6 +2483,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 100,
             "title": "Documents",
             "type": "array"
           },
@@ -2616,6 +2622,7 @@
             "items": {
               "$ref": "#/components/schemas/ScholarCitedWork"
             },
+            "maxItems": 50,
             "title": "Works",
             "type": "array"
           }
@@ -2705,6 +2712,7 @@
             "items": {
               "$ref": "#/components/schemas/ScholarCitedAuthor"
             },
+            "maxItems": 50,
             "title": "Authors",
             "type": "array"
           },

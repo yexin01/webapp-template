@@ -17,7 +17,8 @@ import anyio
 from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from app.kernel.errors import DependencyUnavailableError
 from app.kernel.http.auth import AuthDeps, requires
@@ -57,14 +58,23 @@ class AppSearchRequest(StrictInput):
         description=f"{MIN_QUERY_LENGTH} to {MAX_QUERY_LENGTH} characters once control characters are removed and "
         "each run of whitespace is one space. Every word must be in a title, in any letter case.",
     )
-    # Their number is checked in ``to_search``: a bound in the schema ("maxItems") is one the contract check
-    # cannot compare.
+    # Their number is checked before one of them is read, in the words of the rule; ``max_length`` puts the bound
+    # in the schema too.
     kinds: list[str] = Field(
         default_factory=list,
+        max_length=MAX_KINDS,
         description=f"Only these kinds, at most {MAX_KINDS}; without any, every kind the caller may read. A kind "
         "that does not exist, or that the caller may not read, has no group in the answer.",
     )
     limit: int = Field(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT, description="The most hits of each kind")
+
+    @field_validator("kinds", mode="before")
+    @classmethod
+    def _few_enough(cls, value: object) -> object:
+        # Raised as the rule alone, without the validation library's prefix (FIND-06).
+        if isinstance(value, list) and len(value) > MAX_KINDS:
+            raise PydanticCustomError("app_search_kinds", "{rule}", {"rule": kinds_problem(value)})
+        return value
 
     def to_search(self) -> Search:
         """The search this body asks for, with its query as it is searched.

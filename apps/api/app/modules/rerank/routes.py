@@ -35,8 +35,9 @@ class RerankRequest(StrictInput):
         description=f"1 to {MAX_QUERY_LENGTH} characters once control characters are removed and each run of "
         "whitespace is one space. The reranker's provider receives it.",
     )
-    # Their number is checked below: a bound in the schema ("maxItems") is one the contract check cannot compare.
+    # Their number is checked below, before one of them is read; ``max_length`` puts the bound in the schema too.
     documents: list[str] = Field(
+        max_length=MAX_DOCUMENTS,
         description=f"1 to {MAX_DOCUMENTS} texts. Each is cut to RERANK_MAX_DOCUMENT_CHARACTERS characters (4,000 "
         "unless the operator set another number). An empty one is not sent and ranks last; the same text twice is "
         "sent once. The reranker's provider receives them.",
@@ -53,10 +54,10 @@ class RerankRequest(StrictInput):
         except InvalidRequestError as exc:
             raise ValueError(exc.public_message) from None
 
-    @field_validator("documents")
+    @field_validator("documents", mode="before")
     @classmethod
-    def _counted(cls, value: list[str]) -> list[str]:
-        if not 1 <= len(value) <= MAX_DOCUMENTS:
+    def _counted(cls, value: object) -> object:
+        if isinstance(value, list) and not 1 <= len(value) <= MAX_DOCUMENTS:
             raise ValueError(f"Give 1 to {MAX_DOCUMENTS} documents.")
         return value
 
