@@ -25,6 +25,7 @@ from app.modules.files.ports import ObjectChangedError, ObjectMissingError, Obje
 from tests.deadlines import AMPLE_SECONDS, StandingClock, socket_waits
 from tests.files_s3_stub import ACCESS_KEY, BUCKET, REGION, SECRET_KEY, Fault, S3Stub, StoredObject, s3_stub
 from tests.frozen_clock import FrozenClock
+from tests.stub_server import stub_server
 
 # -- AWS's worked examples ---------------------------------------------------------------------------------------------
 
@@ -465,3 +466,28 @@ def test_the_store_sends_nothing_in_the_clear_to_another_machine(stub: S3Stub, e
     """The settings of an application refuse such an endpoint; the adapter refuses it too, for one that has its own."""
     with pytest.raises(ValueError, match="https"):
         store(stub, endpoint=endpoint)
+
+
+def test_a_store_on_this_machine_is_not_reached_through_the_environments_proxy(
+    stub: S3Stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FILE-09: an ``http`` endpoint is this machine's. Through a proxy a file's bytes and its signed addresses would
+    leave it in clear text."""
+    with stub_server(lambda _request: (502, {})) as proxy:
+        for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.setenv(name, proxy.url)
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        files = store(stub)
+        files.write(KEY, b"a file's bytes", media_type="text/plain")
+        assert files.read(KEY, limit=100) == b"a file's bytes"
+        assert (
+            files.served_disposition(files.download_url(KEY, disposition="attachment", expires_in=60)) == "attachment"
+        )
+    assert proxy.requests == []
+
+
+@pytest.mark.parametrize(("endpoint", "read"), [("https://s3.example.com", True), ("http://127.0.0.1:9000", False)])
+def test_only_an_https_endpoint_reads_the_environments_proxy(stub: S3Stub, endpoint: str, read: bool) -> None:
+    """An ``https`` endpoint keeps the operator's proxy, which can only tunnel it."""
+    assert store(stub, endpoint=endpoint)._client.trust_env is read

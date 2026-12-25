@@ -125,7 +125,9 @@ class S3FileStore:
         self._timeout = timeout_seconds
         self._read_timeout = read_timeout_seconds
         self._sleep = sleep
-        self._client = httpx.Client(follow_redirects=False, timeout=timeout_seconds)
+        # An http endpoint is this machine's (above): a proxy the environment names would be sent a file's bytes and
+        # its signed addresses in clear text.
+        self._client = httpx.Client(follow_redirects=False, timeout=timeout_seconds, trust_env=split.scheme == "https")
 
     def close(self) -> None:
         self._client.close()

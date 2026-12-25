@@ -77,7 +77,7 @@ LLM_MODEL=<that chat model>
 LLM_EMBEDDING_MODEL=bge-m3
 ```
 
-- No key is needed. `http` is accepted to a loopback host, and only while `APP_ENV` is `local` or `test`: a server elsewhere needs `https`.
+- No key is needed. `http` is accepted to a loopback host, and only while `APP_ENV` is `local` or `test`: a server elsewhere needs `https`. An `http` call is made directly, never through a proxy of the environment (`HTTP_PROXY`, `ALL_PROXY`), which would be sent the key and the prompt in clear text.
 - Ollama cuts silently what does not fit: the default context is as little as 4,000 tokens (hence `OLLAMA_CONTEXT_LENGTH`), and a text too long for the embedding model is shortened rather than refused. Keep what you embed well under its limit.
 - The vectors of a model with fewer than 1,024 numbers are filled with zeros, which changes no similarity; a model with more, and no way to ask for fewer, is refused.
 

@@ -108,12 +108,14 @@ class HttpModelCheck:
         self._sleep = sleep
         self._jitter = jitter
         # No redirect is followed: it could carry the key to another host. No compression is asked for, so that a
-        # stream arrives as it is written and a size bound counts what was sent.
+        # stream arrives as it is written and a size bound counts what was sent. An http address is this machine's
+        # (above): a proxy the environment names would be sent the key, the prompt and the texts in clear text.
         self._client = httpx.Client(
             base_url=base_url,
             headers={"Accept-Encoding": "identity", **headers},
             timeout=timeout_seconds,
             follow_redirects=False,
+            trust_env=address.scheme == "https",
         )
 
     def close(self) -> None:
