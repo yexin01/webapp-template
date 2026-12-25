@@ -8,8 +8,10 @@ import test from "node:test";
 import { stripPacks } from "../lib/packs.mjs"; // pack:template
 import { FAIL, NOT_RUN, PASS, SKIPPED, runCommand } from "../lib/steps.mjs";
 import {
+  CI_PYTHON,
   USAGE,
   UsageError,
+  apiPython,
   catalog,
   contractBase,
   databaseEndpoint,
@@ -604,6 +606,30 @@ test("a test step passes only when its runner says a test passed: exit 0 with no
   ]) {
     assert.equal((await run(only, tail)).status, 0, only);
   }
+});
+
+test("the summary names the API's interpreter, and says when it or Node is not what CI runs", () => {
+  const results = [{ id: "api-tests", job: "api", status: PASS, ms: 1000, detail: "1 passed" }];
+  const heading = (over) => renderSummary({ results, meta: { ...meta(), ...over }, options: options(), totalMs: 1 }).split("\n")[1];
+  assert.equal(heading({ python: CI_PYTHON, nodeInCi: "24" }), `verify: summary for commit abc123def456 (working tree clean), Node 24.1.0, API Python ${CI_PYTHON}, 2026-10-30`);
+  assert.equal(
+    heading({ python: "3.12.3", node: "25.8.2", nodeInCi: "24" }),
+    `verify: summary for commit abc123def456 (working tree clean), Node 25.8.2 (CI runs 24, .nvmrc), API Python 3.12.3 (CI runs ${CI_PYTHON}: pnpm api:sync installs it), 2026-10-30`,
+  );
+  // No environment to ask: nothing is claimed about it.
+  assert.doesNotMatch(heading({ python: null }), /Python/);
+});
+
+test("the API's interpreter is asked of the project's own environment", () => {
+  const asked = [];
+  const answer = (status, stdout) => (command, args) => {
+    asked.push([command, args.at(-1)]);
+    return { status, stdout };
+  };
+  assert.equal(apiPython(repo, answer(0, "3.12.13\n")), "3.12.13");
+  assert.match(asked[0][0], /apps[\\/]api[\\/]\.venv[\\/](bin[\\/]python|Scripts[\\/]python\.exe)$/);
+  assert.match(asked[0][1], /python_version/);
+  assert.equal(apiPython(repo, answer(null, null)), null);
 });
 
 function gitScratch(t) {

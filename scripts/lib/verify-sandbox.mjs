@@ -269,7 +269,7 @@ export function evidenceBlock({
     "| Requirements | DEC-006 (sandbox verification), TEST-04 (integration verification) |",
     `| Date | ${meta.date} |`,
     `| Commit | ${meta.commit} (${tree}) |`,
-    `| Environment | ${appEnv ? `APP_ENV=${appEnv}; ` : ""}Node ${meta.node}; the root .env of this machine |`,
+    `| Environment | ${appEnv ? `APP_ENV=${appEnv}; ` : ""}Node ${meta.node}${meta.python ? `; API Python ${meta.python}` : ""}; the root .env of this machine |`,
     "| Command | `pnpm verify:sandbox` |",
     `| Providers contacted | ${contacted.join("; ") || "none"} |`,
     `| Test events sent | ${sendTestEvents ? testEventsSent() : "none (run with --send-test-events to send them)"} |`,

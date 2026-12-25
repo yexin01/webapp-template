@@ -102,6 +102,22 @@ export function parseArguments(argv) {
   };
 }
 
+/**
+ * The Python release that CI runs (each setup-uv step names it) and that `pnpm api:sync` installs, so a developer
+ * runs the tests on the interpreter CI runs them on. apps/api/.python-version says only 3.12: the deployment platform
+ * reads that file too, documents major.minor there and picks its own 3.12 release. uv takes a system Python before
+ * it downloads one, so without this pin CI ran Ubuntu's 3.12.3 while a developer ran 3.12.13.
+ * apps/api/tests/unit/test_ci_workflows.py and scripts/tests/uv-lock.test.mjs hold the places that name it together.
+ */
+export const CI_PYTHON = "3.12.13";
+
+/** The release of the interpreter in apps/api/.venv, which the uv steps run on; null when there is none to ask. */
+export function apiPython(root, run = spawnSync) {
+  const python = path.join(root, "apps/api/.venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const result = run(python, ["-c", "import platform; print(platform.python_version())"], { encoding: "utf8", timeout: 20_000 });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
 /** The migrations as paths relative to apps/api, in order (squawk takes files, and no shell expands a glob here). */
 function migrationFiles(root) {
   const dir = path.join(root, "supabase/migrations");
@@ -497,8 +513,14 @@ export function gather({ root, env }) {
     commit: git(["rev-parse", "--short=12", "HEAD"]) ?? "unknown",
     dirty: changed === null ? null : changed.length > 0,
     node: process.versions.node,
+    nodeInCi: readOrNull(path.join(root, ".nvmrc")),
+    python: apiPython(root),
     date: new Date().toISOString().slice(0, 10),
   };
+}
+
+function readOrNull(file) {
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
 }
 
 const SUMMARY_COLUMNS = ["step", "job", "result", "time", "detail"];
@@ -507,7 +529,12 @@ const summaryRows = (results) => results.map((result) => [result.id, result.job 
 /** The line above the table: the commit and the tree state are what make a summary usable as evidence. */
 function summaryHeading(meta) {
   const tree = meta.dirty === null ? "working tree unknown" : meta.dirty ? "working tree has uncommitted changes" : "working tree clean";
-  return `verify: summary for commit ${meta.commit} (${tree}), Node ${meta.node}, ${meta.date}`;
+  // A result on another interpreter than CI's says less about what CI will say, so the summary names the difference.
+  const otherNode = meta.nodeInCi && meta.node.split(".")[0] !== meta.nodeInCi.replace(/^v/, "").split(".")[0];
+  const node = `Node ${meta.node}${otherNode ? ` (CI runs ${meta.nodeInCi}, .nvmrc)` : ""}`;
+  const otherPython = meta.python && meta.python !== CI_PYTHON;
+  const python = meta.python ? `, API Python ${meta.python}${otherPython ? ` (CI runs ${CI_PYTHON}: pnpm api:sync installs it)` : ""}` : "";
+  return `verify: summary for commit ${meta.commit} (${tree}), ${node}${python}, ${meta.date}`;
 }
 
 /** The verdict that ends the run, one line per entry: FAIL (with the command to run again), NOTHING RAN, or PASS. */
