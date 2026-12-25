@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import copy
+import copy  # pack:sentry
 import json
 import logging
 import random
