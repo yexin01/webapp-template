@@ -438,10 +438,47 @@ def test_an_address_in_a_text_of_another_script_is_whole(text: str, expected: st
         ("\u89c13\u3002138-0013-8000", "\u89c13\u3002[phone]"),
         ("\u8ba2\u535512\u30024111111111111111", "\u8ba2\u535512\u3002[card]"),
         ("ada@example123\u300213800138000", "ada@example123\u300213800138000"),  # no letter follows: no host
+        # An IP address is looked for with the stop read both ways, as the end of a sentence and as a point.
+        ("80\u3002192.0.2.1", "80\u3002[ip]"),
+        ("80\uff0e192.0.2.1", "80\uff0e[ip]"),
+        ("192.0.2.1\u3002198.51.100.7", "[ip]\u3002[ip]"),
+        ("\u670d\u52a1\u566810.0.0.1\u3002192.168.1.1", "\u670d\u52a1\u5668[ip]\u3002[ip]"),
+        ("\u7b2c3\u3002192.0.2.1", "\u7b2c3\u3002[ip]"),
+        ("2001:db8::1\u30025", "[ip]\u30025"),
+        ("::ffff:192\u30020\u30022\u30021", "[ip]"),
+        ("192\u30020\u30022\u30021", "[ip]"),
+        ("192\u30020\u30022\u30021\u3002198\u300251\u3002100\u30027", "[ip]"),  # each stop either way
+        # A card and a phone number as well: neither reading hides what the other finds.
+        ("3\uff0e4111111111111111", "3\uff0e[card]"),
+        ("3\uff0e07700900123", "3\uff0e[phone]"),
+        ("+44\u300220\u30027946\u30020958", "[phone]"),
+        ("+44\u300220\u30027946\u30020958-ada@example.com", "[phone]\u3002[email]"),
     ],
 )
 def test_a_full_stop_between_numbers_ends_a_sentence(text: str, expected: str) -> None:
     assert redact(text).text == expected
+
+
+@pytest.mark.parametrize("stop", ["\u3002", "\uff0e", "\uff61"])
+def test_a_full_stop_of_chinese_or_japanese_beside_a_number_hides_nothing_of_it(stop: str) -> None:
+    point = stop.join
+    values = [
+        "192.0.2.1",
+        point(["192", "0", "2", "1"]),
+        "2001:db8::1",
+        "4111111111111111",
+        "4012 8888 8888 1881",
+        "07700900123",
+        "+44 20 7946 0958",
+        point(["+44", "20", "7946", "0958"]),
+    ]
+    left = []
+    for value in values:
+        for neighbour in ["3", "80", "12345", "10.0.0.1", "2001:db8::2", "4111111111111111", "+44 20 7946 0959"]:
+            for before, after in ((neighbour + stop, ""), ("", stop + neighbour), (neighbour + stop, stop + neighbour)):
+                if not hidden(before, value, after):
+                    left.append(f"{before}{value}{after} -> {redact(before + value + after).text}")
+    assert left[:10] == []
 
 
 @pytest.mark.parametrize(
@@ -1446,6 +1483,8 @@ def spent(text: str) -> float:
         "@a\u4e2d" * 60_000,
         "4111 1111 1111 1111-a@b.cn " * 7_000,  # a card that an address cuts, each time
         "4111 1111 1111 1111 1004 " * 8_000,  # a card beside a number that passes with a part of it, each time
+        "1\u3002" * 100_000,  # an address of four parts could start at every other place
+        "3\uff0e4111111111111111\u3002" * 9_000,  # a card that only one reading of the stops finds, each time
     ],
     ids=lambda text: f"{text[:6]!r}x{len(text)}",
 )
