@@ -177,9 +177,11 @@ PACKAGE_JSON = json.dumps({"dependencies": {"react": "19.3.1"}, "devDependencies
 # -- The commands of the index --------------------------------------------------------------------------------------
 
 
-def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["websearch", "files"])
+def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_path: Path, name: str) -> None:
     """Way 3 of "Take a feature", run as written on a host that has some of it already: a folder shut to others, a
-    folder that is a link, a file of its own at a listed path, and a space in its path."""
+    folder that is a link, a file of its own at a listed path, and a space in its path. The list of ``files`` has an
+    entry that another pack brings, and so a marker after its path."""
     index = (GUIDES / "README.md").read_text(encoding="utf-8")
     [block] = [b for b in re.findall(r"^ *```bash\n(.*?)^ *```$", index, re.M | re.S) if "```take" in b]
     host, web, shared = tmp_path / "my api", tmp_path / "my web", tmp_path / "shared kernel"
@@ -189,7 +191,7 @@ def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_p
     (host / "app" / "kernel").symlink_to(shared)
     (host / "app" / "__init__.py").write_text("# mine\n", encoding="utf-8")
     (host / "app").chmod(0o700)
-    places = {"<clone>": str(REPO), "<your-api>": str(host), "<your-web>": str(web), "<name>": "websearch"}
+    places = {"<clone>": str(REPO), "<your-api>": str(host), "<your-web>": str(web), "<name>": name}
     script = textwrap.dedent(block)
     for placeholder, place in places.items():
         script = script.replace(placeholder, place)
@@ -201,11 +203,12 @@ def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_p
     assert (host / "app" / "kernel").is_symlink()
     assert (host / "app" / "__init__.py").read_text(encoding="utf-8") == "# mine\n"
     assert "app/__init__.py" in done.stdout
-    own = parse(block_of(REPO, "websearch.md") or "")
+    own = parse(block_of(REPO, f"{name}.md") or "")
     for heading, root, part in (
         ("files", host, "apps/api/"),
         ("tests", host, "apps/api/"),
         ("web files", web, "apps/web/"),
+        ("web tests", web, "apps/web/"),
     ):
         for path in own[heading]:
             assert (root / path.removeprefix(part)).is_file(), path
