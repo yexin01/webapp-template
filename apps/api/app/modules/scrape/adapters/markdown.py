@@ -117,7 +117,8 @@ def read_html(html: str, url: str, *, asked: str | None = None, deadline: float 
     itself = frozenset(map(page_form, (url, asked or url)))
     writer = _Writer(_base(tree, url), itself, clock)
     body = next((node for node in walk(tree.root) if node.tag == "body"), tree.root)
-    needs_javascript = tree.has_script and body.size < _ALMOST_NO_TEXT
+    # Not said of a page that was cut: what was never read is not known to be drawn by scripts.
+    needs_javascript = tree.has_script and not tree.truncated and body.size < _ALMOST_NO_TEXT
     # Once more over the whole text: what hides in two pieces of it shows nothing wrong in either (app.kernel.text).
     markdown = "" if needs_javascript else visible(writer.page(body, tree.streamed))
     links = writer.links(tree.root)

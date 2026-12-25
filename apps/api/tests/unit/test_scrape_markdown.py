@@ -635,6 +635,15 @@ def test_a_page_of_scripts_whose_only_text_is_around_it_asks_for_javascript() ->
     assert [link.text for link in document.links] == ["Products and services", "Pricing and plans"]
 
 
+def test_a_page_cut_before_its_text_is_not_said_to_need_javascript() -> None:
+    """What was never read is not known to be drawn by scripts: the page is cut, and says that."""
+    page = f"<body><script src='/x.js'></script><img src='data:,{'A' * 700_000}'><p>{FILLER}</p></body>"
+
+    document = read_html(page, URL)
+
+    assert (document.markdown, document.truncated, document.needs_javascript) == ("", True, False)
+
+
 def test_an_empty_page_is_empty() -> None:
     document = read_html("", URL)
 
