@@ -25,8 +25,11 @@ MAX_TAGS = 75
 MAX_IDEMPOTENCY_KEY_LENGTH = 256
 MAX_SUBJECT_LENGTH = 998  # one header line (RFC 5322)
 
-# What Resend calls a domain that may send.
+# What Resend calls a domain that may send, and one of which only a part is verified: its receiving record, or one
+# of two sending records, is not verified, so the word does not say whether sending is
+# (https://resend.com/docs/dashboard/domains/manage-domains, read 2026-12-25).
 VERIFIED = "verified"
+PARTLY_VERIFIED = frozenset({"partially_verified", "partially_failed"})
 
 # Control characters, and surrogates (half of a UTF-16 pair, which UTF-8 cannot carry): no address or name holds one.
 _UNSENDABLE = r"\x00-\x1f\x7f-\x9f\ud800-\udfff"

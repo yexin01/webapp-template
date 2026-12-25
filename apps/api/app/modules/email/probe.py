@@ -11,7 +11,13 @@ import uuid
 
 from app.kernel.diagnostics import IntegrationInfo, Outcome, Verdict
 from app.kernel.tenancy import TenantContext
-from app.modules.email.domain import RESEND_TEST_DOMAIN, TEST_RECIPIENT, VERIFIED, EmailMessage
+from app.modules.email.domain import (
+    PARTLY_VERIFIED,
+    RESEND_TEST_DOMAIN,
+    TEST_RECIPIENT,
+    VERIFIED,
+    EmailMessage,
+)
 from app.modules.email.service import EmailService
 
 _NOT_SENT = "No email was sent: `pnpm check:setup --send-test-events` sends one to " + TEST_RECIPIENT + "."
@@ -53,17 +59,27 @@ class EmailProbe:
                 "EMAIL_FROM to an address on a verified domain.",
                 "domain_missing",
             )
-        elif listed.status != VERIFIED:
+        elif listed.sending is False:
+            return Verdict(Outcome.FAILED, f"Sending is turned off for {domain} in Resend.", "sending_disabled")
+        elif listed.status == VERIFIED:
+            found = f"Resend accepted the API key, and {domain} is verified for sending."
+        elif listed.status in PARTLY_VERIFIED and self._send_test_email:
+            found = (
+                f"Resend accepted the API key and reports {domain} as {listed.status.replace('_', ' ')}, which does "
+                "not say whether sending is verified, so the test email decides."
+            )
+        else:
+            asks = (
+                " `pnpm check:setup --send-test-events` sends a test email that tells whether Resend takes it as it is."
+                if listed.status in PARTLY_VERIFIED
+                else ""
+            )
             return Verdict(
                 Outcome.FAILED,
                 f"Resend reports the domain {domain} as {listed.status.replace('_', ' ')}: add the DNS records "
-                "it lists under Domains, then verify the domain.",
+                f"it lists under Domains, then verify the domain.{asks}",
                 "domain_not_verified",
             )
-        elif listed.sending is False:
-            return Verdict(Outcome.FAILED, f"Sending is turned off for {domain} in Resend.", "sending_disabled")
-        else:
-            found = f"Resend accepted the API key, and {domain} is verified for sending."
         if not self._send_test_email:
             return Verdict(Outcome.PASSED, f"{found} {_NOT_SENT}")
         message = EmailMessage(
