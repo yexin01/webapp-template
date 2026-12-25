@@ -112,6 +112,11 @@ class KnowledgeRepository(Protocol):
         """Record how far the vectors are, raise the step and return it."""
         ...
 
+    def renew(self, document_id: UUID) -> int:
+        """Raise the step, for a new event, and return it. The document has not moved: when it last did, and what it
+        waits for, stay."""
+        ...
+
     def finish(self, document_id: UUID) -> None:
         """Ready: searched from now on."""
         ...
@@ -125,10 +130,19 @@ class KnowledgeRepository(Protocol):
         ...
 
     def of_other_models(self, model: str, limit: int) -> builtins.list[UUID]:
-        """Ready documents whose vectors another model made and whose cost can be counted to somebody, the longest
-        waiting first."""
+        """Ready documents whose vectors another model made, of owners that are not marked deleted, the longest waiting
+        first."""
         ...
 
-    def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
-        """Documents that have waited or been processed for ``hours`` without a change, by the database's clock."""
+    def embedding_again(self) -> int:
+        """How many documents that were ready are being embedded again, of owners that are not marked deleted."""
+        ...
+
+    def embedded_within(self, hours: int) -> bool:
+        """Whether any document was completed, or given a vector, in the last ``hours``, by the database's clock."""
+        ...
+
+    def unchanged_for(self, hours: int, limit: int, after: Document | None = None) -> builtins.list[Document]:
+        """Documents that have waited or been processed for ``hours`` without a change, by the database's clock, the
+        longest so first; ``after`` the last one of the page before."""
         ...

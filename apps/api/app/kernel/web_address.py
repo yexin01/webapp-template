@@ -36,12 +36,20 @@ def canonical_host(host: str) -> str | None:
     """The one spelling of a host, by which two are compared, or None for what is none.
 
     A name is in lower case, without a final dot, and in ASCII: an internationalized one as browsers look it up (UTS 46;
-    "faß" is not "fass"). An IPv6 address, given without its brackets, is in its shortest form. An IPv4 address has its
-    four decimal numbers: a resolver also reads "127.1", "0x7f000001" and "2130706433", which are refused.
+    "faß" is not "fass"). An IPv6 address, given without its brackets, is in its shortest form, all of it in
+    hexadecimal. An IPv4 address has its four decimal numbers: a resolver also reads "127.1", "0x7f000001" and
+    "2130706433", which are refused.
     """
     if ":" in host:
         address = _valid(ipaddress.IPv6Address, host)
-        return None if address is None or address.scope_id is not None else str(address)
+        if address is None or address.scope_id is not None:
+            return None
+        if address.ipv4_mapped is None:
+            return str(address)
+        # In hexadecimal, as a browser writes it: ``str`` does so on some Pythons only, and writes the last 32 bits
+        # as an IPv4 address on others.
+        mapped = int(address.ipv4_mapped)
+        return f"::ffff:{mapped >> 16:x}:{mapped & 0xFFFF:x}"
     if not host.isascii():
         encoded = _valid(_ascii_name, host)
         if encoded is None:

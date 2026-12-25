@@ -235,6 +235,7 @@ files:
   apps/api/app/modules/files/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
   apps/api/tests/files_documents.py
   apps/api/tests/files_s3_stub.py
   apps/api/tests/frozen_clock.py
@@ -334,6 +335,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_it` |
 | The same file twice | Not added while it is uploading; added again once it failed or is done | queue: "does not add the same file twice, and adds it again once it has failed or is done"; panel: "does not take the same file twice" |
 | An empty file | Not added | queue: "does not add a file that is empty" |
+| A text file with a stray byte, or a last character cut off | Read as UTF-8 with that byte shown as `�`; a file that mostly is not UTF-8 is read as Windows-1252, or as an HTML page declares | `unit/test_files_extraction.py`: `test_text_is_read_in_the_encoding_its_bytes_show` |
 | A date, a time, a percentage or a price in a spreadsheet | Read as its sheet shows it, by the cell's style (`xl/styles.xml`, read within the same bounds); without a style to go by, the number as stored, a decimal to 15 digits | `unit/test_files_extraction.py`: `test_a_number_reads_as_its_sheet_shows_it`, `test_a_total_that_a_formula_worked_out_reads_as_it_is_meant`, `test_without_a_style_to_go_by_a_number_is_read_as_it_is`, `test_more_styles_than_a_workbook_has_are_not_kept_and_the_work_grows_with_the_text` |
 | A drop of a folder, or of text | Said; the files beside a folder are taken | panel: "takes the files of a drop, and says that a folder in it cannot be uploaded" |
 | No store (`FILES_MODE=disabled`) | The page says who sets what instead of offering an upload; what is stored stays listed, with its text and Delete; a file still to be read says that its text is read once files are on again, and the page does not ask about it | panel: "says so where files would be added", "keeps what is stored listed", "says of a file still to be read what would get it read"; `integration/test_files_api.py`: `test_disabled_refuses_what_needs_the_store_and_keeps_the_rest` |
@@ -352,7 +354,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | A reading that failed once and waits for its retry | Ten minutes after the file was added, its row says that it is taking longer than usual and that nothing has to be done | panel: "says, ten minutes after it was added, that it takes longer than usual and needs nothing done" |
 | Two files of one name | Buttons are described by the size; the question before a deletion gives size and date | panel: "tells two files of one name apart, by their size on the buttons and in the question" |
 | A file name that is markup | Shown as text | panel: "names a file as text, never as markup" |
-| A name that is a path, or has control or reordering characters | Refused | `unit/test_files_domain.py`: `test_a_name_that_could_mislead_or_escape_is_refused` |
+| A name that is a path, has control or reordering characters, or shows nothing (a combining mark alone, the blank braille pattern) | Refused | `unit/test_files_domain.py`: `test_a_name_that_could_mislead_or_escape_is_refused` |
 | An upload address still valid after completion | Cannot change the file | `integration/test_files_api.py`: `test_an_upload_address_that_is_still_valid_cannot_change_a_completed_file` |
 | A file, or a list of files, longer than one result of the assistant's tools | `read_file` gives a portion of at most 18,000 characters as JSON, never cutting a letter from its marks, and says where to go on in `next_part` and `next_character`; `list_files` lists the newest that fit and says `has_more` | `integration/test_files_model_tools.py`: `test_a_file_is_read_to_its_end_with_nothing_skipped_and_nothing_twice`, `test_what_the_tools_return_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 | The object replaced between the check and the copy | Not taken | `integration/test_files_api.py`: `test_an_object_replaced_between_the_check_and_the_copy_is_not_taken` |
@@ -363,6 +365,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | Memory that runs out while a file is read, also where a library catches it and goes on | `too_large`, never read with a part missing. On Linux so is a reading that came within 4 MiB of its memory limit, whether or not anything said so | `unit/test_files_extractor.py`: `test_memory_that_runs_out_and_is_caught_is_still_too_large`; on Linux `test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large` and `test_a_reading_that_came_to_the_memory_limit_is_too_large_though_nothing_was_raised` |
 | No process can read a file | Retried, then `processing_failed`; the file stays | `integration/test_files_api.py`: `test_where_no_child_can_be_started_the_file_waits_and_is_then_marked_failed` |
 | The store is down | A completion answers `503`; reading and deleting are retried | `integration/test_files_api.py`: `test_a_store_that_fails_leaves_the_upload_to_be_completed_again`, `test_a_deletion_while_the_store_is_down_is_retried_soon` |
+| A `404` that names no missing object (an endpoint with the wrong path, a proxy) | Refused, never taken for gone: a deletion stays queued and is tried again | `unit/test_files_s3.py`: `test_a_404_that_names_no_missing_key_is_not_taken_for_gone` |
 | Another user's or organization's file | `404`, and no row is visible to the database role | `integration/test_files_api.py`: `test_one_owners_files_are_not_found_by_another`; `integration/test_files_rls.py`: `test_a_request_reads_its_own_owners_files_and_text_only` |
 | A download | An attachment with a safe name; the page follows only `http(s)` addresses | `unit/test_files_s3.py`: `test_a_download_address_downloads_and_never_displays`; panel: "follows no address that is not a web one" |
 | A download address that arrives after the page was left, another workspace chosen, or a sign-out | No download starts | panel: "starts no download whose address arrives after %s" |

@@ -16,7 +16,7 @@ from app.kernel.errors import InvalidRequestError
 from app.kernel.events import DomainEvent
 from app.kernel.notices import NoticeKind
 from app.kernel.tenancy import ContextKind, Role, TenantContext
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 from app.modules.rag.domain.ranking import Passage
 
 KNOWLEDGE_READ = Permission("knowledge:read", personal=True, org_roles=ALL_ROLES)
@@ -201,10 +201,10 @@ def may_delete_any(ctx: TenantContext) -> bool:
 
 
 def clean_query(text: str) -> str:
-    """A question or search words on one line, without hidden characters; ``InvalidRequestError`` when nothing is
-    left or there is too much."""
+    """A question or search words on one line, without hidden characters; ``InvalidRequestError`` when nothing of
+    it can be seen (an embedding and an answer would be paid for no question) or there is too much."""
     query = " ".join(visible(text).split())
-    if not query:
+    if not shows_something(query):
         raise InvalidRequestError("Type a question or words to search for.")
     if len(query) > MAX_QUERY_CHARACTERS:
         raise InvalidRequestError(f"A question is at most {MAX_QUERY_CHARACTERS} characters.")

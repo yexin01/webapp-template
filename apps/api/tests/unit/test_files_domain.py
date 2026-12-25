@@ -83,6 +83,8 @@ def test_surrounding_whitespace_is_not_part_of_a_name() -> None:
         ("a\ud800b.txt", "a lone surrogate"),
         ("notes\U000e0041\U000e0042.txt", "tag characters, which show nothing and can spell words to a model"),
         ("a\u200d\u200d\u200db.txt", "a run of joiners, which can spell hidden data"),
+        ("\u0301", "a combining mark alone: a row with nothing to read or click"),
+        ("\u2800", "the blank braille pattern, which shows nothing"),
         ("a" * 300, "300 characters"),
     ],
 )

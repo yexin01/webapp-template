@@ -48,6 +48,7 @@ from app.kernel.web_address import MAX_ADDRESS_LENGTH, canonical_host, web_addre
         ("https://93.184.216.34/a", "https://93.184.216.34/a"),
         ("https://[2606:2800:0220:0001::0001]:8443/a", "https://[2606:2800:220:1::1]:8443/a"),
         ("https://my_site.example.com/", "https://my_site.example.com/"),
+        ("https://[::ffff:93.184.216.34]/a", "https://[::ffff:5db8:d822]/a"),  # in hexadecimal, as browsers write it
     ],
 )
 def test_an_address_gets_one_form(written: str, address: str) -> None:
@@ -159,6 +160,12 @@ def test_a_link_is_resolved_against_its_page(href: str, address: str | None) -> 
         ("192.168.1", None),
         ("::1", "::1"),
         ("0:0:0:0:0:0:0:1", "::1"),
+        # An IPv4 address inside IPv6 is written in hexadecimal, as browsers write it, whatever ``str`` of this Python
+        # does with it: what is compared must be the same on every one.
+        ("::ffff:1.2.3.4", "::ffff:102:304"),
+        ("0:0:0:0:0:FFFF:0102:0304", "::ffff:102:304"),
+        ("::ffff:0.0.0.1", "::ffff:0:1"),
+        ("::ffff:255.255.255.255", "::ffff:ffff:ffff"),
         ("fe80::1%en0", None),
         ("example.com:80", None),
         ("example.com/a", None),

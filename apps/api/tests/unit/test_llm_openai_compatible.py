@@ -21,7 +21,7 @@ from app.modules.llm.domain import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import KEY, PIECE, PIECES, WITHIN, Answer, CompatibleDialect, Reply, adapted, provider_stub, sse
+from tests.llm_stubs import KEY, PIECE, PIECES, Answer, CompatibleDialect, Reply, adapted, provider_stub, sse
 
 COMPATIBLE = CompatibleDialect()
 CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
@@ -327,8 +327,9 @@ class TestTheCheck:
         assert (result.ok, result.error_code, len(paths)) == (False, "auth_failed", 1)
 
 
-def streamed(*deltas: dict[str, Any]) -> tuple[Any, float]:
-    """What the adapter makes of an answer that comes in ``deltas``, and the CPU time that took."""
+def streamed(*deltas: dict[str, Any]) -> Any:
+    """What the adapter makes of an answer that comes in ``deltas``, once that took no more CPU time than is allowed
+    (``tests.llm_stubs.WITHIN``)."""
     events: list[dict[str, Any] | str] = [{"choices": [{"delta": delta}]} for delta in deltas]
     events += [{"choices": [{"delta": {}, "finish_reason": "stop"}]}, "[DONE]"]
     return adapted(COMPATIBLE.model("http://127.0.0.1:9/v1"), events)
@@ -350,8 +351,7 @@ def streamed(*deltas: dict[str, Any]) -> tuple[Any, float]:
 )
 def test_putting_a_streamed_answer_together_grows_no_faster_than_the_answer(delta: Any, length: Any) -> None:
     """LLM-13: no piece copies what has come of the answer again."""
-    result, seconds = streamed(*[delta] * PIECES, {"content": "."})
-    assert seconds < WITHIN
+    result = streamed(*[delta] * PIECES, {"content": "."})
     assert length(result) >= PIECES * len(PIECE)
 
 
@@ -366,8 +366,7 @@ def test_putting_streamed_arguments_together_grows_no_faster_than_they_do(piece:
         index = {"index": 0} if indexed else {}
         return {"tool_calls": [{**index, "function": {"name": "weather", "arguments": arguments}}]}
 
-    result, seconds = streamed(part('{"city": "'), *[part(piece)] * PIECES, part('"}'))
-    assert seconds < WITHIN
+    result = streamed(part('{"city": "'), *[part(piece)] * PIECES, part('"}'))
     [call] = result.tool_calls
     assert (call.malformed, dict(call.arguments)) == (False, {"city": piece * PIECES})
 
@@ -382,8 +381,7 @@ def test_putting_streamed_arguments_together_grows_no_faster_than_they_do(piece:
 )
 def test_telling_streamed_calls_apart_grows_no_faster_than_their_number(call: Any) -> None:
     """LLM-13: calls without an ``index``, as many as a stream can bring."""
-    result, seconds = streamed(*({"tool_calls": [call(n)]} for n in range(PIECES)))
-    assert seconds < WITHIN
+    result = streamed(*({"tool_calls": [call(n)]} for n in range(PIECES)))
     assert len({c.id for c in result.tool_calls}) == PIECES
 
 

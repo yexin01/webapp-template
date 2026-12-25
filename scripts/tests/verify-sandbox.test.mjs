@@ -211,7 +211,7 @@ test("the record states date, commit, environment, mode, outcome and status per 
     results: [
       ran("setup", "Setup check", "pnpm check:setup", "per integration", PASS, "2 PASS"),
       ran("stripe", "Stripe sandbox suite", "pnpm test:stripe-sandbox --require-db", "sandbox (Stripe test mode)", SKIPPED, "STRIPE_SECRET_KEY is not set"), // pack:stripe
-      ran("e2e", "Sandbox end-to-end", "E2E_SANDBOX=1 pnpm test:e2e", "sandbox (Clerk development instance)", FAIL, "exit 1; 1 failed | 4 passed"),
+      ran("e2e", "Sandbox end-to-end", "E2E_SANDBOX=1 pnpm test:e2e --forbid-only", "sandbox (Clerk development instance)", FAIL, "exit 1; 1 failed | 4 passed"),
     ],
     meta,
     setupRows: integrationRows(setupOutput),
@@ -226,7 +226,7 @@ test("the record states date, commit, environment, mode, outcome and status per 
   assert.match(block, /\| Providers contacted \| the providers in sandbox mode \(see the integration table\); Clerk \(development instance\) \|/);
   assert.match(block, /\| Setup check \| `pnpm check:setup` \| per integration \| PASS \| PASS \| 2 PASS \|/);
   assert.match(block, /\| Stripe sandbox suite \| `pnpm test:stripe-sandbox --require-db` \| not run \| SKIPPED \| NOT VERIFIED \| STRIPE_SECRET_KEY is not set \|/); // pack:stripe
-  assert.match(block, /\| Sandbox end-to-end \| `E2E_SANDBOX=1 pnpm test:e2e` \| sandbox \(Clerk development instance\) \| FAIL \| FAIL \| exit 1; 1 failed \\\| 4 passed \|/);
+  assert.match(block, /\| Sandbox end-to-end \| `E2E_SANDBOX=1 pnpm test:e2e --forbid-only` \| sandbox \(Clerk development instance\) \| FAIL \| FAIL \| exit 1; 1 failed \\\| 4 passed \|/);
   assert.match(block, /Integration diagnostics \(from `pnpm check:setup`\):\n\n\| Integration \| Integration mode/);
   assert.match(block, /Test events sent \| none \(run with --send-test-events/);
   assert.match(block, /No secrets, tokens, or personal data are recorded here\./);
@@ -304,7 +304,7 @@ const passing = {
 const SCRIPTS = [
   ["check:setup"],
   ["test:stripe-sandbox", "--require-db"], // pack:stripe
-  ["test:e2e"],
+  ["test:e2e", "--forbid-only"],
 ];
 
 test("with nothing configured nothing runs, the exit status is 0, and the record says NOT VERIFIED", async (t) => {
@@ -332,7 +332,7 @@ test("everything configured runs every part, the end-to-end one alone with the s
   assert.ok(out.includes(`verify:sandbox: done - ${PARTS.length} passed, 0 skipped.`), out);
   const instance = ["Clerk development instance"];
   instance.push("billing is sandbox"); // pack:stripe
-  assert.ok(out.includes(`| Sandbox end-to-end | \`E2E_SANDBOX=1 pnpm test:e2e\` | sandbox (${instance.join("; ")}) | PASS | PASS | 14 skipped, 56 passed |`), out);
+  assert.ok(out.includes(`| Sandbox end-to-end | \`E2E_SANDBOX=1 pnpm test:e2e --forbid-only\` | sandbox (${instance.join("; ")}) | PASS | PASS | 14 skipped, 56 passed |`), out);
   // Each part that ran names the providers it contacted, in the order the parts ran.
   const e2eProviders = ["Clerk (development instance)"];
   e2eProviders.push("Stripe (test mode)"); // pack:stripe

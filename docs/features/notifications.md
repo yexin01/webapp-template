@@ -70,7 +70,7 @@ PUT /api/v1/notifications/preferences/digests.ready
 The port is core (`app/kernel/notices.py`), so a module uses it without a pack marker and without asking whether this pack is there: where it is not, the notice goes nowhere. A module does two things.
 
 1. **Declare the kinds** of its notices in `Contribution.notice_kinds`. A kind is `<module>.<fact>` with a label a user can read; the label is the text beside its switch. Two modules cannot declare the same name, and a notice of a kind nobody declared raises `ValueError`, with this pack or without.
-2. **Call `notify`** from an outbox handler or a job, **never from a request**: it commits on its own, so a request that then rolled back would have told the user about something that did not happen. From a request, record an event and send the notice from its handler ([Domain events and the outbox](../architecture.md#domain-events-and-the-outbox)).
+2. **Call `notify`** from an outbox handler or a job, **never from a request**: it commits on its own, so a request that then rolled back would have told the user about something that did not happen. From a request, record an event and send the notice from its handler ([Domain events and the outbox](../architecture.md#domain-events-and-the-outbox)): `notify` raises `RuntimeError` while a request's transaction is open.
 
 Below is all of it, for a module made with `pnpm new:module digests` ([Adding a feature](../architecture.md#adding-a-feature)), that tells a user when a digest of theirs is built. A job builds the digest and calls `built`, which records the event `DigestBuilt`; its handler sends the notice.
 
@@ -206,7 +206,7 @@ The rules of a `Notice`, which hold where it is built, so a mistake shows in eve
 | `title` | Required. One line of plain text: `one_line` of `app/kernel/text.py` takes out the characters that hide or reorder text; past 120 characters it is cut with "…" |
 | `body` | Optional. The same, to 500 characters |
 | `link` | Optional. A path of this application (`/digests`, `/digests?tab=new`): never a host, a scheme, a backslash, `//`, or a `.` or `..` segment; at most 500 characters. Anything else raises `ValueError` |
-| `key` | Required. 1 to 200 visible ASCII characters. Build it from what happened, such as the event's id: the same key for the same user is one notification |
+| `key` | Required. 1 to 200 visible ASCII characters. Build it from the kind's name and what happened, such as the event's id, as the example does. The same key for the same user is one notification, whatever its kind and whichever module sent it: keyed by the event's id alone, the notice of a second subscriber of that event is dropped without a word |
 | `org_id` | The organization it is about, by the database's ID (`TenantContext.org_id`). Its user sees it only while a member, and gets none once they are not |
 
 Nothing is stored for a user who has turned the kind off, who is deleted, or who is not a member of the organization it names. Those are not errors: `notify` returns.
@@ -257,6 +257,7 @@ files:
   apps/api/app/modules/notifications/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_notices.py
   apps/api/tests/unit/test_text.py
@@ -275,7 +276,7 @@ Write or adapt these:
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | `modules/notifications/module.py` | `Kernel`, `Contribution`, `Job`, `AuthDeps` | `NotificationService(tx=tx, kinds=kinds, clock=clock)`, where `kinds` is a `NoticeKinds()` on which you `register` every kind that is sent (`notify` refuses one nobody declared), `service.prune` once a day, and `service` as the `Notifier` of `kernel/notices.py` for your other modules |
 | The transactions | `Transactions[NotificationRepository]` | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving an object whose `repo` is `PgNotificationRepository(conn)`: the first as the caller, under row-level security, the second as your worker |
-| `supabase/migrations/20261222000500_notifications.sql` | `app.users` (with `deleted_at`), `app.organizations`, `app.organization_memberships`, the function `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your tables under those names, or the same rules written against yours |
+| `supabase/migrations/20261222000500_notifications.sql`, and `20261224070100_notifications_read_age_index.sql` for the prune | `app.users` (with `deleted_at`), `app.organizations`, `app.organization_memberships`, the function `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your tables under those names, or the same rules written against yours |
 
 | Web files, under `apps/web/src/` | Needs | In their place |
 |---|---|---|
@@ -311,8 +312,10 @@ What to put in place elsewhere:
 
 | Case | What happens | Proved by |
 |---|---|---|
+| A module calls `notify` while a request's transaction is open | `RuntimeError`, with this pack or without it | `test_a_notice_is_refused_while_a_requests_transaction_is_open`, `test_the_outlet_refuses_a_notice_inside_a_requests_transaction_in_every_app` |
 | A handler runs twice | One notification | `test_the_same_key_for_the_same_user_is_one_notification` |
 | The same key sent twice at once | One notification | `test_the_same_key_sent_twice_at_once_is_one_notification` |
+| Two kinds, or two modules, send one key to one user | One notification, the first: the key does not count the kind | `test_the_same_key_for_the_same_user_is_one_notification` |
 | A kind turned off between the event and its handler | Nothing is stored: the switch is read when the row is written | `test_a_notice_of_a_kind_its_user_turned_off_is_not_stored` |
 | A deleted user, or one who never existed | Nothing is stored | `test_a_deleted_user_gets_nothing`, `test_a_user_who_does_not_exist_gets_nothing` |
 | A former member of the organization | Nothing new is stored, and the earlier ones are not shown | `test_a_notice_about_an_organization_reaches_members_only_and_is_shown_while_they_are` |
@@ -323,6 +326,8 @@ What to put in place elsewhere:
 | 5,000 unread | Counted as "more than 99"; the list pages | `test_the_unread_count_stops_at_99`, "stops counting at 99" |
 | A kind the deployment no longer declares | Its notifications are still listed; it has no switch | `test_a_kind_this_deployment_does_not_know_is_still_listed_and_has_no_switch` |
 | Two tabs | Each asks for itself, only while visible; a tab seen again after a minute asks at once | "asks nothing while its tab is hidden, and at once when it is seen again after a minute" |
+| The bell's ask is answered after a newer count, such as that of "Mark all as read" | The late answer is dropped: the badge does not come back | "drops an answer that a newer count overtook" |
+| The machine's clock is set back | The bell still asks once a minute | "goes on asking once a minute when the clock is set back" |
 | Something read elsewhere while the list is open | Among the newest page (20), it stops showing as unread; older rows of the list do when nothing is unread, or at the next load of the page | "stops showing as unread what was read elsewhere, when the count falls" |
 | A mark is answered while the list is being read | What arrived still comes in | "shows what the bell announced when … is answered before the list is read" |
 | That read fails | It is tried again at the bell's next answer | "reads again at the bell's next answer when a read failed" |
@@ -331,7 +336,7 @@ What to put in place elsewhere:
 | A notification about another workspace | The row says so | "says which workspace one is about, …", `test_a_notification_names_the_organization_it_is_about` |
 | A subscription ends at a date | "Your plan is now Free" once, at the first synchronization after it | `test_a_cancellation_that_takes_effect_is_one_change_of_plan`, `test_an_end_found_before_stripe_deletes_the_subscription_is_announced_once` | <!-- pack:stripe -->
 | The plan changed again before its notice was delivered | The old one is not sent | `test_a_plan_notice_that_is_no_longer_true_is_not_sent` | <!-- pack:stripe -->
-| More arrived than a page holds | The list starts over rather than leave a gap | "starts over when more arrived than one page holds" |
+| More arrived than a page holds, also in a list that was empty | The list starts over rather than leave a gap or no way to the older ones, says so, and the keyboard does not fall to the page | "starts over when more arrived than one page holds", "starts over, too, when …", "says that the list started over, …" |
 | A notification that is gone when marked | It leaves the list, and that is said | `test_a_notification_that_is_gone_answers_404`, "takes off the list one that is gone, and says so" |
 | A notice whose page is gone | The link shows the app's not-found page; the notice is read like any other | "marks one as read when its link is followed, without asking whether the page is still there" |
 | The reader leaves by a link before the mark is answered | The bell still learns the count | "still tells the bell the count when the link has taken the reader away" |

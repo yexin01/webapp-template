@@ -7,7 +7,7 @@ import { useApi } from "@/lib/api/use-api";
 import { NavLink } from "@/ui/nav-link";
 
 import styles from "./notifications.module.css";
-import { publishUnread, useUnread, type Unread } from "./unread-store";
+import { publishedSoFar, publishUnread, useUnread, type Unread } from "./unread-store";
 
 /** How often the bell asks at most (NTF-05). */
 export const ASK_EVERY_MS = 60_000;
@@ -32,8 +32,11 @@ function Bell({ user }: { user: string }) {
   const api = useApi();
   const count = useUnread(user);
   const ask = useEffectEvent(async (signal: AbortSignal) => {
+    const before = publishedSoFar();
     try {
-      publishUnread(user, await api.unreadNotifications({ signal }));
+      const answer = await api.unreadNotifications({ signal });
+      // A late answer never puts an older count over a newer one.
+      if (publishedSoFar() === before) publishUnread(user, answer);
     } catch {
       // The count stays as it was, and the next ask is a minute on.
     }
@@ -52,7 +55,8 @@ function Bell({ user }: { user: string }) {
           void ask(read.signal);
           schedule();
         },
-        Math.max(0, asked + ASK_EVERY_MS - Date.now()),
+        // Never more than a minute: a clock that was set back must not put the next ask off by as much.
+        Math.min(ASK_EVERY_MS, Math.max(0, asked + ASK_EVERY_MS - Date.now())),
       );
     };
     schedule();

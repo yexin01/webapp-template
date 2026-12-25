@@ -117,6 +117,40 @@ def test_a_compressed_sitemap_is_unpacked_no_further_than_the_byte_limit() -> No
     assert found.pages == ("http://site.test/first",)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        urlset("http://site.test/first") + b" " * 2_000_000,
+        reply(body=gzip.compress(urlset("http://site.test/first") + b" " * 2_000_000), content_type="application/gzip"),
+    ],
+    ids=["plain", "compressed"],
+)
+def test_a_list_from_a_sitemap_cut_at_the_byte_limit_says_there_are_more(answer: bytes) -> None:
+    found = listed({"/sitemap.xml": answer})
+
+    assert (found.pages, found.truncated) == (("http://site.test/first",), True)
+
+
+def test_a_sitemap_cut_short_does_not_keep_the_others_from_being_read() -> None:
+    files = {
+        "/sitemap.xml": index("http://site.test/long.xml", "http://site.test/other.xml"),
+        "/long.xml": urlset("http://site.test/long") + b" " * 2_000_000,
+        "/other.xml": urlset("http://site.test/other"),
+    }
+
+    found = listed(files)
+
+    assert (found.pages, found.truncated) == (("http://site.test/long", "http://site.test/other"), True)
+
+
+def test_links_of_a_start_page_cut_at_the_byte_limit_say_there_are_more() -> None:
+    home = reply(body=b"<p><a href='/a'>A</a></p>" + b" " * 2_000_000)
+
+    found = listed({"/": home})
+
+    assert (found.source, found.pages, found.truncated) == (PageSource.LINKS, ("http://site.test/a",), True)
+
+
 def test_addresses_of_other_hosts_and_of_no_web_page_are_left_out() -> None:
     files = {
         "/sitemap.xml": urlset(

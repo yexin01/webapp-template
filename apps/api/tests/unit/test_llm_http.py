@@ -50,6 +50,7 @@ from app.modules.llm.domain import (
     ToolResult,
     UnansweredError,
 )
+from tests.cpu_budget import within
 from tests.llm_stubs import (
     KEY,
     Answer,
@@ -868,9 +869,7 @@ def test_reading_a_long_line_that_arrives_in_pieces_grows_no_faster_than_the_lin
     filling = mark.encode()
     line = b"data: " + filling * ((MAX_EVENT_BYTES - 6) // len(filling))
     pieces = [line[at : at + 512] for at in range(0, len(line), 512)]
-    started = time.thread_time()
-    [event] = server_sent_events([*pieces, b"\n\n"])
-    assert time.thread_time() - started < 1.0
+    [event] = within(1.0, lambda: list(server_sent_events([*pieces, b"\n\n"])))
     assert len(event.data.encode()) == len(line) - len(b"data: ")
 
 
@@ -903,10 +902,12 @@ def test_reading_a_refusal_grows_no_faster_than_its_message(message: str) -> Non
     """LLM-02: the words of the largest refusal that is read are matched in a time that grows as they do."""
     error = ProviderError(400, message=message)
     carried = frozenset({"temperature", "tool_choice", "max_tokens", "stream_options", "schema"})
-    started = time.thread_time()
-    verdict_of(error)
-    refused_part(error, carried)
-    assert time.thread_time() - started < 1.0
+
+    def read() -> None:
+        verdict_of(error)
+        refused_part(error, carried)
+
+    within(1.0, read)
 
 
 @pytest.mark.parametrize(

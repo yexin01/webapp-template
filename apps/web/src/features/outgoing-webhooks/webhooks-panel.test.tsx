@@ -511,6 +511,35 @@ describe("the secret", () => {
     expect(button(`Show secret ${URL_A}`)).toBeEnabled();
   });
 
+  it("is taken off the screen once the list shows that somebody else rotated it", async () => {
+    api.openWebhookSecret.mockResolvedValue({
+      secret: SECRET,
+      version: 1,
+      previous_secret_valid_until: null,
+    });
+    api.startWebhookSecretRotation.mockRejectedValue(
+      new ApiError(409, "CONFLICT", "The secret was rotated meanwhile.", "req1"),
+    );
+    await renderPanel();
+    await userEvent.click(button(`Show secret ${URL_A}`));
+    expect(await screen.findByDisplayValue(SECRET)).toBeInTheDocument();
+    api.listWebhookEndpoints.mockResolvedValue(listing([endpoint({ secret_version: 2 })]));
+    await userEvent.click(button(`Rotate secret ${URL_A}`));
+    await waitFor(() => expect(screen.queryByDisplayValue(SECRET)).toBeNull());
+    expect(button(`Show secret ${URL_A}`)).toBeInTheDocument();
+  });
+
+  it("is shown when it is newer than the list the card was read from", async () => {
+    api.openWebhookSecret.mockResolvedValue({
+      secret: SECRET,
+      version: 2,
+      previous_secret_valid_until: null,
+    });
+    await renderPanel();
+    await userEvent.click(button(`Show secret ${URL_A}`));
+    expect(await screen.findByDisplayValue(SECRET)).toBeInTheDocument();
+  });
+
   it("is not rotated twice by two people: the second is told, and sees what is there now", async () => {
     api.startWebhookSecretRotation.mockRejectedValue(
       new ApiError(409, "CONFLICT", "The secret was rotated meanwhile.", "req1"),
@@ -549,6 +578,14 @@ describe("deliveries", () => {
     expect(rows[2]).toHaveTextContent("Will be tried again");
     expect(rows[2]).toHaveTextContent("No answer within 10 seconds.");
     expect(rows[3]).toHaveTextContent("Not sent (mock mode)");
+  });
+
+  it("ask for no test where none can be sent", async () => {
+    api.listWebhookEndpoints.mockResolvedValue(listing([endpoint()], { sending: "off" }));
+    api.listWebhookDeliveries.mockResolvedValue(page([]));
+    await renderPanel();
+    await userEvent.click(button(`Deliveries ${URL_A}`));
+    expect(await screen.findByText("Nothing was sent yet.")).toBeInTheDocument();
   });
 
   it("say when one was given up without ever being sent", async () => {

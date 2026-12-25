@@ -334,6 +334,10 @@ class PgKnowledgeRepository:
         )
         return int(rows[0]["step"])
 
+    def renew(self, document_id: UUID) -> int:
+        rows = self._rows("UPDATE app.rag_documents SET step = step + 1 WHERE id = %s RETURNING step", (document_id,))
+        return int(rows[0]["step"])
+
     def finish(self, document_id: UUID) -> None:
         self._conn.execute(
             """
@@ -381,14 +385,40 @@ class PgKnowledgeRepository:
         )
         return [row["id"] for row in rows]
 
-    def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
+    def embedding_again(self) -> int:
+        rows = self._rows(
+            f"""
+            SELECT count(*) AS n FROM app.rag_documents d WHERE status = 'processing' AND ready_at IS NOT NULL
+              AND NOT {_OWNER_DELETED}
+            """,  # noqa: S608
+            (),
+        )
+        return int(rows[0]["n"])
+
+    def embedded_within(self, hours: int) -> bool:
+        rows = self._rows(
+            """
+            SELECT EXISTS (
+              SELECT 1 FROM app.rag_documents d
+              WHERE d.ready_at > now() - make_interval(hours => %s)
+                 OR (d.status = 'processing' AND d.updated_at > now() - make_interval(hours => %s)
+                     AND EXISTS (SELECT 1 FROM app.rag_chunks c
+                                 WHERE c.document_id = d.id AND c.embedding IS NOT NULL))
+            ) AS found
+            """,
+            (hours, hours),
+        )
+        return bool(rows[0]["found"])
+
+    def unchanged_for(self, hours: int, limit: int, after: Document | None = None) -> builtins.list[Document]:
+        cursor_sql, params = ("AND (updated_at, id) > (%s, %s)", (after.updated_at, after.id)) if after else ("", ())
         rows = self._rows(
             f"""
             SELECT {_COLUMNS} FROM app.rag_documents
-            WHERE status IN ('waiting', 'processing') AND updated_at < now() - make_interval(hours => %s)
+            WHERE status IN ('waiting', 'processing') AND updated_at < now() - make_interval(hours => %s) {cursor_sql}
             ORDER BY updated_at, id LIMIT %s
             """,  # noqa: S608
-            (hours, limit),
+            (hours, *params, limit),
         )
         return [_document(row) for row in rows]
 

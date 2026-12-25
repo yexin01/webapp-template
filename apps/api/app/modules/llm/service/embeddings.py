@@ -120,6 +120,9 @@ class EmbeddingService:
             if isinstance(lost, UnansweredError):
                 self._count(caller, model, lost.usage, sent)
             raise
+        except Exception:  # anything else: the request may have run and been billed, as for an answer
+            self._count(caller, model, Usage(), sent)
+            raise
         self._count(caller, model, answer.usage, sent)  # before the vectors are read: it ran and is billed
         return tuple(_fitted(vector, f"{model.provider}/{model.model}") for vector in answer.vectors)
 

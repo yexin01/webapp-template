@@ -7,8 +7,6 @@ module or a model.
 from __future__ import annotations
 
 import contextlib
-import time
-from collections.abc import Callable
 from datetime import UTC, datetime
 from urllib.parse import quote
 
@@ -33,6 +31,7 @@ from app.modules.websearch.domain import (
     parse_published,
     plain_text,
 )
+from tests.cpu_budget import within
 
 
 def result(url: str, title: str = "A page", snippet: str = "Words", published: object = None) -> SearchResult:
@@ -57,6 +56,13 @@ class TestQuery:
     @pytest.mark.parametrize("query", ["", "   ", "\n\t", "\x00\x01\x02", "\u00a0\u2028"])
     def test_one_of_only_spaces_and_control_characters_is_empty_and_refused(self, query: str) -> None:
         """WEB-02: a query has at least one character after normalization."""
+        assert normalize_query(query) == ""
+        with pytest.raises(InvalidRequestError):
+            WebSearch(query=query)
+
+    @pytest.mark.parametrize("query", ["\u200d", "\u200c \u200f", "\u0301", "\u00a0\ufe0f", "\u2800"], ids=ascii)
+    def test_one_of_which_nothing_can_be_seen_is_empty_and_refused(self, query: str) -> None:
+        """WEB-02: a query of characters that show nothing would spend a search on nothing."""
         assert normalize_query(query) == ""
         with pytest.raises(InvalidRequestError):
             WebSearch(query=query)
@@ -275,6 +281,35 @@ class TestText:
             assert built is not None
             assert (built.title, built.snippet) == ("example.com", "")
 
+    @pytest.mark.parametrize(
+        "unseen",
+        [
+            "\u200d",  # a joiner with nothing to join
+            "&zwj;",
+            "\u200f",
+            "\u061c\u0301",  # a directional mark and a lone combining accent
+            "&nbsp;&#xFE0F;",  # a space and a variation selector
+            "\u3000\u180e",
+            "<b>\u200c</b>",
+            "\u200c \u200c",
+            "\u2800\u2800",  # the braille pattern without dots
+        ],
+        ids=ascii,
+    )
+    def test_text_of_which_nothing_can_be_seen_is_empty(self, unseen: str) -> None:
+        """WEB-04: a title of characters that show nothing alone would be a link without a name."""
+        built = result("https://www.example.com/a", title=unseen, snippet=unseen)
+        assert (built.title, built.snippet) == ("example.com", "")
+
+    @pytest.mark.parametrize(
+        "seen",
+        ["\u2764\ufe0f", "a\u0301", "\U0001fae9", "\ue000", "\u2026", "&lt;"],
+        ids=ascii,
+    )
+    def test_what_can_be_seen_stays(self, seen: str) -> None:
+        """WEB-04: an emoji newer than this Python's Unicode tables, or a character of private use, shows a glyph."""
+        assert result("https://example.com/a", title=seen).title != "example.com"
+
 
 class TestDates:
     @pytest.mark.parametrize(
@@ -429,13 +464,6 @@ def _largest(unit: str, length: int = _ANSWER) -> str:
     return (unit * (length // len(unit) + 1))[:length]
 
 
-def _cpu_seconds(run: Callable[[], object]) -> float:
-    """The CPU time this thread spends in ``run``, which the machine's other work does not add to."""
-    started = time.thread_time()
-    run()
-    return time.thread_time() - started
-
-
 @pytest.mark.parametrize("unit", _HOSTILE_UNITS.values(), ids=_HOSTILE_UNITS)
 class TestTheLargestInputs:
     """No deadline is checked inside one call, so the work on text from outside grows no faster than the text."""
@@ -445,7 +473,7 @@ class TestTheLargestInputs:
         largest text, which is cut, and the longest that is read whole, where a mark that never ends stays as text."""
         limits = (MAX_TITLE_LENGTH, MAX_SNIPPET_LENGTH, 100_000)
         texts = [(_largest(unit, n), limit) for limit in limits for n in (_ANSWER, limit * _TEXT_READ_FACTOR)]
-        assert _cpu_seconds(lambda: [plain_text(text, limit) for text, limit in texts]) < 2.0
+        within(2.0, lambda: [plain_text(text, limit) for text, limit in texts])
 
     def test_reading_the_longest_query_and_domain_the_route_takes(self, unit: str) -> None:
         """WEB-02: they are normalized before they are counted."""
@@ -456,7 +484,7 @@ class TestTheLargestInputs:
             with contextlib.suppress(InvalidRequestError):
                 normalize_domain(domain)
 
-        assert _cpu_seconds(read) < 0.5
+        within(0.5, read)
 
     def test_reading_an_address_and_a_date(self, unit: str) -> None:
         """WEB-04: the longest address that is read, one too long to be, and a date of any length."""
@@ -467,13 +495,13 @@ class TestTheLargestInputs:
                 for url in (f"https://example.com/{address}", f"https://{address}/", address):
                     SearchResult.from_provider(url=url, title="t", snippet="s", published=date)
 
-        assert _cpu_seconds(read) < 0.5
+        within(0.5, read)
 
 
 class TestHostileText:
     def test_a_tag_that_holds_only_space_is_read_in_one_pass(self) -> None:
         """WEB-04."""
-        assert _cpu_seconds(lambda: plain_text("<a" + " " * 300_000, 100_000)) < 2.0
+        within(2.0, lambda: plain_text("<a" + " " * 300_000, 100_000))
 
     def test_only_a_few_times_the_limit_is_read(self) -> None:
         """WEB-04: what is cut away costs nothing."""

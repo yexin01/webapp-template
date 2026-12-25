@@ -203,15 +203,18 @@ class HttpSearchEngine:
         self, items: object, *, snippet: Callable[[dict[str, Any]], object], published: str
     ) -> tuple[SearchResult, ...]:
         """The results made of the provider's list: an item that is not an object, or whose address cannot be shown,
-        is left out. An answer without a list is not a search's answer."""
+        is left out. An answer without a list, or with a list none of whose items has an address, is not a search's
+        answer."""
         if not isinstance(items, list):
             raise self._unexpected()
+        pages = [item for item in items if isinstance(item, dict)]
+        if items and not any(isinstance(item.get("url"), str) for item in pages):
+            raise self._unexpected()  # the shape of the items changed: not the same as finding nothing
         found = (
             SearchResult.from_provider(
                 url=item.get("url"), title=item.get("title"), snippet=snippet(item), published=item.get(published)
             )
-            for item in items
-            if isinstance(item, dict)
+            for item in pages
         )
         return tuple(result for result in found if result is not None)
 
