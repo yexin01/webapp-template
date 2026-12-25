@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -60,6 +60,19 @@ _GIVE_UP_AFTER_HOURS = 72  # a document nothing has moved for so long fails, so 
 _PER_RUN = 100
 _CUTTABLE = frozenset({DocumentStatus.WAITING, DocumentStatus.PROCESSING})
 _EMBEDDABLE = frozenset({DocumentStatus.PROCESSING})
+
+
+def _whole(parts: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The parts of a file, those that follow each other and name no place as one text again: a long text is stored in
+    parts, cut at a line's end where there is one, and the cut is no seam of it. Its passages, and what makes it the
+    same content as a typed text (RAG-02), are then those of the text."""
+    whole: list[tuple[str, list[str]]] = []
+    for label, text in parts:
+        if whole and not label and not whole[-1][0]:
+            whole[-1][1].append(text)
+        else:
+            whole.append((label, [text]))
+    return [(label, "\n".join(texts)) for label, texts in whole]
 
 
 class Ingestion:
@@ -114,7 +127,7 @@ class Ingestion:
                 self._fail(document.id, document.step, DocumentCode.PROCESSING_FAILED)
                 return
             # A label that names no place counts as none: a passage then has the heading it stands under.
-            parts = [("" if names_no_place(part.label) else part.label, part.text) for part in text.parts]
+            parts = _whole(("" if names_no_place(part.label) else part.label, part.text) for part in text.parts)
         else:
             parts = [("", source_text or "")]
         model = self._embeddings.model

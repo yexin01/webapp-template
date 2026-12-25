@@ -191,6 +191,20 @@ def test_a_file_with_the_content_of_a_text_is_a_duplicate(harness: Harness) -> N
     assert passages(harness, document_id) == []
 
 
+def test_a_long_file_with_the_content_of_a_text_is_a_duplicate(harness: Harness) -> None:
+    """A text file past 100,000 characters is read in parts, at a line's end: where the file was cut is no content."""
+    text = "\n".join(f"Rule {n}: refunds of kind {n} are paid within fourteen days." for n in range(2_500))
+    assert 100_000 < len(text) < 200_000
+    added(add_text(harness, "user_alice", "Rules", text))
+    file_id = upload(harness, "user_alice", "rules.txt", text.encode())
+
+    document_id = added(add_file(harness, "user_alice", file_id))
+
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.file_parts") == [(2,)]
+    failed = document(harness, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "duplicate")
+
+
 def test_the_same_file_twice_is_one_document(harness: Harness) -> None:
     file_id = upload(harness, "user_alice", "handbook.txt", HANDBOOK.encode())
     first = added(add_file(harness, "user_alice", file_id))
