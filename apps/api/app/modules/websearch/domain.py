@@ -20,7 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
-from app.kernel.text import one_line, shown_line
+from app.kernel.text import one_line, shown_line, without_hidden
 from app.kernel.web_address import canonical_host, web_address
 
 # Anyone signed in may search: a search reads nothing of a tenant, and its cost is bounded by limits.
@@ -110,44 +110,6 @@ class WebSearch:
 
 # -- Text ----------------------------------------------------------------------------------------------------------
 
-# Where a comment, a script or a style element starts.
-_HIDDEN_START = re.compile(r"<!--|<(script|style)(?![a-z0-9-])", re.IGNORECASE)
-_HIDDEN_END = {
-    "": re.compile(r"-->"),
-    "script": re.compile(r"</script(?![a-z0-9-])", re.IGNORECASE),
-    "style": re.compile(r"</style(?![a-z0-9-])", re.IGNORECASE),
-}
-
-
-# A tag that a cut splits: what follows it in the value closes it.
-_CUT_TAG = re.compile(r"<[a-zA-Z/!?][^<>]*\Z")
-
-
-def _without_hidden(text: str, *, cut: bool) -> str:
-    """``text`` without its comments, scripts and style elements, content included. One that never ends is left as
-    text, unless ``text`` was ``cut`` from a longer value: then its end may lie past the cut, and all that follows its
-    start goes. In one pass: an end that is missing is looked for once."""
-    kept: list[str] = []
-    done = position = 0  # what is copied, and where the next start is looked for
-    missing: set[str] = set()
-    while start := _HIDDEN_START.search(text, position):
-        element = (start[1] or "").lower()
-        position = start.end()
-        if element in missing:
-            continue
-        end = _HIDDEN_END[element].search(text, position)
-        close = -1 if end is None else (end.end() if not element else text.find(">", end.end()) + 1)
-        if close <= 0:
-            if cut:
-                return " ".join([*kept, text[done : start.start()]])
-            missing.add(element)
-            continue
-        kept.append(text[done : start.start()])
-        done = position = close
-    kept.append(text[done:])
-    return " ".join(kept)
-
-
 # The tags of HTML. Only these are removed, so that "Vec<T>" or "a < b" stay as written.
 _BLOCK_ELEMENTS = (
     "address|article|aside|blockquote|body|br|caption|dd|details|dialog|div|dl|dt|figcaption|figure|footer|form|"
@@ -175,14 +137,12 @@ def plain_text(value: object, limit: int) -> str:
         return ""
     read = limit * _TEXT_READ_FACTOR
     cut = len(value) > read
-    text = _without_hidden(value[:read], cut=cut)
-    if cut:
-        text = _CUT_TAG.sub("", text)
+    text = without_hidden(value[:read], cut=cut)
     text = _INLINE_TAG.sub("", _BLOCK_TAG.sub(" ", text))
     # An entity with a number of thousands of digits, which Python refuses to read, stays as text.
     with contextlib.suppress(ValueError):
         text = html.unescape(text)
-    return one_line(text, limit)  # "" for a text of which nothing can be seen
+    return one_line(text, limit, cut=cut)  # "" for a text of which nothing can be seen
 
 
 def parse_published(value: object) -> datetime | None:

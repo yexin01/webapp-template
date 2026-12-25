@@ -8,7 +8,7 @@ from functools import partial
 
 import pytest
 
-from app.kernel.text import one_line, shown_line, shows_something, visible
+from app.kernel.text import one_line, shown_line, shows_something, visible, without_hidden
 from tests.cpu_budget import within
 
 
@@ -239,3 +239,41 @@ def test_one_line_is_visible_text_with_single_spaces() -> None:
 )
 def test_one_line_is_cut_at_its_limit_and_says_so(text: str, cut: str) -> None:
     assert one_line(text, 10) == cut
+
+
+@pytest.mark.parametrize(
+    ("text", "limit", "line"),
+    [("Tides", 80, "Tides\u2026"), ("Tides\u2026", 80, "Tides\u2026"), ("Tides", 5, "Tide\u2026"), ("\u200b ", 80, "")],
+)
+def test_a_line_that_is_only_the_start_of_a_value_ends_in_an_ellipsis(text: str, limit: int, line: str) -> None:
+    assert one_line(text, limit, cut=True) == line
+
+
+@pytest.mark.parametrize(
+    ("markup", "kept"),
+    [
+        ("a<SCRIPT type='x'>1</ScRiPt >b<style>2</style>c<!-- 3 -->d", "a b c d"),
+        ("a <!-- never ends", "a <!-- never ends"),
+        ("a <script> never ends <!-- or --> this", "a <script> never ends   this"),
+        ("<scripts>kept</scripts> &amp; <b>too</b>", "<scripts>kept</scripts> &amp; <b>too</b>"),
+    ],
+)
+def test_what_a_comment_a_script_or_a_style_holds_goes_with_it(markup: str, kept: str) -> None:
+    assert without_hidden(markup, cut=False) == kept
+
+
+@pytest.mark.parametrize(
+    ("markup", "kept"),
+    [
+        ("a <script> and all that follows it", "a "),
+        ("a <!-- and all that follows it", "a "),
+        ("a <b class='x", "a "),
+        ("a <", "a "),
+        ("a &amp", "a "),
+        ("a &#x27", "a "),
+        ("a < b, a & b", "a < b, a & b"),
+    ],
+)
+def test_of_a_cut_value_what_may_end_past_the_cut_goes(markup: str, kept: str) -> None:
+    """An end that was cut away may belong to a comment, a script or a style; a tag or an entity may be split."""
+    assert without_hidden(markup, cut=True) == kept
