@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type SyntheticEvent } from "react";
 
 import type { Schemas, SubmissionKeys } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
@@ -74,9 +75,15 @@ export function ImportDialog({
     setFailure(null);
     const result = await check.run(file);
     if (!result) return;
-    if (!result.ok) setFailure(result.error);
-    else if ("problem" in result.value) setProblem(result.value.problem);
-    else setChecked(result.value.checked);
+    if (result.ok) {
+      if ("problem" in result.value) setProblem(result.value.problem);
+      else setChecked(result.value.checked);
+    } else if (result.error instanceof ApiError && result.error.status === 413) {
+      // The API says only that the body is too large: what to do about a file is said instead.
+      setProblem(
+        `This file is too large to import at once: split it into parts of at most ${counted(maxRows, "row")} each, with the row of column names in each.`,
+      );
+    } else setFailure(result.error);
   }
 
   async function onImport(text: string) {

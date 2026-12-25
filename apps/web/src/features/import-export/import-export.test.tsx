@@ -331,6 +331,21 @@ describe("import", () => {
     expect(third).not.toBe(first);
   });
 
+  it("says what to do with a file the API finds too large", async () => {
+    api.checkImport.mockRejectedValue(
+      new ApiError(413, "PAYLOAD_TOO_LARGE", "The request body is too large.", null),
+    );
+    await chosen();
+
+    expect(
+      await within(dialog()).findByText(
+        "This file is too large to import at once: split it into parts of at most 1,000 rows each, with the row of column names in each.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog()).queryByText("The request body is too large.")).toBeNull();
+    expect(within(dialog()).queryByRole("button", { name: /^Import/ })).toBeNull();
+  });
+
   it("forgets the last file's report when another is chosen", async () => {
     api.checkImport
       .mockResolvedValueOnce(ready({ error_count: 1, errors: [{ row: 2, column: "name", message: "No." }] }))

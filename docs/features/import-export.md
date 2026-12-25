@@ -194,7 +194,7 @@ It shows what `row-formats` says the caller may do: **Export CSV** saves the fil
 | `api.rowFormats`, `api.exportRows`, `api.checkImport`, `api.importRows` | `lib/api/client.ts` | The typed calls. `orgId` is null for the personal workspace |
 | `csvBody`, `rowFile` | `lib/api/row-files.ts` | Reads an export's answer: a success that is no CSV is never saved |
 
-The browser refuses, before anything is sent: a file that is not UTF-8 (a wrong byte is refused, not replaced), UTF-16 text, a spreadsheet's own file (`.xlsx`, `.xls`, `.ods`, `.numbers`), and a file over 4 MB. One press sends one import, with one `Idempotency-Key` for the same file, so that pressing again after a timeout does not import it twice; Escape does not close the dialog while the rows are written. An export is saved by a link to the bytes the browser holds: the Content Security Policy is unchanged.
+The browser refuses, before anything is sent: a file that is not UTF-8 (a wrong byte is refused, not replaced), UTF-16 text, a spreadsheet's own file (`.xlsx`, `.xls`, `.ods`, `.numbers`), and a file over 4 MB; a smaller file that the API still finds too large (`413`) is met with the advice to split it. One press sends one import, with one `Idempotency-Key` for the same file, so that pressing again after a timeout does not import it twice; Escape does not close the dialog while the rows are written. An export is saved by a link to the bytes the browser holds: the Content Security Policy is unchanged.
 
 ### Opening the file in a spreadsheet
 
