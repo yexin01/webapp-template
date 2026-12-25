@@ -19,7 +19,9 @@ def license_of(meta) -> str:  # type: ignore[no-untyped-def]
         return str(expression)
     classifiers = [c.split("::")[-1].strip() for c in meta.get_all("Classifier") or [] if c.startswith("License ::")]
     if classifiers:
-        return " OR ".join(classifiers)
+        # Several classifiers do not say whether one may choose: a package can carry parts under each (docutils has
+        # public domain, BSD and GPL parts). So each must be allowed; a real choice takes a reviewed exception.
+        return " AND ".join(classifiers)
     raw = (meta.get("License") or "").strip()
     return raw.splitlines()[0][:80] if raw else ""
 
