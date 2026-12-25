@@ -153,10 +153,16 @@ This guard removes the escape to the table owner and to `BYPASSRLS`. It does not
 
 A dump holds no roles, which belong to the whole server. The procedure works for any target, including a Supabase project where the restoring role is not a superuser:
 
-1. Create the roles with the role blocks of the migrations (`app_api`, `app_worker`, `app_login`, `app_membership_lock`; the restore drill's `ROLES_SQL` in `scripts/restore-drill.mjs` is the reference). A restore before `app_membership_lock` exists fails: the dump grants it privileges and names it in three policies.
+1. Create the roles with the role blocks of the migrations (`app_api`, `app_worker`, `app_login`, `app_membership_lock`; the restore drill's `ROLE_BLOCKS` in `scripts/restore-drill.mjs` are the reference). A restore before `app_membership_lock` exists fails: the dump grants it privileges and names it in three policies.
+   <!-- pack:files:start -->
+   File uploads add `app_file_queue`, created the same way: without it the restore fails at the first grant to it.
+   <!-- pack:files:end -->
 2. `pg_restore --no-owner --exit-on-error --single-transaction -d "$TARGET_URL" app.dump`. Everything is then owned by the restoring role, as at the source.
-3. `psql "$TARGET_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/restore/post-restore.sql`. It hands the `SECURITY DEFINER` function `app.lock_my_membership` back to `app_membership_lock`.
-4. Check that `app.lock_my_membership(uuid)` is owned by `app_membership_lock`, then run `pnpm db:api-login`: a dump holds no role passwords.
+3. `psql "$TARGET_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/restore/post-restore.sql`. It hands the `SECURITY DEFINER` functions back to their owners, `app.lock_my_membership` to `app_membership_lock` among them.
+4. Check the owners (`SELECT proname, pg_get_userbyid(proowner) FROM pg_proc WHERE pronamespace = 'app'::regnamespace AND prosecdef`): `lock_my_membership` belongs to `app_membership_lock`. Then run `pnpm db:api-login`: a dump holds no role passwords.
+   <!-- pack:files:start -->
+   `queue_file_deletion` belongs to `app_file_queue`: owned by anyone else, deleting a file, a user or an organization fails or runs with more rights than it needs.
+   <!-- pack:files:end -->
 
 After a restore from a Supabase Dashboard backup (`psql -f`, where errors are expected), run step 3 as well. A restore that keeps the original owners fails on a target where you are not a superuser: `ALTER FUNCTION ... OWNER TO app_membership_lock` is refused with `permission denied for schema app`, an error that is hard to notice among others, and the function stays owned by the restoring role (`postgres` on Supabase). That is why steps 2 and 3 exist.
 
@@ -551,7 +557,7 @@ Vulnerability reports from outside the team follow [SECURITY.md](../SECURITY.md)
 - per-table row counts and content checksums;
 - row-level-security flags;
 - object owners, privileges (column grants included), and policies in the `app` schema;
-- the attributes and memberships of the `app_api`, `app_worker`, `app_login` and `app_membership_lock` roles;
+- the attributes and memberships of the roles the migrations create (`app_api`, `app_worker`, `app_login`, `app_membership_lock` among them);
 - the migration ledger.
 
 The drill proves that the dump format and this restore procedure work for this schema on a local server that you control as a superuser. It does not prove:
