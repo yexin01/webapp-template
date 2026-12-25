@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { AppSearchDialog } from "@/features/app-search"; // pack:app-search
 import { NotificationBell } from "@/features/notifications"; // pack:notifications
+import { rootMetadata } from "@/features/seo"; // pack:seo
 import { AnalyticsProvider } from "@/lib/analytics-provider"; // pack:posthog
 import { clerkRedirectOrigins } from "@/lib/clerk-redirects";
 import { DiagnosticsAccessProvider } from "@/lib/diagnostics-access";
@@ -20,6 +21,8 @@ export const metadata: Metadata = {
     "and observability.",
   ].join(" "),
 };
+// Nothing is indexed unless a public page asks, and pages show the site's card (docs/features/seo.md). // pack:seo
+Object.assign(metadata, rootMetadata()); // pack:seo
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
