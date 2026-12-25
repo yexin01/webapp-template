@@ -6,7 +6,7 @@ import io
 import zipfile
 import zlib
 from collections.abc import Sequence
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -219,3 +219,204 @@ def pdf(pages: Sequence[str], *, second_page: bytes = b"") -> bytes:
         objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
 
     return _pdf_file(objects)
+
+
+# -- EPUB and OpenDocument: a ZIP whose first entry, stored, names its kind ------------------------------------------
+
+CONTAINER = "urn:oasis:names:tc:opendocument:xmlns:container"
+OPF = "http://www.idpf.org/2007/opf"
+XHTML = "http://www.w3.org/1999/xhtml"
+XENC = "http://www.w3.org/2001/04/xmlenc#"
+EPUB_MIMETYPE = "application/epub+zip"
+ODF_MIMETYPE = "application/vnd.oasis.opendocument."
+# The two ways a publisher obfuscates a font, which change nothing of a book's text.
+IDPF_OBFUSCATION = "http://www.idpf.org/2008/embedding"
+ADOBE_OBFUSCATION = "http://ns.adobe.com/pdf/enc#RC"
+AES_ENCRYPTION = "http://www.w3.org/2001/04/xmlenc#aes128-cbc"
+
+_ODF_NAMESPACES = {
+    "office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+    "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
+    "table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
+    "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
+    "presentation": "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0",
+    "svg": "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0",
+    "xlink": "http://www.w3.org/1999/xlink",
+    "dc": "http://purl.org/dc/elements/1.1/",
+}
+_ODF_DECLARED = " ".join(f'xmlns:{prefix}="{address}"' for prefix, address in _ODF_NAMESPACES.items())
+
+
+def packaged(mimetype: str, entries: dict[str, str | bytes]) -> bytes:
+    """A ZIP whose first entry, stored without compression, names its kind, as EPUB and OpenDocument require. An entry
+    named ``mimetype`` says it instead of ``mimetype``."""
+    entries = dict(entries)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zipped:
+        zipped.writestr("mimetype", entries.pop("mimetype", mimetype), compress_type=zipfile.ZIP_STORED)
+        for name, content in entries.items():
+            zipped.writestr(name, content)
+    return out.getvalue()
+
+
+def xhtml(body: str, title: str = "") -> str:
+    return (
+        '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html>'
+        f'<html xmlns="{XHTML}"><head><title>{escape(title)}</title></head><body>{body}</body></html>'
+    )
+
+
+def container_xml(package: str = "OEBPS/content.opf") -> str:
+    return (
+        f'<?xml version="1.0"?><container version="1.0" xmlns="{CONTAINER}"><rootfiles>'
+        f"<rootfile full-path={quoteattr(package)} media-type='application/oebps-package+xml'/>"
+        "</rootfiles></container>"
+    )
+
+
+def package_xml(items: Sequence[tuple[str, str, str]], spine: Sequence[str]) -> str:
+    """The package file: ``items`` are (id, href, media type); ``spine`` holds ids, or whole ``itemref`` elements."""
+    manifest = "".join(f"<item id={quoteattr(i)} href={quoteattr(h)} media-type={quoteattr(m)}/>" for i, h, m in items)
+    references = "".join(r if r.startswith("<") else f"<itemref idref={quoteattr(r)}/>" for r in spine)
+    return (
+        f'<?xml version="1.0"?><package xmlns="{OPF}" version="3.0" unique-identifier="id">'
+        f"<metadata/><manifest>{manifest}</manifest><spine>{references}</spine></package>"
+    )
+
+
+def epub(
+    documents: Sequence[tuple[str, str | bytes]],
+    *,
+    spine: Sequence[str] | None = None,
+    manifest: Sequence[tuple[str, str, str]] = (),
+    extra: dict[str, str | bytes] | None = None,
+) -> bytes:
+    """A book whose package is ``OEBPS/content.opf``. ``documents`` are (href, content), listed as XHTML with the ids
+    ``c1``, ``c2`` and so on; ``manifest`` adds (id, href, media type) items; the spine is every document in order
+    unless it is given. ``extra`` adds or replaces entries of the archive."""
+    items = [(f"c{n}", href, "application/xhtml+xml") for n, (href, _) in enumerate(documents, start=1)]
+    entries: dict[str, str | bytes] = {
+        "META-INF/container.xml": container_xml(),
+        "OEBPS/content.opf": package_xml([*items, *manifest], [i for i, _, _ in items] if spine is None else spine),
+    }
+    entries.update((f"OEBPS/{href}", content) for href, content in documents)
+    return packaged(EPUB_MIMETYPE, {**entries, **(extra or {})})
+
+
+def encryption_xml(entries: Sequence[tuple[str, str]]) -> str:
+    """``META-INF/encryption.xml``: (algorithm, path from the root of the archive) of what is encrypted."""
+    data = "".join(
+        f"<enc:EncryptedData><enc:EncryptionMethod Algorithm={quoteattr(algorithm)}/>"
+        f"<enc:CipherData><enc:CipherReference URI={quoteattr(path)}/></enc:CipherData></enc:EncryptedData>"
+        for algorithm, path in entries
+    )
+    return f'<?xml version="1.0"?><encryption xmlns="{CONTAINER}" xmlns:enc="{XENC}">{data}</encryption>'
+
+
+def odf_manifest(encrypted: Sequence[str] = ()) -> str:
+    """``META-INF/manifest.xml``; each of ``encrypted`` is listed with what an encrypted entry is listed with."""
+    namespace = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+    entries = "".join(
+        f"<manifest:file-entry manifest:full-path={quoteattr(path)} manifest:media-type='text/xml'>"
+        "<manifest:encryption-data manifest:checksum='x'><manifest:algorithm manifest:algorithm-name='a'/>"
+        "</manifest:encryption-data></manifest:file-entry>"
+        for path in encrypted
+    )
+    return (
+        f'<?xml version="1.0"?><manifest:manifest xmlns:manifest="{namespace}">'
+        f"<manifest:file-entry manifest:full-path='/' manifest:media-type=''/>{entries}</manifest:manifest>"
+    )
+
+
+def odf_content(body: str) -> str:
+    """``content.xml``; ``body`` is what ``office:body`` holds."""
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_ODF_DECLARED} office:version="1.3">'
+        f"<office:body>{body}</office:body></office:document-content>"
+    )
+
+
+def odf(kind: str, body: str, *, extra: dict[str, str | bytes] | None = None) -> bytes:
+    """An OpenDocument file: ``kind`` is "text", "spreadsheet" or "presentation"."""
+    entries: dict[str, str | bytes] = {"META-INF/manifest.xml": odf_manifest(), "content.xml": odf_content(body)}
+    return packaged(ODF_MIMETYPE + kind, {**entries, **(extra or {})})
+
+
+def odt(body: str, *, extra: dict[str, str | bytes] | None = None) -> bytes:
+    return odf("text", f"<office:text>{body}</office:text>", extra=extra)
+
+
+def ods(sheets: Sequence[tuple[str, str]], *, extra: dict[str, str | bytes] | None = None) -> bytes:
+    """``sheets`` are (name, the ``table:table-row`` elements of the sheet)."""
+    tables = "".join(f"<table:table table:name={quoteattr(name)}>{rows}</table:table>" for name, rows in sheets)
+    return odf("spreadsheet", f"<office:spreadsheet>{tables}</office:spreadsheet>", extra=extra)
+
+
+def odp(slides: Sequence[str], *, extra: dict[str, str | bytes] | None = None) -> bytes:
+    """``slides`` hold what each ``draw:page`` holds."""
+    pages = "".join(f"<draw:page draw:name='page{n}'>{body}</draw:page>" for n, body in enumerate(slides, start=1))
+    return odf("presentation", f"<office:presentation>{pages}</office:presentation>", extra=extra)
+
+
+def text_p(text: str) -> str:
+    return f"<text:p>{escape(text)}</text:p>"
+
+
+def frame(content: str) -> str:
+    return f"<draw:frame><draw:text-box>{content}</draw:text-box></draw:frame>"
+
+
+def odf_cell(text: str, **attributes: str) -> str:
+    """A cell; ``office_value_type="float"`` writes the attribute ``office:value-type``, and so on."""
+    written = "".join(
+        f" {name.split('_', 1)[0]}:{name.split('_', 1)[1].replace('_', '-')}={quoteattr(value)}"
+        for name, value in attributes.items()
+    )
+    inside = f"<text:p>{escape(text)}</text:p>" if text else ""
+    return f"<table:table-cell{written}>{inside}</table:table-cell>"
+
+
+def odf_row(*cells: str, repeated: int = 1) -> str:
+    times = f" table:number-rows-repeated='{repeated}'" if repeated > 1 else ""
+    return f"<table:table-row{times}>{''.join(cells)}</table:table-row>"
+
+
+# -- RTF -------------------------------------------------------------------------------------------------------------
+
+RTF_HEADER = r"\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\froman Times New Roman;}}"
+
+
+def rtf(body: str, header: str = RTF_HEADER) -> bytes:
+    """A document of one group: ``header`` and then ``body``. Each character is one byte, as Latin-1 writes it."""
+    return ("{" + header + body + "}").encode("latin-1")
+
+
+# -- Email -----------------------------------------------------------------------------------------------------------
+
+
+def message(
+    headers: Sequence[tuple[str, str]],
+    body: str | bytes = "",
+    *,
+    parts: Sequence[bytes] | None = None,
+    subtype: str = "mixed",
+    boundary: str = "frontier",
+) -> bytes:
+    """A message, or a part of one, as its bytes: header lines, a blank line, the body. With ``parts`` it is a
+    ``multipart/<subtype>`` that holds them."""
+    lines = [f"{name}: {value}" for name, value in headers]
+    if parts is None:
+        data = body.encode() if isinstance(body, str) else body
+    else:
+        lines.append(f'Content-Type: multipart/{subtype}; boundary="{boundary}"')
+        opening = f"--{boundary}\r\n".encode()
+        data = b"".join(opening + part + b"\r\n" for part in parts) + f"--{boundary}--\r\n".encode()
+    return "".join(line + "\r\n" for line in lines).encode() + b"\r\n" + data
+
+
+def text_part(body: str, subtype: str = "plain", *, headers: Sequence[tuple[str, str]] = ()) -> bytes:
+    return message([("Content-Type", f"text/{subtype}; charset=utf-8"), *headers], body)
+
+
+def attached(name: str, content_type: str = "application/octet-stream", body: str = "attached bytes") -> bytes:
+    return message([("Content-Type", content_type), ("Content-Disposition", f'attachment; filename="{name}"')], body)

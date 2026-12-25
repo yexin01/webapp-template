@@ -5,10 +5,11 @@ says which flavour of text it is."""
 from __future__ import annotations
 
 from app.modules.files.adapters.extraction.common import Archive, Parts, UnreadableError
+from app.modules.files.adapters.extraction.epub import read_epub
 from app.modules.files.adapters.extraction.office import read_docx, read_pptx, read_xlsx
 from app.modules.files.adapters.extraction.pdf import read_pdf
 from app.modules.files.adapters.extraction.text import read_text
-from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus, unreadable
+from app.modules.files.domain import DOCX, EPUB, PPTX, XLSX, Extraction, FileCode, FileStatus, unreadable
 
 _OFFICE = (
     ("word/document.xml", DOCX, read_docx),
@@ -18,6 +19,13 @@ _OFFICE = (
 _ZIP = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # an old Office file, or a password-protected new one
 _BINARY = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"\x1f\x8b", b"\x7fELF", b"RIFF", b"OggS", b"7z\xbc\xaf", b"Rar!")
+
+
+def _named_kind(archive: Archive) -> str:
+    """What the ``mimetype`` entry, with which an EPUB and an OpenDocument file begin, says the archive is, or ""."""
+    if "mimetype" not in archive.names:
+        return ""
+    return next(archive.chunks("mimetype"), b"")[:200].decode("ascii", "replace").strip()
 
 
 def extract(data: bytes, declared_type: str) -> Extraction:
@@ -31,13 +39,17 @@ def extract(data: bytes, declared_type: str) -> Extraction:
         elif data.startswith(_ZIP):
             detected = "application/zip"
             archive = Archive(data)
-            found = next(((kind, read) for name, kind, read in _OFFICE if name in archive.names), None)
-            if found is None:
-                raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
-            detected, read = found
-            if any(name.lower().endswith("vbaproject.bin") for name in archive.names):
-                raise UnreadableError(FileCode.MACROS)
-            read(archive, parts)
+            if _named_kind(archive) == EPUB:
+                detected = EPUB
+                read_epub(archive, parts)
+            else:
+                found = next(((kind, read) for name, kind, read in _OFFICE if name in archive.names), None)
+                if found is None:
+                    raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
+                detected, read = found
+                if any(name.lower().endswith("vbaproject.bin") for name in archive.names):
+                    raise UnreadableError(FileCode.MACROS)
+                read(archive, parts)
         elif data.startswith(_OLE):
             encrypted = "EncryptedPackage".encode("utf-16-le") in data
             raise UnreadableError(FileCode.ENCRYPTED if encrypted else FileCode.UNSUPPORTED_TYPE)

@@ -223,6 +223,7 @@ files:
   apps/api/app/modules/files/adapters/disabled.py
   apps/api/app/modules/files/adapters/extraction/__init__.py
   apps/api/app/modules/files/adapters/extraction/common.py
+  apps/api/app/modules/files/adapters/extraction/epub.py
   apps/api/app/modules/files/adapters/extraction/office.py
   apps/api/app/modules/files/adapters/extraction/pdf.py
   apps/api/app/modules/files/adapters/extraction/text.py
@@ -247,6 +248,7 @@ tests:
   apps/api/tests/unit/test_files_domain.py
   apps/api/tests/unit/test_files_extraction.py
   apps/api/tests/unit/test_files_extractor.py
+  apps/api/tests/unit/test_files_formats.py
   apps/api/tests/unit/test_files_local.py
   apps/api/tests/unit/test_files_probe.py
   apps/api/tests/unit/test_files_s3.py

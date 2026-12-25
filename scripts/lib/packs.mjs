@@ -298,6 +298,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_files_domain.py",
       "apps/api/tests/unit/test_files_extraction.py",
       "apps/api/tests/unit/test_files_extractor.py",
+      "apps/api/tests/unit/test_files_formats.py",
       "apps/api/tests/unit/test_files_local.py",
       "apps/api/tests/unit/test_files_notice_words.py",
       "apps/api/tests/unit/test_files_probe.py",

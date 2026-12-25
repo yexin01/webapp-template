@@ -38,6 +38,12 @@ MAX_PENDING_UPLOADS = 50
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+EPUB = "application/epub+zip"
+ODT = "application/vnd.oasis.opendocument.text"
+ODS = "application/vnd.oasis.opendocument.spreadsheet"
+ODP = "application/vnd.oasis.opendocument.presentation"
+RTF = "application/rtf"
+EMAIL = "message/rfc822"  # a .eml file, which has no magic bytes: the declared type says that it is one
 # The label of a part that stands for no place in its file: a text, Markdown or HTML file, read as one, and what stands
 # before a Word document's first heading. A long one is cut, and its later pieces are numbered ("Document (2)").
 NO_PLACE_LABEL = "Document"
@@ -50,6 +56,13 @@ DECLARED_TYPES = frozenset(
         DOCX,
         PPTX,
         XLSX,
+        EPUB,
+        ODT,
+        ODS,
+        ODP,
+        RTF,
+        "text/rtf",  # what some systems call a .rtf file
+        EMAIL,
         "text/plain",
         "text/markdown",
         "text/x-markdown",
@@ -244,7 +257,10 @@ def declared_media_type(value: str) -> str:
     if not _MEDIA_TYPE.fullmatch(essence) or (parameters and not _PARAMETERS.fullmatch(";" + parameters)):
         raise InvalidRequestError("The media type is not one a file can be declared as.")
     if essence not in DECLARED_TYPES:
-        raise InvalidRequestError("Text can be read from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files.")
+        raise InvalidRequestError(
+            "Text can be read from PDF, Word, PowerPoint, Excel, OpenDocument, EPUB, RTF, email, HTML, text, CSV and "
+            "JSON files."
+        )
     return essence
 
 
