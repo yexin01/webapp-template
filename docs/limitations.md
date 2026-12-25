@@ -361,6 +361,17 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The box and the page were checked with component tests in jsdom, with axe on every state. Not run: a browser signed in against Clerk, a screen reader, and the trigram index on Supabase (NOT RUN).
 
 <!-- pack:app-search:end -->
+<!-- pack:import-export:start -->
+**Import and export of rows**
+
+- A file is CSV: no spreadsheet file (`.xlsx`, `.ods`), no update or deletion of rows that are there, no job in the background. An import only creates, in one request.
+- An import holds one database transaction while its rows are made (up to 1,000 creates by default), and in an organization the caller's membership is locked from the first row to the commit, so a change to it waits. Each row's event is recorded and then delivered, so a large import puts as many events in the outbox at once. Not measured with a database far from the API: measure a request's time before raising `IMPORT_EXPORT_MAX_IMPORT_ROWS`.
+- The apostrophe before a text that a spreadsheet would run as a formula is what OWASP's CSV Injection page, read on 2026-12-25, proposes, and it says that Excel may drop it when a file is saved and opened again. It was checked with LibreOffice 26.8, where a carriage return inside a text came back as a line feed after saving. Excel and Numbers were not run.
+- A create that audits its refusals (one that goes through `guarded_write`) loses that entry when an import is undone: nothing of the import stays, the audit included.
+- An import takes NUL and the characters that hide or reorder text out of what it reads (`app.kernel.text.visible`), so a value that held one comes back without it.
+- The page and the dialog were checked with component tests in jsdom, with axe on every state. Not run: a browser signed in against Clerk, and a screen reader.
+
+<!-- pack:import-export:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).

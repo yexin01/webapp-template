@@ -276,6 +276,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/row_format_rules.py`, `tests/integration/test_import_export_projects.py` | The app harness, the database under forced row-level security, and the module whose rows are written | For each format: a file holds no row of another user or organization; an import makes each row as one create does, with its events; an export imports again |
 | `tests/integration/test_import_export_export.py`, `tests/integration/test_import_export_import.py` | The app harness and PostgreSQL | A row refused while writing leaves nothing; a key sent twice imports once; a member removed during an import; the export's headers and the next file |
 | `tests/unit/test_import_export_contract.py` | The template's contract of the OpenAPI document | The export declares `text/csv` and its name |
+| `tests/unit/test_import_export_composition.py` | The template's composition root | A kind declared twice, and a permission your application does not have, stop its startup |
 | `lib/api/row-files.test.ts`, `features/import-export/*.test.tsx`, `ui/modal-dialog.testing.ts` | The template's client and web kit; the stub of `<dialog>` that jsdom lacks | Every state of the dialog and the page, and the bytes of a saved file |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The pack calls no provider and holds no secret: what applies is the row about owners and row-level security, and the one about request bodies.
@@ -283,7 +284,7 @@ Around the files, do what the index lists under [What the template does around e
 ## How it works
 
 1. **At startup** the composition root registers every module's `Contribution.row_formats` in one `RowFormats`. A kind declared twice stops startup, as does a permission that no module registers.
-2. **An export** checks `rows:export`, the kind, then what the list asks; takes one of the places; counts itself; and writes the header, then page after page of the module's list (at most 100 rows a page, until a page is empty) until the file holds 10,000 rows or 4,000,000 bytes. Where rows are left, `Link` names the next file, which starts after the last row written: a row added or deleted meanwhile moves no row into two files and loses none.
+2. **An export** checks `rows:export`, the kind, then what the list asks; takes one of the places; counts itself; and writes the header, then page after page of the module's list (at most 100 rows a page, until a page is empty) until the file holds 10,000 rows or 4,000,000 bytes. Where rows are left, `Link` names the next file, which starts after the last row written: a row added or deleted meanwhile puts no other row into two files and skips none, and a row added meanwhile, newer than the cursor, is in none of them.
 3. **A check** reads the file: the separator that splits the header row into the most of the format's names; the header's names matched whatever their case and the spaces around them; each row by its column's types; then `check` of the module for each row without an error. It reads to the end, or to the first row past the bound, or to a row the reader cannot read, and writes nothing.
 4. **An import** reads the file the same way. With one error, it is refused before anything is written. Then it calls `create` row by row, all in the request's one transaction: any failure rolls back every row, the event of each, and the audit entries with them. The first row locks the caller’s membership until the import commits, so a removal that arrives meanwhile waits for the whole import.
 5. **With an `Idempotency-Key`**, an import sent again within 24 hours answers as the first did, and writes nothing; while the first is running, the second is refused (`409`).
@@ -325,7 +326,7 @@ An import of 1,000 rows is 1,000 creates in one transaction: a few statements an
 | A press of Import while one is under way | One request | "checks the file as text, then imports it on one press, once" |
 | A failed import pressed again | The same key | "shows why the import was refused and sends the same key when it is pressed again" |
 
-The contract's tests are in `apps/api/tests/unit/test_import_export_row_formats.py`; the file's in `tests/unit/test_import_export_domain.py`; the actions' in `tests/unit/test_import_export_service.py` and `tests/integration/test_import_export_export.py` and `test_import_export_import.py`; the rules of every format in `tests/row_format_rules.py`, run for projects in `tests/integration/test_import_export_projects.py` and for each generated module in its own test. The web's are beside the feature, in `lib/api/row-files.test.ts` and `client.test.ts`, and in `a11y-states.test.tsx`.
+The contract's tests are in `apps/api/tests/unit/test_import_export_row_formats.py`; startup's in `tests/unit/test_import_export_composition.py`; the file's in `tests/unit/test_import_export_domain.py`; the actions' in `tests/unit/test_import_export_service.py` and `tests/integration/test_import_export_export.py` and `test_import_export_import.py`; the rules of every format in `tests/row_format_rules.py`, run for projects in `tests/integration/test_import_export_projects.py` and for each generated module in its own test. The web's are beside the feature, in `lib/api/row-files.test.ts` and `client.test.ts`, and in `a11y-states.test.tsx`.
 
 ## Extend it
 
@@ -342,6 +343,7 @@ The contract's tests are in `apps/api/tests/unit/test_import_export_row_formats.
 - An export file: at most 10,000 rows and 4,000,000 bytes, read 100 rows a query; 6 a minute for each user.
 - A check: 20 a minute for each user.
 - Files read or written at once per API instance: 2.
+- An export file can hold more than an import takes (10,000 rows against 1,000, 4,000,000 bytes against a megabyte of request): split it before importing it.
 - An import holds one transaction for the time of its creates, and the outbox delivers one event a row.
 
 ## What it does not do
