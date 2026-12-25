@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import random
 import time
 from collections.abc import Callable
@@ -134,7 +135,8 @@ class FirecrawlReader:
             raise _refusal(status, body)
         data = _json(body).get("data")
         remaining = data.get("remainingCredits") if isinstance(data, dict) else None
-        return remaining if isinstance(remaining, int) else None
+        # Its schema says a number, and a fraction of a credit is nothing to report.
+        return int(remaining) if isinstance(remaining, int | float) and math.isfinite(remaining) else None
 
     def read(self, url: str) -> PageContent:
         deadline = time.monotonic() + self._timeout

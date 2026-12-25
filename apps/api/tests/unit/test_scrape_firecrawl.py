@@ -523,6 +523,8 @@ def test_no_connection_is_tried_again_twice() -> None:
     ("answer", "credits"),
     [
         ((200, {"success": True, "data": {"remainingCredits": 1000, "planCredits": 500000}}), 1000),
+        ((200, {"success": True, "data": {"remainingCredits": 999.5}}), 999),  # its schema says "number"
+        ((200, '{"success": true, "data": {"remainingCredits": NaN}}'), None),
         ((200, {"success": True, "data": {}}), None),
         ((200, "not json"), None),
     ],
