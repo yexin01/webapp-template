@@ -77,7 +77,10 @@ class FakeStripe:
                 return 200, product
             case ("GET", "/v1/prices"):
                 wanted = {v[0] for k, v in query.items() if k.startswith("lookup_keys")}
-                return 200, _listing([p for key, p in self.prices.items() if key in wanted])
+                # Stripe lists active prices only, unless the request asks for the archived ones.
+                active = {"true": True, "false": False}[query.get("active", ["true"])[0]]
+                found = [p for p in self.prices.values() if p["lookup_key"] in wanted and p["active"] is active]
+                return 200, _listing(found)
             case ("POST", "/v1/prices"):
                 key = body["lookup_key"][0]
                 created = price(
@@ -222,6 +225,16 @@ class TestPricesThatDiffer:
         assert "RETAINED" not in str(error)
         assert writes(stub) == []
         assert lines == []  # no .env lines for a setup that did not finish
+
+    def test_an_archived_price_under_a_key_an_active_price_holds_is_not_in_the_way(self) -> None:
+        fake = FakeStripe([price("pro_monthly"), price("pro_yearly")], portal())
+        fake.prices["replaced"] = price("pro_monthly", id="price_replaced", unit_amount=500, active=False)
+
+        lines, stub, error = run(fake)
+
+        assert error is None
+        assert writes(stub) == []
+        assert "STRIPE_PRICE_PRO_MONTHLY=price_pro_monthly" in lines
 
     def test_prices_on_different_products_stop_the_run_because_pro_is_granted_by_one_product(self) -> None:
         fake = FakeStripe([price("pro_monthly", product="prod_a"), price("pro_yearly", product="prod_b")], portal())
