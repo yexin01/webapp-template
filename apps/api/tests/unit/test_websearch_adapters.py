@@ -438,6 +438,8 @@ class TestExa:
         ("status", "tag", "error", "calls"),
         [
             (400, "INVALID_REQUEST_BODY", InvalidRequestError, 1),
+            (400, "NUM_RESULTS_EXCEEDED", ProviderRejectedError, 1),  # the plan allows fewer results
+            (400, "FEATURE_UNAVAILABLE_IN_REGION", ProviderRejectedError, 1),
             (401, "INVALID_API_KEY", ProviderRejectedError, 1),
             (402, "NO_MORE_CREDITS", BudgetExceededError, 1),
             (402, "API_KEY_BUDGET_EXCEEDED", BudgetExceededError, 1),

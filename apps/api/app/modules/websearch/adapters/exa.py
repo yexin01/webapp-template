@@ -7,7 +7,9 @@ body; ``numResults`` 1 to 100; ``type: "auto"``; ``includeDomains`` and ``exclud
 here the snippet. Results are ``results[]`` with ``title``, ``url``, ``publishedDate`` and ``highlights``. An error is
 ``{"error": ..., "tag": ...}``: 401 ``INVALID_API_KEY``; 402 for credits or a budget used up (``NO_MORE_CREDITS``,
 ``API_KEY_BUDGET_EXCEEDED``, ``TEAM_BUDGET_EXCEEDED``), or ``X402_PAYMENT_REQUIRED`` when no key was accepted; 403
-for a blocked key or team, and for a query its content filter refuses; 429 rate limit; 503 overloaded.
+for a blocked key or team, and for a query its content filter refuses; 429 rate limit; 503 overloaded. Read again on
+2026-12-25: a 400 is also ``NUM_RESULTS_EXCEEDED`` (the plan allows fewer results) or
+``FEATURE_UNAVAILABLE_IN_REGION``, which the operator has to fix, whatever the query.
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ from app.modules.websearch.domain import MAX_SNIPPET_LENGTH, Freshness, SearchRe
 
 _AGE = {Freshness.DAY: 1, Freshness.WEEK: 7, Freshness.MONTH: 31, Freshness.YEAR: 365}
 _REFUSED_QUERIES = frozenset({"PROHIBITED_CONTENT", "CONTENT_FILTER_ERROR"})
+# What a 400 names that no other query would change.
+_PLAN_OR_REGION = frozenset({"NUM_RESULTS_EXCEEDED", "FEATURE_UNAVAILABLE_IN_REGION"})
 
 
 class ExaSearch(HttpSearchEngine):
@@ -46,7 +50,7 @@ class ExaSearch(HttpSearchEngine):
             return ProviderRejectedError() if tag == "X402_PAYMENT_REQUIRED" else used_up()
         if refusal.status == 403 and tag in _REFUSED_QUERIES:
             return InvalidRequestError(REFUSED_QUERY)
-        return None
+        return ProviderRejectedError() if tag in _PLAN_OR_REGION else None
 
     def search(self, search: WebSearch) -> tuple[SearchResult, ...]:
         body: dict[str, Any] = {
