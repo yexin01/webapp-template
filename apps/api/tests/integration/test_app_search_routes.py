@@ -301,6 +301,24 @@ def test_a_request_outside_the_bounds_is_refused_before_anything_counts(
     assert ask(h).status_code == 200  # the one search of this minute was not used up
 
 
+def test_a_body_that_cannot_be_read_is_refused_and_counts_nothing(make_harness: Callable[..., Harness]) -> None:
+    """FIND-03, API-02: bytes that are not UTF-8 are no JSON a search could be read from. Both routes answer 400
+    INVALID_REQUEST, as every route with a body does, without the bytes, and the user's allowance is untouched."""
+    h = make_harness({"app_search_searches_per_user_per_minute": 1})
+    h.directory.set("user_alice", [ExternalMembership(ACME, Role.MEMBER)])
+    asked: list[str] = []
+    add_source(h, "watched", lambda ctx, query, limit: asked.append(query) or [])
+    unreadable = {**h.login("user_alice"), "Content-Type": "application/json"}
+
+    for path in (SEARCH, org_search(ACME)):
+        refused = h.client.post(path, content=b'{"query": "ro\xff\xfead"}', headers=unreadable)
+        assert (refused.status_code, refused.json()["code"]) == (400, "INVALID_REQUEST"), path
+        assert "ro" not in refused.json()["detail"], path
+
+    assert asked == []
+    assert ask(h).status_code == 200  # the one search of this minute was not used up
+
+
 @pytest.mark.parametrize(
     "query",
     [

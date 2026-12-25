@@ -987,10 +987,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Search Org App
+         * Run Org App Search
          * @description Find the organization's rows that the caller may read by the words of their titles, grouped by kind.
          */
-        post: operations["search_org_app"];
+        post: operations["run_org_app_search"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1427,10 +1427,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Search App
+         * Run App Search
          * @description Find the caller's personal rows by the words of their titles, grouped by kind.
          */
-        post: operations["search_app"];
+        post: operations["run_app_search"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7557,7 +7557,7 @@ export interface operations {
             };
         };
     };
-    search_org_app: {
+    run_org_app_search: {
         parameters: {
             query?: never;
             header?: never;
@@ -7580,6 +7580,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppSearchResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Unauthorized */
@@ -9684,7 +9693,7 @@ export interface operations {
             };
         };
     };
-    search_app: {
+    run_app_search: {
         parameters: {
             query?: never;
             header?: never;
@@ -9704,6 +9713,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppSearchResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Unauthorized */

@@ -42,10 +42,11 @@ from app.modules.app_search.service import AppSearchService
 
 logger = logging.getLogger(__name__)
 
-# The errors a search can answer (besides 422, and the 413 and 500 of any operation): 429 is the user's searches
-# per minute; 503 the database, or no place among the searches under way. A source that fails is no error: its
-# group says so (FIND-05). An organization route also answers 404 to a caller who is not a member (TEN-05).
-SEARCH_ERRORS = errors(401, 403, 429, 503)
+# The errors a search can answer (besides 422, and the 413 and 500 of any operation): 400 is a body that cannot be
+# read (bytes that are not UTF-8); 429 the user's searches per minute; 503 the database, or no place among the
+# searches under way. A source that fails is no error: its group says so (FIND-05). An organization route also
+# answers 404 to a caller who is not a member (TEN-05).
+SEARCH_ERRORS = errors(400, 401, 403, 429, 503)
 NOT_A_MEMBER = errors(404)
 
 
@@ -173,23 +174,23 @@ def build_router(search: AppSearchService, auth: AuthDeps, admission: Admission)
 
     @router.post(
         "/search",
-        summary="Search App",
+        summary="Run App Search",
         response_model=AppSearchResponse,
         responses=SEARCH_ERRORS,
         dependencies=[requires(SEARCH_RUN)],
     )
-    def search_app(body: AppSearchRequest, ctx: Personal) -> AppSearchResponse:
+    def run_app_search(body: AppSearchRequest, ctx: Personal) -> AppSearchResponse:
         """Find the caller's personal rows by the words of their titles, grouped by kind."""
         return answer(search, ctx, body)
 
     @router.post(
         "/orgs/{org_id}/search",
-        summary="Search Org App",
+        summary="Run Org App Search",
         response_model=AppSearchResponse,
         responses={**SEARCH_ERRORS, **NOT_A_MEMBER},
         dependencies=[requires(SEARCH_RUN)],
     )
-    def search_org_app(body: AppSearchRequest, ctx: Organization) -> AppSearchResponse:
+    def run_org_app_search(body: AppSearchRequest, ctx: Organization) -> AppSearchResponse:
         """Find the organization's rows that the caller may read by the words of their titles, grouped by kind."""
         return answer(search, ctx, body)
 

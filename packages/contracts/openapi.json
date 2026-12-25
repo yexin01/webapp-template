@@ -10279,7 +10279,7 @@
     "/api/v1/orgs/{org_id}/search": {
       "post": {
         "description": "Find the organization's rows that the caller may read by the words of their titles, grouped by kind.",
-        "operationId": "search_org_app",
+        "operationId": "run_org_app_search",
         "parameters": [
           {
             "description": "Clerk organization ID",
@@ -10315,6 +10315,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -10401,7 +10411,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Search Org App",
+        "summary": "Run Org App Search",
         "tags": [
           "search"
         ]
@@ -13522,7 +13532,7 @@
     "/api/v1/search": {
       "post": {
         "description": "Find the caller's personal rows by the words of their titles, grouped by kind.",
-        "operationId": "search_app",
+        "operationId": "run_app_search",
         "requestBody": {
           "content": {
             "application/json": {
@@ -13543,6 +13553,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -13619,7 +13639,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Search App",
+        "summary": "Run App Search",
         "tags": [
           "search"
         ]

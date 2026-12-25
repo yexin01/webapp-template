@@ -546,7 +546,7 @@ export const PACKS = [
     // "search" or "find" alone, which every second file uses, never the web search's permission (`websearch:run`,
     // `WEBSEARCH_RUN`), and never a path that only ends in /search: a provider's, or the knowledge base's.
     identifiers:
-      /app[_-]?search|search[_-]source|\bSearch(?:Source|Hit)s?\b|\bsearch_(?:org_)?app\b|(?<![a-z])search:run|\bSEARCH_RUN\b|\btitle_match\b|\bTitleMatch\b|\bsearch_titles\b|\/v1\/search\b|\{org_?id\}\/search\b|href[=:]\s*["']\/search\b|`\/search`/i,
+      /app[_-]?search|search[_-]source|\bSearch(?:Source|Hit)s?\b|\bsearch_app\b|(?<![a-z])search:run|\bSEARCH_RUN\b|\btitle_match\b|\bTitleMatch\b|\bsearch_titles\b|\/v1\/search\b|\{org_?id\}\/search\b|href[=:]\s*["']\/search\b|`\/search`/i,
   }),
   pack({
     name: TEMPLATE,
