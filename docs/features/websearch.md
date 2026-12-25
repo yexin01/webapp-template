@@ -232,7 +232,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | No address, or a `javascript:`, `data:` or credential-bearing one | The result is dropped; the page links only `http(s)` | `test_anything_else_is_dropped`; panel: "makes no link of the address" |
 | An address written another way (capitals, a default port, `..`, a space) | Kept in the one ASCII form of `app/kernel/web_address.py`; a name in another script shows as `xn--` | `test_an_http_address_with_a_host_is_kept_in_its_one_form`, `test_a_space_in_a_path_or_a_query_is_escaped` |
 | The same page twice, with tracking parameters or a fragment | Shown once | `test_duplicates_are_found_without_fragment_and_tracking_parameters` |
-| No title | The site's name | `test_a_page_without_a_title_is_named_after_its_site` |
+| No title, or one of which nothing can be seen (only joiners, marks or blanks) | The site's name; such a snippet is empty | `test_a_page_without_a_title_is_named_after_its_site`, `test_text_of_which_nothing_can_be_seen_is_empty` |
 | Dates in each provider's form, and nonsense | Read as UTC, or no date | `test_the_providers_forms_are_read_as_utc`, `test_no_date_a_provider_sends_raises` |
 | A host spelled another way (capitals, a final dot, another script) | The filters and duplicates see the name a browser opens | `TestOneSpellingOfAHost`, `TestHostsAsABrowserReadsThem` |
 | A query of more than 75 words, which Brave does not take | Its first 75 are searched | `unit/test_websearch_adapters.py`: `test_it_sends_the_first_75_words` |

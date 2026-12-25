@@ -275,6 +275,35 @@ class TestText:
             assert built is not None
             assert (built.title, built.snippet) == ("example.com", "")
 
+    @pytest.mark.parametrize(
+        "unseen",
+        [
+            "\u200d",  # a joiner with nothing to join
+            "&zwj;",
+            "\u200f",
+            "\u061c\u0301",  # a directional mark and a lone combining accent
+            "&nbsp;&#xFE0F;",  # a space and a variation selector
+            "\u3000\u180e",
+            "<b>\u200c</b>",
+            "\u200c \u200c",
+            "\u2800\u2800",  # the braille pattern without dots
+        ],
+        ids=ascii,
+    )
+    def test_text_of_which_nothing_can_be_seen_is_empty(self, unseen: str) -> None:
+        """WEB-04: a title of characters that show nothing alone would be a link without a name."""
+        built = result("https://www.example.com/a", title=unseen, snippet=unseen)
+        assert (built.title, built.snippet) == ("example.com", "")
+
+    @pytest.mark.parametrize(
+        "seen",
+        ["\u2764\ufe0f", "a\u0301", "\U0001fae9", "\ue000", "\u2026", "&lt;"],
+        ids=ascii,
+    )
+    def test_what_can_be_seen_stays(self, seen: str) -> None:
+        """WEB-04: an emoji newer than this Python's Unicode tables, or a character of private use, shows a glyph."""
+        assert result("https://example.com/a", title=seen).title != "example.com"
+
 
 class TestDates:
     @pytest.mark.parametrize(
