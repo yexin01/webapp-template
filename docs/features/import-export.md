@@ -267,7 +267,7 @@ Write or adapt these:
 | Web files, under `apps/web/src/` | Needs | In their place |
 |---|---|---|
 | `features/import-export/` (but `read-file.ts`), `app/import-export/page.tsx` | React and Next.js; the typed API client; `useApi`, `useResource`, `useAction`, `TenantScope`, `PanelBoundary`, the state views and the classes of `globals.css` | Your own buttons and dialog over your client. Keep what the tests name: a file that is not UTF-8 never leaves the browser, an import is sent only after a check without errors and once for a press, the errors are a table by row and column, and a saved file is made of the answer's bytes |
-| `lib/api/row-files.ts` | `ApiError` of `lib/api/errors.ts` | Two functions of your client: a success that is no `text/csv` is an error, and the next cursor comes from `Link` |
+| `lib/api/row-files.ts` | `ApiError` of `lib/api/errors.ts` | Two functions of your client: a success that is no `text/csv` is an error, and the next cursor comes from `Link`. A web on another origin than its API needs `Access-Control-Expose-Headers: Link, Content-Disposition`, or no next file is offered and nothing says so |
 
 Tests that stay behind, and what to test in their place:
 
