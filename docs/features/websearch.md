@@ -102,7 +102,7 @@ In `app/bootstrap.py`, give your module's builder the parameter and pass `websea
 
 The mock names the query in its pages only when asked (`echo_query=True`, as the page's route does), so a model that reads your results gets back nothing it wrote.
 
-The call blocks while the provider answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does.
+The call blocks while the provider answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does, and hold no request transaction: the router of a module from `pnpm new:module` opens one for each of its routes, so give this route a router of its own without it ([architecture.md](../architecture.md#data-access), Admission and threads).
 
 A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`), then call `search` as it is; the searches count against that user. An organization's context needs the membership read first, which the identity module does not offer outside a request.
 
@@ -205,7 +205,7 @@ Around the files, do what the index lists under [What the template does around e
 
 1. The route checks the session, the permission and the request's bounds, then gives the search to one of `WEBSEARCH_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow provider holds no request thread and no database transaction.
 2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute and today, everyone's searches today. Only then is the provider called. A search the provider refused still counts. The log says `websearch_budget_exhausted` once on a day whose searches for everyone are used up.
-3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429` or `5xx`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so a provider that answers in trickles can hold a call past it.
+3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429`, `500`, `502`, `503` or `504`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so a provider that answers in trickles can hold a call past it.
 4. Each item becomes a `SearchResult` or is dropped (`SearchResult.from_provider`), then `filter_results` applies the domain filters, drops duplicates and cuts to `count`.
 
 | | Tavily | Brave | Exa |
@@ -255,9 +255,9 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 
 ## Extend it
 
-- **Another provider:** a class in `adapters/` that extends `HttpSearchEngine` (its `search`, and `final_error` or `wait_hint` where it says more than a status), a value in `SearchProviderName`, an entry in `_ADAPTERS` in `module.py`, and its cases in `test_websearch_adapters.py`. Put the facts it relies on, and the date, in its docstring.
+- **Another provider:** a class in `adapters/` that extends `HttpSearchEngine` (a `name`; a constructor that takes `api_key` and `timeout_seconds`, as `module.py` passes them, and gives the base class the address and the headers; its `search`; and `final_error` or `wait_hint` where it says more than a status), a value in `SearchProviderName`, an entry in `_ADAPTERS` in `module.py`, and its cases in `test_websearch_adapters.py`. Put the facts it relies on, and the date, in its docstring.
 - **A filter on the page:** `freshness` and the domain lists are already in the API; add the fields to the form and to the `api.webSearch` call.
-- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `service.py` before the provider is called.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, passed to `WebSearchService` in `module.py`, and the check in `service.py` before the provider is called.
 - **Another tool for the assistant**, such as one that searches a single site: `tools.py`. <!-- pack:assistant -->
 
 ## Limits and cost
