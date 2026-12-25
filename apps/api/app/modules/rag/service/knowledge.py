@@ -85,6 +85,9 @@ _NO_EMBEDDINGS = (
 )
 _NO_MODEL = "No language model is configured, so no answer can be written. Search still works."
 _UNREADABLE = "No text could be read from this file, so there is nothing to add."
+_NOTHING_READ = (  # of a page that was cut before its text was reached: whether it has any is not known
+    "None of this page's text could be read, so it cannot be added. It is too large, or reading it took too long."
+)
 _EMPTY_ANSWER = "The model gave no answer. Try again."
 _NO_TIME = "The search took so long that no time was left to write an answer. Try again."
 _TOO_SLOW = "The answer took too long to write. A narrower question may fit."
@@ -196,6 +199,8 @@ class KnowledgeService:
             self._require_room(t, ctx)
         page = self._scrape.read(ctx, url)  # no transaction of ours is open while it waits
         text = visible(page.markdown).strip()
+        if page.truncated and not text:
+            raise InvalidRequestError(_NOTHING_READ)
         if page.needs_javascript:
             raise InvalidRequestError("This page shows almost nothing without running its scripts: it cannot be added.")
         if not text:

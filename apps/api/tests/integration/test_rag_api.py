@@ -542,6 +542,29 @@ def test_an_address_too_long_to_keep_after_a_redirect_leaves_the_one_asked_for(
     assert (r.status_code, r.json()["document"]["url"]) == (201, ARTICLE), r.text
 
 
+@pytest.mark.parametrize("needs_javascript", [False, True])
+def test_a_page_cut_before_any_of_its_text_is_not_said_to_hold_none(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, needs_javascript: bool
+) -> None:
+    """A large script or picture ahead of the text, or a read that ran out of time: what the page holds is not known,
+    nor whether it needs its scripts to show it."""
+    read = mock_reader.MockReader.read
+
+    def cut(reader: mock_reader.MockReader, url: str) -> object:
+        return replace(read(reader, url), markdown="", truncated=True, needs_javascript=needs_javascript)
+
+    monkeypatch.setattr(mock_reader.MockReader, "read", cut)
+
+    r = add_page(harness, "user_alice", ARTICLE)
+
+    assert (r.status_code, r.json()["code"], r.json()["detail"]) == (
+        400,
+        "INVALID_REQUEST",
+        "None of this page's text could be read, so it cannot be added. It is too large, or reading it took too long.",
+    )
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.rag_documents") == [(0,)]
+
+
 @pytest.mark.parametrize(
     "url",
     ["https://example.com/empty", "https://example.com/javascript", "https://example.com/gone", "http://127.0.0.1/"],

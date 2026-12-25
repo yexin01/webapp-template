@@ -5,7 +5,7 @@ transaction is rolled back): a permission granted in a context that does not fit
 verified the membership, an operator route that never asked the operator policy, a refusal the route went on after. The routes below each
 break one of these rules while satisfying the route-manifest checks, and are mounted on the app the way those
 tests mount their probes. A static twin checks the real routes: the context dependency a route uses is the one
-its declaration and path name.
+its declaration and path name, and its declaration is checked before its request transaction commits.
 """
 
 # No ``from __future__ import annotations``: FastAPI must evaluate the probe routes' dependency annotations.
@@ -16,10 +16,11 @@ from typing import Annotated, Any
 
 import pytest
 from fastapi import APIRouter, Depends
+from fastapi.dependencies.utils import get_parameterless_sub_dependant
 
 from app.kernel.authorization import Access, Permission, authorize, is_allowed, recording_evaluations
 from app.kernel.errors import NotFoundError
-from app.kernel.http.auth import AuthDeps, requires
+from app.kernel.http.auth import AuthDeps, Requires, requires
 from app.kernel.tenancy import ContextKind, Role, TenantContext, VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
@@ -468,3 +469,65 @@ def test_the_context_check_reports_a_route_that_breaks_it(harness: Harness) -> N
         "GET /api/v1/context-probe/orgs/{org_id}/members: calls for auth.organization, which the route does not depend on",
         "GET /api/v1/context-probe/things: calls for auth.personal, which the route does not depend on",
     ]
+
+
+# -- A declaration is checked before the request transaction commits (static twin) -----------------------------
+
+
+def resolution_order(dependants: list[Any]) -> list[Any]:
+    """The calls of ``dependants`` in the order FastAPI runs them, each one's own dependencies first. A yield
+    dependency of a route ends in the reverse of that order, and a call used twice runs only the first time."""
+    found: list[Any] = []
+    for dependant in dependants:
+        found += resolution_order(dependant.dependencies)
+        found.append(dependant.call)
+    return found
+
+
+def checked_after_the_commit(app: Any, transaction: Any) -> list[str]:
+    """Routes whose declaration runs before their request transaction, so ``requires`` checks it after the commit:
+    a request that breaks the rule would answer 500 with what it wrote stored."""
+    found = []
+    for method, path, route, inherited in _api_routes(list(app.routes)):
+        includes = [get_parameterless_sub_dependant(depends=d, path=route.path_format) for d in inherited]
+        order = resolution_order([*includes, *route.dependant.dependencies])
+        declared = next((at for at, call in enumerate(order) if isinstance(call, Requires)), None)
+        if declared is not None and transaction in order and declared < order.index(transaction):
+            found.append(f"{method} {path}: requires() runs before the request transaction; list it on the route")
+    return sorted(found)
+
+
+def test_every_real_route_checks_its_declaration_before_its_transaction_commits(harness: Harness) -> None:
+    app, transaction = harness.client.app, harness.container.kernel.request_transaction
+    assert checked_after_the_commit(app, transaction) == []
+    in_a_transaction = [
+        route
+        for *_, route, inherited in _api_routes(list(app.routes))
+        if transaction in resolution_order(route.dependant.dependencies)
+    ]
+    assert len(in_a_transaction) >= 3  # the project routes, at least: else the check above looked at nothing
+
+
+def test_a_declaration_listed_before_the_transaction_is_reported_and_would_keep_its_writes(writers: Harness) -> None:
+    auth, transaction = writers.container.identity.auth, writers.container.kernel.request_transaction
+    router = APIRouter(
+        prefix="/declared-first",
+        dependencies=[
+            Depends(auth.authenticate),
+            requires(PROJECT_DELETE),
+            Depends(transaction, scope="function"),
+        ],
+    )
+
+    @router.post("/{org_id}", status_code=201)
+    def create(ctx: Annotated[TenantContext, Depends(auth.organization)]) -> dict[str, str]:
+        writers.container.projects.service.create(ctx, "written-before-the-check")  # never asks PROJECT_DELETE
+        return {"data": "served"}
+
+    writers.client.app.include_router(router, prefix="/api/v1")  # type: ignore[attr-defined]
+    assert checked_after_the_commit(writers.client.app, transaction) == [
+        "POST /api/v1/declared-first/{org_id}: requires() runs before the request transaction; list it on the route"
+    ]
+    response = writers.client.post(f"/api/v1/declared-first/{ACME}", headers=writers.login("user_admin"))
+    assert response.status_code == 500
+    assert stored(writers, "written-before-the-check") == (1, 1)  # why the static check above exists

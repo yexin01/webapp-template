@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 import time
 import uuid
 from collections import Counter
@@ -16,7 +17,9 @@ from typing import Any
 
 import psycopg
 import pytest
+from fastapi import APIRouter
 from fastapi.routing import APIRoute
+from starlette.routing import compile_path
 from svix.webhooks import Webhook
 
 from app.bootstrap import declarations, registered_permissions
@@ -88,6 +91,41 @@ def unprotected_routes(app: Any, authenticate: Any) -> list[tuple[str, str]]:
         and not _requires_auth(route.dependant, authenticate)
         and not any(getattr(d, "dependency", None) is authenticate for d in inherited)
     )
+
+
+def unreachable_routes(routes: list[Any]) -> list[str]:
+    """The routes no request reaches: an earlier route of the same method matches their path first. FastAPI serves
+    the first match and says nothing, and the OpenAPI document describes the last of two routes of one path."""
+    earlier: list[tuple[str, re.Pattern[str], str]] = []
+    found = []
+    for method, path, _, _ in _api_routes(routes):
+        sample = re.sub(r"\{[^}]*\}", "0", path)
+        if match := next((known for seen, pattern, known in earlier if seen == method and pattern.match(sample)), None):
+            found.append(f"{method} {path} is never reached: {method} {match} is matched first")
+        earlier.append((method, compile_path(path)[0], path))
+    return found
+
+
+def test_no_route_hides_another(harness: Harness) -> None:
+    assert unreachable_routes(list(harness.client.app.routes)) == []  # type: ignore[attr-defined]
+
+
+def test_the_hidden_route_check_reports_a_duplicate_and_a_path_behind_a_parameter(harness: Harness) -> None:
+    app = harness.client.app
+    router = APIRouter(prefix="/api/v1/probe-things")
+    router.add_api_route("", lambda: None, methods=["GET"])
+    router.add_api_route("/{thing_id}", lambda thing_id: None, methods=["GET"])
+    router.add_api_route("/mine", lambda: None, methods=["GET"])
+    router.add_api_route("/mine", lambda: None, methods=["POST"])  # reached: no other POST matches it
+    app.include_router(router)  # type: ignore[attr-defined]
+    again = APIRouter(prefix="/api/v1/probe-things")
+    again.add_api_route("", lambda: None, methods=["GET"])
+    app.include_router(again)  # type: ignore[attr-defined]
+
+    assert unreachable_routes(list(app.routes)) == [  # type: ignore[attr-defined]
+        "GET /api/v1/probe-things/mine is never reached: GET /api/v1/probe-things/{thing_id} is matched first",
+        "GET /api/v1/probe-things is never reached: GET /api/v1/probe-things is matched first",
+    ]
 
 
 def test_route_manifest_every_route_declares_authentication(harness: Harness) -> None:

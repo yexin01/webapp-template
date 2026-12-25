@@ -3,6 +3,7 @@ login role (DEC-008)."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,7 +14,9 @@ from app.kernel.infrastructure.config import (
     AppEnv,
     ConfigError,
     DatabaseSettings,
+    load_database_url,
     load_migration_database_url,
+    require_development_environment,
     requires_restricted_login_role,
 )
 from tests.conftest import make_settings
@@ -99,6 +102,15 @@ POOLER_RUNTIME_URL = "postgresql://app_login.abcdefgh:<password>@aws-0-eu-west-1
         ),
         # A dot in a plain server's role name says nothing about a project.
         ("postgresql://my.owner:x@db.example.com/app", "postgresql://app_login:<password>@db.example.com/app"),
+        # An IPv6 address goes back between brackets, and a database name is encoded as a URL holds it.
+        (
+            "postgresql://owner:x@[2001:db8::7]:6432/app",
+            "postgresql://app_login:<password>@[2001:db8::7]:6432/app",
+        ),
+        (
+            "postgresql://owner:x@db.example.com/my%20db%3F",
+            "postgresql://app_login:<password>@db.example.com/my%20db%3F",
+        ),
         ("postgresql:///app?host=/var/run/postgresql", None),
         ("postgresql://u:p@a.example.com,b.example.com/app", None),
     ],
@@ -167,3 +179,50 @@ def test_the_composition_root_enforces_the_login_role_by_environment(app_env: Ap
         assert database._enforce_login_role is enforced
     finally:
         database.close()
+
+
+# -- What the maintenance commands read ------------------------------------------------
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_an_empty_app_env_is_unset_for_maintenance_commands_too(blank: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``APP_ENV=`` in .env or the shell means "not set", as it does for the running API."""
+    monkeypatch.setenv("APP_ENV", blank)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app:fake-pw@127.0.0.1:1/app")
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", blank)
+
+    assert load_migration_database_url() == "postgresql://app:fake-pw@127.0.0.1:1/app"
+    assert DatabaseSettings().app_env is None
+    with pytest.raises(ConfigError, match="APP_ENV is not set"):
+        require_development_environment("reset the database")
+
+
+@pytest.mark.parametrize("load", [load_database_url, load_migration_database_url])
+def test_an_unknown_app_env_is_named_and_is_no_traceback(
+    load: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("APP_ENV", "Production-4821")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app:fake-pw@127.0.0.1:1/app")
+
+    with pytest.raises(ConfigError) as excinfo:
+        load()
+    assert str(excinfo.value) == "Invalid configuration: APP_ENV must be one of local, test, preview, production"
+    assert cli.main(["migrate"]) == 1
+    output = capsys.readouterr()
+    assert "Invalid configuration: APP_ENV must be" in output.err
+    assert "4821" not in output.err + output.out
+
+
+def test_a_settings_file_that_is_not_text_is_not_called_an_app_env_fault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a value APP_ENV cannot hold is an APP_ENV fault. A .env saved in another encoding keeps its own error,
+    which names the byte: the sentence about APP_ENV would send its reader to a line that is right."""
+    env_file = tmp_path / ".env"
+    env_file.write_bytes(b"APP_ENV=local\nNOTE=caf\xe9\n")  # Latin-1, as an old editor saves it
+    monkeypatch.setitem(DatabaseSettings.model_config, "env_file", env_file)
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app:fake-pw@127.0.0.1:1/app")
+
+    with pytest.raises(UnicodeDecodeError):
+        load_database_url()

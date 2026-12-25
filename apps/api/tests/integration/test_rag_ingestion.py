@@ -825,6 +825,81 @@ def test_the_job_gives_up_what_waits_for_a_budget_when_nothing_has_gone_through_
     ]
 
 
+def test_keeping_a_document_waiting_is_not_taken_for_a_vector_made(make_harness: Callable[..., Harness]) -> None:
+    """Two documents get a part of their vectors, a day apart, and then nothing more is ever embedded: neither may
+    keep the other waiting by the job having kept it (RAG-03, RAG-06)."""
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    for title in ("First", "Second"):
+        added(add_text(h, "user_alice", title, TEXT.replace("Paragraph", title)))
+    new = Embedder("mock-embedding-2")
+    # One request's vectors for each, and then the provider's quota is gone for good.
+    new.failures = {n: BudgetExceededError(3600) for n in range(1, 200) if n not in (1, 3)}
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    assert run_job(h) == {"reindexed": 2, "failed": 0}
+    drain(h)
+    half = "SELECT count(*)::int FROM app.rag_chunks WHERE embedding IS NOT NULL GROUP BY document_id"
+    assert superuser_query(h.database_url, half) == [(2,), (2,)]
+    superuser_query(
+        h.database_url,
+        "UPDATE app.rag_documents SET updated_at = updated_at - interval '1 day' WHERE title = 'First'",
+    )
+
+    failed = 0
+    for _ in range(10):
+        a_day_passes(h)
+        failed += run_job(h)["failed"]
+        drain(h)
+
+    assert (failed, superuser_query(h.database_url, "SELECT DISTINCT status, code FROM app.rag_documents")) == (
+        2,
+        [("failed", "budget_exceeded")],
+    )
+
+
+def test_documents_kept_waiting_hide_no_stuck_one_from_the_job(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the job keeps waiting has not moved, and comes up run after run: what is stuck behind more of those than a
+    run fails still ends."""
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    for n in range(3):
+        added(add_text(h, "user_alice", f"Rule {n}", f"Refunds of kind {n} are paid."))
+    new = Embedder("mock-embedding-2")
+    new.failures = {n: BudgetExceededError(3600) for n in range(1, 100) if n != 5}  # all but the call for "Fresh"
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    assert run_job(h)["reindexed"] == 3
+    h.container.kernel.outbox.drain()
+    added(add_text(h, "user_alice", "Stuck", "Vouchers are never paid."))
+    added(add_text(h, "user_alice", "Fresh", "Invoices are paid at once."))  # through: vectors are being made
+    superuser_query(
+        h.database_url,
+        """UPDATE app.rag_documents SET
+             updated_at = now() - CASE WHEN title = 'Stuck' THEN interval '4 days' ELSE interval '5 days' END,
+             ready_at = ready_at - interval '5 days'
+           WHERE title <> 'Fresh'""",
+    )
+    monkeypatch.setattr(ingestion, "_PER_RUN", 2)
+    asked: list[int] = []
+    embedded_within = PgKnowledgeRepository.embedded_within
+
+    def counted(repository: PgKnowledgeRepository, hours: int) -> bool:
+        asked.append(hours)
+        return embedded_within(repository, hours)
+
+    monkeypatch.setattr(PgKnowledgeRepository, "embedded_within", counted)
+
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
+
+    assert asked == [72]  # one question a run, however many documents it keeps
+    assert superuser_query(h.database_url, "SELECT title, status FROM app.rag_documents ORDER BY title") == [
+        ("Fresh", "ready"),
+        ("Rule 0", "processing"),
+        ("Rule 1", "processing"),
+        ("Rule 2", "processing"),
+        ("Stuck", "failed"),
+    ]
+
+
 def test_the_job_takes_on_no_more_than_it_has_not_finished(
     make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1020,8 +1095,10 @@ def test_a_document_given_up_says_what_was_noted_while_the_job_looked(
     superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
     listing = PgKnowledgeRepository.unchanged_for
 
-    def noted_after(repository: PgKnowledgeRepository, hours: int, limit: int) -> list[Document]:
-        found = listing(repository, hours, limit)
+    def noted_after(
+        repository: PgKnowledgeRepository, hours: int, limit: int, after: Document | None = None
+    ) -> list[Document]:
+        found = listing(repository, hours, limit, after)
         # A step of its chain finds the budget used up, after the job has listed the document: a note moves no date.
         superuser_query(h.database_url, "UPDATE app.rag_documents SET code = 'budget_exceeded'")
         return found
