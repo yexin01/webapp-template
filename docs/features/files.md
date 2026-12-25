@@ -223,6 +223,7 @@ files:
   apps/api/app/modules/files/adapters/disabled.py
   apps/api/app/modules/files/adapters/extraction/__init__.py
   apps/api/app/modules/files/adapters/extraction/common.py
+  apps/api/app/modules/files/adapters/extraction/eml.py
   apps/api/app/modules/files/adapters/extraction/epub.py
   apps/api/app/modules/files/adapters/extraction/office.py
   apps/api/app/modules/files/adapters/extraction/opendocument.py

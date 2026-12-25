@@ -1,6 +1,7 @@
-"""Text from a file's bytes, as labelled parts, by pure functions (FILE-06). What kind of file it is comes from the
-bytes: ``%PDF``, a ZIP with the parts of a Word, PowerPoint or Excel document, else text. The declared type only
-says which flavour of text it is."""
+"""Text from a file's bytes, as labelled parts, by pure functions (FILE-06, FILE-10 to FILE-13). What kind of file it
+is comes from the bytes: ``%PDF``; a ZIP whose ``mimetype`` entry names an EPUB or an OpenDocument file, else one with
+the parts of a Word, PowerPoint or Excel document; ``{\\rtf``; else text. The declared type only says which flavour of
+text it is, an email among them: a ``.eml`` file has no magic bytes."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ import codecs
 import re
 
 from app.modules.files.adapters.extraction.common import Archive, Parts, UnreadableError
+from app.modules.files.adapters.extraction.eml import read_eml
 from app.modules.files.adapters.extraction.epub import read_epub
 from app.modules.files.adapters.extraction.office import read_docx, read_pptx, read_xlsx
 from app.modules.files.adapters.extraction.opendocument import read_opendocument
@@ -16,6 +18,7 @@ from app.modules.files.adapters.extraction.rtf import read_rtf
 from app.modules.files.adapters.extraction.text import read_text
 from app.modules.files.domain import (
     DOCX,
+    EMAIL,
     EPUB,
     ODP,
     ODS,
@@ -90,6 +93,9 @@ def extract(data: bytes, declared_type: str) -> Extraction:
             raise UnreadableError(FileCode.ENCRYPTED if encrypted else FileCode.UNSUPPORTED_TYPE)
         elif data.startswith(_BINARY) or _flat_opendocument(data):
             raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
+        elif declared_type == EMAIL:  # a message has no magic bytes: it is text that its declared type names
+            detected = EMAIL
+            read_eml(data, parts)
         else:
             detected = read_text(data, declared_type, parts)
         if not parts.found:

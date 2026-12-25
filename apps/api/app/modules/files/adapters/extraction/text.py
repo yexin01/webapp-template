@@ -106,7 +106,7 @@ def decode_text(data: bytes) -> str:
         try:
             text = data.decode()
         except UnicodeDecodeError:
-            text = _decode_otherwise(data)
+            text = decode_otherwise(data)
     else:
         try:
             text = data.decode(codec, errors)
@@ -131,7 +131,7 @@ def _utf16_without_a_mark(data: bytes) -> str | None:
     return None
 
 
-def _decode_otherwise(data: bytes) -> str:
+def decode_otherwise(data: bytes) -> str:
     """Not all UTF-8: as an HTML page declares; as UTF-8 with the bad bytes marked, if more of it reads as UTF-8 than
     does not (a stray byte, a character cut off at the end); else as Windows-1252, which most of what is left is."""
     declared = _CHARSET.search(data[:4096])

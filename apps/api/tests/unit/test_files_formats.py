@@ -1,22 +1,24 @@
-"""Text extraction of the formats that are not Office or PDF (FILE-10 to FILE-12, T-31): the labelled parts of each,
-what is refused, and the bounds that a hostile file meets."""
+"""Text extraction of the formats that are not Office or PDF: EPUB, OpenDocument, RTF and email (FILE-10 to FILE-13,
+T-31): the labelled parts of each, what is refused, and the bounds that a hostile file meets."""
 
 from __future__ import annotations
 
 import pytest
 
 from app.modules.files.adapters.extraction import common, extract
-from app.modules.files.domain import EPUB, ODP, ODS, ODT, RTF, Extraction, FileCode
+from app.modules.files.domain import EMAIL, EPUB, ODP, ODS, ODT, RTF, Extraction, FileCode
 from tests.cpu_budget import within
 from tests.files_documents import (
     ADOBE_OBFUSCATION,
     AES_ENCRYPTION,
     IDPF_OBFUSCATION,
     archive,
+    attached,
     container_xml,
     encryption_xml,
     epub,
     frame,
+    message,
     odf,
     odf_cell,
     odf_content,
@@ -29,6 +31,7 @@ from tests.files_documents import (
     packaged,
     rtf,
     text_p,
+    text_part,
     xhtml,
 )
 from tests.unit.test_files_extraction import ready, refused
@@ -663,3 +666,278 @@ def test_the_symbols_of_rtf_give_their_characters() -> None:
 def test_long_words_and_numbers_do_not_stop_the_reader() -> None:
     assert rtf_text(r"\fs99999999999999999999 x \\" + "a" * 100 + " y").endswith("y")
     assert rtf_text("\\" + "a" * 100 + " x").endswith("x")
+
+
+# -- Email -----------------------------------------------------------------------------------------------------------
+
+
+def read_email(data: bytes) -> Extraction:
+    return extract(data, EMAIL)
+
+
+HEADERS = [
+    ("From", "Sender <sender@example.test>"),
+    ("To", "Reader <reader@example.test>, other@example.test"),
+    ("Cc", "copy@example.test"),
+    ("Subject", "Plans"),
+    ("Date", "Mon, 2 Mar 2026 10:00:00 +0100"),
+    ("Message-ID", "<1@example.test>"),
+]
+
+
+def test_an_email_gives_its_headers_and_then_its_body() -> None:
+    result = read_email(message([*HEADERS, ("Content-Type", "text/plain; charset=utf-8")], "Hello\r\nworld"))
+    assert result.detected_type == EMAIL
+    assert result.parts == (
+        (
+            "Headers",
+            "Subject: Plans\nFrom: Sender <sender@example.test>\nTo: Reader <reader@example.test>, other@example.test\n"
+            "Cc: copy@example.test\nDate: Mon, 2 Mar 2026 10:00:00 +0100",
+        ),
+        ("Body", "Hello\nworld"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("=?utf-8?B?R3LDvMOfZQ==?=", "Grüße"),
+        ("=?iso-8859-1?Q?Caf=E9?= au lait", "Café au lait"),
+        ("=?utf-8?Q?Gr=C3?=\r\n =?utf-8?Q?=BC=C3=9Fe?=", "Grüße"),  # one word cut in two
+        ("=?utf-8?Q?a?= =?utf-8?Q?b?= c", "ab c"),
+        ("=?utf-8*en?Q?hello?=", "hello"),
+        ("=?x-unknown?Q?abc?=", "abc"),
+        ("=?utf-8?B?!!!?=", "=?utf-8?B?!!!?="),  # not base64: as it is written
+        ("Gr\u00fc\u00dfe", "Grüße"),  # 8-bit UTF-8
+        ("a\r\n b\r\n\tc", "a b c"),
+    ],
+)
+def test_the_headers_of_an_email_are_read_as_a_person_sees_them(written: str, shown: str) -> None:
+    data = message([("Subject", written)], "body")
+    assert dict(read_email(data).parts)["Headers"] == f"Subject: {shown}"
+
+
+def test_a_header_in_an_eight_bit_charset_that_is_not_utf8_is_read_as_windows_1252() -> None:
+    assert dict(read_email(b"Subject: Caf\xe9\r\n\r\nbody").parts)["Headers"] == "Subject: Café"
+
+
+def test_a_header_folded_over_a_thousand_lines_is_read_in_one_line() -> None:
+    subject = "word\r\n " * 1_500 + "end"
+    shown = ready(within(5, lambda: read_email(message([("Subject", subject)], "b"))))["Headers"]
+    assert shown == "Subject: " + "word " * 1_500 + "end"
+
+
+def test_a_header_of_any_length_is_cut() -> None:
+    shown = ready(read_email(message([("Subject", "s" * 500_000)], "b")))["Headers"]
+    assert shown == "Subject: " + "s" * 20_000
+
+
+def test_an_email_without_a_body_is_its_headers() -> None:
+    assert ready(read_email(message([("Subject", "only a subject")]))) == {"Headers": "Subject: only a subject"}
+
+
+def test_a_file_that_is_no_message_is_read_as_its_text() -> None:
+    assert ready(read_email(b"just a note\nwith two lines")) == {"Body": "just a note\nwith two lines"}
+
+
+def test_an_empty_email_is_unsupported() -> None:
+    refused(read_email(b""), FileCode.NO_TEXT)
+
+
+def plain(text: str) -> bytes:
+    return text_part(text)
+
+
+def html(text: str) -> bytes:
+    return text_part(f"<p>{text}</p><script>x()</script>", "html")
+
+
+@pytest.mark.parametrize(
+    ("parts", "body"),
+    [
+        ([plain("plain words"), html("rich words")], "plain words"),
+        ([html("rich words"), plain("plain words")], "plain words"),
+        ([plain("  "), html("rich words")], "rich words"),
+        ([html("rich words")], "rich words"),
+    ],
+    ids=["plain first", "html first", "an empty plain part", "only html"],
+)
+def test_the_body_is_the_plain_text_if_there_is_any_else_the_html(parts: list[bytes], body: str) -> None:
+    data = message([("Subject", "s")], parts=parts, subtype="alternative")
+    assert dict(read_email(data).parts)["Body"] == body
+
+
+def test_the_parts_of_a_mixed_message_are_read_one_after_another() -> None:
+    inner = message(
+        [],
+        parts=[
+            message([], parts=[plain("in plain"), html("in rich")], subtype="alternative", boundary="in"),
+            message([("Content-Type", "image/png"), ("Content-ID", "<logo@x>")], "png bytes"),
+        ],
+        subtype="related",
+        boundary="middle",
+    )
+    data = message([("Subject", "s")], parts=[inner, plain("footer words"), attached("report.pdf", "application/pdf")])
+    parts = dict(read_email(data).parts)
+    assert parts["Body"] == "in plain\n\nfooter words"
+    assert parts["Attachments"] == "report.pdf"  # the picture that the body shows is not an attachment of its own
+
+
+def test_attachments_are_named_and_never_read() -> None:
+    by_type = message(
+        [("Content-Type", 'application/zip; name="from type.zip"'), ("Content-Transfer-Encoding", "base64")], "UEsDBA=="
+    )
+    encoded = message(
+        [("Content-Type", "application/pdf"), ("Content-Disposition", "attachment; filename*=utf-8''%e2%82%ac.pdf")],
+        "x",
+    )
+    word = message(
+        [("Content-Type", "text/plain"), ("Content-Disposition", 'attachment; filename="=?utf-8?B?4oKsLnR4dA==?="')],
+        "SECRET",
+    )
+    unnamed = message([("Content-Type", "application/octet-stream")], "SECRET")
+    data = message(
+        [("Subject", "s")],
+        parts=[plain("see attached"), attached("a.csv", "text/csv", "SECRET"), by_type, encoded, word, unnamed],
+    )
+    parts = dict(read_email(data).parts)
+    assert parts["Body"] == "see attached"
+    assert parts["Attachments"] == "a.csv\nfrom type.zip\n€.pdf\n€.txt\n(unnamed, application/octet-stream)"
+    assert not any("SECRET" in text for _, text in read_email(data).parts)
+
+
+def test_a_name_from_an_email_is_one_visible_line() -> None:
+    hostile = attached("a\u202ecod.exe")
+    data = message([("Subject", "s")], parts=[plain("b"), hostile])
+    assert dict(read_email(data).parts)["Attachments"] == "acod.exe"
+
+
+def forwarded(inner: bytes, *, disposition: str = "") -> bytes:
+    headers = [("Content-Type", "message/rfc822")]
+    if disposition:
+        headers.append(("Content-Disposition", f'{disposition}; filename="forwarded.eml"'))
+    return message(headers, inner)
+
+
+def test_a_message_inside_a_message_is_read() -> None:
+    inner = message([("Subject", "the first"), ("From", "a@example.test")], "what was forwarded")
+    data = message([("Subject", "Fwd")], parts=[plain("see below"), forwarded(inner)])
+    parts = dict(read_email(data).parts)
+    assert parts["Body"] == "see below"
+    assert parts["Enclosed message 1"] == "Subject: the first\nFrom: a@example.test\n\nwhat was forwarded"
+
+
+def test_an_email_that_is_attached_is_named_and_not_read() -> None:
+    inner = message([("Subject", "inner")], "SECRET")
+    data = message([("Subject", "s")], parts=[plain("b"), forwarded(inner, disposition="attachment")])
+    parts = dict(read_email(data).parts)
+    assert parts["Attachments"] == "forwarded.eml"
+    assert not any("SECRET" in text for text in parts.values())
+
+
+def test_messages_inside_messages_are_read_to_a_bound() -> None:
+    inner = message([("Subject", "level 7")], "deepest")
+    for level in range(6, 0, -1):
+        inner = message(
+            [("Subject", f"level {level}")],
+            parts=[plain(f"body {level}"), forwarded(inner)],
+            boundary=f"b{level}",
+        )
+    parts = dict(read_email(inner).parts)
+    assert [label for label in parts if label.startswith("Enclosed")] == [f"Enclosed message {n}" for n in range(1, 6)]
+    assert parts["Enclosed message 5"].startswith("Subject: level 6\n")
+    assert parts["Enclosed message 5"].endswith("Attachments:\n(unnamed, message/rfc822)")
+
+
+@pytest.mark.parametrize(
+    ("charset", "body", "shown"),
+    [
+        ("us-ascii", "über".encode(), "über"),
+        ("x-nothing", "über".encode(), "über"),
+        ("utf-8", "über".encode("latin-1"), "über"),
+        ("iso-8859-5", "Ёж".encode("iso-8859-5"), "Ёж"),
+        ("punycode", b"bcher-kva", "bcher-kva"),
+        ("base64_codec", b"aGVsbG8=", "aGVsbG8="),
+        ("idna", b"xn--bcher-kva", "xn--bcher-kva"),
+        ("unicode_escape", rb"\x41", r"\x41"),
+    ],
+)
+def test_a_body_is_read_in_the_charset_that_is_named_when_it_can_be(charset: str, body: bytes, shown: str) -> None:
+    data = message([("Content-Type", f"text/plain; charset={charset}")], body)
+    assert ready(read_email(data)) == {"Body": shown}
+
+
+@pytest.mark.parametrize(
+    ("encoding", "body"),
+    [
+        ("base64", "w7xiZXIgYWxsZXM="),
+        ("quoted-printable", "=C3=BCber al=\r\nles"),
+    ],
+)
+def test_a_body_is_read_out_of_its_transfer_encoding(encoding: str, body: str) -> None:
+    headers = [("Content-Type", "text/plain; charset=utf-8"), ("Content-Transfer-Encoding", encoding)]
+    assert ready(read_email(message(headers, body))) == {"Body": "über alles"}
+
+
+def test_a_report_of_a_delivery_that_failed_is_read_with_the_message_it_holds() -> None:
+    status = message([("Content-Type", "message/delivery-status")], "Reporting-MTA: x\r\n\r\nStatus: 5.0.0\r\n")
+    original = message([("Subject", "the letter")], "the words")
+    data = message(
+        [("Subject", "Undelivered")], parts=[plain("it failed"), status, forwarded(original)], subtype="report"
+    )
+    parts = dict(read_email(data).parts)
+    assert (parts["Body"], parts["Attachments"]) == ("it failed", "(unnamed, message/delivery-status)")
+    assert parts["Enclosed message 1"] == "Subject: the letter\n\nthe words"
+
+
+def test_an_encrypted_email_is_encrypted_and_a_signed_one_is_read() -> None:
+    pgp = message([("Content-Type", "application/pgp-encrypted")], "Version: 1")
+    octets = message([("Content-Type", "application/octet-stream")], "-----BEGIN PGP MESSAGE-----")
+    refused(read_email(message([("Subject", "s")], parts=[pgp, octets], subtype="encrypted")), FileCode.ENCRYPTED)
+    smime = message(
+        [("Subject", "s"), ("Content-Type", "application/pkcs7-mime; smime-type=enveloped-data")], "MIAGCSqGSIb3"
+    )
+    refused(read_email(smime), FileCode.ENCRYPTED)
+    signed = message(
+        [("Subject", "s")],
+        parts=[plain("signed words"), attached("smime.p7s", "application/pkcs7-signature")],
+        subtype="signed",
+    )
+    assert dict(read_email(signed).parts)["Body"] == "signed words"
+
+
+def test_an_email_of_many_parts_is_too_large() -> None:
+    accepted = message([("Subject", "s")], parts=[plain("x")] * 499)
+    assert ready(read_email(accepted))
+    refused(within(5, lambda: read_email(message([("Subject", "s")], parts=[plain("x")] * 501))), FileCode.TOO_LARGE)
+
+
+def test_an_email_nested_past_any_message_is_too_large() -> None:
+    data = message([("Subject", "s")], "x")
+    for level in range(40):
+        data = message([], parts=[data], boundary=f"b{level}")
+    refused(within(5, lambda: read_email(data)), FileCode.TOO_LARGE)
+
+
+def test_an_email_of_millions_of_lines_is_too_large() -> None:
+    data = message([("Subject", "s")], "a\n" * 2_000_001)
+    refused(within(5, lambda: read_email(data)), FileCode.TOO_LARGE)
+
+
+def test_a_binary_file_that_is_named_an_email_is_unsupported() -> None:
+    refused(read_email(b"Subject: x\r\n\r\n\x00\x01\x02"), FileCode.UNSUPPORTED_TYPE)
+    refused(read_email(b"\x89PNG\r\n\x1a\n"), FileCode.UNSUPPORTED_TYPE)
+
+
+def test_an_email_is_read_as_one_only_when_it_is_named_one() -> None:
+    data = message([("Subject", "s")], "body")
+    assert extract(data, "text/plain").parts == (("Document", "Subject: s\n\nbody"),)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['text/plain; a="' + ";" * 3_000, "text/plain" + "; a=b" * 3_000, "multipart/mixed; boundary=" + "b" * 100_000],
+)
+def test_a_content_type_of_any_length_is_read_in_bounded_time(value: str) -> None:
+    result = within(5, lambda: read_email(message([("Content-Type", value)], "body")))
+    assert result.status.value in {"ready", "unsupported"}
