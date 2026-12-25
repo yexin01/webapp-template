@@ -7,11 +7,11 @@ from __future__ import annotations
 import logging
 import subprocess
 import threading
-import time
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -1197,8 +1197,19 @@ def due(h: Harness) -> int:
     return int(rows[0][0])
 
 
-def test_reading_an_upload_clears_a_few_of_the_deletions_that_are_due(h: Harness, alice: dict[str, str]) -> None:
+def stopped_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """In place of the service's ``time``: it reads ``now[0]``, which only the test moves, so what the machine takes
+    between two of the service's readings counts for nothing."""
+    now = [0.0]
+    monkeypatch.setattr(service_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
+
+
+def test_reading_an_upload_clears_a_few_of_the_deletions_that_are_due(
+    h: Harness, alice: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """FILE-08: the queue shrinks while the feature is used, ten at a time, so the daily job has only the tail."""
+    stopped_clock(monkeypatch)  # the bound on the time is the next test's: here only the count stops the clearing
     queue_due(h, 15)
     file = put_file(h, alice)
     assert status_of(h, alice, file["id"]) == ("ready", None)
@@ -1208,18 +1219,20 @@ def test_reading_an_upload_clears_a_few_of_the_deletions_that_are_due(h: Harness
 def test_clearing_deletions_has_a_time_bound(
     h: Harness, alice: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """FILE-08: no deletion is started once the time for them is up, so a slow store does not hold the pass."""
     queue_due(h, 6)
+    now = stopped_clock(monkeypatch)
     remove = LocalFileStore.delete
 
     def slow(store: LocalFileStore, key: str) -> None:
         if key.startswith("files/user/"):
-            time.sleep(0.2)
+            now[0] += 0.2  # what the store took, by the service's clock
         remove(store, key)
 
     monkeypatch.setattr(LocalFileStore, "delete", slow)
     monkeypatch.setattr(service_module, "_CLEARING_SECONDS", 0.3)
     put_file(h, alice)
-    assert due(h) in (4, 5)
+    assert due(h) == 4  # two were started, at 0 s and at 0.2 s; at 0.4 s the 0.3 s were up
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("broken"), DependencyUnavailableError("down")], ids=["a bug", "down"])
