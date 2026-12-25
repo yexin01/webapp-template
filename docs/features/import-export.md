@@ -194,7 +194,7 @@ It shows what `row-formats` says the caller may do: **Export CSV** saves the fil
 | `api.rowFormats`, `api.exportRows`, `api.checkImport`, `api.importRows` | `lib/api/client.ts` | The typed calls. `orgId` is null for the personal workspace |
 | `csvBody`, `rowFile` | `lib/api/row-files.ts` | Reads an export's answer: a success that is no CSV is never saved |
 
-The browser refuses, before anything is sent: a file that is not UTF-8 (a wrong byte is refused, not replaced), UTF-16 text, a spreadsheet's own file (`.xlsx`, `.xls`, `.ods`, `.numbers`), and a file over 4 MB; a smaller file that the API still finds too large (`413`) is met with the advice to split it. One press sends one import, with one `Idempotency-Key` for the same file, so that pressing again after a timeout does not import it twice; Escape does not close the dialog while the rows are written. An export is saved by a link to the bytes the browser holds: the Content Security Policy is unchanged.
+The browser refuses, before anything is sent: a file that is not UTF-8 (a wrong byte is refused, not replaced), UTF-16 text, a text that holds a NUL, a spreadsheet's own file (`.xlsx`, `.xls`, `.ods`, `.numbers`), and a file over 4 MB; a smaller file that the API still finds too large (`413`) is met with the advice to split it. One press sends one import, with one `Idempotency-Key` for the same file, so that pressing again after a timeout does not import it twice; Escape does not close the dialog while the rows are written. An export is saved by a link to the bytes the browser holds: the Content Security Policy is unchanged.
 
 ### Opening the file in a spreadsheet
 
@@ -307,9 +307,11 @@ An import of 1,000 rows is 1,000 creates in one transaction: a few statements an
 | Line breaks inside a cell, empty rows | Rows numbered as a spreadsheet numbers them; empty rows skipped | `test_rows_are_numbered_as_a_spreadsheet_numbers_them`, `test_rows_are_numbered_from_the_first_line_of_the_file_that_was_sent`, `test_empty_rows_before_the_header_are_counted`, `test_empty_rows_are_skipped` |
 | A column named twice, unknown, missing or unnamed; a header of none of them | Named: an error for twice, a required one missing or none; ignored and reported for the unknown and the unnamed | `test_a_header_that_cannot_be_used_is_an_error`, `test_an_unknown_column_and_an_exported_only_one_are_ignored_and_named`, `test_a_column_without_a_name_that_holds_data_is_named_by_its_place`, `test_a_header_that_names_no_column_to_read_is_an_error` |
 | A row too long or too short | Too long is an error; too short has empty cells | `test_a_row_longer_than_the_header_is_an_error_a_shorter_one_is_not` |
-| More than 1,000 rows, 50 names or 10,000 characters in a cell | Reading stops, and says so | `test_more_rows_than_the_limit_stop_the_reading`, `test_more_than_fifty_names_are_refused`, `test_a_cell_longer_than_10_000_characters_is_an_error` |
+| More than 1,000 rows or 50 names | Reading stops, and says so | `test_more_rows_than_the_limit_stop_the_reading`, `test_more_than_fifty_names_are_refused` |
+| A cell of more than 10,000 characters (an export's apostrophes not counted) | An error at its row and column; the other rows are still read | `test_a_cell_longer_than_10_000_characters_is_an_error`, `test_a_text_at_the_bound_is_read_back_from_its_own_export_whatever_apostrophes_it_adds` |
 | A megabyte of one cell, of quotes, of separators or of line ends | Read in linear time | `test_the_largest_file_of_any_shape_is_read_in_linear_time` |
-| NUL and characters that hide or reorder text | Removed | `test_hidden_characters_are_removed_and_line_breaks_stay_as_written` |
+| A NUL, as a UTF-16 file without its byte order mark holds | Refused: the dialog says how to save the file; the API answers `422` | `read-file.test.ts`, `test_a_file_that_holds_nul_is_refused` |
+| Characters that hide or reorder text | Removed | `test_hidden_characters_are_removed_and_line_breaks_stay_as_written` |
 | `1,000`, `1e3`, `2026-02-30`, a time without an offset | Errors that say what to write | `test_a_value_of_the_wrong_form_is_named_by_row_and_column` |
 | A name the module refuses | An error at its row, in the check and before any import | `test_the_check_of_a_row_refuses_it_by_row` |
 | A row refused while writing (row 700 of a thousand) | Nothing written, no event; the answer names row 700 with the module's status | `test_a_row_refused_while_it_is_written_undoes_every_row`, `test_an_import_of_projects_that_fails_writes_nothing` |

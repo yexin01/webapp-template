@@ -36,6 +36,16 @@ it.each([
   expect(read).toEqual({ problem: expect.stringContaining("CSV UTF-8") });
 });
 
+it.each([
+  ["UTF-16 without its byte order mark", of(0x6e, 0x00, 0x61, 0x00, 0x0d, 0x00, 0x0a, 0x00)],
+  ["a text with one NUL in it", file("name\r\nApo\u0000llo\r\n")],
+])("refuses %s, which the API would refuse with no word of why", async (_what, chosen) => {
+  const read = await readChosenFile(chosen);
+
+  expect(read).toEqual({ problem: expect.stringContaining("UTF-16 text, or holds a NUL") });
+  expect(read).toEqual({ problem: expect.stringContaining("CSV UTF-8") });
+});
+
 it("reads a text that only begins like one of those", async () => {
   await expect(readChosenFile(file("PK,name\r\n"))).resolves.toEqual({ text: "PK,name\r\n" });
 });

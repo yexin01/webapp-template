@@ -34,7 +34,12 @@ export async function readChosenFile(file: File): Promise<ChosenFile> {
   }
   try {
     // A UTF-8 byte order mark is taken away; a wrong byte throws instead of becoming U+FFFD.
-    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    // The API takes no NUL, and UTF-16 without its mark decodes with one beside every Latin letter.
+    if (text.includes("\u0000")) {
+      return { problem: `This file is UTF-16 text, or holds a NUL character. ${SAVE_AS_UTF8}` };
+    }
+    return { text };
   } catch {
     return { problem: `This file is not UTF-8 text. ${SAVE_AS_UTF8}` };
   }

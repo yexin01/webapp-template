@@ -386,6 +386,8 @@ def read(text: str, columns: Sequence[Column], max_rows: int, check: Callable[[M
     """The rows of one file and what is wrong in them, for a format of ``columns``. ``check`` refuses a row whose
     values are of their types with a ``DomainError``, and changes nothing. Reading stops at what leaves the rest
     unreadable, and at the first row past ``max_rows``."""
+    # The routes hand over no NUL (the input gate refuses it, 422). A caller without that gate gets it taken out, as
+    # PostgreSQL text holds none.
     text = text.removeprefix("\ufeff").replace("\x00", "")
     delimiter = _delimiter(text, frozenset(column.name for column in columns))
     problems = _Problems()

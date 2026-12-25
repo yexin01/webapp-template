@@ -124,6 +124,14 @@ def test_rows_are_numbered_from_the_first_line_of_the_file_that_was_sent(harness
     assert response.json()["errors"] == [{"row": 4, "column": "name", "message": "A value is required."}]
 
 
+def test_a_file_that_holds_nul_is_refused(harness: Harness) -> None:
+    for path in ("/imports/projects/check", "/imports/projects"):
+        refused = send(harness, path, "name\r\nApo\x00llo\r\n")
+
+        assert (refused.status_code, refused.json()["code"]) == (422, "VALIDATION_FAILED"), refused.text
+    assert projects(harness) == 0
+
+
 def test_more_rows_than_an_import_takes_are_refused(make_harness: Callable[..., Harness]) -> None:
     harness = make_harness({"import_export_max_import_rows": 3})
     text = "name\r\na\r\nb\r\nc\r\nd\r\n"
