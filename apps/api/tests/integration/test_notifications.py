@@ -158,6 +158,26 @@ def test_a_notice_of_a_kind_its_user_turned_off_is_not_stored(app: Harness) -> N
     assert titles(app) == ["wanted again", "wanted"]
 
 
+def test_a_notice_is_refused_while_a_requests_transaction_is_open(app: Harness) -> None:
+    """NTF-02: it commits on its own. A request that then rolled back would have told its user of something that did
+    not happen, and one that had just made the user's own row would tell nothing at all."""
+    database = app.container.kernel.database
+    ctx = app.context("user_a")
+    scope = database.begin_request_scope()
+    try:
+        with app.container.kernel.transactions(PgNotificationRepository).as_tenant(ctx) as t:
+            t.repo.turned_off(ctx.user_id)  # the request's transaction is open now
+        with pytest.raises(RuntimeError, match="inside a request"):
+            send(app)
+    finally:
+        if (commit := database.end_request_scope(scope, error=None)) is not None:
+            commit()
+    assert stored(app) == 0
+
+    send(app)  # once the request's transaction is over, as from an outbox handler
+    assert stored(app) == 1
+
+
 def test_a_deleted_user_gets_nothing(app: Harness) -> None:
     """AUTH-07: an event of theirs may still be on its way."""
     deleted = user_id(app)

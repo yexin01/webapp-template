@@ -70,7 +70,7 @@ PUT /api/v1/notifications/preferences/digests.ready
 The port is core (`app/kernel/notices.py`), so a module uses it without a pack marker and without asking whether this pack is there: where it is not, the notice goes nowhere. A module does two things.
 
 1. **Declare the kinds** of its notices in `Contribution.notice_kinds`. A kind is `<module>.<fact>` with a label a user can read; the label is the text beside its switch. Two modules cannot declare the same name, and a notice of a kind nobody declared raises `ValueError`, with this pack or without.
-2. **Call `notify`** from an outbox handler or a job, **never from a request**: it commits on its own, so a request that then rolled back would have told the user about something that did not happen. From a request, record an event and send the notice from its handler ([Domain events and the outbox](../architecture.md#domain-events-and-the-outbox)).
+2. **Call `notify`** from an outbox handler or a job, **never from a request**: it commits on its own, so a request that then rolled back would have told the user about something that did not happen. From a request, record an event and send the notice from its handler ([Domain events and the outbox](../architecture.md#domain-events-and-the-outbox)): `notify` raises `RuntimeError` while a request's transaction is open.
 
 Below is all of it, for a module made with `pnpm new:module digests` ([Adding a feature](../architecture.md#adding-a-feature)), that tells a user when a digest of theirs is built. A job builds the digest and calls `built`, which records the event `DigestBuilt`; its handler sends the notice.
 
@@ -311,6 +311,7 @@ What to put in place elsewhere:
 
 | Case | What happens | Proved by |
 |---|---|---|
+| A module calls `notify` while a request's transaction is open | `RuntimeError`, with this pack or without it | `test_a_notice_is_refused_while_a_requests_transaction_is_open`, `test_the_outlet_refuses_a_notice_inside_a_requests_transaction_in_every_app` |
 | A handler runs twice | One notification | `test_the_same_key_for_the_same_user_is_one_notification` |
 | The same key sent twice at once | One notification | `test_the_same_key_sent_twice_at_once_is_one_notification` |
 | A kind turned off between the event and its handler | Nothing is stored: the switch is read when the row is written | `test_a_notice_of_a_kind_its_user_turned_off_is_not_stored` |
