@@ -504,6 +504,14 @@ def test_xml_nested_past_any_document_is_damaged() -> None:
     refused(extract(docx(deep), DOCX), FileCode.DAMAGED)
 
 
+@pytest.mark.parametrize("part", ["xl/worksheets/sheet1.xml", "xl/sharedStrings.xml"])
+def test_a_spreadsheet_part_nested_past_any_document_is_damaged(part: str) -> None:
+    """The parts that are streamed have the same bound on depth as those read into a tree."""
+    deep = "<x>" * 600 + "</x>" * 600
+    data = xlsx([("S", "<row><c t='str'><v>a</v></c></row>")], extra={part: deep})
+    refused(extract(data, XLSX), FileCode.DAMAGED)
+
+
 def test_a_cell_that_names_no_shared_string_is_damaged() -> None:
     refused(extract(xlsx([("S", f"<row>{shared_cell('A1', 5)}</row>")], strings=["only"]), XLSX), FileCode.DAMAGED)
 

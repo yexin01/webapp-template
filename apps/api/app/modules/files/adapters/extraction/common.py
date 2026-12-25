@@ -102,7 +102,29 @@ def xml_parser() -> expat.XMLParserType:
     return parser
 
 
+def _bound_depth(parser: expat.XMLParserType) -> None:
+    """The parser's element handlers, within ``MAX_XML_DEPTH``: a tree and a streamed part alike."""
+    start, end = parser.StartElementHandler, parser.EndElementHandler
+    depth = 0
+
+    def deeper(name: str, attributes: dict[str, str]) -> None:
+        nonlocal depth
+        depth += 1
+        if depth > MAX_XML_DEPTH:
+            raise UnreadableError(FileCode.DAMAGED)
+        start(name, attributes)
+
+    def shallower(name: str) -> None:
+        nonlocal depth
+        depth -= 1
+        end(name)
+
+    parser.StartElementHandler, parser.EndElementHandler = deeper, shallower
+
+
 def feed(parser: expat.XMLParserType, chunks: Iterator[bytes]) -> None:
+    """Parse ``chunks`` with the handlers the parser has, which are set for its start and end of an element."""
+    _bound_depth(parser)
     try:
         for chunk in chunks:
             parser.Parse(chunk, False)
@@ -123,26 +145,18 @@ def attribute(element: Element, name: str) -> str | None:
 def parse_xml(chunks: Iterator[bytes]) -> Element:
     """The document as a tree, within the bounds on its depth and size."""
     builder = TreeBuilder()
-    depth = elements = 0
+    elements = 0
 
     def start(name: str, attributes: dict[str, str]) -> None:
-        nonlocal depth, elements
-        depth += 1
+        nonlocal elements
         elements += 1
-        if depth > MAX_XML_DEPTH:
-            raise UnreadableError(FileCode.DAMAGED)
         if elements > MAX_XML_ELEMENTS:
             raise UnreadableError(FileCode.TOO_LARGE)
         builder.start(name, attributes)
 
-    def end(name: str) -> None:
-        nonlocal depth
-        depth -= 1
-        builder.end(name)
-
     parser = xml_parser()
     parser.StartElementHandler = start
-    parser.EndElementHandler = end
+    parser.EndElementHandler = builder.end
     parser.CharacterDataHandler = builder.data
     feed(parser, chunks)
     return builder.close()
