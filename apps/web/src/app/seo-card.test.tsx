@@ -80,6 +80,15 @@ describe("the card image", () => {
     expect(pngSize(new Uint8Array(bytes))).toEqual({ width: 1200, height: 630 });
   });
 
+  // What the guide says of a card of a page's own: the address Next.js gives one, before the id of its image.
+  it("has its address from the page's folder, with a suffix under a route group", async () => {
+    const { fillMetadataSegment } = await import("next/dist/lib/metadata/get-metadata-route");
+    expect(fillMetadataSegment("/pricing", {}, "opengraph-image", false)).toBe("/pricing/opengraph-image");
+    expect(fillMetadataSegment("/(shop)/pricing", {}, "opengraph-image", false)).toMatch(
+      /^\/pricing\/opengraph-image-[a-z0-9]+$/,
+    );
+  });
+
   it("would fetch a font for a character the shipped one lacks, and this test would see it", async () => {
     await new ImageResponse(<div style={{ display: "flex" }}>漢字</div>, { width: 1200, height: 630 })
       .arrayBuffer()

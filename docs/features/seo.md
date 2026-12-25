@@ -223,7 +223,7 @@ pnpm --filter web exec vitest run src/features/seo src/app/seo-pages.test.ts src
 pnpm build:check
 ```
 
-The build's route table marks `/robots.txt`, `/sitemap.xml` and the card as static. That build's environment is `local`, so its `robots.txt` disallows everything: the production answers are what the tests assert. On a deployed site, fetch the three addresses and read the `<head>` of a public page.
+The build's route table marks `/robots.txt` and `/sitemap.xml` as static, and lists `/opengraph-image/card.png` as prerendered. That build's environment is `local`, so its `robots.txt` disallows everything: the production answers are what the tests assert. On a deployed site, fetch the three addresses and read the `<head>` of a public page.
 
 ## Limits and cost
 
