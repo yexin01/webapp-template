@@ -8,11 +8,12 @@ key is refused with 503. Evidence: mocked (Clerk, tokens, identity events), loca
 
 import threading
 from collections.abc import Callable
+from datetime import timedelta
 
 import pytest
 
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
-from tests.conftest import Harness
+from tests.conftest import Harness, superuser_query
 from tests.integration.test_api_keys import (
     ACME_PROJECTS,
     IN_ACME,
@@ -160,7 +161,6 @@ def test_a_user_updated_webhook_makes_the_next_request_read_again(make_harness: 
 
     harness.directory.barred.add("user_alice")
     assert clerk_send(harness, "user.updated", {"id": "user_alice"}).status_code == 200
-    harness.clock.advance(seconds=1)  # time passes: only a read that starts after the report is kept
     assert refusal(get(harness, PROJECTS, token)) == unknown_token_refusal(harness)
 
 
@@ -172,13 +172,19 @@ def test_what_a_user_updated_webhook_says_is_not_believed(make_harness: Make) ->
 
     event = {"id": "user_alice", "banned": True, "locked": True}
     assert clerk_send(harness, "user.updated", event).status_code == 200
-    harness.clock.advance(seconds=1)
     assert get(harness, PROJECTS, token).status_code == 200  # the directory was read again, and says the user may
     assert harness.directory.account_reads == 2
 
 
+def report_change(harness: Harness) -> None:
+    assert clerk_send(harness, "user.updated", {"id": "user_alice"}).status_code == 200
+
+
+# The two clocks are those of two instances: the one that reads Clerk and the one that handles the event. The test's one
+# clock stands for each in turn, and the order of a report and a read is never taken from their stamps.
+@pytest.mark.parametrize("handler_behind", [-1, 10], ids=["handled-later", "handlers-clock-behind"])
 def test_a_webhook_during_a_read_discards_what_the_read_saw(
-    make_harness: Make, monkeypatch: pytest.MonkeyPatch
+    make_harness: Make, monkeypatch: pytest.MonkeyPatch, handler_behind: int
 ) -> None:
     """A read under way when Clerk reports a change may have seen the user as before it: it is not kept, and the request
     that made it is refused with 503, not honoured on it."""
@@ -198,42 +204,77 @@ def test_a_webhook_during_a_read_discards_what_the_read_saw(
     monkeypatch.setattr(directory, "user_may_sign_in", slow)
     answers: list[tuple[int, str | None]] = []
     request = threading.Thread(target=lambda: answers.append(status(harness, PROJECTS, token)))
+    harness.clock.advance(seconds=10)
     request.start()
     try:
         assert reading.wait(timeout=30)
         directory.barred.add("user_alice")
-        harness.clock.advance(seconds=1)
-        assert clerk_send(harness, "user.updated", {"id": "user_alice"}).status_code == 200
+        harness.clock.advance(seconds=-handler_behind)
+        report_change(harness)
+        harness.clock.advance(seconds=handler_behind)
     finally:
         answer.set()
         request.join(timeout=30)
     monkeypatch.setattr(directory, "user_may_sign_in", real)
     assert answers == [(503, "DEPENDENCY_UNAVAILABLE")]
-    harness.clock.advance(seconds=1)
     assert refusal(get(harness, PROJECTS, token)) == unknown_token_refusal(harness)
 
 
-def test_only_a_read_that_starts_after_the_latest_report_is_trusted(make_harness: Make) -> None:
-    """What was read at the time of a report, or before it, is no longer trusted; and a report never moves back, when an
-    instance whose clock is behind handles a later delivery."""
+def test_a_webhook_discards_a_stored_answer_stamped_by_a_clock_ahead(make_harness: Make) -> None:
+    """The instance that read Clerk may be ahead of the one that handles the event: the event discards the answer all
+    the same."""
+    harness = make_harness(ON, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
+    alice, _ = world(harness)
+    token = make_key(harness, alice)["key"]
+    harness.clock.advance(seconds=10)
+    assert get(harness, PROJECTS, token).status_code == 200
+
+    harness.directory.barred.add("user_alice")
+    harness.clock.advance(seconds=-10)
+    report_change(harness)
+    assert refusal(get(harness, PROJECTS, token)) == unknown_token_refusal(harness)
+
+
+def test_a_report_discards_a_read_of_the_same_instant_and_the_next_read_is_kept(make_harness: Make) -> None:
     harness = make_harness(ON, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
     alice, _ = world(harness)
     token = make_key(harness, alice)["key"]
     assert get(harness, PROJECTS, token).status_code == 200
 
-    def report() -> None:
-        assert clerk_send(harness, "user.updated", {"id": "user_alice"}).status_code == 200
-
-    report()  # at the instant of the read above
-    assert status(harness, PROJECTS, token) == (503, "DEPENDENCY_UNAVAILABLE")  # nor can a read made now be kept
-    harness.clock.advance(seconds=10)
+    report_change(harness)
     assert get(harness, PROJECTS, token).status_code == 200
+    assert get(harness, PROJECTS, token).status_code == 200
+    assert harness.directory.account_reads == 2
 
-    report()
-    harness.clock.advance(seconds=-5)
-    report()  # handled by a clock that is behind: the report stays where it was
-    harness.clock.advance(seconds=1)
-    assert status(harness, PROJECTS, token) == (503, "DEPENDENCY_UNAVAILABLE")
+
+def stored_by_another_instance(harness: Harness, *, barred: bool, seconds_ahead: int) -> None:
+    """What another instance's read, stamped by its own clock, has just kept for alice."""
+    superuser_query(
+        harness.database_url,
+        "UPDATE app.users SET sign_in_barred = %s, sign_in_checked_at = %s WHERE clerk_user_id = 'user_alice'",
+        (barred, harness.clock.now() + timedelta(seconds=seconds_ahead)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("this_read_allows", "other_barred", "other_ahead"),
+    [(False, False, 10), (True, True, -1)],
+    ids=["barred-over-a-later-stamped-allowed", "allowed-not-over-a-fresh-barred"],
+)
+def test_of_two_reads_the_barred_one_is_kept(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, this_read_allows: bool, other_barred: bool, other_ahead: int
+) -> None:
+    """Two instances read the user around a ban. Whichever of them writes last, and however their clocks stand, the
+    answer that bars the user is the one kept, so the request is refused."""
+    alice, _ = world(harness)
+    token = make_key(harness, alice)["key"]
+
+    def read(external_user_id: str) -> bool:
+        stored_by_another_instance(harness, barred=other_barred, seconds_ahead=other_ahead)
+        return this_read_allows
+
+    monkeypatch.setattr(harness.directory, "user_may_sign_in", read)
+    assert refusal(get(harness, PROJECTS, token)) == unknown_token_refusal(harness)
 
 
 @pytest.mark.parametrize("barred", [True, False], ids=["barred", "outage"])

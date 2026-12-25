@@ -700,7 +700,7 @@ WORKER_USER_COLUMNS = [
     "memberships_verified_at",
     "sign_in_barred",  # pack:api-keys
     "sign_in_checked_at",  # pack:api-keys
-    "sign_in_invalidated_at",  # pack:api-keys
+    "sign_in_generation",  # pack:api-keys
 ]
 
 

@@ -18,7 +18,10 @@ from psycopg.rows import dict_row
 from app.kernel.tenancy import Role
 from app.kernel.webhooks import EventStatus
 from app.modules.identity.domain import ExternalMembership, MembershipRecord, UserRecord
-from app.modules.identity.ports import IdentityWebhookEvent
+from app.modules.identity.ports import (
+    IdentityWebhookEvent,
+    SignInState,  # pack:api-keys
+)
 
 
 class PgIdentityRepository:
@@ -235,39 +238,43 @@ class PgIdentityRepository:
     # pack:api-keys:start
     # -- Whether the provider lets the user sign in ---------------------------------
 
-    def get_sign_in_state(self, user_id: UUID) -> tuple[bool, datetime] | None:
+    def get_sign_in_state(self, user_id: UUID) -> SignInState | None:
         row = self._one(
-            "SELECT sign_in_barred, sign_in_checked_at, sign_in_invalidated_at FROM app.users WHERE id = %s",
+            "SELECT sign_in_generation, sign_in_barred, sign_in_checked_at FROM app.users WHERE id = %s",
             (user_id,),
         )
-        if row is None or (checked_at := row["sign_in_checked_at"]) is None:
+        if row is None:
             return None
-        invalidated_at = row["sign_in_invalidated_at"]
-        if invalidated_at is not None and checked_at <= invalidated_at:
-            return None
-        return row["sign_in_barred"], checked_at
+        return SignInState(row["sign_in_generation"], row["sign_in_barred"], row["sign_in_checked_at"])
 
-    def record_sign_in_state(self, user_id: UUID, barred: bool, read_at: datetime) -> None:
-        """What a read that started at ``read_at`` said: kept only if it started after the latest report of a change,
-        and after the read already kept, so that a slow read never overrides a newer one."""
+    def record_sign_in_state(
+        self, user_id: UUID, generation: int, barred: bool, read_at: datetime, fresh_after: datetime
+    ) -> None:
+        """Keeps what a read said that took ``generation`` before it asked the provider, and started at ``read_at``.
+
+        Not once the provider has reported a change since: the database counts the reports, so no clock orders a report
+        and a read. An answer that bars the user is always kept. One that allows them replaces only an older one that
+        allowed them, or one older than ``fresh_after``, which is stale. Instances stamp reads by their own clocks, so
+        without this an allowing read of before a ban, stamped later, could replace what bars the user.
+        """
         self._exec(
-            "UPDATE app.users SET sign_in_barred = %s, sign_in_checked_at = %s WHERE id = %s "
-            "AND (sign_in_checked_at IS NULL OR sign_in_checked_at < %s) "
-            "AND (sign_in_invalidated_at IS NULL OR sign_in_invalidated_at < %s)",
-            (barred, read_at, user_id, read_at, read_at),
+            "UPDATE app.users SET sign_in_barred = %s, sign_in_checked_at = %s "
+            "WHERE id = %s AND sign_in_generation = %s "
+            "AND (%s OR sign_in_checked_at IS NULL OR (sign_in_checked_at < %s AND NOT sign_in_barred) "
+            "OR sign_in_checked_at < %s)",
+            (barred, read_at, user_id, generation, barred, read_at, fresh_after),
         )
 
-    def invalidate_sign_in_state(self, external_user_id: str, at: datetime) -> None:
-        """The provider reported a change of the user at ``at``: what was read then or before is no longer trusted.
-        The time is never erased, and GREATEST (which ignores NULL) never moves it back."""
+    def invalidate_sign_in_state(self, external_user_id: str) -> None:
+        """The provider reported a change of the user: what was read before is no longer trusted, nor is what a read
+        under way will say. The count only goes up."""
         self._exec(
-            "UPDATE app.users SET sign_in_invalidated_at = GREATEST(sign_in_invalidated_at, %s) "
+            "UPDATE app.users SET sign_in_generation = sign_in_generation + 1, sign_in_checked_at = NULL "
             "WHERE clerk_user_id = %s",
-            (at, external_user_id),
+            (external_user_id,),
         )
 
     # pack:api-keys:end
-
     # -- Webhook ledger ----------------------------------------------------------
 
     def claim_identity_event(self, event: IdentityWebhookEvent) -> EventStatus:

@@ -707,7 +707,7 @@ export const PACKS = [
     // declaration, the key's prefix and the requirement IDs. Never "API key" with a space, nor "apiKey" alone, which
     // are every provider's credential, nor a provider's dashboard page of keys (Resend's address ends in /api-keys).
     identifiers:
-      /api_keys|(?<!\/(?:dashboard|api-reference)\/)\bapi-keys\b|\bApiKeys?(?:Outlet|Identity|Service|Repository|Module|Settings|Created|Capabilities|List|Create|Record|Panel)\b|\baccepts_api_key\b|\bapiKeyAuth\b|\bKeyIdentity\b|\bapi_key:(?:read|create|revoke|use_revoked)\b|\bKEY-(?:0\d|10)\b|_apikey_|may_sign_in|sign_in_(?:barred|checked_at|invalidated_at|state)/i,
+      /api_keys|(?<!\/(?:dashboard|api-reference)\/)\bapi-keys\b|\bApiKeys?(?:Outlet|Identity|Service|Repository|Module|Settings|Created|Capabilities|List|Create|Record|Panel)\b|\baccepts_api_key\b|\bapiKeyAuth\b|\bKeyIdentity\b|\bapi_key:(?:read|create|revoke|use_revoked)\b|\bKEY-(?:0\d|10)\b|_apikey_|may_sign_in|sign_in_(?:barred|checked_at|generation|state)|\bSignInState\b/i,
   }),
   pack({
     name: TEMPLATE,

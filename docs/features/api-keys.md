@@ -230,8 +230,9 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | Clerk cannot be read past the bound | `503`, never a key honoured on an old answer | `integration/test_api_keys_owner.py`: `test_clerk_unreachable_past_the_bound_refuses_a_key_with_503` |
 | An answer of Clerk's that does not say (a redirect, another user, too large, not JSON, a missing flag) | `503`, never a yes | `unit/test_api_keys_account.py`: `test_an_answer_that_does_not_say_is_an_outage_never_a_yes` |
 | Requests of one user at once, or within the bound | One read of Clerk | `integration/test_api_keys_owner.py`: `test_concurrent_requests_of_one_user_share_one_read`, `test_requests_share_one_read_until_it_is_stale`, `test_the_key_s_limit_comes_before_the_read` |
-| Clerk's `user.updated` | The next request reads Clerk again, and nothing the event says is believed | `integration/test_api_keys_owner.py`: `test_a_user_updated_webhook_makes_the_next_request_read_again`, `test_what_a_user_updated_webhook_says_is_not_believed` |
-| A `user.updated` while Clerk is being read | What was read is not kept, and the request that read it gets `503`; a read from then or before is never trusted again | `integration/test_api_keys_owner.py`: `test_a_webhook_during_a_read_discards_what_the_read_saw`, `test_only_a_read_that_starts_after_the_latest_report_is_trusted` |
+| Clerk's `user.updated` | The next request reads Clerk again, and keeps what it reads; nothing the event says is believed | `integration/test_api_keys_owner.py`: `test_a_user_updated_webhook_makes_the_next_request_read_again`, `test_what_a_user_updated_webhook_says_is_not_believed`, `test_a_report_discards_a_read_of_the_same_instant_and_the_next_read_is_kept`, `test_a_webhook_discards_a_stored_answer_stamped_by_a_clock_ahead` |
+| A `user.updated` while Clerk is being read | What was read is not kept, and the request that read it gets `503`, however the instances' clocks stand | `integration/test_api_keys_owner.py`: `test_a_webhook_during_a_read_discards_what_the_read_saw` |
+| Two instances read the user around a ban | The answer that bars the user is the one kept, whichever writes last | `integration/test_api_keys_owner.py`: `test_of_two_reads_the_barred_one_is_kept` |
 | The operator ends a user's keys | Every one, in every context, each audited; a database elsewhere needs `--allow-remote` | `integration/test_api_keys_command.py`: `test_every_key_of_the_user_ends_and_no_one_elses`, `test_a_database_that_is_not_local_is_refused_without_allow_remote` |
 | A role that grows or shrinks | The key holds what both it and the role grant | `test_a_key_holds_what_both_it_and_the_role_grant_at_that_moment` |
 | A write on a route that takes keys | PostgreSQL refuses it: `500`, nothing written | `test_a_key_cannot_write_through_a_route_that_takes_it` |
@@ -260,7 +261,7 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 
 ## Limits and cost
 
-No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read and the checks of a session, and, at most once in 300 seconds for each user, one read of that user from Clerk; a flood of made-up keys with a right checksum costs one indexed read each, and nothing limits that by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted.
+No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read and the checks of a session, and now and then one read of the owner from Clerk: when what was read is older than 300 seconds, or Clerk has reported a change of them; a flood of made-up keys with a right checksum costs one indexed read each, and nothing limits that by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted.
 
 ## What it does not do
 

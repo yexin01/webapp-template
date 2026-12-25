@@ -546,22 +546,6 @@ def test_every_list_answers_400_for_a_cursor_it_cannot_read(sweep: Sweep) -> Non
         assert response.json()["code"] == "INVALID_REQUEST"
 
 
-def test_every_counted_write_answers_429_past_the_users_write_limit(make_harness: Any) -> None:
-    """WRITES_PER_USER_PER_MINUTE counts every write of a user, whatever its outcome, before the route resolves a
-    context or reads its body (test_write_limit.py lists the writes it does not count)."""
-    h: Harness = make_harness({**SETTINGS, "writes_per_user_per_minute": 1})
-    h.directory.set("user_a", [ExternalMembership(ORG, Role.ADMIN)])
-    limited = Sweep(h)
-    a = h.login("user_a")
-    counted = [op for op in _declaring("429") if op.method != "GET" and (op.method, op.template) not in NOT_COUNTED]
-    assert counted
-    first = counted[0]
-    assert h.client.request(first.method, _path(first), **_body(first), headers=a).status_code != 429  # spends it
-    for operation in counted:
-        response = limited(operation.method, _path(operation), 429, **_body(operation), headers=a)
-        assert response.json()["code"] == "RATE_LIMITED"
-
-
 # pack:api-keys:start
 def test_every_operation_that_takes_a_key_answers_429_past_the_keys_limit(make_harness: Any) -> None:
     """A read is not counted against the writes of a user; a key's requests are counted against the key (KEY-08)."""
@@ -582,3 +566,17 @@ def test_every_operation_that_takes_a_key_answers_429_past_the_keys_limit(make_h
 
 
 # pack:api-keys:end
+def test_every_counted_write_answers_429_past_the_users_write_limit(make_harness: Any) -> None:
+    """WRITES_PER_USER_PER_MINUTE counts every write of a user, whatever its outcome, before the route resolves a
+    context or reads its body (test_write_limit.py lists the writes it does not count)."""
+    h: Harness = make_harness({**SETTINGS, "writes_per_user_per_minute": 1})
+    h.directory.set("user_a", [ExternalMembership(ORG, Role.ADMIN)])
+    limited = Sweep(h)
+    a = h.login("user_a")
+    counted = [op for op in _declaring("429") if op.method != "GET" and (op.method, op.template) not in NOT_COUNTED]
+    assert counted
+    first = counted[0]
+    assert h.client.request(first.method, _path(first), **_body(first), headers=a).status_code != 429  # spends it
+    for operation in counted:
+        response = limited(operation.method, _path(operation), 429, **_body(operation), headers=a)
+        assert response.json()["code"] == "RATE_LIMITED"

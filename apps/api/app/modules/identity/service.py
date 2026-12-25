@@ -239,16 +239,21 @@ class ContextResolver:
         """Whether the user was barred when last read, if that is fresh enough for a request checking ``at``."""
         with self._tx.as_system() as t:
             state = t.repo.get_sign_in_state(user_id)
-        if state is None or at - state[1] > self._max_staleness:
+        if state is None or state.checked_at is None or at - state.checked_at > self._max_staleness:
             return None
-        return state[0]
+        return state.barred
 
     def _read_sign_in(self, user_id: UUID, external_user_id: str) -> None:
-        # Stamped before the provider call, as a membership read is.
+        # Stamped before the provider call, as a membership read is. The count of reported changes is taken before it
+        # too: what the provider says is kept only if it reports none meanwhile.
         read_at = self._clock.now()
+        with self._tx.as_system() as t:
+            state = t.repo.get_sign_in_state(user_id)
+        if state is None:
+            return
         allowed = self._directory.user_may_sign_in(external_user_id)
         with self._tx.as_system() as t:
-            t.repo.record_sign_in_state(user_id, not allowed, read_at)
+            t.repo.record_sign_in_state(user_id, state.generation, not allowed, read_at, read_at - self._max_staleness)
 
     # pack:api-keys:end
     def _read_and_apply(self, user_id: UUID, external_user_id: str) -> None:
@@ -495,7 +500,7 @@ class IdentitySyncService:
             external_user_id = _str(event.data.get("id"))
             if external_user_id is None or not is_valid_external_user_id(external_user_id):
                 return EventStatus.IGNORED, None
-            repo.invalidate_sign_in_state(external_user_id, now)
+            repo.invalidate_sign_in_state(external_user_id)
             return EventStatus.PROCESSED, None
 
         # pack:api-keys:end

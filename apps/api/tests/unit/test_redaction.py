@@ -291,8 +291,6 @@ class TestKeysOfTheAppsApi:
 
 
 # pack:api-keys:end
-
-
 class TestQueriesAreCutFromText:
     """An address inside a sentence loses its query and fragment: they hold what a user typed."""
 
