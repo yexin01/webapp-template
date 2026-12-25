@@ -534,10 +534,11 @@ export const PACKS = [
       "apps/api/tests/integration/test_rag_app_search.py",
       "apps/api/tests/integration/test_assistant_app_search.py",
     ],
-    // The pack's own names, in any spelling. Never "search" or "find" alone, which every second file uses, and never
-    // the web search's permission (`websearch:run`, `WEBSEARCH_RUN`).
+    // The pack's own names, in any spelling, its two routes and its page where a link or a document names it. Never
+    // "search" or "find" alone, which every second file uses, never the web search's permission (`websearch:run`,
+    // `WEBSEARCH_RUN`), and never a path that only ends in /search: a provider's, or the knowledge base's.
     identifiers:
-      /app[_-]?search|search[_-]sources?\b|\bSearch(?:Source|Hit)s?\b|\bsearch_(?:org_)?app\b|(?<![a-z])search:run|\bSEARCH_RUN\b|\btitle_match\b|\bTitleMatch\b|\bsearch_titles\b/i,
+      /app[_-]?search|search[_-]source|\bSearch(?:Source|Hit)s?\b|\bsearch_(?:org_)?app\b|(?<![a-z])search:run|\bSEARCH_RUN\b|\btitle_match\b|\bTitleMatch\b|\bsearch_titles\b|\/v1\/search\b|\{org_?id\}\/search\b|href[=:]\s*["']\/search\b|`\/search`/i,
   }),
   pack({
     name: TEMPLATE,

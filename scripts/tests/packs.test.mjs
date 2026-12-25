@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "app-search"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -84,6 +84,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
+      ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -103,6 +104,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None of its own (the llm pack's)",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
+      "None",
       "",
     ],
   );
@@ -496,6 +498,61 @@ test("outgoing-webhooks' identifiers match its module, settings and names, and n
     "def receive_clerk_webhook(request: Request) -> None:",
   ]) {
     assert.doesNotMatch(miss, webhooks, miss);
+  }
+});
+
+test("app-search's identifiers match its module, contract, routes, page and names, and never another search", () => {
+  const appSearch = PACKS.find((p) => p.name === "app-search").identifiers;
+  for (const hit of [
+    "from app.modules.app_search.module import AppSearchModule, build_app_search",
+    "APP_SEARCH_SEARCHES_PER_USER_PER_MINUTE=120",
+    "from app.kernel.search_sources import Found, SearchSource, title_match",
+    "search_sources=[service.search_source()],",
+    "def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:",
+    'match = title_match(query, "name", newest="created_at")',
+    'SEARCH_RUN = Permission("search:run", personal=True, org_roles=ALL_ROLES)',
+    'ModelTool(name="search_app",',
+    '("POST", "/api/v1/search"),',
+    'client.POST("/api/v1/orgs/{org_id}/search", { params: org(orgId), body })',
+    "`${API}/api/v1/orgs/${orgId}/search`",
+    'import { AppSearchDialog } from "@/features/app-search";',
+    "<AppSearchTrigger />",
+    "await api.appSearch(null, { query }, { signal });",
+    '{ href: "/search", label: "Search" },',
+    '<Link href="/search">',
+    "the page `/search`",
+    "uv run pytest tests/integration/test_app_search_routes.py",
+    "tests/search_source_rules.py",
+    "--selection no-app-search",
+    "[the guide](docs/features/app-search.md)",
+    "the `app-search` pack",
+    "| `app_search_source_failed` | WARNING |",
+  ]) {
+    assert.match(hit, appSearch, hit);
+  }
+  for (const miss of [
+    'WEBSEARCH_RUN = Permission("websearch:run", personal=True, org_roles=ALL_ROLES)',
+    "WebSearchService.search(ctx, WebSearch(query=...))",
+    'answer = self._fetch("/search", body)',
+    'assert (request.method, request.path) == ("POST", "/search")',
+    "``POST https://api.tavily.com/search`` with ``Authorization: Bearer <key>``",
+    "https://api.search.brave.com/res/v1/web/search",
+    '{ href: "/web-search", label: "Web search" },',
+    '"/rag/search", response_model=SearchOut, responses=SEARCH_ERRORS, dependencies=[requires(KNOWLEDGE_READ)]',
+    'client.POST("/api/v1/orgs/{org_id}/rag/search", { params: org(orgId), body, ...viaProvider })',
+    'return harness.client.post(f"{base(org)}/search", json=body, headers=harness.login(user))',
+    "KnowledgeService.search(ctx, query)",
+    "search_knowledge",
+    "| Request | `POST /search`, key as `Bearer` |",
+    '"/search?q=a%2Fb&next=https://example.com",',
+    '("Disallow: /search?q=", "/search?q=x", False),',
+    "const params = new URLSearchParams(window.location.search);",
+    "export default async function Page({ searchParams }: PageProps) {",
+    "Search the web",
+    "a full-text search over the passages",
+    "the research of the round",
+  ]) {
+    assert.doesNotMatch(miss, appSearch, miss);
   }
 });
 

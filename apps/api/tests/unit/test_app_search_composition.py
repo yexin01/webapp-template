@@ -80,15 +80,19 @@ def test_a_source_whose_page_is_no_path_of_this_application_stops_startup(monkey
 
 
 def test_a_built_application_asks_the_kinds_in_the_order_its_modules_were_composed() -> None:
-    """FIND-01: the order of the groups in every answer."""
+    """FIND-01: the order of the groups in every answer. A module made by ``pnpm new:module`` adds its kind where
+    it is composed; the kinds named here keep their order around it."""
+    shipped = [
+        "files",  # pack:files
+        "projects",
+        "documents",  # pack:rag
+        "conversations",  # pack:assistant
+    ]
     container = build_container(make_settings())
     try:
-        assert [declared.kind for declared in container.app_search.sources.all()] == [
-            "files",  # pack:files
-            "projects",
-            "documents",  # pack:rag
-            "conversations",  # pack:assistant
-        ]
+        kinds = [declared.kind for declared in container.app_search.sources.all()]
+        assert [kind for kind in kinds if kind in shipped] == shipped
+        assert len(set(kinds)) == len(kinds)
     finally:
         container.close()
 
