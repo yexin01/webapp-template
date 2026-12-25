@@ -144,7 +144,7 @@ API_TEST_ENV.STRIPE_SANDBOX_TESTS = ""; // pack:stripe
  * `needs`: the tools the step uses, which the preflight checks ("tracked": every file is in git, for a step that
  * works on a copy of the tracked files). `summary`: how to read the runner's result line.
  */
-export function catalog({ root, migrations = migrationFiles(root) }) {
+export function catalog({ root, migrations = migrationFiles(root), env = process.env }) {
   // --locked: a uv.lock that pyproject.toml has moved past fails the step. A plain `uv run` would re-lock and go on.
   const uv = (id, label, args, extra = {}) => ({ id, job: "api", label, command: "uv", args: ["run", "--locked", ...args], cwd: "apps/api", needs: ["uv"], ...extra });
   const pnpm = (id, label, args, extra = {}) => ({ id, job: "web", label, command: "pnpm", args, cwd: ".", needs: ["pnpm"], ...extra });
@@ -210,8 +210,10 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
       id: "secrets",
       job: "secrets",
       label: "Secret scan (gitleaks)",
-      command: "gitleaks",
-      args: ["git", "--config", ".gitleaks.toml", "--redact", "--no-banner"],
+      // CI's command: the history reachable from this commit, not every branch and stash of this clone. GITLEAKS_BIN
+      // names the binary, as it does for the self-test.
+      command: env.GITLEAKS_BIN || "gitleaks",
+      args: ["git", "--config", ".gitleaks.toml", "--log-opts=--full-history HEAD", "--redact", "--no-banner", "."],
       cwd: ".",
       needs: ["gitleaks"],
     },
@@ -626,8 +628,9 @@ export async function main(
 
   let steps;
   try {
-    steps = planSteps(catalog({ root }), options, {
-      gitleaks: Boolean(probe.versionOf("gitleaks", ["version"])),
+    steps = planSteps(catalog({ root, env }), options, {
+      // A GITLEAKS_BIN that cannot run fails the step, as it fails the self-test: it is an explicit choice.
+      gitleaks: Boolean(env.GITLEAKS_BIN) || Boolean(probe.versionOf("gitleaks", ["version"])),
       contractBase: () => probe.contractBase(),
       secretScanner: () => probe.secretScanner(),
     });

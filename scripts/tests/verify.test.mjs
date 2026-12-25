@@ -642,6 +642,17 @@ test("the run's page names the tests that failed under the step they failed in",
   assert.doesNotMatch(page, /\*\*api-types\*\*/);
 });
 
+test("the history scan is CI's command, with the binary GITLEAKS_BIN names", async (t) => {
+  const ci = /^\s+run: gitleaks (git .+)$/m.exec(readFileSync(path.join(repo, ".github/workflows/ci.yml"), "utf8"))[1];
+  // The shell's words of CI's line: one quoted value, the log options.
+  const words = [...ci.matchAll(/(?:[^\s"]+|"[^"]*")+/g)].map((match) => match[0].replaceAll('"', ""));
+  const step = catalog({ root: repo, env: {} }).find((each) => each.id === "secrets");
+  assert.deepEqual([step.command, ...step.args], ["gitleaks", ...words]);
+
+  const chosen = await runMain(t, ["--only", "secrets"], { env: { GITLEAKS_BIN: "/opt/gitleaks" }, probe: healthy({ versionOf: () => null }) });
+  assert.deepEqual(chosen.calls.map((call) => call.command), ["/opt/gitleaks"], chosen.out);
+});
+
 function gitScratch(t) {
   const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "verify-gather-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -805,7 +816,7 @@ test("without a scanner the self-test is SKIPPED with the reason, with one it ru
   assert.equal(ran.status, 0);
   assert.deepEqual(ran.calls.map((call) => [call.command, ...call.args]), [
     ["node", "scripts/check-secret-scan.mjs", "--self-test", "--require"],
-    ["gitleaks", "git", "--config", ".gitleaks.toml", "--redact", "--no-banner"],
+    ["gitleaks", "git", "--config", ".gitleaks.toml", "--log-opts=--full-history HEAD", "--redact", "--no-banner", "."],
   ]);
   // The self-test without a scanner, beside a scan that runs: a PASS whose verdict names the skip.
   const alone = await runMain(t, ["--job", "secrets"], { probe: healthy({ secretScanner: () => NO_SCANNER }) });
