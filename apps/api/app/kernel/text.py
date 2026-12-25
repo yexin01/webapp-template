@@ -94,14 +94,18 @@ def visible(text: str) -> str:
     return _MORE_JOINERS.sub("", _IDLE_SELECTORS.sub("", text))
 
 
-def one_line(text: str, limit: int) -> str:
-    """``visible(text)`` on one line, for a title, a name or an extract: each run of whitespace is one space, and what
-    is longer than ``limit`` characters is cut there and ends in an ellipsis. A line of which nothing can be seen
-    (``shows_something``) is "": a name nobody can read or click is no name, and ``one_line(name, limit) or "File"``
-    then gives the other one."""
+def shown_line(text: str) -> str:
+    """``visible(text)`` on one line, each run of whitespace one space, and "" where nothing of it can be seen
+    (``shows_something``). Cleaning what this gives gives it back, so a text that is cleaned once stays so."""
     line = " ".join(visible(text).split())
-    if not shows_something(line):
-        return ""
+    return line if shows_something(line) else ""
+
+
+def one_line(text: str, limit: int) -> str:
+    """``shown_line(text)`` for a title, a name or an extract: what is longer than ``limit`` characters is cut there and
+    ends in an ellipsis. A line of which nothing can be seen is "": a name nobody can read or click is no name, and
+    ``one_line(name, limit) or "File"`` then gives the other one."""
+    line = shown_line(text)
     # A cut inside a flag leaves a black flag and tags that no longer make one.
     return line if len(line) <= limit else _without_stray_tags(line[: limit - 1]).rstrip() + "…"
 

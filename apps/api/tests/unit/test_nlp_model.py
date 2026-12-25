@@ -4,14 +4,12 @@ that no error repeats what was sent (TXT-06)."""
 from __future__ import annotations
 
 import itertools
-import sys
 import time
-import unicodedata
 
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
-from app.kernel.text import visible
+from app.kernel.text import shown_line, visible
 from app.modules.nlp.domain import (
     LANGUAGES,
     MAX_DESCRIPTION_LENGTH,
@@ -34,7 +32,7 @@ from app.modules.nlp.domain import (
     output_tokens_for,
     part_words_for,
 )
-from app.modules.nlp.domain.model import shown, whole_line
+from app.modules.nlp.domain.model import shown
 
 SECRET = "Ada Lovelace 4111"  # what a request holds, and what no message may repeat
 # A space that is not ASCII and a variation selector after it, which selects nothing there: the kernel's rule for
@@ -116,23 +114,9 @@ def test_every_short_text_of_spaces_selectors_and_joiners_is_the_same_cleaned_tw
     differing = []
     for length in range(1, 5):
         for letters in itertools.product(alphabet, repeat=length):
-            once, line = shown("".join(letters)), whole_line("".join(letters))
-            if not (shown(once) == once == visible(once) and whole_line(line) == line == shown(line)):
+            once, line = shown("".join(letters)), shown_line("".join(letters))
+            if not (shown(once) == once == visible(once) and shown_line(line) == line == shown(line)):
                 differing.append(ascii("".join(letters)))
-    assert differing == []
-
-
-def test_the_selectors_that_go_after_a_space_are_the_kernels() -> None:
-    """The pack names the selectors once more, to take one out after a space. To the kernel a selector is what goes
-    at the start of a text and stays after a letter that is not ASCII: of the marks and the format characters, the
-    kinds a selector is of, the pack takes out after a space exactly those."""
-    differing = []
-    for code in range(sys.maxunicode + 1):
-        mark = chr(code)
-        if unicodedata.category(mark) not in ("Mn", "Me", "Cf") or visible(f"\u00e9{mark}x") != f"\u00e9{mark}x":
-            continue  # no mark, or one that never stays
-        if (visible(f"{mark}x") == "x") != (shown(f"\u00e9{NBSP}{mark}x") == f"\u00e9{NBSP}x"):
-            differing.append(f"U+{code:04X}")
     assert differing == []
 
 

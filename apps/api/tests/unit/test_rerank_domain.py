@@ -38,6 +38,8 @@ class TestAQuery:
     def test_is_read_on_one_line_without_what_hides_text(self) -> None:
         """RRK-02: the provider is sent what a person sees of the question."""
         assert clean_query("  how\u200b do\n\trefunds   work\u202e ") == "how do refunds work"
+        # U+001F is a control: it goes, as every other one but a line end does, and as a search's query loses it.
+        assert clean_query("re\x1ffunds") == "refunds"
 
     def test_has_1_to_1000_characters_once_it_is_cleaned(self) -> None:
         """RRK-02: the bound is on what is sent, so spaces around a query of 1,000 characters do not refuse it."""

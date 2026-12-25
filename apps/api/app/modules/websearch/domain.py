@@ -20,7 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
-from app.kernel.text import one_line, shows_something, visible
+from app.kernel.text import one_line, shown_line
 from app.kernel.web_address import canonical_host, web_address
 
 # Anyone signed in may search: a search reads nothing of a tenant, and its cost is bounded by limits.
@@ -51,10 +51,9 @@ class Freshness(StrEnum):
 
 
 def normalize_query(text: str) -> str:
-    """``text`` as it is searched: without the characters that hide or reorder text (``kernel.text.visible``),
-    composed (NFC), each run of whitespace one space. "" when nothing of it can be seen."""
-    query = " ".join(unicodedata.normalize("NFC", visible(text)).split())
-    return query if shows_something(query) else ""
+    """``text`` as it is searched: one line without the characters that hide or reorder text
+    (``kernel.text.shown_line``), composed (NFC). "" when nothing of it can be seen."""
+    return unicodedata.normalize("NFC", shown_line(text))
 
 
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")

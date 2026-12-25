@@ -61,7 +61,6 @@ from app.modules.scholar.domain import (
     read_orcid,
     sorted_works,
 )
-from app.modules.scholar.domain import text as domain_text
 from app.modules.scholar.domain import works as domain_works
 
 ELLIPSIS = "\u2026"
@@ -1233,37 +1232,9 @@ def _hostile_value(drawn: random.Random) -> object:
     return drawn.choice(_NOT_TEXT + _NOT_JSON) if drawn.random() < 0.2 else _hostile_text(drawn)
 
 
-_SELECTOR_AFTER_SPACE = re.compile(r"(?<=\s)[\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]+")
-
-
-def _selector_after_any_space_is_idle(text: str, limit: int) -> str:
-    """The rule the kernel is getting on another branch: a selector after a space of any kind selects nothing."""
-    return one_line(_SELECTOR_AFTER_SPACE.sub("", text), limit)
-
-
-def _never_settles(text: str, limit: int) -> str:
-    """A rule that is none: each time it is applied, a line loses its last character."""
-    return one_line(text, limit)[:-1]
-
-
-# The rule of this branch's kernel, the one it is getting, and one that no text but the empty one satisfies.
-_RULES = {
-    "this kernel": one_line,
-    "a kernel where a selector after any space is idle": _selector_after_any_space_is_idle,
-    "a kernel whose rule never settles": _never_settles,
-}
-_SETTLING = [name for name in _RULES if name != "a kernel whose rule never settles"]
-
 _WORK_TEXTS = ("title", "venue", "abstract", "volume", "issue", "pages", "publisher")
 _WORK_FIELDS = ("id", *_WORK_TEXTS, "doi", "year", "published", "url", "open_access_url", "cited_by", "retracted")
 _AUTHOR_FIELDS = ("name", "family", "given", "suffix", "orcid")
-
-
-def _under(monkeypatch: pytest.MonkeyPatch, rule: str) -> Callable[[str, int], str]:
-    """The pack's domain with ``rule`` as the kernel's ``one_line``."""
-    for module in (domain_text, domain_works):
-        monkeypatch.setattr(module, "one_line", _RULES[rule])
-    return _RULES[rule]
 
 
 def _repeated(made: Work) -> Work | None:
@@ -1275,11 +1246,9 @@ def _repeated(made: Work) -> Work | None:
 class TestWhateverIsGiven:
     """The review of 49df13c5, finding 2: ``Work.from_index``, ``Work.from_caller``, ``Author.from_index`` and
     ``Author.from_caller`` return a work, an author or ``None``, whatever they are given. ``Work`` and ``Author``
-    check their texts with the kernel's ``one_line``; on this branch that rule changes some lines once more when it is
-    applied again, so what was made plain once was refused. Every test here holds under this branch's rule and under
-    the one it is getting."""
+    check their texts with the kernel's ``one_line``, which gives back what it is given once it made it, so what was
+    made plain once is taken."""
 
-    @pytest.mark.parametrize("rule", _SETTLING)
     @pytest.mark.parametrize(
         ("given", "kept"),
         [
@@ -1292,12 +1261,9 @@ class TestWhateverIsGiven:
             ("a<br/>\ufe0fb", "a b"),
         ],
     )
-    def test_a_selector_after_a_space_of_any_kind_goes(
-        self, given: str, kept: str, rule: str, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_selector_after_a_space_of_any_kind_goes(self, given: str, kept: str) -> None:
         """The cases of the finding, by name: a variation selector after a space that is not ASCII stayed when the
         text was cleaned and went when it was checked."""
-        _under(monkeypatch, rule)
         markup = "&" in given or "<" in given
         for text in (plain_text,) if markup else (plain_text, as_text):
             assert text(given, 100) == kept
@@ -1320,13 +1286,9 @@ class TestWhateverIsGiven:
             assert repeated is not None
             assert (repeated.id, repeated.title, repeated.authors) == (kept, kept, (Author(name=kept),))
 
-    @pytest.mark.parametrize("rule", _RULES)
-    def test_a_text_that_was_made_plain_is_one_the_kernel_leaves_alone(
-        self, rule: str, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_text_that_was_made_plain_is_one_the_kernel_leaves_alone(self) -> None:
         """What ``plain_text`` and ``as_text`` return is what ``Work`` checks for: a line of at most the limit that
-        the kernel's rule, applied again, does not change. Under a rule that never settles, that is the empty text."""
-        check = _under(monkeypatch, rule)
+        the kernel's rule, applied again, does not change."""
         drawn = random.Random(20261225)
         kept = 0
         for _ in range(300):
@@ -1334,17 +1296,13 @@ class TestWhateverIsGiven:
             for limit in (MAX_SUFFIX_LENGTH, MAX_NAME_LENGTH, MAX_ABSTRACT_LENGTH):
                 for text in (plain_text, as_text):
                     line = text(value, limit)
-                    assert check(line, limit) == line, repr(value[:200])
+                    assert one_line(line, limit) == line, repr(value[:200])
                     assert len(line) <= limit
                     kept += bool(line)
-        assert (kept > 500) is (rule in _SETTLING)
+        assert kept > 500
 
-    @pytest.mark.parametrize("rule", _RULES)
-    def test_a_work_and_an_author_are_made_of_anything_or_not_at_all(
-        self, rule: str, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_work_and_an_author_are_made_of_anything_or_not_at_all(self) -> None:
         """Every field of an index's record and of a caller's work, given text of every kind and what is no text."""
-        _under(monkeypatch, rule)
         drawn = random.Random(20261226)
         works = authors = 0
         for _ in range(250):
@@ -1381,12 +1339,11 @@ class TestWhateverIsGiven:
             for work_made in (made, repeated):
                 assert work_made is None or isinstance(work_made, Work)
                 works += work_made is not None
-        assert (works > 100 and authors > 200) is (rule in _SETTLING)
+        assert works > 100
+        assert authors > 200
 
-    @pytest.mark.parametrize("rule", _SETTLING)
-    def test_a_work_that_was_made_is_made_again_of_itself(self, rule: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_a_work_that_was_made_is_made_again_of_itself(self) -> None:
         """SCH-05: what a search returned is what the citations route takes back, unchanged."""
-        _under(monkeypatch, rule)
         drawn = random.Random(20261227)
         compared = 0
         for _ in range(300):
@@ -1403,15 +1360,6 @@ class TestWhateverIsGiven:
                 assert _repeated(made) == made
                 compared += 1
         assert compared > 150
-
-    def test_under_a_rule_that_never_settles_a_text_is_left_out(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Whatever the kernel's rule is, a text is one that rule leaves alone, or it is not kept: a work without
-        an id is none, and nothing raises."""
-        _under(monkeypatch, "a kernel whose rule never settles")
-        assert plain_text("A title", MAX_TITLE_LENGTH) == as_text("A title", MAX_TITLE_LENGTH) == ""
-        assert Work.from_index(id="w1", title="A title") is None
-        assert Author.from_index(name="Ada Quillfeather") is None
-        assert Author.from_caller(family="Quillfeather", given="Ada") is None
 
     @pytest.mark.parametrize(
         "fields",

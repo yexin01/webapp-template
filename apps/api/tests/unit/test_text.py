@@ -8,7 +8,7 @@ from functools import partial
 
 import pytest
 
-from app.kernel.text import one_line, shows_something, visible
+from app.kernel.text import one_line, shown_line, shows_something, visible
 from tests.cpu_budget import within
 
 
@@ -213,6 +213,19 @@ def test_a_line_cleaned_twice_changes_nothing_more() -> None:
         once = one_line("".join(chance.choices(letters, k=14)), 9)
         assert one_line(once, 9) == once, ascii(once)
         assert once == "" or shows_something(once), ascii(once)
+
+
+def test_a_shown_line_is_one_line_of_what_can_be_seen_and_never_cut() -> None:
+    """What a query and a name are cleaned to: all of it, on one line. A control that is no line end, U+001F among
+    them, goes and parts no words."""
+    assert shown_line("  A\u200b title\r\n\ton \u00a0two\u2028lines ") == "A title on two lines"
+    assert shown_line("re\x1ffunds") == "refunds"
+    assert shown_line("x " * 1_000) == ("x " * 1_000).strip()
+
+
+@pytest.mark.parametrize("unseen", UNSEEN, ids=ascii)
+def test_a_shown_line_of_which_nothing_can_be_seen_is_empty(unseen: str) -> None:
+    assert shown_line(unseen) == ""
 
 
 def test_one_line_is_visible_text_with_single_spaces() -> None:
