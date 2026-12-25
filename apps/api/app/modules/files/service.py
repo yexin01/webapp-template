@@ -30,6 +30,7 @@ from app.kernel.errors import (
     ProviderRejectedError,
 )
 from app.kernel.events import Delivered, PutOffError, RetryLaterError
+from app.kernel.first_steps import FirstStep  # pack:first-steps
 from app.kernel.jobs import TIME_BUDGET_SECONDS
 from app.kernel.notices import Notice, Notifier
 from app.kernel.pagination import PageCursor, bounded_limit
@@ -161,6 +162,20 @@ class FileService:
         return SearchSource("files", "Files", FILE_READ, self.search_titles, "/files")
 
     # pack:app-search:end
+    # pack:first-steps:start
+    def first_step(self) -> FirstStep:
+        """A first file (STEP-01): done while ``list`` reads one in the caller's context, from the moment its upload
+        is declared (STEP-02)."""
+        return FirstStep(
+            key="files.upload",
+            title="Upload a file",
+            description="Add your first file on the files page.",
+            path="/files",
+            permission=FILE_CREATE,
+            done=lambda ctx: bool(self.list(ctx, 1, None)),
+        )
+
+    # pack:first-steps:end
     def get(self, ctx: TenantContext, file_id: UUID) -> File:
         """The file, with the caller's rights: ``NotFoundError`` for one of another user or organization."""
         authorize(ctx, FILE_READ)

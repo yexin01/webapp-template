@@ -112,7 +112,7 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 2. The pack's name is `first-steps`. `onboarding` is in the `resend` pack's files (the sender a new Resend account starts with), so the footprint check could not tell the two apart (G1, item 3); it is an alias.
 3. A list, not a wizard: steps that a person takes in any order, on the pages where the work is done. A wizard that a new account must walk through (name the workspace, invite people, pick a plan) depends on each product's sign-up and on Clerk's own screens, and is not built.
 4. That a user put the list away is stored on the server, for the user and the context, so that it is away on every device. Alternative: the browser's storage, with no table.
-5. A check that fails fails the request, and the card is then absent. Alternative: each check in a read of its own, as a search source has (G7, item 3); not taken: a check is one small read through a module's list, so what fails it fails the page's other reads as well.
+5. A check that fails fails the request, and the card is then absent; a check that the module refuses with a `403` leaves only its step out. For that, each check runs in a transaction of its own, opened by its module, and the read takes no request transaction (it has an admission gate of its own, of the same size): inside one transaction for the whole request, a refused check rolled it back and the request answered `500` (seen in a test). Alternative: a check that fails is left out too, as a search source that fails fails alone (G7, item 3); not taken: a check is one small read through a module's list, so what fails it fails the page's other reads as well.
 
 ## G12 — `import-export`
 

@@ -118,6 +118,7 @@ def build_files(
         ],
         # pack:outgoing-webhooks:end
         search_sources=[service.search_source()],  # pack:app-search
+        first_steps=[service.first_step()] if service.available else [],  # pack:first-steps
     )
     return FilesModule(service, contribution)
 

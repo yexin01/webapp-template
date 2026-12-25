@@ -18,6 +18,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **Text tools**: a text summarized, sorted into labels, read for fields or translated by the language model, each answer checked; its email addresses and its phone, card and account numbers taken out by pattern | `nlp` | [Text tools](docs/features/nlp.md) | <!-- pack:nlp -->
 | **Found by search engines, shared as a card**: `robots.txt`, a sitemap, canonical addresses, social cards and structured data; crawlers asked to leave what is behind the sign-in alone | `seo` | [Public pages for search engines](docs/features/seo.md) | <!-- pack:seo -->
 | **Feature flags**: a feature turned on for one user, one organization or a growing share of users, and off again, without a deployment | `feature-flags` | [Feature flags](docs/features/feature-flags.md) | <!-- pack:feature-flags -->
+| **A list of first steps** for a new user, taken from your modules: what to do first and what is done, on the dashboard | `first-steps` | [First steps](docs/features/first-steps.md) | <!-- pack:first-steps -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
@@ -88,6 +89,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `nlp` | `text-tools`, `text-operations` | Summarize, classify, extract from, translate and redact a text | The llm pack's model | `llm` | The nlp module: a summary, labels, fields and a translation from the model, each answer checked, and redaction by patterns, which asks no model; `TextService` for your own modules; `/text-tools`; no table | None of its own (the llm pack's) |
 | `seo` | `sitemap`, `robots`, `open-graph` | Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data | None: the app itself | - | `robots.txt` and `sitemap.xml`, made at build time from the list of public pages; canonical addresses at `APP_BASE_URL`; a social card drawn from the app's name; JSON-LD on the home page; only public pages, only in production, may be indexed; no API, no table | None (`APP_BASE_URL`) | <!-- pack:seo -->
 | `feature-flags` | `flags`, `toggles` | Turn a feature on for one user, one organization or a share of users | None: the app's own database | - | The feature_flags module: flags a module declares in code; rules for everyone, a share of users, one organization or one user; `python -m app.cli flags`, each change in the audit log; `requires_flag` for a route; `GET /api/v1/feature-flags`, `useFlag` and `<FlagGate>`; `/feature-flags`; its table ([guide](docs/features/feature-flags.md)) | None |
+| `first-steps` | `onboarding`, `getting-started`, `checklist` | A short list of first steps for a new user, taken from the modules | None: the app's own database | - | The first_steps module: the routes under `/api/v1/first-steps`; the contract by which a module says what its step is, and the steps of projects, files, the knowledge base and conversations; the dashboard's card and `/first-steps`; one table ([guide](docs/features/first-steps.md)) | None | <!-- pack:first-steps -->
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -208,6 +210,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `app_search`: one search over the rows each module says how to find <!-- pack:app-search -->
   - `nlp`: a text summarized, sorted into labels, read for fields, translated or redacted <!-- pack:nlp -->
   - `feature_flags`: the flags that modules declare, and the rules that turn them on or off <!-- pack:feature-flags -->
+  - `first_steps`: what a new user does first, each step a module's own, on the dashboard <!-- pack:first-steps -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

@@ -20,6 +20,7 @@ from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
 from app.kernel.feature_flags import FeatureFlag, Flags  # pack:feature-flags
+from app.kernel.first_steps import FirstStep  # pack:first-steps
 from app.kernel.http.agent_resources import AgentPrompt, AgentResource  # pack:mcp
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
@@ -160,6 +161,11 @@ class Contribution:
     # The flags the module declares (FLAG-01). Startup checks them: a key begins with the module's name.
     feature_flags: list[FeatureFlag] = field(default_factory=list)
     # pack:feature-flags:end
+    # pack:first-steps:start
+    # What a new user or organization does first, as this module has it (STEP-01). Composition registers each step
+    # under the module's name, and the first_steps module lists them (``app.kernel.first_steps``).
+    first_steps: list[FirstStep] = field(default_factory=list)
+    # pack:first-steps:end
 
 
 class Overrides(Mapping[str, Any]):

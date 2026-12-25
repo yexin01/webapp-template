@@ -71,6 +71,7 @@ from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.feature_flags.module import FeatureFlagsModule, build_feature_flags  # pack:feature-flags
 from app.modules.files.module import FilesModule, build_files  # pack:files
+from app.modules.first_steps.module import FirstStepsModule, build_first_steps  # pack:first-steps
 from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
@@ -119,8 +120,15 @@ class Container:
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     app_search: AppSearchModule  # pack:app-search
+    first_steps: FirstStepsModule  # pack:first-steps
     closers: list[Callable[[], None]] = field(default_factory=list)
 
+    # pack:first-steps:start
+    def module_of(self, contribution: Contribution) -> str:
+        """The name of the module whose ``contribution`` this is: the key of a first step begins with it (STEP-01)."""
+        return next(name for name, part in vars(self).items() if getattr(part, "contribution", None) is contribution)
+
+    # pack:first-steps:end
     def module_contributions(self) -> list[Contribution]:
         """The ``contribution`` of every module the container holds, in the order the fields are declared.
 
@@ -457,6 +465,10 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # module is built.
     app_search = built.add(build_app_search(settings, kernel, identity.auth, overrides))
     # pack:app-search:end
+    # pack:first-steps:start
+    # It lists the first steps of every module, registered below once every module is built.
+    first_steps = built.add(build_first_steps(kernel, identity.auth))
+    # pack:first-steps:end
     container = Container(
         settings=settings,
         kernel=kernel,
@@ -477,6 +489,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         app_search=app_search,  # pack:app-search
+        first_steps=first_steps,  # pack:first-steps
         closers=closers,
     )
     built.container = container  # from here on, the container closes what composition opened
@@ -493,6 +506,10 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         analytics_events.register(contribution.analytics_events)
         notice_kinds.register(contribution.notice_kinds)
         app_search.sources.register(contribution.search_sources)  # pack:app-search
+        # pack:first-steps:start
+        if contribution.first_steps:
+            first_steps.steps.register(container.module_of(contribution), contribution.first_steps)
+        # pack:first-steps:end
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:
@@ -557,6 +574,9 @@ def declarations(contributions: Iterable[Contribution]) -> list[tuple[str, Permi
         # pack:app-search:start
         found += [(f"search source {source.kind!r}", source.permission) for source in contribution.search_sources]
         # pack:app-search:end
+        # pack:first-steps:start
+        found += [(f"first step {step.key!r}", step.permission) for step in contribution.first_steps]
+        # pack:first-steps:end
     return found
 
 
