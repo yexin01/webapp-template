@@ -149,6 +149,7 @@ Every approved provider stays the default for its job, and the only one, except 
 | DEC-015 | Transactional email | OPEN (recorded 2026-11-04) — the provider, Resend, named by the owner on 2026-11-04; the integration is built and tested with mocks, and its defaults await the owner's confirmation | Any product email (EMAIL-01) | Owner answers the entry's questions; a sandbox run (DEC-006) |
 | DEC-016 | An MCP surface for AI agents | RESOLVED 2026-12-12 — the read-only baseline as built, off by default, with the `cat` requirement (AUTH-01), a lifetime ceiling on access tokens, read-only tool transactions and a wider sanitizer ([ADR-0005 §1](adr/0005-improvement-round-adopted-decisions.md)); since 2026-12-16 a deleted user's access token is refused once `user.deleted` is processed (AUTH-07, [ADR-0006](adr/0006-owner-answers-round-adopted-decisions.md)) | — (write tools and the root well-known path stay proposals) | Each adopter: turn it on only once the preconditions of its entry hold; a run against a Clerk development instance (DEC-006) |
 | DEC-017 | The toolkit's features: their providers, limits and defaults | OPEN (recorded 2026-12-22) — the owner asked for the features that day; how each is built was adopted by delegation ([ADR-0009](adr/0009-toolkit-features.md)); tested with mocks and locally | Tools of the assistant that change something; any "sandbox-tested" claim | Owner confirms or reverses the items of ADR-0009 and answers its questions; sandbox runs (DEC-006) |
+| DEC-018 | The integrations round: more packs, API keys, two operator capabilities, and what agents take from the repository | OPEN (recorded 2026-12-26) — the owner asked for the round on 2026-12-25; what was built, and how, was adopted by delegation ([ADR-0010](adr/0010-integrations-round.md)); tested with mocks and locally | A second way to authenticate, and the operator capabilities of the `flags` and `backoffice` packs (ADM-02), as anything but adopted by delegation; any "sandbox-tested" claim | Owner confirms or reverses the items of ADR-0010 and answers its questions |
 
 ### 3.3 Decision entries
 
@@ -573,6 +574,23 @@ Every approved provider stays the default for its job, and the only one, except 
 - **Resolution criteria:** ADR-0009 records the answers, and §10.1, §10.3 to §10.9 and their rows of §21 are updated.
 - **Interim rule:** the features as built, each in `mock` mode until its keys are set; tools that only read; every provider reported as `mocked`.
 
+#### DEC-018 — The Integrations Round
+
+- **Status:** OPEN — recorded 2026-12-26. The round is the owner's: on 2026-12-25 the owner asked for "every possible integration and optimization", "all the integrations and functions any webapp should be able to provide", inspiration from other toolkits and MCP servers, and a repository that any coding agent can be pointed to and take from, "depending on what they need (which tool or which combo)". Which features that means, and how each is built, was handed over: the choices are recorded in [ADR-0010](adr/0010-integrations-round.md), adopted by delegation.
+- **Owner:** Repository owner (what the template ships, and its defaults); each adopter (which packs, and their settings).
+- **Blocks:** treating as decided what is only adopted: API keys as a second way to authenticate beside a session (§10.10), and the two operator capabilities the round adds, managing feature flags (§10.12) and reading the operators' console (§10.13), which ADM-02 puts under a register entry and approval. Any "sandbox-tested" or "live-tested" claim (DEC-006).
+- **Rationale:** a key is a credential the application issues itself; an operator capability reaches across tenants; a connector sends what a model wrote to another system; a container image is a second way to deploy. Each changes the security posture or the obligations of whoever runs the app, so each is written down and kept open.
+- **Options:** for every feature, the choice made and what was weighed against it are in ADR-0010, G1 to G11.
+- **Questions:**
+  1. Should the template ship API keys at all, and on by default once the pack is kept?
+  2. May operators manage feature flags and read the console, under the operator policy of DEC-014 as it stands?
+  3. May the assistant use tools of servers an operator names, each declared read-only by its server (DEC-017 keeps this application's own tools read-only)?
+  4. Which of what was left out does the owner want next: translations, account deletion and export, a consent banner, an organization plan, product email, tools that change something (ADR-0010, "What was not built, on purpose")?
+- **Impact:** seven packs (`api-keys`, `audit`, `flags`, `backoffice`, `site`, `connectors`, `docker`), the kernel contracts they need, the template's own tooling for agents (REPO-15 to REPO-20), configuration, the data inventory, and the threat model (T-35 to T-43).
+- **Required evidence:** the owner's answers; for connectors, a run against a real server (DEC-006).
+- **Resolution criteria:** ADR-0010 records the answers, and §10.10 to §10.16, REPO-15 to REPO-20 and their rows of §21 are updated.
+- **Interim rule:** the features as built; each can be left out when an app is made (REPO-14), and API keys, connectors and the two operator capabilities can be turned off by a setting.
+
 ---
 
 ## 4. System Architecture
@@ -790,6 +808,12 @@ Since ADR-0003, the API layers below apply **inside every feature module** (`app
 - **REPO-12** `.gitignore` excludes dependencies, build output, caches, environment files, keys, local tool state, and raw test and performance artifacts.
 - **REPO-13** An initialized copy carries no template history. On its first run `pnpm init-template` removes the template's own records (`proofs/`, `docs-notes/`, and the files in `dev-docs/evidence/`) and, since 2026-12-19, its own tooling (the internal `template` pack: the design notes and plans, the footprint check, the selection runs and CI's `compose` job), replaces `AGENTS.md` with an adopter version that records the integrations kept and left out (REPO-14), keeps this specification and the ADRs as inherited reference under a banner, drops the template-only prose, and turns links to removed files, and to headings a removal deleted, into plain text, so `pnpm check:links` passes. The integrations are picked on that run: a finished copy is never touched again, the same `--with` changes nothing, and another is refused, also after a run that stopped part-way. `--keep-template-material` opts out of all of this, except that the integrations left out are still removed, and their record is appended to the kept `AGENTS.md`.
 - **REPO-14** The optional integrations are selectable (since 2026-12-19; [ADR-0007](adr/0007-composable-integrations.md)). Each is a pack of the manifest `scripts/lib/packs.mjs`, one job. Billing (Stripe), error monitoring (Sentry), product analytics (PostHog) and transactional email (Resend) have their provider fixed; for language models, web search, page reading and file storage a setting picks one of those the pack ships ([DEC-017](#33-decision-entries)); the MCP surface for AI agents, the knowledge base, the assistant, notifications and outgoing webhooks have no provider of their own. The owner confirmed on 2026-12-22 that billing and transactional email are among them, and that every pack is kept when none is named ([ADR-0007](adr/0007-composable-integrations.md), C9 and C3). Clerk, PostgreSQL and Supabase, the web app and the API, and the Vercel configuration are the core. A pack may require other packs (`requires`, since 2026-12-22): one that names a pack no manifest holds, itself, the template's tooling or a cycle is refused. `pnpm init-template --with <names>` keeps the named packs and the packs those require, and removes every trace of the others (the files each owns, its marked regions, its tagged settings, its dependencies, its JSON entries and its migrations), then relocks, installs, formats and regenerates the contract, raising `API_VERSION` when the removal broke it (API-09); without `--with` every pack is kept. The footprint check (`pnpm check:packs`, a step of `pnpm verify`) fails when a pack's code or text appears outside the places its manifest entry and its markers name, or those of a pack that requires it. In the template, `pnpm pack:show <name>` prints what a pack consists of, with `--json` for a coding agent that adds it to another app, and `--summary` and then one shared file at a time for a pack too large to read in one go. Each supported selection (`SELECTIONS`: the core alone, each pack left out alone with the packs that require it, and Clerk with Stripe and Sentry) passes every gate on a trimmed copy as init delivers it, and then with a generated module (`pnpm test:compose`, CI job `compose`). The catalogue is in `README.md` and `pnpm init-template --list`.
+- **REPO-15** *(The catalogue: the `agent-kit` lane.)*
+- **REPO-16** *(`pnpm pack:take`: the `agent-kit` lane.)*
+- **REPO-17** *(The toolkit's MCP server: the `agent-kit` lane.)*
+- **REPO-18** *(Entry files for coding agents: the `agent-entry` lane.)*
+- **REPO-19** *(Agent skills: the `agent-entry` lane.)*
+- **REPO-20** *(A dev container: the `agent-entry` lane.)*
 
 ---
 
@@ -1186,6 +1210,34 @@ The assistant is the agent inside the application. Agents outside it reach the A
 - **HOOK-07** Deliveries are listed for 30 days, and each can be sent again. A test event can be sent at any time. Tests and redeliveries are limited to 10 a minute per user, both together.
 - **HOOK-08** `OUTGOING_WEBHOOKS_MODE` follows ENV-02: `mock` records deliveries and sends nothing. Startup refuses `sandbox` or `live` without the signing key. Addresses and bodies are in no log line: only the delivery's ID, the event's name, the status and the duration.
 
+### 10.10 API keys (the `api-keys` pack, DEC-018)
+
+*(Requirements KEY-01 onward: the `keys` lane.)*
+
+### 10.11 Reading the audit log (the `audit` pack, DEC-018)
+
+*(Requirements AUD-01 onward: the `audit` lane.)*
+
+### 10.12 Feature flags (the `flags` pack, DEC-018)
+
+*(Requirements FLAG-01 onward: the `flags` lane.)*
+
+### 10.13 The operators' console (the `backoffice` pack, DEC-018)
+
+*(Requirements BKO-01 onward: the `backoffice` lane.)*
+
+### 10.14 The public site (the `site` pack, DEC-018)
+
+*(Requirements SITE-01 onward: the `site` lane.)*
+
+### 10.15 Connectors (the `connectors` pack, DEC-018)
+
+*(Requirements CONN-01 onward: the `connectors` lane.)*
+
+### 10.16 Containers (the `docker` pack, DEC-018)
+
+*(Requirements HOST-01 onward: the `docker` lane.)*
+
 ---
 
 ## 11. Observability and Privacy
@@ -1342,6 +1394,15 @@ A successful scan is evidence only of the checks it performed. It is never a gua
 | T-32 | One owner's files, passages or conversations reach another | 1, 2, 3 | FILE-04, RAG-01, AST-01, TEN-01 to TEN-06, DB-06; signed addresses that expire (FILE-02, FILE-07). Residual: a signed address works for whoever holds it until it expires | The rows of FILE-04, RAG-01 and AST-01 in §21; the row-level security tests |
 | T-33 | Cost abuse of a paid provider: searches, rendered pages, tokens | 1, 3 | WEB-03, SCR-05, LLM-15, LLM-17, RAG-08, AST-02, with a day's number for each user and one for everyone. Residual: calls under way may pass a budget by their own size; a crowd of accounts shares everyone's day, which only a per-IP rule bounds; and an instance's places for work that waits for a provider have no share per person, so one person can hold all of them for a while (more places, or fewer calls a minute, is the operator's remedy) | The rows of those requirements in §21 |
 | T-34 | An outgoing webhook is aimed at an internal address, tells one customer about another, or is forged by a third party | 1, 8 | HOOK-01, HOOK-02, HOOK-03, HOOK-05, SCR-01. Residual: a receiver that does not check the signature can be deceived; nobody proves an address is theirs; and sending runs on the places for slow events (ARCH-15), shared by all owners and modules, so one owner whose many deliveries each take a few seconds, who has many such endpoints, or who sends tests and redeliveries (they pass the wait on purpose: 10 a minute for each user, up to 10 seconds each) can make others' slow work wait, never an event that is not slow (what finds no place goes to a later pass or to `drain-outbox`; a queue per owner is what an app with that load would add) | The rows of those requirements in §21 |
+| T-35 | *(the `keys` lane)* | | | |
+| T-36 | *(the `keys` lane)* | | | |
+| T-37 | *(the `audit` lane)* | | | |
+| T-38 | *(the `flags` lane)* | | | |
+| T-39 | *(the `backoffice` lane)* | | | |
+| T-40 | *(the `site` lane)* | | | |
+| T-41 | *(the `connectors` lane)* | | | |
+| T-42 | *(the `connectors` lane)* | | | |
+| T-43 | *(the `docker` lane)* | | | |
 
 Update this model whenever an endpoint, integration, data category, trust boundary, or deployment component is added.
 
@@ -1823,6 +1884,64 @@ The requirements are in [§24](#24-developer-system-factory), and the status is 
 | FAC-22 | Product mode | — | B | P5 | NOT VERIFIED (not built: P5) |
 | FAC-23 | `--with factory` | — | B | P6; composable-integrations merged into `main` | NOT VERIFIED (not built: P6) |
 | FAC-24 | The improvement program | — | B | P7; v1 accepted | NOT VERIFIED (not built: P7) |
+
+### The integrations round (2026-12-26)
+
+The requirements are in §10.10 to §10.16 and REPO-15 to REPO-20, and the record is [`2026-12-26-integrations-round.md`](evidence/2026-12-26-integrations-round.md). `PASS` has the meaning it has above: run locally, with every other system mocked.
+
+#### API keys
+
+| Requirements | Summary | Verification | Gate | Blocked by | Status |
+|---|---|---|---|---|---|
+| *(the `keys` lane)* | | | | | |
+
+#### Reading the audit log
+
+| Requirements | Summary | Verification | Gate | Blocked by | Status |
+|---|---|---|---|---|---|
+| *(the `audit` lane)* | | | | | |
+
+#### Feature flags
+
+| Requirements | Summary | Verification | Gate | Blocked by | Status |
+|---|---|---|---|---|---|
+| *(the `flags` lane)* | | | | | |
+
+#### The operators' console
+
+| Requirements | Summary | Verification | Gate | Blocked by | Status |
+|---|---|---|---|---|---|
+| *(the `backoffice` lane)* | | | | | |
+
+#### The public site
+
+| Requirements | Summary | Verification | Gate | Blocked by | Status |
+|---|---|---|---|---|---|
+| *(the `site` lane)* | | | | | |
+
+#### Connectors
+
+| Requirements | Summary | Verification | Gate | Blocked by | Status |
+|---|---|---|---|---|---|
+| *(the `connectors` lane)* | | | | | |
+
+#### Containers
+
+| Requirements | Summary | Verification | Gate | Blocked by | Status |
+|---|---|---|---|---|---|
+| *(the `docker` lane)* | | | | | |
+
+#### The catalogue, `pack:take` and the toolkit's MCP server
+
+| Requirements | Summary | Verification | Gate | Blocked by | Status |
+|---|---|---|---|---|---|
+| *(the `agent-kit` lane)* | | | | | |
+
+#### Skills, entry files and a dev container
+
+| Requirements | Summary | Verification | Gate | Blocked by | Status |
+|---|---|---|---|---|---|
+| *(the `agent-entry` lane)* | | | | | |
 
 ## 22. Required Handoff Report
 
