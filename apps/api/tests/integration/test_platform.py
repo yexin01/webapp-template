@@ -626,7 +626,10 @@ def test_a_readiness_flood_holds_one_thread_and_liveness_stays_fast(make_harness
                                 tg.start_soon(ready)
                             while not checking.is_set():
                                 await anyio.sleep(0.01)
-                            await anyio.wait_all_tasks_blocked()  # every caller has arrived, and waits
+                            # Every caller has arrived, and waits. That holds while /ready awaits nothing before
+                            # the shared check: a caller that first waited for something else would count as
+                            # arrived here, and could start a second check once this one is let go.
+                            await anyio.wait_all_tasks_blocked()
                             held_by_the_flood = int(threads.borrowed_tokens)
                             with anyio.move_on_after(NEVER_ANSWERS_SECONDS):
                                 async with no_request_thread_free():
