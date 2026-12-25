@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -572,4 +572,27 @@ test("importing the script runs nothing", () => {
   assert.equal(result.stdout.trim(), "imported");
   assert.equal(result.stderr, "");
   assert.equal(result.status, 0);
+});
+
+// The hook's fallback gives the scanner `git diff` on stdin. A developer's diff tool (diff.external) would replace that
+// text with its own, which can wrap a key apart or leave the change out, and the commit would go through.
+test("the hook hands the scanner git's own diff, whatever diff tool the developer configured", { skip: skipOnWindows }, (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hook-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repoDir = path.join(dir, "repo");
+  const bin = path.join(dir, "bin");
+  const git = (...args) => assert.equal(spawnSync("git", args, { cwd: repoDir, env: isolated }).status, 0, args.join(" "));
+  const isolated = { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
+  for (const folder of [repoDir, bin]) mkdirSync(folder);
+  // A Docker that is running and keeps what it is given to scan.
+  writeFileSync(path.join(bin, "docker"), `#!/bin/sh\n[ "$1" = run ] && cat > '${dir}/scanned'\nexit 0\n`);
+  writeFileSync(path.join(bin, "differ"), "#!/bin/sh\nexit 0\n");
+  for (const tool of ["docker", "differ"]) chmodSync(path.join(bin, tool), 0o755);
+  git("init", "-q");
+  git("config", "diff.external", path.join(bin, "differ"));
+  writeFileSync(path.join(repoDir, "app.py"), 'marker = "what-the-scanner-must-see"\n');
+  git("add", "app.py");
+  const run = spawnSync("sh", [hook], { cwd: repoDir, env: isolated, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(readFileSync(path.join(dir, "scanned"), "utf8"), /^\+marker = "what-the-scanner-must-see"$/m);
 });
