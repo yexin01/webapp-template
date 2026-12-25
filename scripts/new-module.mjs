@@ -468,6 +468,13 @@ const tsFiles = [...Object.keys(files).filter((f) => /\.tsx?$/.test(f)), "apps/w
 const tsOk = run("pnpm", ["exec", "prettier", "--write", ...tsFiles], "apps/web");
 if (!pyOk || !tsOk) console.warn("Formatting was skipped; run `pnpm lint` and fix any style findings.");
 
+// Step 5, as docs/architecture.md ("Adding a feature", step 3) says it. A line of its own each, so that a copy without
+// a pack prints no word of what it lacks.
+const modelling = [
+  `  5. Replace the placeholder description in ${api}/__init__.py and model your real fields; change the`,
+  "     payloads of the module's requests in apps/api/tests/integration/test_contract_conformance.py to match.",
+  `     The assistant's model reads what ${api}/tools.py returns: add a field there only if it may see it.`, // pack:assistant
+];
 console.log(`
 Next steps:
   1. pnpm db:migrate             # create app.${name} locally
@@ -475,8 +482,7 @@ Next steps:
   3. pnpm test                   # the generated tests: tests/integration/test_${name}.py and the panel test
   4. Mount <${M}Panel /> from "@/features/${tokens.__path__}" in a page (for example the dashboard); it takes no props.
      A new page requires sign-in; only paths listed in apps/web/src/lib/page-access.ts are public.
-  5. Replace the placeholder description in ${api}/__init__.py and model your real fields; change the
-     payloads of the module's requests in apps/api/tests/integration/test_contract_conformance.py to match.
+${modelling.join("\n")}
   6. For a new action, declare its Permission in domain.py and evaluate it in the use case, then add a flag
      for it to Capabilities (domain.py), service.capabilities, ${Entity}Capabilities (routes.py) and the panel.
      The panel shows actions from the list's "can", never from a role.
