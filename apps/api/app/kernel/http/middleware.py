@@ -78,8 +78,7 @@ class UnhandledExceptionMiddleware:
 
 def _route_template(scope: Scope) -> str:
     """The template of the route that took the request, with the prefixes of the routers that include it (FastAPI
-    records it on its scope: the route itself keeps its own path alone, as Sentry's FastAPI integration reads it
-    too), or ``unmatched``."""
+    records it on its scope: the route itself keeps its own path alone), or ``unmatched``."""
     effective = scope.get("fastapi", {}).get("effective_route_context")
     return getattr(effective, "path", None) or getattr(scope.get("route"), "path", None) or "unmatched"
 
