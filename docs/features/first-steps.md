@@ -262,7 +262,7 @@ What to put in place elsewhere:
 4. **The table** `app.first_steps_dismissals` holds `user_id`, `org_id` (empty for the personal workspace) and when; one row for a user and a workspace. Its row-level policies let a user read, add and delete their own rows of the workspace they are in, and in an organization only while they are a member; nobody may change a row. A row goes when its user's or organization's row is deleted.
 5. **In the browser** the card reads the list when the dashboard is shown, for the active workspace, and again when a panel says that what a step asks for appeared or went. While it reads again it keeps the last answer; if that read fails, it goes. Any failure, the card's own drawing included, leaves the dashboard without it.
 
-**What it costs.** One read of one row for each step, at most twelve, and one for the dismissal, each in a short transaction of its own: a lookup by the owner's index, as the module's list is.
+**What it costs.** Each step, at most twelve, asks its module's list for one row, and one more read asks for the dismissal. Each is a short transaction of its own, and costs what a first page of that list costs.
 
 ## Edge cases handled
 

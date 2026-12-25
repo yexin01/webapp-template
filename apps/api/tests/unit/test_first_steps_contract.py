@@ -72,7 +72,19 @@ def test_a_key_is_two_lower_case_words_joined_by_one_dot(key: str) -> None:
 @pytest.mark.parametrize("field", ["title", "description"])
 @pytest.mark.parametrize(
     "text",
-    ["", "  ", "two\nlines", " spaced", "spaced ", "two  spaces", "hidden\u202etext", "zero\u200bwidth", "x" * 201],
+    [
+        "",
+        "  ",
+        "two\nlines",
+        " spaced",
+        "spaced ",
+        "two  spaces",
+        "hidden\u202etext",
+        "zero\u200bwidth",
+        "x" * 201,
+        "\u200d",  # a joiner alone shows nothing
+        "\u0301",  # nor does an accent alone
+    ],
 )
 def test_a_title_and_a_description_are_plain_text_on_one_line(field: str, text: str) -> None:
     with pytest.raises(ValueError, match=field):
