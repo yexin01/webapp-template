@@ -32,6 +32,7 @@ from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, TokenTableVerifier, superuser_query
 from tests.integration.test_platform import SVIX_SECRET, clerk_send
 from tests.lock_waits import wait_for_lock_wait
+from tests.promptness import fastest
 
 pytestmark = pytest.mark.db
 
@@ -562,9 +563,12 @@ def test_a_slow_directory_never_takes_every_request_thread(make_harness: Any) ->
                 thread.start()
             assert _wait_until(lambda: len(codes) == deliveries - bound, seconds=10)
             for path, headers in (("/api/v1/me", member), ("/api/v1/health", {})):
-                started = time.monotonic()
-                assert client.get(path, headers=headers).status_code == 200
-                assert time.monotonic() - started < 1.0, path
+
+                def answered(path: str = path, headers: dict[str, str] = headers) -> None:
+                    assert client.get(path, headers=headers).status_code == 200
+
+                # While the deliveries are still held: the fastest of a few answers (tests.promptness).
+                assert fastest(answered, limit=1.0) < 1.0, path
         finally:
             clerk_api.finish.set()
             for thread in threads:

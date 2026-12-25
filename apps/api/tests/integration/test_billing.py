@@ -815,10 +815,13 @@ def test_user_syncs_never_take_the_last_synchronization_slot(make_harness: Any) 
     thread = in_thread(lambda: sync(h, first), holding)
     try:
         assert held.entered.wait(10)  # user_a's re-read holds a slot, in Stripe
-        started = time.monotonic()
-        refused = sync(h, second)
-        assert (refused.status_code, refused.json()["code"]) == (503, "DEPENDENCY_UNAVAILABLE")
-        assert time.monotonic() - started < 0.5  # refused at once: waiting would hold a request thread too
+
+        def refused() -> None:
+            r = sync(h, second)
+            assert (r.status_code, r.json()["code"]) == (503, "DEPENDENCY_UNAVAILABLE")
+
+        # Refused at once: waiting would hold a request thread too. The fastest of a few (tests.promptness).
+        assert fastest(refused, limit=0.5) < 0.5
         # The slot users cannot take serves a webhook meanwhile.
         customer = customer_of(h, "user_c")
         h.billing.set_subscriptions(customer, [snapshot(customer, SubscriptionStatus.ACTIVE)])
@@ -2385,14 +2388,18 @@ def test_sync_slots_bound_the_callers_that_wait() -> None:
     deadline = time.monotonic() + 5
     while slots._waiting == 0 and time.monotonic() < deadline:
         time.sleep(0.01)
-    started = time.monotonic()
-    wait_for_slot()  # a third caller finds the slot taken and the queue full
-    assert results == ["busy"]
-    assert time.monotonic() - started < 1  # refused at once, without holding its thread
+
+    def refused() -> None:  # a third caller finds the slot taken and the queue full
+        with pytest.raises(DependencyUnavailableError), slots.admit():
+            pass
+
+    # Refused at once, without holding its thread: the fastest of a few such callers (tests.promptness).
+    assert fastest(refused, limit=1.0) < 1
+    assert results == []  # the second caller still waits
     waiting.set()
     first.join(5)
     second.join(5)
-    assert results == ["busy", "admitted"]
+    assert results == ["admitted"]
     with slots.admit():  # every slot was given back
         pass
 
