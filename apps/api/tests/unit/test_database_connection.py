@@ -3,6 +3,7 @@ login role (DEC-008)."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -210,3 +211,18 @@ def test_an_unknown_app_env_is_named_and_is_no_traceback(
     output = capsys.readouterr()
     assert "Invalid configuration: APP_ENV must be" in output.err
     assert "4821" not in output.err + output.out
+
+
+def test_a_settings_file_that_is_not_text_is_not_called_an_app_env_fault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a value APP_ENV cannot hold is an APP_ENV fault. A .env saved in another encoding keeps its own error,
+    which names the byte: the sentence about APP_ENV would send its reader to a line that is right."""
+    env_file = tmp_path / ".env"
+    env_file.write_bytes(b"APP_ENV=local\nNOTE=caf\xe9\n")  # Latin-1, as an old editor saves it
+    monkeypatch.setitem(DatabaseSettings.model_config, "env_file", env_file)
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app:fake-pw@127.0.0.1:1/app")
+
+    with pytest.raises(UnicodeDecodeError):
+        load_database_url()

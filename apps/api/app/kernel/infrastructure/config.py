@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlsplit
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.kernel.infrastructure.db import REQUEST_THREADS
@@ -481,8 +481,9 @@ class DatabaseSettings(BaseSettings):
 def _database_settings() -> DatabaseSettings:
     try:
         return DatabaseSettings()
-    except ValueError as exc:
-        # The only field a value can fail: the URLs are checked for what they are by their loaders.
+    except ValidationError as exc:
+        # The only field a value can fail: the URLs are checked for what they are by their loaders. Nothing wider is
+        # caught: a .env that is not UTF-8 raises a ValueError too, and that is no fault of APP_ENV.
         names = ", ".join(environment.value for environment in AppEnv)
         raise ConfigError(f"Invalid configuration: APP_ENV must be one of {names}") from exc
 
