@@ -737,6 +737,24 @@ def test_citations_outside_the_bounds_are_refused(harness: Harness, body: dict[s
     assert answer(refused) == (422, "VALIDATION_FAILED")
 
 
+def test_an_organizations_routes_have_the_same_bounds_and_what_they_refuse_counts_nowhere(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """SCH-02, SCH-03: under an organization a request is read as on the personal routes."""
+    index = Index(found=work("w1"))
+    h = make_harness({"scholar_searches_per_user_per_minute": 1}, scholar_index=index)
+    alice = member(h)
+    for operation, body in (
+        ("search", {"query": "ok", "count": 26}),
+        ("lookup", {"doi": "not a doi"}),
+        ("citations", {"works": [WORK] * 51, "style": "apa"}),
+    ):
+        refused = h.client.post(f"{ORGANIZATION}/{operation}", json=body, headers=alice)
+        assert answer(refused) == (422, "VALIDATION_FAILED"), operation
+    assert index.calls == 0
+    assert search(h, alice, ORGANIZATION).status_code == 200  # the one search of this minute was not used up
+
+
 def test_fifty_works_with_fifty_authors_each_are_cited(harness: Harness) -> None:
     """SCH-02: the bounds themselves are inside."""
     authors = [{"family": f"Family{n}", "given": "Given"} for n in range(50)]
