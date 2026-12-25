@@ -328,6 +328,25 @@ describe("api client", () => {
   });
   // pack:outgoing-webhooks:end
 
+  // pack:app-search:start
+  it.each([
+    ["the caller's own", null, "/api/v1/search"],
+    ["an organization's", "org_1", "/api/v1/orgs/org_1/search"],
+  ])(
+    "sends a search over %s rows as a POST, with the words in its body only",
+    async (_whose, orgId, address) => {
+      const fetchMock = mockFetch(200, { groups: [] });
+      const client = createApiClient(async () => "t");
+      await expect(client.appSearch(orgId, { query: "road map", limit: 5 })).resolves.toEqual({ groups: [] });
+      // FIND-03: what a person looks for is in no address, so it reaches no access log.
+      expect(requestedUrls).toEqual([address]);
+      const request = sentRequest(fetchMock);
+      expect(request.method).toBe("POST");
+      expect(await request.text()).toBe(JSON.stringify({ query: "road map", limit: 5 }));
+    },
+  );
+  // pack:app-search:end
+
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });
@@ -373,6 +392,54 @@ describe("api client", () => {
   });
   // pack:scrape:end
 
+  // pack:scholar:start
+  it.each([
+    ["personal", null, "/api/v1/scholar"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/scholar"],
+  ])(
+    "sends a %s search, lookup and citations of scholarly works with what was entered in the body",
+    async (_context, orgId, base) => {
+      const fetchMock = mockFetch(200, {});
+      const client = createApiClient(async () => "t");
+      const search: Schemas["ScholarSearchRequest"] = {
+        query: "tides?",
+        count: 10,
+        year_from: 2019,
+        year_to: null,
+        open_access: true,
+        sort: "newest",
+      };
+      const cite: Schemas["ScholarCitationsRequest"] = {
+        works: [
+          {
+            id: "w1",
+            title: "Tides: an overview",
+            abstract: "",
+            authors_left_out: 0,
+            issue: "",
+            pages: "",
+            publisher: "",
+            type: "article",
+            venue: "",
+            volume: "",
+          },
+        ],
+        style: "apa",
+      };
+      await client.scholarSearch(orgId, search);
+      await client.scholarLookup(orgId, "https://doi.org/10.5555/w1?x=secret");
+      await client.scholarCitations(orgId, cite);
+      // Never in the URL, which servers log.
+      expect(requestedUrls).toEqual([`${base}/search`, `${base}/lookup`, `${base}/citations`]);
+      const bodies = [search, { doi: "https://doi.org/10.5555/w1?x=secret" }, cite];
+      for (const [index, body] of bodies.entries()) {
+        const request = sentRequest(fetchMock, index);
+        expect(request.method).toBe("POST");
+        expect(await request.text()).toBe(JSON.stringify(body));
+      }
+    },
+  );
+  // pack:scholar:end
   // pack:nlp:start
   it.each([
     ["personal", null, "/api/v1/nlp"],
@@ -987,6 +1054,28 @@ describe("api client", () => {
   });
 
   // pack:rerank:end
+  // pack:scholar:start
+  it("gives a search and a lookup of scholarly works, which wait for an index, the longer deadline, and citations the usual one", async () => {
+    const found = { results: [], provider: "mock" };
+    vi.stubGlobal("fetch", fetchAnswering(80, found));
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    const search: Schemas["ScholarSearchRequest"] = {
+      query: "tides",
+      count: 10,
+      open_access: false,
+      sort: "relevance",
+    };
+    await expect(api.scholarSearch(null, search)).resolves.toEqual(found);
+    await expect(api.scholarSearch("org_acme", search)).resolves.toEqual(found);
+    await expect(api.scholarLookup(null, "10.5555/w1")).resolves.toEqual(found);
+    await expect(api.scholarLookup("org_acme", "10.5555/w1")).resolves.toEqual(found);
+    // The server writes citations itself: nothing is waited for longer than any other request.
+    const cite: Schemas["ScholarCitationsRequest"] = { works: [], style: "bibtex" };
+    await expect(api.scholarCitations(null, cite)).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(api.scholarCitations("org_acme", cite)).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+
+  // pack:scholar:end
   // pack:nlp:start
   it("gives the text operations that wait for a model the longer deadline, and the others the default", async () => {
     vi.stubGlobal("fetch", fetchAnswering(80, {}));
@@ -1045,6 +1134,14 @@ describe("api client", () => {
       ["unreadNotifications", (api, readOptions) => api.unreadNotifications(readOptions)],
       ["notificationPreferences", (api, readOptions) => api.notificationPreferences(readOptions)],
       // pack:notifications:end
+      // pack:app-search:start
+      // A POST that only reads: the search box aborts the search it replaces.
+      ["appSearch", (api, readOptions) => api.appSearch(null, { query: "ab", limit: 5 }, readOptions)],
+      [
+        "appSearch of an organization",
+        (api, readOptions) => api.appSearch("org_1", { query: "ab", limit: 5 }, readOptions),
+      ],
+      // pack:app-search:end
     ];
     const api = () => createApiClient(async () => "t", { timeoutMs: 5_000 });
     /**
@@ -1319,6 +1416,11 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
     expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
     // pack:scrape:end
+    // pack:scholar:start
+    expectTypeOf<Result<"scholarSearch">>().toEqualTypeOf<Schemas["ScholarSearchResponse"]>();
+    expectTypeOf<Result<"scholarLookup">>().toEqualTypeOf<Schemas["ScholarLookupResponse"]>();
+    expectTypeOf<Result<"scholarCitations">>().toEqualTypeOf<Schemas["ScholarCitationsResponse"]>();
+    // pack:scholar:end
     // pack:nlp:start
     expectTypeOf<Result<"textLanguages">>().toEqualTypeOf<Schemas["LanguageList"]>();
     expectTypeOf<Result<"summarizeText">>().toEqualTypeOf<Schemas["SummaryOut"]>();
@@ -1335,6 +1437,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"notificationPreferences">>().toEqualTypeOf<Schemas["NotificationPreferences"]>();
     expectTypeOf<Result<"setNotificationPreference">>().toEqualTypeOf<Schemas["NotificationPreference"]>();
     // pack:notifications:end
+    expectTypeOf<Result<"appSearch">>().toEqualTypeOf<Schemas["AppSearchResponse"]>(); // pack:app-search
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();
@@ -1372,6 +1475,11 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Args<"unreadNotifications">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"notificationPreferences">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     // pack:notifications:end
+    // pack:app-search:start
+    expectTypeOf<Args<"appSearch">>().toEqualTypeOf<
+      [orgId: string | null, body: Schemas["AppSearchRequest"], readOptions?: ReadOptions]
+    >();
+    // pack:app-search:end
     expectTypeOf<Args<"textLanguages">>().toEqualTypeOf<[readOptions?: ReadOptions]>(); // pack:nlp
     expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
   });

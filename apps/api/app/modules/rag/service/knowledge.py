@@ -25,6 +25,7 @@ from app.kernel.errors import (
 )
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
+from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.kernel.text import one_line, visible
 from app.modules.files.api import FileService, FileStatus
@@ -135,6 +136,20 @@ class KnowledgeService:
             documents = t.repo.list(ctx, bounded_limit(limit), after)
         return [self._presented(ctx, document) for document in documents]
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The documents the list shows whose title holds every word of ``query``, the best first (FIND-02,
+        FIND-04)."""
+        authorize(ctx, KNOWLEDGE_READ)
+        with self._tx.as_tenant(ctx) as t:
+            return t.repo.search_titles(ctx, query, bounded_limit(limit))
+
+    def search_source(self) -> SearchSource:
+        """How the search finds documents by their title (FIND-01). No page opens one document by its address: a
+        hit opens the knowledge base, which lists them."""
+        return SearchSource("documents", "Knowledge base", KNOWLEDGE_READ, self.search_titles, "/knowledge")
+
+    # pack:app-search:end
     def get(self, ctx: TenantContext, document_id: UUID) -> Document:
         """``NotFoundError`` for a document of another user or organization."""
         authorize(ctx, KNOWLEDGE_READ)

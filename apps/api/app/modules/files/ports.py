@@ -10,6 +10,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.files.domain import (
     Extraction,
@@ -110,6 +111,8 @@ class FileRepository(Protocol):
     # -- A request, in its tenant (app_api) --------------------------------------------------------------------------
 
     def list(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> list[File]: ...
+
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]: ...  # pack:app-search
 
     def get(self, ctx: TenantContext, file_id: UUID) -> File | None: ...
 

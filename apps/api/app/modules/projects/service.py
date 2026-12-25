@@ -10,6 +10,7 @@ from app.kernel.errors import DependencyUnavailableError, NotFoundError
 from app.kernel.events import Delivered
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Analytics, Transactions, Tx
+from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.projects.domain import (
     PROJECT_CREATE,
@@ -33,6 +34,20 @@ class ProjectService:
         with self._tx.as_tenant(ctx) as t:
             return t.repo.list(ctx, bounded_limit(limit), after)
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The context's projects whose name holds every word of ``query``, for the search over the application's
+        rows: what ``list`` reads, narrowed by name (FIND-02)."""
+        authorize(ctx, PROJECT_READ)
+        with self._tx.as_tenant(ctx) as t:
+            return t.repo.search_titles(ctx, query, bounded_limit(limit))
+
+    def search_source(self) -> SearchSource:
+        """How projects are found (FIND-01). A hit opens the dashboard, which lists them: no page opens one project
+        by its address."""
+        return SearchSource("projects", "Projects", PROJECT_READ, self.search_titles, "/dashboard")
+
+    # pack:app-search:end
     def capabilities(self, ctx: TenantContext) -> Capabilities:
         """The UI shows actions from this, never from a role: one flag per action a route enforces."""
         return Capabilities(create=is_allowed(ctx, PROJECT_CREATE), delete=is_allowed(ctx, PROJECT_DELETE))

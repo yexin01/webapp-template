@@ -63,6 +63,7 @@ from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
+from app.modules.app_search.module import AppSearchModule, build_app_search  # pack:app-search
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
@@ -81,6 +82,7 @@ from app.modules.outgoing_webhooks.module import (  # pack:outgoing-webhooks
 from app.modules.projects.module import ProjectsModule, build_projects
 from app.modules.rag.module import RagModule, build_rag  # pack:rag
 from app.modules.rerank.module import RerankModule, build_rerank  # pack:rerank
+from app.modules.scholar.module import ScholarModule, build_scholar  # pack:scholar
 from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
 from app.modules.websearch.module import WebSearchModule, build_websearch  # pack:websearch
 
@@ -110,8 +112,10 @@ class Container:
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
     rerank: RerankModule  # pack:rerank
+    scholar: ScholarModule  # pack:scholar
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
+    app_search: AppSearchModule  # pack:app-search
     closers: list[Callable[[], None]] = field(default_factory=list)
 
     def module_contributions(self) -> list[Contribution]:
@@ -394,6 +398,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     rerank = built.add(build_rerank(settings, kernel, identity.auth, overrides))  # pack:rerank
+    scholar = built.add(build_scholar(settings, kernel, identity.auth, overrides))  # pack:scholar
     # new:module:build
     # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
@@ -431,6 +436,11 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         build_outgoing_webhooks(settings, settings, kernel, identity.auth, offered, overrides)
     )
     # pack:outgoing-webhooks:end
+    # pack:app-search:start
+    # It searches the sources of every module, those built after it too: they are registered below, once every
+    # module is built.
+    app_search = built.add(build_app_search(settings, kernel, identity.auth, overrides))
+    # pack:app-search:end
     container = Container(
         settings=settings,
         kernel=kernel,
@@ -446,8 +456,10 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
         rerank=rerank,  # pack:rerank
+        scholar=scholar,  # pack:scholar
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
+        app_search=app_search,  # pack:app-search
         closers=closers,
     )
     built.container = container  # from here on, the container closes what composition opened
@@ -463,6 +475,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     for contribution in container.contributions():
         analytics_events.register(contribution.analytics_events)
         notice_kinds.register(contribution.notice_kinds)
+        app_search.sources.register(contribution.search_sources)  # pack:app-search
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:
@@ -514,6 +527,9 @@ def declarations(contributions: Iterable[Contribution]) -> list[tuple[str, Permi
         # pack:assistant:start
         found += [(f"model tool {tool.name!r}", tool.requirement) for tool in contribution.model_tools]
         # pack:assistant:end
+        # pack:app-search:start
+        found += [(f"search source {source.kind!r}", source.permission) for source in contribution.search_sources]
+        # pack:app-search:end
     return found
 
 

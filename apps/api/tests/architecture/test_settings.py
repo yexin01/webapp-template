@@ -59,6 +59,7 @@ def test_the_application_composes_several_settings_classes() -> None:
         "LLMSettings",  # pack:llm
         "WebSearchSettings",  # pack:websearch
         "RerankSettings",  # pack:rerank
+        "ScholarSettings",  # pack:scholar
         "AssistantSettings",  # pack:assistant
         "NlpSettings",  # pack:nlp
         "DiagnosticsSettings",

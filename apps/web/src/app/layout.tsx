@@ -2,6 +2,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
+import { AppSearchDialog } from "@/features/app-search"; // pack:app-search
 import { NotificationBell } from "@/features/notifications"; // pack:notifications
 import { AnalyticsProvider } from "@/lib/analytics-provider"; // pack:posthog
 import { clerkRedirectOrigins } from "@/lib/clerk-redirects";
@@ -43,6 +44,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <main id="main" className="container" tabIndex={-1}>
               <PageGate>{children}</PageGate>
             </main>
+            {/* pack:app-search:start */}
+            <AppSearchDialog />
+            {/* pack:app-search:end */}
           </DiagnosticsAccessProvider>
           {/* pack:posthog:start */}
           <AnalyticsProvider />

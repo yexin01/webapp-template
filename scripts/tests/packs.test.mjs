@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "nlp"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -85,6 +85,8 @@ test("the manifest holds the public packs in order, then the internal template p
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["rerank", ["reranker", "ranking"], "Put passages in the order of their relevance to a question", "Cohere, Voyage, Jina, or a server of your own"],
+      ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
+      ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
       ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -106,6 +108,8 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "RERANK_PROVIDER, RERANK_API_KEY",
+      "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
+      "None",
       "None of its own (the llm pack's)",
       "",
     ],
@@ -538,6 +542,107 @@ test("rerank's identifiers match its module, settings, requirements and provider
     "RRKX-01",
   ]) {
     assert.doesNotMatch(miss, rerank, miss);
+  }
+});
+
+test("scholar's identifiers match its module, settings, tool, indexes and a DOI, and never another feature's citations or works", () => {
+  const scholar = PACKS.find((p) => p.name === "scholar").identifiers;
+  for (const hit of [
+    "SCHOLAR_MODE=mock",
+    "SCHOLAR_CONTACT_EMAIL=",
+    "from app.modules.scholar.module import ScholarModule, build_scholar",
+    'import { ScholarPanel } from "@/features/scholar";',
+    '{ href: "/scholar", label: "Scholarly works" }',
+    "scholarSearch: (orgId: string | null, body: ScholarSearchRequest) =>",
+    '"scholar_index": MockIndex(),',
+    "IntegrationKey.SCHOLAR",
+    '"search_papers"',
+    "class SearchPapers(StrictInput):",
+    "SCHOLAR_PROVIDER=openalex",
+    "class OpenAlexIndex(HttpScholarIndex):",
+    "https://api.openalex.org/works",
+    "SCHOLAR_PROVIDER=crossref",
+    "https://api.crossref.org/works",
+    "SCHOLAR_PROVIDER=semantic_scholar",
+    "Semantic Scholar",
+    "https://api.semanticscholar.org/graph/v1/paper/search",
+    "OpenAlex, Crossref or Semantic Scholar",
+    "look a work up by its DOI",
+    '("lookup", {"doi": "10.5555/mock.overview"}),',
+    "two works with the same DOIs",
+    "--selection no-scholar",
+  ]) {
+    assert.match(hit, scholar, hit);
+  }
+  for (const miss of [
+    "passages and cited answers out",
+    "an answer that cites its sources, with a citation for each passage",
+    "citations: list[Citation]",
+    "the works of a project",
+    "it works on a copy",
+    "const papers = [];",
+    "search the documents",
+    "a school of thought",
+    "if (todo.includes(name)) continue;",
+    "the Dublin Core (dc:identifier) of a page",
+    "avoid a doing word",
+  ]) {
+    assert.doesNotMatch(miss, scholar, miss);
+  }
+});
+
+test("app-search's identifiers match its module, contract, routes, page and names, and never another search", () => {
+  const appSearch = PACKS.find((p) => p.name === "app-search").identifiers;
+  for (const hit of [
+    "from app.modules.app_search.module import AppSearchModule, build_app_search",
+    "APP_SEARCH_SEARCHES_PER_USER_PER_MINUTE=120",
+    "from app.kernel.search_sources import Found, SearchSource, title_match",
+    "search_sources=[service.search_source()],",
+    "def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:",
+    'match = title_match(query, "name", newest="created_at")',
+    'SEARCH_RUN = Permission("search:run", personal=True, org_roles=ALL_ROLES)',
+    'ModelTool(name="search_app",',
+    '("POST", "/api/v1/search"),',
+    'client.POST("/api/v1/orgs/{org_id}/search", { params: org(orgId), body })',
+    "`${API}/api/v1/orgs/${orgId}/search`",
+    'import { AppSearchDialog } from "@/features/app-search";',
+    "<AppSearchTrigger />",
+    "await api.appSearch(null, { query }, { signal });",
+    '{ href: "/search", label: "Search" },',
+    '<Link href="/search">',
+    "the page `/search`",
+    "uv run pytest tests/integration/test_app_search_routes.py",
+    "tests/search_source_rules.py",
+    "--selection no-app-search",
+    "[the guide](docs/features/app-search.md)",
+    "the `app-search` pack",
+    "| `app_search_source_failed` | WARNING |",
+  ]) {
+    assert.match(hit, appSearch, hit);
+  }
+  for (const miss of [
+    'WEBSEARCH_RUN = Permission("websearch:run", personal=True, org_roles=ALL_ROLES)',
+    "WebSearchService.search(ctx, WebSearch(query=...))",
+    'answer = self._fetch("/search", body)',
+    'assert (request.method, request.path) == ("POST", "/search")',
+    "``POST https://api.tavily.com/search`` with ``Authorization: Bearer <key>``",
+    "https://api.search.brave.com/res/v1/web/search",
+    '{ href: "/web-search", label: "Web search" },',
+    '"/rag/search", response_model=SearchOut, responses=SEARCH_ERRORS, dependencies=[requires(KNOWLEDGE_READ)]',
+    'client.POST("/api/v1/orgs/{org_id}/rag/search", { params: org(orgId), body, ...viaProvider })',
+    'return harness.client.post(f"{base(org)}/search", json=body, headers=harness.login(user))',
+    "KnowledgeService.search(ctx, query)",
+    "search_knowledge",
+    "| Request | `POST /search`, key as `Bearer` |",
+    '"/search?q=a%2Fb&next=https://example.com",',
+    '("Disallow: /search?q=", "/search?q=x", False),',
+    "const params = new URLSearchParams(window.location.search);",
+    "export default async function Page({ searchParams }: PageProps) {",
+    "Search the web",
+    "a full-text search over the passages",
+    "the research of the round",
+  ]) {
+    assert.doesNotMatch(miss, appSearch, miss);
   }
 });
 

@@ -8,6 +8,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.assistant.domain import Conversation, MessageRole, MessageStatus, Part, StoredMessage, TokenUsage
 
@@ -17,6 +18,7 @@ class ConversationRepository(Protocol):
     security enforces it again in the database (TEN-03, TEN-04)."""
 
     def list(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> list[Conversation]: ...
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]: ...  # pack:app-search
     def get(self, ctx: TenantContext, conversation_id: UUID) -> Conversation | None: ...
 
     def lock(self, ctx: TenantContext, conversation_id: UUID) -> Conversation | None:

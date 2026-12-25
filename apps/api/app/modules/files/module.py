@@ -115,6 +115,7 @@ def build_files(
             PublicEvent("file.deleted", "A file was deleted.", FileDeleted, data=("file_id",)),
         ],
         # pack:outgoing-webhooks:end
+        search_sources=[service.search_source()],  # pack:app-search
     )
     return FilesModule(service, contribution)
 

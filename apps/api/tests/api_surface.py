@@ -147,6 +147,32 @@ SURFACE += Counter(
     personal_routes=1,
 )
 # pack:rerank:end
+# pack:scholar:start
+SURFACE += Counter(
+    operations=6,
+    secured=6,
+    declares_401=6,
+    pairs=46,
+    declares_422=6,
+    permissions=1,
+    served=6,
+    organization_routes=3,
+    personal_routes=3,
+)
+# pack:scholar:end
+# pack:app-search:start
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=15,
+    declares_422=2,
+    permissions=1,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:app-search:end
 # pack:nlp:start
 SURFACE += Counter(
     operations=11,

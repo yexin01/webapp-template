@@ -159,6 +159,15 @@ try {
   for (const name of ["kernel", "membership"]) {
     if (!isModule(name) && !kernelNames.includes(name)) refusals.push([[name, "--entity", `${Prefix}Thing`], /reserved/]);
   }
+  // pack:app-search:start
+  // The kinds other modules' search sources declare: a generated module's rows are found under its name.
+  for (const name of [
+    "documents", // pack:rag
+    "conversations", // pack:assistant
+  ]) {
+    if (!isModule(name) && !kernelNames.includes(name)) refusals.push([[name, "--entity", `${Prefix}Thing`], /reserved/]);
+  }
+  // pack:app-search:end
   // Locals, fields, methods, and imports of the composition root, where the copy has them.
   for (const [args, id] of [
     [["analytics"], "analytics"],
@@ -342,6 +351,13 @@ try {
     check(/^\s+\d+\. git add -A\b/m.test(result.stdout), `the next steps for ${name} do not tell the adopter to git add -A before pnpm verify`);
   }
   check(/is an existing module/.test(gen([MAIN]).stderr), "generating the same module twice was accepted");
+  // pack:app-search:start
+  // The module's rows are found under its name, in a group labelled with that name as a person reads it.
+  check(
+    new RegExp(`SearchSource\\(\\s*"${MAIN}",\\s*"${Prefix} time entries",`).test(inCopy(`apps/api/app/modules/${MAIN}/service.py`)),
+    `the search source of ${MAIN} is not declared with its kind and its label`,
+  );
+  // pack:app-search:end
 
   const uv = (args, label, extraEnv) => runIn(dir, "apps/api", "uv", ["run", "--frozen", ...args], label, failures, extraEnv);
   uv(["ruff", "check", "."], "ruff check");

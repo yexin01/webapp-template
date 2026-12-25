@@ -80,7 +80,7 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 
 1. A module says how its rows are found (`SearchSource`), and the pack asks each source when a person searches. Alternative: an index table kept in step by events; not built, since it can lag and drift, needs a backfill, and repeats row-level security in a second place. Cost of reversal: the sources stay, and an index becomes one more source.
 2. Matching is by the words of the title, any script, no stemming, with `ILIKE` and escaped wildcards: right for thousands of rows per owner. The guide says how to add a trigram index. Alternative: full-text search with a language configuration, which splits no Chinese or Thai and needs a language per row.
-3. A source that fails, or takes longer than two seconds, fails alone, and the answer says which.
+3. A source that fails, or whose statement runs longer than two seconds, fails alone, and the answer says which.
 4. The search box is in the header of every signed-in page, because that is where people look for it.
 
 ## G8 — How the round is run

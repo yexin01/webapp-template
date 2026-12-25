@@ -156,6 +156,39 @@ def read_only_transactions(work: str) -> Iterator[None]:
         _READ_ONLY_WORK.reset(token)
 
 
+# pack:app-search:start
+# The statement timeout asked for in this context, in milliseconds; None outside ``statement_timeout``.
+_STATEMENT_TIMEOUT_MS: contextvars.ContextVar[int | None] = contextvars.ContextVar("statement_timeout_ms", default=None)
+
+
+@contextmanager
+def statement_timeout(milliseconds: int) -> Iterator[None]:
+    """Run the body with a shorter statement timeout in every transaction it opens, on either pool: for a read that
+    must not hold its caller up, such as one source of a search (FIND-05).
+
+    The setup statement sets it, transaction-local like the rest of it, so no extra round trip is made and nothing
+    outlives the transaction. It is never longer than ``DATABASE_STATEMENT_TIMEOUT_MS``, nor than the timeout of a
+    block around this one. The server cancels a statement that runs longer (SQLSTATE 57014), and the transaction
+    then ends as one whose database is unavailable does (``DependencyUnavailableError``, nothing committed): the
+    caller decides what that means. The client-side deadline of a round trip stays the configured one, so a server
+    that stops responding is given up on no sooner than elsewhere.
+
+    The block is a context variable, as ``read_only_transactions`` is: it covers the thread that entered it and work
+    handed to another thread with its context, not work on a thread given no context. Inside a request transaction
+    the timeout holds for the blocks opened inside it only, but a cancelled statement there rolls the whole request
+    back: bound a read that may fail in a transaction of its own.
+    """
+    if milliseconds < 1:
+        raise ValueError("A statement timeout is at least one millisecond.")
+    outer = _STATEMENT_TIMEOUT_MS.get()
+    token = _STATEMENT_TIMEOUT_MS.set(milliseconds if outer is None else min(milliseconds, outer))
+    try:
+        yield
+    finally:
+        _STATEMENT_TIMEOUT_MS.reset(token)
+
+
+# pack:app-search:end
 # How long a thread of the pass after a response waits for a connection, in all: for one of the places the pass may
 # use (``Database.keeping_a_worker_connection_free``) and then in the pool. It is no request thread, so it can wait far
 # longer than the connect timeout: the outcome of a handler that has run is then recorded, and it does not run again.
@@ -414,6 +447,10 @@ class Database:
         if read_only:
             pairs.append(("transaction_read_only", "on"))
         pairs.append(("statement_timeout", str(self._statement_timeout_ms)))
+        # pack:app-search:start
+        if (asked := _STATEMENT_TIMEOUT_MS.get()) is not None:  # inside ``statement_timeout``: the shorter of the two
+            pairs[-1] = ("statement_timeout", str(min(asked, self._statement_timeout_ms)))
+        # pack:app-search:end
         if self._idle_in_transaction_timeout_ms > 0:
             # Only when configured: a transaction-local '0' would switch off a timeout that an operator set on the
             # role or the database, while leaving the setting out keeps whatever the server has in force.

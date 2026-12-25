@@ -54,6 +54,7 @@ pnpm hooks:install    # once per clone: scans staged changes for secrets before 
   `pnpm check:setup` with `FILES_MODE=sandbox` (it writes and deletes an object in the bucket), <!-- pack:files -->
   `pnpm check:setup` with `WEBSEARCH_MODE=sandbox` (it spends a search), <!-- pack:websearch -->
   `pnpm check:setup` with `RERANK_MODE=sandbox` (it spends a reranking call), <!-- pack:rerank -->
+  `pnpm check:setup` with `SCHOLAR_MODE=sandbox` (it asks the index for one work), <!-- pack:scholar -->
   and anything with `--allow-remote`. Plain `pnpm check:setup` contacts only the providers whose mode is `sandbox`.
 - A provider's MCP server or CLI (Clerk, Vercel, Supabase, or any other) is covered by the same rule: a tool that changes an account is an A3 step ([docs/setup.md](docs/setup.md#authorizations-only-the-owner-can-give)), and having it connected is not an authorization.
   Stripe's are among them. <!-- pack:stripe -->

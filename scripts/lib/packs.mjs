@@ -537,6 +537,62 @@ export const PACKS = [
     identifiers: /(?<!\b(?:a|no) )rerank|\bRRK-0\d\b|\bcohere\b|\bvoyage(?:ai)?\b|\bjina\b/i,
   }),
   pack({
+    name: "scholar",
+    aliases: ["references", "papers", "citations"],
+    job: "Find scholarly works, look one up by its DOI, write citations",
+    provider: "OpenAlex, Crossref or Semantic Scholar",
+    keys: "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
+    // The module (its port, the adapters of the three indexes and the mock, the citation writers, the tool for the
+    // assistant), its tests, the page /scholar and the feature's guide.
+    owns: [
+      "apps/api/app/modules/scholar/",
+      "apps/api/tests/*/test_scholar_*.py",
+      "apps/web/src/features/scholar/",
+      "apps/web/src/app/scholar/",
+      "docs/features/scholar.md",
+    ],
+    // Every case runs with SCHOLAR_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCHOLAR_MODE"] }],
+    // The pack's name in any form (SCHOLAR_MODE, ScholarService, scholarSearch, "Scholarly works", Semantic Scholar),
+    // its other two indexes by name, its tool, and a DOI, which nothing else in an app speaks of. Never "works",
+    // "papers" or "citations" alone: the knowledge base cites what it answers from.
+    identifiers: /scholar|openalex|crossref|search[_-]?papers|\bDOIs?\b/i,
+  }),
+  pack({
+    name: "app-search",
+    aliases: ["find", "command-palette"],
+    job: "Search over the app's own rows, from a box on every page",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module that asks every source, the contract by which a module says how its rows are found
+    // (app.kernel.search_sources), the rules every source is tested by, the search box of the header, the page
+    // /search, their tests and the guide. A module's own source is marked lines of that module.
+    owns: [
+      "apps/api/app/modules/app_search/",
+      "apps/api/app/kernel/search_sources.py",
+      "apps/api/tests/search_source_rules.py",
+      "apps/api/tests/unit/test_search_sources.py",
+      "apps/api/tests/integration/test_search_sources_pg.py",
+      "apps/api/tests/*/test_app_search_*.py",
+      // The sources the rag and assistant packs declare; each goes with its pack too.
+      "apps/api/tests/integration/test_rag_app_search.py",
+      "apps/api/tests/integration/test_assistant_app_search.py",
+      // The button of the header and what opens the box (the header imports no feature), the box and the page.
+      "apps/web/src/ui/app-search-trigger.tsx",
+      "apps/web/src/ui/app-search-trigger.test.tsx",
+      "apps/web/src/ui/app-search-trigger.module.css",
+      "apps/web/src/ui/app-search-trigger.module.css.d.ts",
+      "apps/web/src/features/app-search/",
+      "apps/web/src/app/search/",
+      "docs/features/app-search.md",
+    ],
+    // The pack's own names, in any spelling, its two routes and its page where a link or a document names it. Never
+    // "search" or "find" alone, which every second file uses, never the web search's permission (`websearch:run`,
+    // `WEBSEARCH_RUN`), and never a path that only ends in /search: a provider's, or the knowledge base's.
+    identifiers:
+      /app[_-]?search|search[_-]source|\bSearch(?:Source|Hit)s?\b|\bsearch_app\b|(?<![a-z])search:run|\bSEARCH_RUN\b|\btitle_match\b|\bTitleMatch\b|\bsearch_titles\b|\/v1\/search\b|\{org_?id\}\/search\b|href[=:]\s*["']\/search\b|`\/search`/i,
+  }),
+  pack({
     name: "nlp",
     aliases: ["text-tools", "text-operations"],
     job: "Summarize, classify, extract from, translate and redact a text",

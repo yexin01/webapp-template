@@ -30,6 +30,7 @@ from app.kernel.model_tools import ModelTool  # pack:assistant
 from app.kernel.notices import NoticeKind, NoticeKinds, Notifier
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
+from app.kernel.search_sources import SearchSource  # pack:app-search
 
 R = TypeVar("R")
 
@@ -130,6 +131,11 @@ class Contribution:
     # outgoing_webhooks module sends each to the endpoints of its owner (``app.kernel.public_events``).
     public_events: list[PublicEvent[Any]] = field(default_factory=list)
     # pack:outgoing-webhooks:end
+    # pack:app-search:start
+    # How the module's rows are found by the search over the application's rows (FIND-01). Startup checks them, and
+    # the app_search module asks each one the caller may read (``app.kernel.search_sources``).
+    search_sources: list[SearchSource] = field(default_factory=list)
+    # pack:app-search:end
 
 
 class Overrides(Mapping[str, Any]):

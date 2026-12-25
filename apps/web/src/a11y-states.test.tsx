@@ -1,6 +1,7 @@
 import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { AppSearchDialog, AppSearchPanel } from "@/features/app-search"; // pack:app-search
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { FilesPanel } from "@/features/files"; // pack:files
@@ -13,10 +14,12 @@ import { ProjectsPanel } from "@/features/projects";
 import { RerankPanel } from "@/features/rerank"; // pack:rerank
 import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
 import { ScrapePanel } from "@/features/scrape"; // pack:scrape
+import { ScholarPanel } from "@/features/scholar"; // pack:scholar
 import { TextToolsPanel } from "@/features/nlp"; // pack:nlp
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { AppSearchTrigger } from "@/ui/app-search-trigger"; // pack:app-search
 import { accessibilityFindings } from "@/ui/axe.testing";
 
 /**
@@ -46,6 +49,11 @@ const api = vi.hoisted(() => ({
   scrapePage: vi.fn(),
   listSitePages: vi.fn(),
   // pack:scrape:end
+  // pack:scholar:start
+  scholarSearch: vi.fn(),
+  scholarLookup: vi.fn(),
+  scholarCitations: vi.fn(),
+  // pack:scholar:end
   // pack:nlp:start
   textLanguages: vi.fn(),
   summarizeText: vi.fn(),
@@ -81,6 +89,7 @@ const api = vi.hoisted(() => ({
   notificationPreferences: vi.fn(),
   setNotificationPreference: vi.fn(),
   // pack:notifications:end
+  appSearch: vi.fn(), // pack:app-search
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -138,6 +147,7 @@ vi.mock("@clerk/nextjs", () => ({
 }));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/dashboard",
+  useRouter: () => ({ push: vi.fn() }), // pack:app-search
   useSearchParams: () => new URLSearchParams(world.query),
 }));
 vi.mock("@/lib/analytics", () => ({
@@ -293,6 +303,53 @@ const sitePages: Schemas["SitePageList"] = {
   truncated: false,
 };
 // pack:scrape:end
+// pack:scholar:start
+// Nobody has these names: they are the mock index's.
+const scholarlyWork: Schemas["ScholarWork"] = {
+  id: "mock-1",
+  doi: "10.5555/mock.overview",
+  title: "Tides: an overview",
+  authors: [
+    { name: "Ada Quillfeather", given: "Ada", family: "Quillfeather", suffix: "", orcid: null },
+    { name: "Bram van der Tindle", given: "Bram", family: "van der Tindle", suffix: "", orcid: null },
+  ],
+  authors_left_out: 4,
+  last_author: null,
+  published: "2024-03-15",
+  year: 2024,
+  venue: "Journal of Imaginary Results",
+  type: "article",
+  abstract: "What is known about tides, in short.",
+  url: "https://doi.org/10.5555/mock.overview",
+  open_access_url: "https://example.org/mock/overview.pdf",
+  cited_by: 42,
+  retracted: false,
+  volume: "12",
+  issue: "3",
+  pages: "101-118",
+  publisher: "Imaginary Press",
+};
+const scholarlyWorks: Schemas["ScholarSearchResponse"] = {
+  provider: "mock",
+  results: [
+    scholarlyWork,
+    {
+      ...scholarlyWork,
+      id: "mock-3",
+      doi: "10.5555/mock.closer-look",
+      title: "A closer look at tides",
+      url: "https://doi.org/10.5555/mock.closer-look",
+      open_access_url: null,
+      abstract: "",
+      retracted: true,
+    },
+  ],
+};
+const bibtex: Schemas["ScholarCitationsResponse"] = {
+  text: "@article{quillfeather2024tides,\n  title = {Tides: an overview}\n}\n",
+  media_type: "application/x-bibtex",
+};
+// pack:scholar:end
 // pack:nlp:start
 const textRun: Schemas["TextRun"] = {
   provider: "mock",
@@ -393,6 +450,37 @@ const nothingUnread: Schemas["UnreadCount"] = { unread: 0, more_unread: false };
 const choice = { kind: "tests.happened", label: "Something happened", enabled: true };
 
 // pack:notifications:end
+// pack:app-search:start
+const appHit = (id: string, title: string, path: string): Schemas["AppSearchHit"] => ({
+  id,
+  title,
+  snippet: "",
+  path,
+  updated_at: "2026-10-01T00:00:00Z",
+});
+const appFound: Schemas["AppSearchResponse"] = {
+  groups: [
+    {
+      kind: "projects",
+      label: "Projects",
+      hits: [
+        appHit("p1", "Roadmap", "/dashboard"),
+        { ...appHit("p2", "Road trip", "/dashboard"), snippet: "Summer plans" },
+      ],
+      more: true,
+      failed: false,
+    },
+    {
+      kind: "notes",
+      label: "Notes",
+      hits: [appHit("n1", "Road notes", "/notes")],
+      more: false,
+      failed: false,
+    },
+  ],
+};
+
+// pack:app-search:end
 const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
@@ -513,6 +601,11 @@ beforeEach(() => {
   api.scrapePage.mockReset().mockResolvedValue(webPage);
   api.listSitePages.mockReset().mockResolvedValue(sitePages);
   // pack:scrape:end
+  // pack:scholar:start
+  api.scholarSearch.mockReset().mockResolvedValue(scholarlyWorks);
+  api.scholarLookup.mockReset().mockResolvedValue({ work: scholarlyWork, provider: "mock" });
+  api.scholarCitations.mockReset().mockResolvedValue(bibtex);
+  // pack:scholar:end
   // pack:nlp:start
   api.textLanguages.mockReset().mockResolvedValue({
     languages: [
@@ -585,6 +678,7 @@ beforeEach(() => {
   api.notificationPreferences.mockReset().mockResolvedValue({ items: [choice] });
   api.setNotificationPreference.mockReset().mockResolvedValue({ ...choice, enabled: false });
   // pack:notifications:end
+  api.appSearch.mockReset().mockResolvedValue(appFound); // pack:app-search
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -1293,6 +1387,161 @@ describe("read a web page", () => {
 });
 
 // pack:scrape:end
+// pack:scholar:start
+describe("scholarly works", () => {
+  const asked = async (words: string, button = "Search") => {
+    const { container } = render(<ScholarPanel />);
+    await user().type(screen.getByRole("searchbox", { name: "Words, or a DOI" }), words);
+    await user().click(screen.getByRole("button", { name: button }));
+    return container;
+  };
+  const copied = async () => {
+    const actor = user();
+    const container = await asked("tides");
+    await actor.click(await screen.findByRole("button", { name: "Copy citation Tides: an overview" }));
+    return container;
+  };
+
+  scanned([
+    ["before a search", async () => render(<ScholarPanel />).container],
+    [
+      "searching",
+      async () => {
+        api.scholarSearch.mockReturnValue(never());
+        const container = await asked("tides");
+        await screen.findByRole("button", { name: "Searching…" });
+        return container;
+      },
+    ],
+    [
+      "works, one of them retracted and one free to read, with an abstract open",
+      async () => {
+        const container = await asked("tides");
+        await screen.findByRole("link", { name: "Free copy of Tides: an overview, opens in a new tab" });
+        await screen.findByText("Retracted or withdrawn");
+        await user().click(screen.getByText("Abstract"));
+        return container;
+      },
+    ],
+    [
+      "no work",
+      async () => {
+        api.scholarSearch.mockResolvedValue({ provider: "mock", results: [] });
+        const container = await asked("nothing");
+        await screen.findByText("No works found");
+        return container;
+      },
+    ],
+    [
+      "nothing entered, and a year that is none",
+      async () => {
+        const { container } = render(<ScholarPanel />);
+        await user().type(screen.getByRole("textbox", { name: "From year" }), "19");
+        await user().click(screen.getByRole("button", { name: "Search" }));
+        await screen.findByText("Enter something to search for.");
+        await screen.findByText("Enter a year from 1000 to 2100.");
+        return container;
+      },
+    ],
+    [
+      "looking a DOI up",
+      async () => {
+        api.scholarLookup.mockReturnValue(never());
+        const container = await asked("10.5555/mock.overview", "Look up DOI");
+        await screen.findByRole("button", { name: "Looking up…" });
+        return container;
+      },
+    ],
+    [
+      "the work with a DOI",
+      async () => {
+        const container = await asked("10.5555/mock.overview", "Look up DOI");
+        await screen.findByRole("heading", { level: 2, name: /^The work with the DOI/ });
+        return container;
+      },
+    ],
+    [
+      "no work with the DOI",
+      async () => {
+        api.scholarLookup.mockRejectedValue(
+          new ApiError(404, "NOT_FOUND", "The scholarly index has no work with this DOI.", "req_404"),
+        );
+        const container = await asked("10.5555/missing", "Look up DOI");
+        await screen.findByText("The scholarly index has no work with this DOI.");
+        return container;
+      },
+    ],
+    [
+      "a citation copied",
+      async () => {
+        const container = await copied();
+        await screen.findByText("Copied.");
+        return container;
+      },
+    ],
+    [
+      "a citation shown, because it could not be copied",
+      async () => {
+        const actor = user();
+        const container = await asked("tides");
+        vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+        await actor.click(await screen.findByRole("button", { name: "Copy citation Tides: an overview" }));
+        await screen.findByText(/Copying did not work/);
+        return container;
+      },
+    ],
+    [
+      "a citation that could not be written",
+      async () => {
+        api.scholarCitations.mockRejectedValue(unavailable);
+        const container = await copied();
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "citations being downloaded",
+      async () => {
+        api.scholarCitations.mockReturnValue(never());
+        const container = await asked("tides");
+        await user().click(await screen.findByRole("button", { name: "Download all (.bib)" }));
+        await screen.findByRole("button", { name: "Downloading…" });
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.scholarSearch.mockRejectedValue(unavailable);
+        const container = await asked("tides");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "search not set up",
+      async () => {
+        api.scholarSearch.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", null));
+        const container = await asked("tides");
+        await screen.findByText(/Scholarly search is not set up/);
+        return container;
+      },
+    ],
+    [
+      "the card failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<ScholarPanel />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:scholar:end
 // pack:nlp:start
 describe("text tools", () => {
   /** The panel once its languages are read, with a tab open and a text in the box. */
@@ -1911,6 +2160,201 @@ describe("notifications panel", () => {
   ]);
 });
 // pack:notifications:end
+// pack:app-search:start
+describe("search over the app's rows", () => {
+  /** What the API refuses a query with: its own words, next to the field. */
+  const refused = new ApiError(
+    422,
+    "VALIDATION_FAILED",
+    "The request body or parameters are invalid.",
+    null,
+    {
+      fieldErrors: [
+        {
+          location: "body",
+          field: "query",
+          message: "A search has 2 to 200 characters.",
+          type: "app_search_query",
+        },
+      ],
+    },
+  );
+  const tooMany = new ApiError(429, "RATE_LIMITED", "Too many requests. Try again later.", null, {
+    retryAfterSeconds: 20,
+  });
+  const noneFound: Schemas["AppSearchResponse"] = {
+    groups: [{ kind: "projects", label: "Projects", hits: [], more: false, failed: false }],
+  };
+  const oneFailed: Schemas["AppSearchResponse"] = {
+    groups: [appFound.groups[0]!, { kind: "notes", label: "Notes", hits: [], more: false, failed: true }],
+  };
+
+  describe("the box of the header", () => {
+    /** The header's button and the dialog it opens, with `text` typed in its field. */
+    const box = async (text = "") => {
+      const { container } = render(
+        <>
+          <AppSearchTrigger />
+          <AppSearchDialog />
+        </>,
+      );
+      await user().click(screen.getByRole("button", { name: "Search" }));
+      if (text) await user().type(screen.getByRole("combobox", { name: "Search" }), text);
+      return container;
+    };
+
+    scanned([
+      [
+        "closed: the button alone",
+        async () => {
+          const { container } = render(<AppSearchTrigger />);
+          return container;
+        },
+      ],
+      ["open, before anything is typed", () => box()],
+      [
+        "searching",
+        async () => {
+          api.appSearch.mockReturnValue(never());
+          const container = await box("ro");
+          await screen.findByText("Searching…");
+          return container;
+        },
+      ],
+      [
+        "hits of two kinds, one of them chosen with the arrow keys",
+        async () => {
+          const container = await box("ro");
+          await screen.findByText(/^3 results\. More matches in Projects/);
+          await user().keyboard("{ArrowDown}{ArrowDown}");
+          expect(screen.getByRole("option", { name: /^Road trip/ })).toHaveAttribute("aria-selected", "true");
+          return container;
+        },
+      ],
+      [
+        "nothing found",
+        async () => {
+          api.appSearch.mockResolvedValue(noneFound);
+          const container = await box("zz");
+          await screen.findByText("Nothing found.");
+          return container;
+        },
+      ],
+      [
+        "a kind that could not be searched",
+        async () => {
+          api.appSearch.mockResolvedValue(oneFailed);
+          const container = await box("ro");
+          await screen.findByText(/Notes could not be searched\.$/);
+          await screen.findByRole("button", { name: "Try again" });
+          return container;
+        },
+      ],
+      [
+        "the service is down",
+        async () => {
+          api.appSearch.mockRejectedValue(unavailable);
+          const container = await box("ro");
+          await screen.findByText("Temporarily unavailable");
+          return container;
+        },
+      ],
+      [
+        "too many searches",
+        async () => {
+          api.appSearch.mockRejectedValue(tooMany);
+          const container = await box("ro");
+          await screen.findByText("Too many requests. Try again in about 20 seconds.");
+          return container;
+        },
+      ],
+      [
+        "a query the API refuses",
+        async () => {
+          api.appSearch.mockRejectedValue(refused);
+          const container = await box("ro");
+          await screen.findByText("A search has 2 to 200 characters.");
+          return container;
+        },
+      ],
+      [
+        "a session that has ended",
+        async () => {
+          api.appSearch.mockRejectedValue(signedOut);
+          const container = await box("ro");
+          await screen.findByRole("link", { name: "Sign in" });
+          return container;
+        },
+      ],
+    ]);
+  });
+
+  describe("the page", () => {
+    const page = async (text = "") => {
+      const { container } = render(<AppSearchPanel />);
+      if (text) await user().type(screen.getByRole("searchbox", { name: "Search for" }), text);
+      return container;
+    };
+
+    scanned([
+      ["before anything is typed", () => page()],
+      [
+        "Clerk has not named the workspace yet",
+        async () => {
+          world.clerk = { loaded: false, status: "loading" };
+          const container = await page();
+          await screen.findByText("Loading search…");
+          return container;
+        },
+      ],
+      [
+        "hits of two kinds",
+        async () => {
+          const container = await page("ro");
+          await screen.findByRole("heading", { level: 2, name: "Notes" });
+          return container;
+        },
+      ],
+      [
+        "nothing found",
+        async () => {
+          api.appSearch.mockResolvedValue(noneFound);
+          const container = await page("zz");
+          await screen.findByText("Nothing found.");
+          return container;
+        },
+      ],
+      [
+        "a kind that could not be searched",
+        async () => {
+          api.appSearch.mockResolvedValue(oneFailed);
+          const container = await page("ro");
+          await screen.findByRole("button", { name: "Try again" });
+          return container;
+        },
+      ],
+      [
+        "the server failed",
+        async () => {
+          api.appSearch.mockRejectedValue(serverError);
+          const container = await page("ro");
+          await screen.findByText("Something went wrong");
+          return container;
+        },
+      ],
+      [
+        "a query the API refuses",
+        async () => {
+          api.appSearch.mockRejectedValue(refused);
+          const container = await page("ro");
+          await screen.findByText("A search has 2 to 200 characters.");
+          return container;
+        },
+      ],
+    ]);
+  });
+});
+// pack:app-search:end
 // pack:outgoing-webhooks:start
 describe("webhooks panel", () => {
   const shown = async (name: string | RegExp = "https://example.com/hooks") => {

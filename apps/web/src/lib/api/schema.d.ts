@@ -1177,6 +1177,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org_id}/scholar/citations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Scholar Citations
+         * @description Write citations as a member of the organization. No index is called, and it counts as no search.
+         */
+        post: operations["run_org_scholar_citations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org_id}/scholar/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Scholar Lookup
+         * @description Look a work up by its DOI as a member of the organization. The limits are the user's and everyone's.
+         */
+        post: operations["run_org_scholar_lookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org_id}/scholar/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Scholar Search
+         * @description Search for scholarly works as a member of the organization. The limits are the user's and everyone's.
+         */
+        post: operations["run_org_scholar_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org_id}/scrape": {
         parameters: {
             query?: never;
@@ -1211,6 +1271,26 @@ export interface paths {
          * @description The pages the site at url names in its sitemaps, else those the page at url links to.
          */
         post: operations["list_organization_site_pages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org_id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org App Search
+         * @description Find the organization's rows that the caller may read by the words of their titles, grouped by kind.
+         */
+        post: operations["run_org_app_search"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1617,6 +1697,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scholar/citations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Scholar Citations
+         * @description Write citations of works that a search or a lookup returned, in one style. No index is called, and it
+         *     counts as no search.
+         */
+        post: operations["run_scholar_citations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scholar/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Scholar Lookup
+         * @description Look a work up by its DOI, which goes to the scholarly index. A lookup counts as a search. A DOI the
+         *     index does not know is answered with 404.
+         */
+        post: operations["run_scholar_lookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scholar/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Scholar Search
+         * @description Search for scholarly works. The query goes to the scholarly index, which sees every one.
+         */
+        post: operations["run_scholar_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scrape": {
         parameters: {
             query?: never;
@@ -1651,6 +1793,26 @@ export interface paths {
          * @description The pages the site at url names in its sitemaps, else those the page at url links to.
          */
         post: operations["list_site_pages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run App Search
+         * @description Find the caller's personal rows by the words of their titles, grouped by kind.
+         */
+        post: operations["run_app_search"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1887,6 +2049,90 @@ export interface components {
             /** Question */
             question: string;
         };
+        /** AppSearchGroup */
+        AppSearchGroup: {
+            /**
+             * Failed
+             * @description Whether this kind could not be searched; the other kinds still answer
+             */
+            failed: boolean;
+            /**
+             * Hits
+             * @description Titles that begin with the query first, then the newest
+             */
+            hits: components["schemas"]["AppSearchHit"][];
+            /**
+             * Kind
+             * @description What the rows are, such as projects
+             */
+            kind: string;
+            /**
+             * Label
+             * @description The kind, as a person reads it
+             */
+            label: string;
+            /**
+             * More
+             * @description Whether there are more hits of this kind than were asked for
+             */
+            more: boolean;
+        };
+        /** AppSearchHit */
+        AppSearchHit: {
+            /**
+             * Id
+             * @description The row's ID
+             */
+            id: string;
+            /**
+             * Path
+             * @description A path of this application: the page that shows the row
+             */
+            path: string;
+            /**
+             * Snippet
+             * @description More about the row, plain text of at most 300 characters; often empty
+             */
+            snippet: string;
+            /**
+             * Title
+             * @description Plain text on one line, at most 200 characters, written by whoever named the row
+             */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description When the row last changed
+             */
+            updated_at: string;
+        };
+        /** AppSearchRequest */
+        AppSearchRequest: {
+            /**
+             * Kinds
+             * @description Only these kinds, at most 20; without any, every kind the caller may read. A kind that does not exist, or that the caller may not read, has no group in the answer.
+             */
+            kinds?: string[];
+            /**
+             * Limit
+             * @description The most hits of each kind
+             * @default 5
+             */
+            limit: number;
+            /**
+             * Query
+             * @description 2 to 200 characters once control characters are removed and each run of whitespace is one space. Every word must be in a title, in any letter case.
+             */
+            query: string;
+        };
+        /** AppSearchResponse */
+        AppSearchResponse: {
+            /**
+             * Groups
+             * @description One for each kind the caller may read, in a fixed order
+             */
+            groups: components["schemas"]["AppSearchGroup"][];
+        };
         /**
          * AssistantEvent
          * @description The JSON of one event of an answer's stream: the last is always ``completed`` or ``failed``.
@@ -1931,6 +2177,11 @@ export interface components {
             number: number;
             passage: components["schemas"]["PassageOut"];
         };
+        /**
+         * CitationStyle
+         * @enum {string}
+         */
+        CitationStyle: "bibtex" | "ris" | "csl-json" | "apa";
         /** ClassificationOut */
         ClassificationOut: {
             /**
@@ -2360,7 +2611,7 @@ export interface components {
          * @description An external service that diagnostics can describe and check.
          * @enum {string}
          */
-        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "scrape" | "analytics" | "error_reporting" | "rerank";
+        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "scrape" | "scholar" | "analytics" | "error_reporting" | "rerank";
         /**
          * IntegrationMode
          * @enum {string}
@@ -2836,6 +3087,298 @@ export interface components {
              * @description The provider's own measure of how well the document answers the query: a higher one is better. It orders the documents of this call and compares nothing across calls or providers. An empty document has the lowest of the call, and 0 at most.
              */
             score: number;
+        };
+        /** ScholarAuthor */
+        ScholarAuthor: {
+            /**
+             * Family
+             * @description The family name, or "" where the index gives the name in one piece
+             */
+            family: string;
+            /**
+             * Given
+             * @description The given names, or ""
+             */
+            given: string;
+            /**
+             * Name
+             * @description The whole name, as plain text
+             */
+            name: string;
+            /**
+             * Orcid
+             * @description The ORCID iD, as 0000-0000-0000-0000, if the index names one
+             */
+            orcid: string | null;
+            /**
+             * Suffix
+             * @description What follows the name, such as Jr., or ""
+             */
+            suffix: string;
+        };
+        /** ScholarCitationsRequest */
+        ScholarCitationsRequest: {
+            /** @description bibtex, ris, csl-json or apa (APA, 7th edition) */
+            style: components["schemas"]["CitationStyle"];
+            /**
+             * Works
+             * @description 1 to 50 works, as a search or a lookup returned them, in the order to cite them
+             */
+            works: components["schemas"]["ScholarCitedWork"][];
+        };
+        /** ScholarCitationsResponse */
+        ScholarCitationsResponse: {
+            /**
+             * Media Type
+             * @description What a file of text is: application/x-bibtex, for one
+             */
+            media_type: string;
+            /**
+             * Text
+             * @description The citations, in the order of the works: ready to paste, or to save as a file
+             */
+            text: string;
+        };
+        /** ScholarCitedAuthor */
+        ScholarCitedAuthor: {
+            /**
+             * Family
+             * @default
+             */
+            family: string;
+            /**
+             * Given
+             * @default
+             */
+            given: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Orcid */
+            orcid?: string | null;
+            /**
+             * Suffix
+             * @default
+             */
+            suffix: string;
+        };
+        /**
+         * ScholarCitedWork
+         * @description A work as a search or a lookup returned it. Every field of one is taken, so that it can be sent back as it
+         *     came; a citation uses the title, the authors, the date, the venue, the kind, the volume, the issue, the pages, the
+         *     publisher, the DOI and the address.
+         */
+        ScholarCitedWork: {
+            /**
+             * Abstract
+             * @default
+             */
+            abstract: string;
+            /**
+             * Authors
+             * @description At most 50
+             */
+            authors?: components["schemas"]["ScholarCitedAuthor"][];
+            /**
+             * Authors Left Out
+             * @default 0
+             */
+            authors_left_out: number;
+            /** Cited By */
+            cited_by?: number | null;
+            /** Doi */
+            doi?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Issue
+             * @default
+             */
+            issue: string;
+            last_author?: components["schemas"]["ScholarCitedAuthor"] | null;
+            /** Open Access Url */
+            open_access_url?: string | null;
+            /**
+             * Pages
+             * @default
+             */
+            pages: string;
+            /** Published */
+            published?: string | null;
+            /**
+             * Publisher
+             * @default
+             */
+            publisher: string;
+            /** Retracted */
+            retracted?: boolean | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** @default other */
+            type: components["schemas"]["WorkType"];
+            /** Url */
+            url?: string | null;
+            /**
+             * Venue
+             * @default
+             */
+            venue: string;
+            /**
+             * Volume
+             * @default
+             */
+            volume: string;
+            /** Year */
+            year?: number | null;
+        };
+        /** ScholarLookupRequest */
+        ScholarLookupRequest: {
+            /**
+             * Doi
+             * @description A DOI as people paste it: 10.1234/abc, doi:10.1234/abc or https://doi.org/10.1234/abc. The scholarly index receives it.
+             */
+            doi: string;
+        };
+        /** ScholarLookupResponse */
+        ScholarLookupResponse: {
+            /**
+             * Provider
+             * @description The index that was asked: openalex, crossref, semantic_scholar, or mock
+             */
+            provider: string;
+            work: components["schemas"]["ScholarWork"];
+        };
+        /** ScholarSearchRequest */
+        ScholarSearchRequest: {
+            /**
+             * Count
+             * @description The most works to return
+             * @default 10
+             */
+            count: number;
+            /**
+             * Open Access
+             * @description Only works that can be read for free, at an address the index names
+             * @default false
+             */
+            open_access: boolean;
+            /**
+             * Query
+             * @description 1 to 400 characters once control characters are removed and each run of whitespace is one space. The scholarly index receives it.
+             */
+            query: string;
+            /**
+             * @description relevance (the index's own order), newest or most_cited
+             * @default relevance
+             */
+            sort: components["schemas"]["WorkSort"];
+            /**
+             * Year From
+             * @description Only works published in this year or later
+             */
+            year_from?: number | null;
+            /**
+             * Year To
+             * @description Only works published in this year or earlier
+             */
+            year_to?: number | null;
+        };
+        /** ScholarSearchResponse */
+        ScholarSearchResponse: {
+            /**
+             * Provider
+             * @description The index that was searched: openalex, crossref, semantic_scholar, or mock
+             */
+            provider: string;
+            /** Results */
+            results: components["schemas"]["ScholarWork"][];
+        };
+        /**
+         * ScholarWork
+         * @description One scholarly work. Its texts were written by strangers: show them as text, and link only its addresses.
+         */
+        ScholarWork: {
+            /**
+             * Abstract
+             * @description Plain text of at most 3000 characters, or ""
+             */
+            abstract: string;
+            /**
+             * Authors
+             * @description The first 50 at most, in the work's order
+             */
+            authors: components["schemas"]["ScholarAuthor"][];
+            /**
+             * Authors Left Out
+             * @description How many more authors the work has
+             */
+            authors_left_out: number;
+            /**
+             * Cited By
+             * @description How many works cite it, by the index's count
+             */
+            cited_by: number | null;
+            /**
+             * Doi
+             * @description The DOI in its one form: lower case, with no address before it
+             */
+            doi: string | null;
+            /**
+             * Id
+             * @description The index's own name for the work
+             */
+            id: string;
+            /** Issue */
+            issue: string;
+            /** @description The last author of the work, when authors were left out and the index names every one */
+            last_author: components["schemas"]["ScholarAuthor"] | null;
+            /**
+             * Open Access Url
+             * @description Where the work can be read for free, if the index names a place
+             */
+            open_access_url: string | null;
+            /** Pages */
+            pages: string;
+            /**
+             * Published
+             * @description YYYY, YYYY-MM or YYYY-MM-DD: as exact as the index is
+             */
+            published: string | null;
+            /** Publisher */
+            publisher: string;
+            /**
+             * Retracted
+             * @description Whether the index marks it as retracted, withdrawn or removed; null where it does not say
+             */
+            retracted: boolean | null;
+            /**
+             * Title
+             * @description Plain text; "" when the index has none
+             */
+            title: string;
+            type: components["schemas"]["WorkType"];
+            /**
+             * Url
+             * @description Where the work is: the address of its DOI when it has one
+             */
+            url: string | null;
+            /**
+             * Venue
+             * @description The journal, the book or the repository, as plain text, or ""
+             */
+            venue: string;
+            /** Volume */
+            volume: string;
+            /**
+             * Year
+             * @description The year it was published, when the index dates it
+             */
+            year: number | null;
         };
         /** ScrapeRequest */
         ScrapeRequest: {
@@ -3406,6 +3949,18 @@ export interface components {
             /** Version */
             version: number;
         };
+        /**
+         * WorkSort
+         * @description The order of a search's works. Each index has its own words for these, and one of them has none.
+         * @enum {string}
+         */
+        WorkSort: "relevance" | "newest" | "most_cited";
+        /**
+         * WorkType
+         * @description What kind of work it is. Each index has kinds of its own; what fits none of these is ``other``.
+         * @enum {string}
+         */
+        WorkType: "article" | "preprint" | "book" | "chapter" | "dataset" | "thesis" | "other";
     };
     responses: never;
     parameters: never;
@@ -8901,6 +9456,288 @@ export interface operations {
             };
         };
     };
+    run_org_scholar_citations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScholarCitationsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScholarCitationsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_org_scholar_lookup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScholarLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScholarLookupResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_org_scholar_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScholarSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScholarSearchResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     run_organization_scrape: {
         parameters: {
             query?: never;
@@ -9018,6 +9855,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SitePageList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_org_app_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSearchResponse"];
                 };
             };
             /** @description Bad Request */
@@ -11049,6 +11980,261 @@ export interface operations {
             };
         };
     };
+    run_scholar_citations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScholarCitationsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScholarCitationsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_scholar_lookup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScholarLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScholarLookupResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_scholar_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScholarSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScholarSearchResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     run_scrape: {
         parameters: {
             query?: never;
@@ -11151,6 +12337,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SitePageList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_app_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSearchResponse"];
                 };
             };
             /** @description Bad Request */

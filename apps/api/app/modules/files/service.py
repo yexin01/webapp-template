@@ -34,6 +34,7 @@ from app.kernel.jobs import TIME_BUDGET_SECONDS
 from app.kernel.notices import Notice, Notifier
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
+from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.files.domain import (
     DOWNLOAD_TYPE,
@@ -148,6 +149,18 @@ class FileService:
         with self._tx.as_tenant(ctx) as t:
             return t.repo.list(ctx, bounded_limit(limit), after)
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The files the list shows whose name holds every word of ``query``, the best first (FIND-02, FIND-04)."""
+        authorize(ctx, FILE_READ)
+        with self._tx.as_tenant(ctx) as t:
+            return t.repo.search_titles(ctx, query, bounded_limit(limit))
+
+    def search_source(self) -> SearchSource:
+        """How the search finds files (FIND-01). No page opens one file by its address: a hit opens the list."""
+        return SearchSource("files", "Files", FILE_READ, self.search_titles, "/files")
+
+    # pack:app-search:end
     def get(self, ctx: TenantContext, file_id: UUID) -> File:
         """The file, with the caller's rights: ``NotFoundError`` for one of another user or organization."""
         authorize(ctx, FILE_READ)
