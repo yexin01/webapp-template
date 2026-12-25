@@ -29,7 +29,9 @@ A search reads no data of a user or an organization, so anyone signed in may sea
 | `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY` | `1000` | Everyone together, 1 to 1,000,000 |
 | `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | `4` | In flight at once per API instance, 1 to 16 |
 
-`mock` needs no account at a provider: run `pnpm dev`, open `/web-search` and search. The mock's three pages are about your query, and a query with the word `nothing` finds nothing, so that the empty state can be seen.
+`mock` needs no account at a provider: run `pnpm dev`, open `/web-search` and search. The mock's three results are about your query, and a query with the word `nothing` finds nothing, so that the empty state can be seen.
+
+With the pack `scrape`, its mock has a page at each of the three addresses, so a result can be opened and read as in real use. Those pages are made up too, and do not name your query: an address carries none. <!-- pack:scrape -->
 
 To search for real:
 
