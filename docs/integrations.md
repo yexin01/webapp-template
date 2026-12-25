@@ -574,7 +574,7 @@ Passages in the order of how well each answers a question. API: `apps/api/app/mo
 | `RERANK_MODEL` | api | Optional: without it, the model the provider's documentation named as current on 2026-12-25 |
 | `RERANK_BASE_URL` | api | Required with `compatible`; with the others, only to reach them through a gateway. `https`; `http` only to this machine, and only in `local` and `test` |
 | `RERANK_TIMEOUT_SECONDS`, `RERANK_MAX_DOCUMENT_CHARACTERS`, `RERANK_CALLS_PER_USER_PER_MINUTE`, `RERANK_CALLS_PER_USER_PER_DAY`, `RERANK_CALLS_GLOBAL_PER_DAY`, `RERANK_MAX_CONCURRENT_CALLS` | api | Limits, in [`.env.example`](../.env.example) |
-| `RERANK_KNOWLEDGE` | api | `true` (the default): a search of the knowledge base asks the reranker for the order of its first candidates. `false`: it keeps its own | <!-- pack:rag -->
+| `RERANK_KNOWLEDGE` | api | `true` (the default): with `RERANK_MODE` `sandbox` or `live`, a search of the knowledge base asks the reranker for the order of its first candidates; in `mock` and `disabled` it never does. `false`: it keeps its own | <!-- pack:rag -->
 
 **The provider receives the question and every passage** of each call. What it keeps of them, and for how long, is its terms': read them before real users' texts go there. The API logs neither, and sends them in the body of a request, not in its address.
 With the knowledge base, that is every query searched there and the passages a search found first, each under its document's title and its label. <!-- pack:rag -->
@@ -586,7 +586,7 @@ The adapters' facts come from the providers' documentation, read on 2026-12-25, 
 | "Reranking is not set up in this deployment" (`503 NOT_CONFIGURED`) | `RERANK_MODE=disabled`, or the provider refused the key, the model or the address | Check `rerank_request_failed` in the logs (`http_status`, `reason`), then the key, `RERANK_MODEL` and `RERANK_BASE_URL` |
 | `BUDGET_EXCEEDED` | The user's calls today (`RERANK_CALLS_PER_USER_PER_DAY`), everyone's (`RERANK_CALLS_GLOBAL_PER_DAY`, `rerank_budget_exhausted` in the log), or the provider's plan | Wait for `Retry-After`, or raise the limit or the plan |
 | `DEPENDENCY_UNAVAILABLE` | The provider did not answer in time, failed, was busy (its own rate limit), or answered something that is no order of the passages | `reason` in the log line says which |
-| A search of the knowledge base answers `"reranked": false` | The reranker was not asked or gave no order, and the search answered in its own | `reason` of `rerank_search_skipped` in the log: [the reasons](features/rerank.md#the-reasons-a-search-keeps-its-own-order) | <!-- pack:rag -->
+| A search of the knowledge base answers `"reranked": false` | The reranker was not asked (`RERANK_MODE` is `mock` or `disabled`, or `RERANK_KNOWLEDGE=false`: no log line) or gave no order, and the search answered in its own | `RERANK_MODE` and `RERANK_KNOWLEDGE`, then `reason` of `rerank_search_skipped` in the log: [the reasons](features/rerank.md#the-reasons-a-search-keeps-its-own-order) | <!-- pack:rag -->
 
 <!-- pack:rerank:end -->
 ## Callback URL summary

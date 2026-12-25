@@ -3,14 +3,14 @@
 Put passages in the order of how well each answers a question, through Cohere, Voyage, Jina or a server of your own, with a mock for a laptop without an account. Pack `rerank` (aliases `reranker`, `ranking`), requirements RRK-01 to RRK-05 (§10.11 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 **The reranking provider receives the question and every passage of a call**, and can read them. Tell your users so if a question or a passage can be about a person.
-With the knowledge base, that is every question searched there and the passages the search found first, each under its document's title and its label. <!-- pack:rag -->
+With the knowledge base and a reranker set up, that is every question searched there and the passages the search found first, each under its document's title and its label. <!-- pack:rag -->
 
 ## What it does
 
 - A page, `/rerank`, in the Tools menu, to try a provider on: a question, passages one per line, and the passages best first with their scores.
 - `POST /api/v1/rerank`, and `POST /api/v1/orgs/{org_id}/rerank` in an organization.
 - `RerankService.rerank(ctx, query, documents)` for your own modules, and `RerankService.order_for_search(ctx, query, texts, seconds_left)` for a search that has an order of its own and must answer when the reranker cannot.
-- In the knowledge base, a search's first 40 candidates come in the reranker's order, and its answer says so ([In the knowledge base](#in-the-knowledge-base)). <!-- pack:rag -->
+- In the knowledge base, with a reranker set up (`sandbox` or `live`), a search's first 40 candidates come in its order, and the answer says so ([In the knowledge base](#in-the-knowledge-base)). <!-- pack:rag -->
 - A check on `/integrations` and in `pnpm check:setup`.
 
 A call reads no data of a user or an organization, so anyone signed in may rerank (permission `rerank:run`). Nothing is stored: there is no table, no history and no cache.
@@ -33,7 +33,7 @@ The assistant has no tool for it: a tool reads something, and this orders what a
 | `RERANK_CALLS_PER_USER_PER_DAY` | `2000` | One user's, in every workspace together, 1 to 1,000,000. A day ends at 00:00 UTC |
 | `RERANK_CALLS_GLOBAL_PER_DAY` | `20000` | Everyone together, 1 to 10,000,000 |
 | `RERANK_MAX_CONCURRENT_CALLS` | `4` | In flight at once per API instance, 1 to 16 |
-| `RERANK_KNOWLEDGE` | `true` | `false`: a search of the knowledge base asks no reranker and keeps its own order. The route, the page and other modules still rerank | <!-- pack:rag -->
+| `RERANK_KNOWLEDGE` | `true` | `false`: a search of the knowledge base asks no reranker and keeps its own order, as it does in `mock` and `disabled` whatever this says. The route, the page and other modules still rerank | <!-- pack:rag -->
 
 `mock` needs no account at a provider: run `pnpm dev`, open `/rerank`, enter a question and a few passages. The mock gives a passage the share of the question's distinct words it holds, in lower case: 1 when it holds them all, 0 when it holds none. It knows nothing of meaning: `refund` and `refunds` are two words to it.
 
@@ -141,12 +141,14 @@ def in_the_rerankers_order(
     return list(found) if order is None else [found[index] for index in order]
 ```
 
+Give a search of your own the service only where a reranker is set up (`RERANK_MODE` is `sandbox` or `live`): the mock's order is by shared words, and worse than a real search's own.
+
 `order_for_search` never raises. It sends the first 40 texts, as one call of `ctx` under the same limits, and gives every index back once: those 40 in the reranker's order, the rest after them as they were. It gives `None`, and writes one log line, `rerank_search_skipped`, with a reason and nothing of what was asked, when the order you have is to stand ([the reasons](#the-reasons-a-search-keeps-its-own-order)). With fewer than two texts it asks nothing and writes nothing. Call it when your read has ended and no transaction is open: a provider's wait must hold no database connection.
 
 <!-- pack:rag:start -->
 ### In the knowledge base
 
-With both packs, `KnowledgeService.search` asks the reranker, and so do `POST /api/v1/rag/search`, `POST /api/v1/rag/answer` and the page `/knowledge`, which all search through it.
+With both packs and a reranker set up (`RERANK_MODE` is `sandbox` or `live`, and `RERANK_KNOWLEDGE` is not `false`), `KnowledgeService.search` asks it, and so do `POST /api/v1/rag/search`, `POST /api/v1/rag/answer` and the page `/knowledge`, which all search through it. Otherwise the knowledge base holds no reranker: nothing is asked, counted or logged, `reranked` is false, and a search is what it was without the pack. The mock never reorders it: the mock's order is by shared words, worse than the search's own beside a real embedding model. To see it reranked on your machine, set `RERANK_MODE=sandbox` with a provider's key, or with a server of your own (`RERANK_PROVIDER=compatible`, `RERANK_BASE_URL=http://localhost:…`, no key).
 The assistant's tool `search_knowledge` searches through it too, so each search its model makes there is one reranking call of the user's. <!-- pack:assistant -->
 A search then goes like this:
 
@@ -157,15 +159,14 @@ A search then goes like this:
 
 The call is the caller's: it needs `rerank:run`, counts against their calls of the minute and of the day and against everyone's day, and takes a place among the calls in flight. The reranker gets what is left of the search's 80 seconds, `RERANK_TIMEOUT_SECONDS` at most, and what it took comes off the time an answer's model has.
 
-**It never fails a search.** When the reranker is off, the caller is over a limit, the plan is used up, the provider is down, slow or answers with something that is no order, the search answers in its fused order with `"reranked": false`, and one log line says why ([the reasons](#the-reasons-a-search-keeps-its-own-order)). With fewer than two candidates nothing is asked.
+**It never fails a search.** When the caller is over a limit, the plan is used up, the provider is down, slow or answers with something that is no order, the search answers in its fused order with `"reranked": false`, and one log line says why ([the reasons](#the-reasons-a-search-keeps-its-own-order)). With fewer than two candidates nothing is asked.
 
-Three things to know before real users search:
+Two things to know before real users search:
 
-- **With `RERANK_MODE=mock`, the default, a search comes in the mock's order**: by the words a passage and its title share with the question. Beside a real embedding model that order is worse than the search's own. Set `RERANK_KNOWLEDGE=false`, or `RERANK_MODE=disabled`, until a provider is set up; production refuses `mock` anyway.
 - **The places.** The knowledge base runs 8 searches at once (`RAG_MAX_CONCURRENT_SEARCHES`) and the reranker 4 calls (`RERANK_MAX_CONCURRENT_CALLS`): a search that finds no place keeps its own order (`rate_limited` in the log). Raise the reranker's places to the searches' if you see it.
 - **The numbers.** Each search of two candidates or more is one call: a user's 2,000 calls a day are 2,000 reranked searches, and everyone's 20,000 are shared with the route. Past them a search keeps its own order until 00:00 UTC.
 
-`RERANK_KNOWLEDGE=false` turns only this off: nothing is asked and nothing is logged. With `RERANK_MODE=disabled` and the switch on, each search writes the line with the reason `disabled`, at INFO.
+`RERANK_KNOWLEDGE=false` turns only this off; `RERANK_MODE=mock` and `disabled` leave the knowledge base without a reranker too.
 <!-- pack:rag:end -->
 
 ### The reasons a search keeps its own order
@@ -174,7 +175,7 @@ Three things to know before real users search:
 
 | `reason` | Level | When |
 |---|---|---|
-| `disabled` | INFO | `RERANK_MODE=disabled` |
+| `disabled` | INFO | `RERANK_MODE=disabled`, for a search that asks whatever the mode is |
 | `forbidden` | INFO | The caller may not rerank: only once you narrow `rerank:run` |
 | `rate_limited` | INFO | The caller's calls of the minute, or no free place among the calls in flight |
 | `budget_exceeded` | INFO | The caller's day, everyone's day, or the provider's plan |
@@ -332,7 +333,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_rerank
 | A passage of a knowledge search in the new order | It keeps its document, title, label, text and fused score, and neighbours still join | `integration/test_rag_rerank.py`: `test_a_passage_keeps_its_document_its_title_its_label_and_its_score`, `test_passages_next_to_each_other_still_come_as_one` | <!-- pack:rag -->
 | The wait for the reranker in a knowledge search | No database connection is held, and the time comes off the search's | `integration/test_rag_rerank.py`: `test_no_transaction_is_open_while_the_reranker_is_waited_for`, `test_the_reranker_is_given_what_is_left_of_the_searchs_time`, `test_what_the_reranker_took_comes_off_the_time_the_model_has` | <!-- pack:rag -->
 | A knowledge search that finds more than 40 candidates, or fewer than two | The first 40 are sent and the rest follow as they were; with fewer than two, nothing is asked and nothing is logged | `integration/test_rag_rerank.py`: `test_only_the_first_forty_candidates_are_sent`, `test_with_fewer_than_two_candidates_nothing_is_asked_and_nothing_is_said` | <!-- pack:rag -->
-| `RERANK_KNOWLEDGE=false` | No knowledge search asks the reranker; the route still reranks | `integration/test_rag_rerank.py`: `test_the_switch_turns_only_the_knowledge_bases_question_off` | <!-- pack:rag -->
+| `RERANK_KNOWLEDGE=false`, or `RERANK_MODE` `mock` or `disabled` | No knowledge search asks a reranker, counts or logs anything; the route still reranks (except when disabled) | `integration/test_rag_rerank.py`: `test_the_switch_turns_only_the_knowledge_bases_question_off`, `test_where_no_reranker_is_set_up_a_search_asks_nothing_counts_nothing_and_logs_nothing` | <!-- pack:rag -->
 | Two owners' knowledge bases | A call holds the passages of the caller's own only | `integration/test_rag_rerank.py`: `test_a_call_holds_the_passages_of_the_callers_own_knowledge_base_only` | <!-- pack:rag -->
 | Somebody types on while a ranking is under way | The order arrives and the keyboard stays in the question | panel: "leaves the keyboard in the question" |
 | Markup in a question or a passage | Shown as text | panel: "shows what was entered as text, never as markup" |
@@ -370,4 +371,4 @@ cd apps/api && uv run pytest --require-db -q tests/unit/test_rerank_domain.py te
 cd ../.. && pnpm --filter web exec vitest run src/features/rerank
 ```
 
-The knowledge base's search with a fake reranker behind the real service, and with the mock: `uv run pytest --require-db -q tests/integration/test_rag_rerank.py`, in `apps/api`. <!-- pack:rag -->
+The knowledge base's search with a fake reranker behind the real service, and where none is set up: `uv run pytest --require-db -q tests/integration/test_rag_rerank.py`, in `apps/api`. <!-- pack:rag -->

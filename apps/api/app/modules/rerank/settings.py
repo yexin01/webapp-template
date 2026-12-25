@@ -52,9 +52,17 @@ class RerankSettings(BaseModel):
     # Calls to the provider in flight at once per API instance, whoever makes them.
     rerank_max_concurrent_calls: int = Field(default=4, ge=1, le=16)
     # pack:rag:start
-    # Whether a search of the knowledge base asks for the reranker's order of its first candidates (RRK-05). False
+    # Whether a search of the knowledge base may ask for the reranker's order of its first candidates (RRK-05). False
     # turns only that off: the route and other modules still rerank.
     rerank_knowledge: bool = True
+
+    @property
+    def reranks_knowledge(self) -> bool:
+        """Whether the knowledge base is given the reranker: only where one is set up (``sandbox`` or ``live``) and
+        ``RERANK_KNOWLEDGE`` is not false. The mock shows reranking on its own page and route: it never changes what
+        another feature answers."""
+        return self.rerank_knowledge and self.rerank_mode in (Mode.SANDBOX, Mode.LIVE)
+
     # pack:rag:end
 
 

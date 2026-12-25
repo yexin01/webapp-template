@@ -275,7 +275,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - After a change of the embedding model, documents are not searched until `reindex-knowledge` and `drain-outbox` have run, and reindexing spends everyone's day (`LLM_TOKENS_GLOBAL_PER_DAY`, and nobody's own allowance): a large knowledge base can use it up, and until 00:00 UTC no other call of the models is then made. With more documents than one day's budget can embed, this repeats on the following days until all are done: raise `LLM_TOKENS_GLOBAL_PER_DAY` for the change.
 - On plain PostgreSQL (not Supabase), `CREATE EXTENSION vector` needs a superuser, once.
 - No OCR, no crawling and no reading of a page again, no reranker, no folders or tags, and no conversation: each question stands alone. More: [features/rag.md](features/rag.md#what-it-does-not-do).
-  With the pack `rerank`, which is here, a search does come in a reranker's order: [features/rerank.md](features/rerank.md#in-the-knowledge-base). <!-- pack:rerank -->
+  With the pack `rerank`, which is here, and a reranker set up, a search does come in a reranker's order: [features/rerank.md](features/rerank.md#in-the-knowledge-base). <!-- pack:rerank -->
 
 <!-- pack:rag:end -->
 <!-- pack:outgoing-webhooks:start -->
@@ -301,7 +301,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A text is cut by characters, not by tokens. What becomes of one that is still too long for the model is the provider's choice: the hosted ones cut it, and a server that refuses it makes the call a `400`.
 - A score is passed on as the provider gave it: nothing makes the scores of two providers, two models or two calls comparable, and nothing is dropped for a low one.
 - The places in flight (`RERANK_MAX_CONCURRENT_CALLS`) are per API instance; the counts of a minute and of a day hold across instances.
-- With the knowledge base and `RERANK_MODE=mock`, the default on a developer's machine, a search comes in the mock's order (shared words), also beside a real embedding model: set `RERANK_KNOWLEDGE=false` or `RERANK_MODE=disabled` until a provider is set up. A reranked search is one call of the user's 2,000 a day; the page `/knowledge` does not say which order it shows, and an answer does not say which order its passages were in. <!-- pack:rag -->
+- With the knowledge base, a reranker is asked only with `RERANK_MODE` `sandbox` or `live`. A reranked search is one call of the user's 2,000 a day; the page `/knowledge` does not say which order it shows, and an answer does not say which order its passages were in. <!-- pack:rag -->
 
 <!-- pack:rerank:end -->
 **Setup and tooling**

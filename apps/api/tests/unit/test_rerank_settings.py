@@ -261,10 +261,24 @@ def test_the_knowledge_bases_switch_is_read_as_yes_or_no(written: str, read: boo
     assert make_settings(rerank_knowledge=written).rerank_knowledge is read
 
 
-def test_a_knowledge_search_is_reranked_unless_the_switch_says_no() -> None:
-    """RRK-05: on by default, so the pack does its work in the knowledge base from the first run; what the switch
-    decides is proved where the search is (tests/integration/test_rag_rerank.py)."""
-    assert make_settings().rerank_knowledge is True
+@pytest.mark.parametrize(
+    ("settings", "given"),
+    [
+        ({}, False),  # the mock, the default: it never reorders what the knowledge base answers
+        ({"rerank_mode": "disabled"}, False),
+        ({"rerank_mode": "sandbox", "rerank_api_key": KEY}, True),
+        ({"rerank_mode": "sandbox", "rerank_api_key": KEY, "rerank_knowledge": False}, False),
+        ({"rerank_mode": "sandbox", "rerank_provider": "compatible", "rerank_base_url": OWN_SERVER}, True),
+    ],
+    ids=["the mock", "disabled", "set up", "set up, switched off", "a server of one's own"],
+)
+def test_the_knowledge_base_is_given_a_reranker_only_where_one_is_set_up(
+    settings: dict[str, object], given: bool
+) -> None:
+    """RRK-05, ADR-0010 G5: where the search is, tests/integration/test_rag_rerank.py proves what that means."""
+    assert make_settings().rerank_knowledge is True  # on by default: a provider's key is all it takes
+    assert make_settings(**settings).reranks_knowledge is given
+    assert RerankSettings(rerank_mode=Mode.LIVE).reranks_knowledge is True
 
 
 def test_a_switch_that_is_neither_yes_nor_no_is_refused_at_startup() -> None:

@@ -417,7 +417,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             embeddings=llm.embeddings,
             model=llm.language_model,
             scrape=scrape.service,  # pack:scrape
-            rerank=rerank.service if settings.rerank_knowledge else None,  # pack:rerank
+            rerank=rerank.service if settings.reranks_knowledge else None,  # pack:rerank
         )
     )
     # pack:rag:end

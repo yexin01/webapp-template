@@ -446,7 +446,7 @@ Optional. In `mock` mode, the default, `/webhooks` records each delivery and sen
 <!-- pack:rerank:start -->
 ### Reranking
 
-Optional: without it, `RERANK_MODE=mock` orders passages by the words they share with the question.
+Optional: without it, `RERANK_MODE=mock` orders the passages you give `/rerank` by the words they share with the question.
 
 1. **[YOU S18]** Create an account and an API key at one of [Cohere](https://docs.cohere.com/docs/rerank), [Voyage](https://docs.voyageai.com/docs/reranker) or [Jina](https://jina.ai/reranker), and **set a spending limit there**, where it has one. Then set `RERANK_PROVIDER` (`cohere`, `voyage` or `jina`), `RERANK_API_KEY` and `RERANK_MODE=sandbox` in `.env`. For a server of your own, set `RERANK_PROVIDER=compatible` and `RERANK_BASE_URL` instead ([which servers](features/rerank.md#a-server-of-your-own)).
 2. Check: **(A3)** `pnpm check:setup` asks which of two sentences answers a question, once, which costs one call; while `RERANK_MODE=sandbox`, every later run spends one too. Then rank a few passages on `/rerank`. The provider receives the question and the passages ([features/rerank.md](features/rerank.md)).

@@ -1,6 +1,7 @@
-"""The knowledge base's search in a reranker's order (RRK-05): the first candidates of a search come in the order the
-reranker gives, a passage stays whole, and whatever keeps the reranker from answering leaves the search its own order
-and an answer. The reranker is a fake behind the real service, or the mock: no provider is called here."""
+"""The knowledge base's search in a reranker's order (RRK-05): where a reranker is set up, the first candidates of a
+search come in the order it gives, a passage stays whole, and whatever keeps it from answering leaves the search its own
+order and an answer; where none is set up, the search is as it was. The reranker is a fake behind the real service: no
+provider is called here."""
 
 from __future__ import annotations
 
@@ -31,6 +32,9 @@ from tests.rag_helpers import Embedder, add_text, added, ask, search
 pytestmark = pytest.mark.db
 
 ACME = "org_acme"
+# A reranker is set up: only then is the knowledge base given one. The fake stands in for the provider, so this key is
+# sent nowhere.
+SET_UP = {"rerank_mode": "sandbox", "rerank_api_key": "test-key-not-real"}
 QUERY = "CANARYQUERY when are refunds paid"
 LEAVE = "## Leave\n\nSixteen weeks of leave are paid."
 DOCUMENTS = (
@@ -75,8 +79,8 @@ class Reranker:
 def knowledge(
     make_harness: Callable[..., Harness], reranker: Any, settings: dict[str, Any] | None = None, **more: Any
 ) -> Harness:
-    """An application whose reranker is ``reranker``, with Alice's four documents."""
-    h = make_harness(settings or {}, reranker=reranker, **more)
+    """An application with a reranker set up, ``reranker`` in its place, and Alice's four documents."""
+    h = make_harness({**SET_UP, **(settings or {})}, reranker=reranker, **more)
     for title, text in DOCUMENTS:
         added(add_text(h, "user_alice", title, text))
     return h
@@ -103,6 +107,14 @@ def own_order(h: Harness, reranker: Reranker, query: str = QUERY, **more: Any) -
         reranker.sent.clear()
 
 
+def counted(h: Harness) -> list[str]:
+    """What a reranking call has been counted against (RRK-03): the buckets written."""
+    rows = superuser_query(
+        h.database_url, "SELECT bucket_key FROM app.rate_limit_counters WHERE bucket_key LIKE 'rerank:%%'"
+    )
+    return sorted(str(bucket) for (bucket,) in rows)
+
+
 def skipped(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
     """The level and the reason of each line that says a search was not reranked."""
     return [(r.levelname, r.reason) for r in caplog.records if r.getMessage() == "rerank_search_skipped"]
@@ -127,11 +139,12 @@ def test_a_search_comes_in_the_order_the_reranker_gives(make_harness: Callable[.
     assert len(own["passages"]) == len(DOCUMENTS)
     assert texts(given) == texts(own)[::-1]  # the fake ranks last first
     assert (own["reranked"], given["reranked"]) == (False, True)
+    assert {bucket.split(":")[1] for bucket in counted(h)} == {"global", "user", "user-day"}
 
 
 def test_a_passage_keeps_its_document_its_title_its_label_and_its_score(make_harness: Callable[..., Harness]) -> None:
     reranker = Reranker()
-    h = make_harness(reranker=reranker)
+    h = make_harness(SET_UP, reranker=reranker)
     ids = {title: added(add_text(h, "user_alice", title, text)) for title, text in DOCUMENTS}
     own = own_order(h, reranker)
 
@@ -179,7 +192,7 @@ def test_the_number_of_passages_asked_for_is_taken_from_the_new_order(make_harne
 
 def test_only_the_first_forty_candidates_are_sent(make_harness: Callable[..., Harness]) -> None:
     reranker = Reranker()
-    h = make_harness({"writes_per_user_per_minute": 600}, reranker=reranker)
+    h = make_harness({**SET_UP, "writes_per_user_per_minute": 600}, reranker=reranker)
     for n in range(45):
         added(add_text(h, "user_alice", f"Note {n:02d}", f"Note {n:02d} is about the pump."))
     own = own_order(h, reranker, "pump", limit=20)
@@ -212,7 +225,7 @@ def test_passages_next_to_each_other_still_come_as_one(make_harness: Callable[..
 def test_an_answer_is_written_from_the_passages_in_the_new_order(make_harness: Callable[..., Harness]) -> None:
     reranker = Reranker()
     model = ScriptedChatModel(says("Fourteen days [1]."), says("Fourteen days [1]."))
-    h = make_harness(reranker=reranker, chat_model=model)
+    h = make_harness(SET_UP, reranker=reranker, chat_model=model)
     first, second = "Refunds are paid within fourteen days.", "Refunds are paid by bank transfer."
     added(add_text(h, "user_alice", "Money", first))
     added(add_text(h, "user_alice", "Bank", second))
@@ -230,15 +243,28 @@ def test_an_answer_is_written_from_the_passages_in_the_new_order(make_harness: C
     assert (own[0] < own[1]) != (places()[0] < places()[1])  # the model reads them the other way round
 
 
-def test_with_the_mock_a_search_is_reranked_and_says_so(harness: Harness) -> None:
-    """What an application without a key does: the mock ranks by the words a passage shares with the question."""
+# -- Where no reranker is set up ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["mock", "disabled"])
+def test_where_no_reranker_is_set_up_a_search_asks_nothing_counts_nothing_and_logs_nothing(
+    make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture, mode: str
+) -> None:
+    """RRK-05, ADR-0010 G5: the mock shows reranking on its own page and route, and a disabled reranker is off. Neither
+    changes what the knowledge base answers, as without the pack. The module holds a reranker here (the fake), and the
+    knowledge base is not given it."""
+    reranker = Reranker()
+    h = make_harness({"rerank_mode": mode}, reranker=reranker)
     for title, text in DOCUMENTS:
-        added(add_text(harness, "user_alice", title, text))
+        added(add_text(h, "user_alice", title, text))
 
-    given = searched(harness, "holidays booked calendar")
+    with caplog.at_level(logging.DEBUG):
+        given = searched(h)
+        assert ask(h, "user_alice", "refunds paid").status_code == 200
 
-    assert given["reranked"] is True
-    assert texts(given)[0] == "Holidays are booked in the shared calendar."
+    assert (len(given["passages"]), given["reranked"]) == (len(DOCUMENTS), False)
+    assert (reranker.sent, counted(h)) == ([], [])
+    assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("rerank")] == []
 
 
 # -- Whatever keeps the reranker from answering ---------------------------------------------------------------------
@@ -404,18 +430,6 @@ def test_a_caller_who_may_not_rerank_gets_the_search_in_its_own_order(
     assert skipped(caplog) == [("INFO", "forbidden")]
 
 
-def test_with_reranking_disabled_a_search_keeps_its_own_order_and_says_so(
-    make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
-) -> None:
-    h = knowledge(make_harness, None, {"rerank_mode": "disabled"})
-
-    with caplog.at_level(logging.DEBUG):
-        given = searched(h)
-
-    assert (len(given["passages"]), given["reranked"]) == (len(DOCUMENTS), False)
-    assert skipped(caplog) == [("INFO", "disabled")]
-
-
 def test_the_switch_turns_only_the_knowledge_bases_question_off(
     make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -427,7 +441,7 @@ def test_the_switch_turns_only_the_knowledge_bases_question_off(
         given = searched(h)
 
     assert (len(given["passages"]), given["reranked"]) == (len(DOCUMENTS), False)
-    assert (reranker.sent, skipped(caplog)) == ([], [])
+    assert (reranker.sent, skipped(caplog), counted(h)) == ([], [], [])
     body = {"query": "refunds", "documents": ["one", "two"]}
     assert h.client.post("/api/v1/rerank", json=body, headers=h.login("user_alice")).status_code == 200
     assert len(reranker.sent) == 1
@@ -438,7 +452,7 @@ def test_with_fewer_than_two_candidates_nothing_is_asked_and_nothing_is_said(
     make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture, documents: int
 ) -> None:
     reranker = Reranker()
-    h = make_harness(reranker=reranker)
+    h = make_harness(SET_UP, reranker=reranker)
     for title, text in DOCUMENTS[:documents]:
         added(add_text(h, "user_alice", title, text))
 
