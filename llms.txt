@@ -30,7 +30,7 @@ If you were asked to build a feature with this repository as the reference, read
 - [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->
 - [Stripe](docs/integrations.md#stripe): Free and Pro subscriptions, a customer portal and a paywall <!-- pack:stripe -->
 - [Resend](docs/integrations.md#resend): transactional email <!-- pack:resend -->
-- [MCP clients](docs/integrations.md#mcp-clients-optional): read-only access for AI agents outside the app <!-- pack:mcp -->
+- [MCP clients](docs/integrations.md#mcp-clients-optional): read-only tools, resources and prompts for AI agents outside the app <!-- pack:mcp -->
 - [Sentry](docs/integrations.md#sentry): error monitoring <!-- pack:sentry -->
 - [PostHog](docs/integrations.md#posthog): product analytics <!-- pack:posthog -->
 

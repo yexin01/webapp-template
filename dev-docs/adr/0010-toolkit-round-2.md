@@ -4,7 +4,7 @@
 - **Date:** 2026-12-24
 - **Decided by:** The owner asked for the round and named its subjects. Agents chose the packs and their details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
 - **Relates to:**
-  - specification DEC-018 (§3), §10.10 to §10.17 (the requirements SCH, RRK, TXT, FIND, FLAG, SEO, STEP and CSV), the threats T-28, T-32, T-33 and T-35 to T-37 (§13.2), §15.3, REPO-14 and §21;
+  - specification DEC-018 (§3), §10.10 to §10.17 (the requirements SCH, RRK, TXT, FIND, FLAG, SEO, STEP and CSV), §7.5 (AGT-09, AGT-10), the threats T-28, T-32, T-33 and T-35 to T-37 (§13.2) with T-13, T-24 and T-25 amended, §15.3, REPO-14 and §21;
   - the design, [`00-brainstorming/2026-12-24-toolkit-round-2-design.md`](../00-brainstorming/2026-12-24-toolkit-round-2-design.md), and its plan, [`01-plans/2026-12-24-toolkit-round-2.md`](../01-plans/2026-12-24-toolkit-round-2.md);
   - [ADR-0009](0009-toolkit-features.md), whose rules these packs follow, and [ADR-0007](0007-composable-integrations.md), whose packs they are.
 - **Amends:** nothing. ADR-0009's F1 to F14 hold; where a pack of this round adds lines to a pack of the first, [G3](#g3--a-pack-that-makes-another-better) says how.
@@ -126,6 +126,19 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 8. An import only creates. Updating the rows that are already there needs a key to match them by and a rule for a row that changed meanwhile, which is each module's own decision.
 9. The pack's name is `import-export`: `csv` is a format the `files` pack reads, and is in its files (G1, item 3). `csv`, `import` and `export` are aliases.
 
+## G13 — Resources and prompts of the MCP endpoint (`mcp`)
+
+The owner's words name MCP ("mcp, etc."). The `mcp` pack served tools only; it now also serves resources and prompts (AGT-09, AGT-10), as part of that pack and not as one of its own.
+
+1. Both are read-only, with the caller's rights, under the rules of the tools: the same token, scopes, consented organizations, authorization and limits, in read-only transactions, logged by kind and name only. Nothing that changes data, no subscription or change notification, and no argument completion. DEC-016's answer to question 4 ("no new tools") is about tools and stands.
+2. A module declares them as it declares tools, on lines marked for the pack (`agent_resources`, `agent_prompts`), and the contract is the pack's own file beside the tools' (`app/kernel/http/agent_resources.py`), so the kernel's core does not grow and removing the pack removes it. A module names a kind and an ID; the pack writes and reads the URIs.
+3. What is offered: a project, with its summary prompt; a knowledge base document's text (`rag`); a file's text (`files`). Alternative: more kinds (the assistant's conversations, notifications) and more prompts; an adopter adds them as the how-to says.
+4. The URI is `app://{kind}/{id}`, or `app://orgs/{org_id}/{kind}/{id}`. Alternative: the app's address (`https://…/projects/{id}`), which promises a page that does not exist. Cost of reversal: the pattern of one module, and clients that stored a URI.
+5. A record that is not there for the caller, whatever the reason, is answered alike, and the URI is not repeated (the protocol's example of the error carries the URI in `data`; a URI of another user's record is theirs to name, not ours to repeat).
+6. Documents' and files' texts are a new way out of the app. Their scopes, `knowledge:read` and `file:read`, are not asked for up front and no client holds them until an adopter creates them in Clerk; `project:read` covers a project's resource as it covers `list_projects`. Alternative: ask for them up front (`basic`), so that a first consent covers them. Cost of reversal: one flag each.
+7. A list reads at most 12 pages of the modules' lists a request, 20 entries at most, with a cursor that the server checks but does not sign: a cursor can move a list only within what the token may already read. Alternative: a signed cursor, which needs a key.
+8. A result is at most 64 KiB, as a tool's: a text is cut and says so, and no request reads further; a document gives its first 100 passages and a file its first 200 parts. Alternative: pages of one resource (`?part=`), which the protocol has no field for; an adopter who needs them adds a tool.
+
 ## Open for the owner
 
 1. Are the packs of the three waves the right ones, and is the first wave first (G1)?
@@ -139,3 +152,4 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 9. `seo`: nothing but production indexed (G10, item 2)?
 10. `first-steps`: is a list on the dashboard what you mean by onboarding, or do you want a wizard that a new account walks through (G11, item 3)?
 11. `import-export`: may every member export what they can list, or only admins (G12, item 6)?
+12. `mcp`: should an agent be able to read documents' and files' texts at all, and should their scopes be asked for at the first consent (G13, items 3 and 6)?

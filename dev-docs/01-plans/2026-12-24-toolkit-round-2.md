@@ -14,6 +14,7 @@
 | `seo` | 6 | when one of the first four ends |
 | `first-steps` | 7 | when a place is free |
 | `import-export` | 8 | after `app-search` is merged (both give a generated module something) |
+| `mcp-resources` | 9 | after the review round is merged into `r2` |
 | later packs | added below when their wave is designed | after the review round is merged, or when a place is free |
 
 ## Global Constraints
@@ -285,6 +286,26 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 **Requirement IDs:** CSV-01 to CSV-07 (§10.17).
 
 **Done when:** as Task 1, with the removal check of `no-import-export` (with the generator's gates, and those gates on the complete app too). After the merge, the orchestrator runs `pnpm test:compose --selection no-import-export` and `pnpm test:new-module`.
+
+### Task 9: `mcp` resources and prompts
+
+**Goal:** design §14: the `mcp` pack serves resources and prompts, read-only, with the caller's rights, as it serves tools. No new pack.
+
+**Read first:** design §14; ADR-0010 G13; ADR-0005 §1 and DEC-016; AGT-01 to AGT-08; the `mcp` module whole and `app/kernel/http/agent_tools.py`; how `Contribution.agent_tools` is declared and collected; the protocol pages of revision 2026-07-28 for resources, prompts, pagination, caching and the transport (read and dated: R10), and the older revisions the endpoint serves.
+
+**Build**
+
+1. The contract `app/kernel/http/agent_resources.py` with its startup checks.
+2. The protocol: URIs and cursors in the domain; lists, reads, prompts and their results in the service; dispatch, scopes, contexts and the log line in the routes; the pack's module passes them through.
+3. The wiring (`Contribution.agent_resources`, `agent_prompts`, the composition root, the permission check), then `projects` (a project, `summarize_project`), `rag` (a document's text) and `files` (a file's text), each on marked lines.
+4. Tests: the protocol and the dispatcher with fakes; each module's resource through the app; every contributed resource and prompt for the caller alone and in an organization, writing nothing; a writing one failing closed.
+5. Documents: AGT-09 and AGT-10, §13.2 and §21, ADR-0010 G13, design §14, the how-to in `docs/architecture.md`, the guides' MCP lines.
+
+**Edge cases, each with a test:** design §14's list.
+
+**Requirement IDs:** AGT-09 and AGT-10 (§7.5).
+
+**Done when:** the pack's tests, the tests that hold the whole together, the checks of the footprint, contracts and links, and the removal checks of `no-mcp` and `no-rag`.
 
 ## Rulings made while the plan ran
 
