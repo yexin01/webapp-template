@@ -110,6 +110,20 @@ class TestTheService:
             LanguageModelService(model).generate_object(CALLER, asking("a city"), City)
         assert len(model.requests) == 1
 
+    def test_an_answer_cut_at_its_limit_is_not_asked_for_again(self, caplog: pytest.LogCaptureFixture) -> None:
+        """LLM-12: the same question would be cut at the same limit again, and billed again. The log says why."""
+        model = ScriptedChatModel(says('{"name": "Lutetia", "coun', StopReason.MAX_TOKENS))
+        with pytest.raises(DependencyUnavailableError, match="usable answer"):
+            LanguageModelService(model).generate_object(CALLER, asking("a city"), City)
+        assert len(model.requests) == 1
+        [record] = [r for r in caplog.records if r.message == "llm_object_cut"]
+        assert (record.provider, record.model) == ("scripted", "scripted-model")
+
+    def test_an_answer_cut_at_its_limit_that_still_fits_is_the_object(self) -> None:
+        good = City(name="Lutetia", country="FR", population=1, twin=None, tags=["a", "b"]).model_dump_json()
+        model = ScriptedChatModel(says(good, StopReason.MAX_TOKENS))
+        assert LanguageModelService(model).generate_object(CALLER, asking("a city"), City).name == "Lutetia"
+
     @pytest.mark.parametrize(
         "first",
         [says(""), calls(call("list_projects"), text="Looking.")],

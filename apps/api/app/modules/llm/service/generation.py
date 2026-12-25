@@ -148,9 +148,9 @@ class LanguageModelService:
 
     def generate_object[T: BaseModel](self, caller: Caller, request: ChatRequest, schema: type[T]) -> T:
         """An answer that is a ``schema``: validated here, and asked for once more, with what was wrong, when it does
-        not fit. A refusal, or a second answer that does not fit, is a ``DependencyUnavailableError``. Both questions
-        share the request's ``timeout_seconds``; without it each has the configured time of a call, so the two can take
-        twice that."""
+        not fit. A refusal, an answer cut at its token limit that does not fit, or a second answer that does not fit is
+        a ``DependencyUnavailableError``. Both questions share the request's ``timeout_seconds``; without it each has
+        the configured time of a call, so the two can take twice that."""
         started = time.monotonic()
         asked = replace(request, output_schema=schema.model_json_schema())
         result = self.generate(caller, asked)
@@ -159,6 +159,9 @@ class LanguageModelService:
         try:
             return schema.model_validate_json(_json_of(result.text))
         except ValidationError as error:
+            if result.stop_reason is StopReason.MAX_TOKENS:  # the same question would be cut again, and billed again
+                logger.warning("llm_object_cut", extra={"provider": result.provider, "model": result.model})
+                raise DependencyUnavailableError(_UNUSABLE) from error
             problems = _problems(error)
         # The answer is shown back only if a provider accepts it there: an empty turn says nothing, and a tool call
         # without its result is refused.
