@@ -58,6 +58,12 @@ class KnowledgeRepository(Protocol):
 
     def get(self, ctx: TenantContext, document_id: UUID) -> Document | None: ...
 
+    # pack:mcp:start
+    def first_passages(self, ctx: TenantContext, document_id: UUID, limit: int) -> builtins.list[Chunk]:
+        """The document's first ``limit`` passages, in order."""
+        ...
+
+    # pack:mcp:end
     def delete(self, ctx: TenantContext, document_id: UUID) -> bool: ...
 
     def retry(self, ctx: TenantContext, document_id: UUID, status: DocumentStatus) -> Document | None:

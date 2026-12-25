@@ -149,6 +149,20 @@ class PgKnowledgeRepository:
     def get(self, ctx: TenantContext, document_id: UUID) -> Document | None:
         return self._one(ctx, "id = %s", document_id)
 
+    # pack:mcp:start
+    def first_passages(self, ctx: TenantContext, document_id: UUID, limit: int) -> builtins.list[Chunk]:
+        tenant_sql, params = tenant_filter(ctx)
+        rows = self._rows(
+            f"""
+            SELECT label, text, overlap, starts_run FROM app.rag_chunks
+            WHERE document_id = %s AND {tenant_sql}
+            ORDER BY position LIMIT %s
+            """,  # noqa: S608 - fragments are constants; values are bound parameters
+            (document_id, *params, limit),
+        )
+        return [Chunk(row["label"], row["text"], row["overlap"], row["starts_run"]) for row in rows]
+
+    # pack:mcp:end
     def _one(self, ctx: TenantContext, condition: str, value: object) -> Document | None:
         tenant_sql, params = tenant_filter(ctx)
         rows = self._rows(

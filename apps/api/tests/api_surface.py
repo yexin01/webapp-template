@@ -212,3 +212,16 @@ SURFACE += Counter(
     personal_routes=2,
 )
 # pack:first-steps:end
+# pack:import-export:start
+SURFACE += Counter(
+    operations=8,
+    secured=8,
+    declares_401=8,
+    pairs=60,
+    declares_422=7,
+    permissions=2,
+    served=8,
+    organization_routes=4,
+    personal_routes=4,
+)
+# pack:import-export:end

@@ -16,6 +16,7 @@ const api = {
     (orgId: string | null, name: string, idempotencyKey: string) => Promise<Schemas["__Entity__"]>
   >(),
   delete__Entity__: vi.fn<(orgId: string | null, id: string) => Promise<void>>(),
+  rowFormats: vi.fn(), // pack:import-export
 };
 
 const auth = vi.hoisted(() => ({ isLoaded: true, userId: "user_a" }));
@@ -74,6 +75,7 @@ beforeEach(() => {
   api.list__Module__.mockReset().mockResolvedValue(listing([]));
   api.create__Entity__.mockReset().mockResolvedValue(item);
   api.delete__Entity__.mockReset().mockResolvedValue(undefined);
+  api.rowFormats.mockReset().mockResolvedValue({ formats: [] }); // pack:import-export
 });
 
 afterEach(() => {
@@ -648,3 +650,25 @@ describe("__path__ panel stops the reads it no longer needs", () => {
     expect(signalOf(2)?.aborted).toBe(true);
   });
 });
+// pack:import-export:start
+
+describe("__path__ panel and its export", () => {
+  it("offers to export its rows where the API says the caller may", async () => {
+    api.rowFormats.mockResolvedValue({
+      formats: [
+        {
+          kind: "__module__",
+          label: "__Title__",
+          columns: [],
+          can: { export: true, import: false },
+        },
+      ],
+      max_import_rows: 1_000,
+      max_export_rows: 10_000,
+    });
+    render(<__Module__Panel />);
+    expect(await screen.findByRole("button", { name: /^Export CSV/ })).toBeEnabled();
+    expect(api.rowFormats).toHaveBeenCalledWith(null, aSignal);
+  });
+});
+// pack:import-export:end

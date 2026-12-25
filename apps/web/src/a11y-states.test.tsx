@@ -11,6 +11,7 @@ import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } fr
 import { FeatureFlagsPanel, FlagGate } from "@/features/feature-flags"; // pack:feature-flags
 import { FilesPanel } from "@/features/files"; // pack:files
 import { FirstStepsCard, FirstStepsPanel } from "@/features/first-steps"; // pack:first-steps
+import { ImportExportButtons, ImportExportPanel } from "@/features/import-export"; // pack:import-export
 import { IntegrationsPanel } from "@/features/integrations";
 import { KnowledgePanel } from "@/features/knowledge"; // pack:rag
 import { LlmCheck, UsagePanel } from "@/features/llm"; // pack:llm
@@ -28,6 +29,7 @@ import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { AppSearchTrigger } from "@/ui/app-search-trigger"; // pack:app-search
 import { accessibilityFindings } from "@/ui/axe.testing";
+import { stubModalDialog } from "@/ui/modal-dialog.testing"; // pack:import-export
 
 /**
  * An accessibility scan (axe, WCAG 2.2 A and AA: FE-01) of every feature panel in each state a person can
@@ -98,6 +100,12 @@ const api = vi.hoisted(() => ({
   // pack:notifications:end
   appSearch: vi.fn(), // pack:app-search
   featureFlags: vi.fn(), // pack:feature-flags
+  // pack:import-export:start
+  rowFormats: vi.fn(),
+  exportRows: vi.fn(),
+  checkImport: vi.fn(),
+  importRows: vi.fn(),
+  // pack:import-export:end
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -493,6 +501,43 @@ const appFound: Schemas["AppSearchResponse"] = {
 };
 
 // pack:app-search:end
+// pack:import-export:start
+const rowFormats: Schemas["RowFormatList"] = {
+  formats: [
+    {
+      kind: "projects",
+      label: "Projects",
+      columns: [
+        { name: "name", type: "string", required: true, exported_only: false },
+        { name: "id", type: "string", required: false, exported_only: true },
+      ],
+      can: { export: true, import: true },
+    },
+  ],
+  max_import_rows: 1_000,
+  max_export_rows: 10_000,
+};
+const checkedFine: Schemas["ImportCheck"] = {
+  rows: 2,
+  delimiter: ",",
+  columns_ignored: ["colour"],
+  error_count: 0,
+  errors: [],
+};
+const checkedBadly: Schemas["ImportCheck"] = {
+  ...checkedFine,
+  error_count: 30,
+  errors: [
+    { row: 2, column: "name", message: "A value is required." },
+    { row: 3, column: null, message: "This row has more cells than the header has names." },
+  ],
+};
+const exportedRows = (nextCursor: string | null) => ({
+  content: new Blob(["name\r\n"], { type: "text/csv" }),
+  name: "projects-2026-12-25.csv",
+  nextCursor,
+});
+// pack:import-export:end
 const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
@@ -710,6 +755,12 @@ beforeEach(() => {
   // pack:notifications:end
   api.appSearch.mockReset().mockResolvedValue(appFound); // pack:app-search
   api.featureFlags.mockReset().mockResolvedValue({ flags: { "feature_flags.example": true } }); // pack:feature-flags
+  // pack:import-export:start
+  api.rowFormats.mockReset().mockResolvedValue(rowFormats);
+  api.exportRows.mockReset().mockResolvedValue(exportedRows(null));
+  api.checkImport.mockReset().mockResolvedValue(checkedFine);
+  api.importRows.mockReset().mockReturnValue(never());
+  // pack:import-export:end
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -3194,6 +3245,173 @@ describe("structured data", () => {
   });
 });
 // pack:seo:end
+// pack:import-export:start
+describe("import and export", () => {
+  beforeEach(() => {
+    stubModalDialog();
+    // jsdom has neither, and a saved export asks for both.
+    Object.assign(URL, { createObjectURL: () => "blob:rows", revokeObjectURL: () => undefined });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  });
+
+  const page = async (shows: string | RegExp) => {
+    const { container } = render(<ImportExportPanel />);
+    await screen.findByText(shows);
+    return container;
+  };
+  const buttons = async () => {
+    const { container } = render(
+      <ImportExportButtons orgId={null} kind="projects" onImported={() => undefined} />,
+    );
+    await screen.findByRole("button", { name: "Import CSV: Projects" });
+    return container;
+  };
+  /** The buttons, after one press of Export. */
+  const exporting = async (shows: string | RegExp) => {
+    const container = await buttons();
+    await user().click(screen.getByRole("button", { name: "Export CSV: Projects" }));
+    await screen.findByText(shows);
+    return container;
+  };
+  /** The import dialog, with a file chosen if one is given, once it shows what is named. */
+  const dialog = async (bytes?: string | Uint8Array<ArrayBuffer>, shows?: string | RegExp) => {
+    const container = await buttons();
+    const actor = userEvent.setup({ applyAccept: false });
+    await actor.click(screen.getByRole("button", { name: "Import CSV: Projects" }));
+    if (bytes !== undefined) {
+      await actor.upload(screen.getByLabelText("CSV file"), new File([bytes], "projects.csv"));
+    }
+    if (shows !== undefined) await screen.findByText(shows);
+    return container;
+  };
+  const csv = "name\r\nApollo\r\n";
+  /** The dialog with a file that may be imported, after a press of Import, showing what is named. */
+  const pressed = async (shows: string) => {
+    const container = await dialog(csv, /Ready to import\./);
+    await user().click(screen.getByRole("button", { name: "Import 2 rows" }));
+    await screen.findByText(shows);
+    return container;
+  };
+
+  scanned([
+    [
+      "the page, loading",
+      async () => {
+        api.rowFormats.mockReturnValue(never());
+        return page("Loading import and export…");
+      },
+    ],
+    ["the page, with a kind to export and import", () => page("Columns of Projects")],
+    [
+      "the page, where the caller may only export",
+      async () => {
+        const only = { ...rowFormats.formats[0]!, can: { export: true, import: false } };
+        api.rowFormats.mockResolvedValue({ ...rowFormats, formats: [only] });
+        return page("Columns of Projects");
+      },
+    ],
+    [
+      "the page, with nothing to use",
+      async () => {
+        api.rowFormats.mockResolvedValue({ ...rowFormats, formats: [] });
+        return page("Nothing to import or export here");
+      },
+    ],
+    [
+      "the page, failed",
+      async () => {
+        api.rowFormats.mockRejectedValue(unavailable);
+        return page("Temporarily unavailable");
+      },
+    ],
+    [
+      "the buttons could not be loaded",
+      async () => {
+        api.rowFormats.mockRejectedValue(unavailable);
+        const { container } = render(
+          <ImportExportButtons orgId={null} kind="projects" onImported={() => undefined} />,
+        );
+        await screen.findByText("Export and import could not be loaded.");
+        return container;
+      },
+    ],
+    ["the buttons", buttons],
+    [
+      "exporting",
+      async () => {
+        api.exportRows.mockReturnValue(never());
+        return exporting("Exporting…");
+      },
+    ],
+    ["an export saved", () => exporting("Saved projects-2026-12-25.csv.")],
+    [
+      "an export with a next file",
+      async () => {
+        api.exportRows.mockResolvedValue(exportedRows("c2"));
+        return exporting(/more rows than one file holds/);
+      },
+    ],
+    [
+      "an export refused",
+      async () => {
+        api.exportRows.mockRejectedValue(unavailable);
+        return exporting("Temporarily unavailable");
+      },
+    ],
+    ["the dialog, before a file", () => dialog()],
+    [
+      "the dialog, checking a file",
+      async () => {
+        api.checkImport.mockReturnValue(never());
+        return dialog(csv, "Checking the file…");
+      },
+    ],
+    ["the dialog, ready to import", () => dialog(csv, /Ready to import\./)],
+    [
+      "the dialog, with problems in the file",
+      async () => {
+        api.checkImport.mockResolvedValue(checkedBadly);
+        return dialog(csv, "And 28 more problems.");
+      },
+    ],
+    [
+      "the dialog, with nothing to import",
+      async () => {
+        api.checkImport.mockResolvedValue({ ...checkedFine, rows: 0 });
+        return dialog(csv, /There is nothing to import\./);
+      },
+    ],
+    [
+      "the dialog, with a file in another encoding",
+      () => dialog(new Uint8Array([0x6e, 0xe9]), /not UTF-8 text/),
+    ],
+    [
+      "the dialog, when the check fails",
+      async () => {
+        api.checkImport.mockRejectedValue(unavailable);
+        return dialog(csv, "Temporarily unavailable");
+      },
+    ],
+    ["the dialog, importing", () => pressed("Importing…")],
+    [
+      "the dialog, when the import is refused",
+      async () => {
+        api.importRows.mockRejectedValue(
+          new ApiError(409, "CONFLICT", "Row 2: A project of that name exists.", "req_409"),
+        );
+        return pressed("Row 2: A project of that name exists.");
+      },
+    ],
+    [
+      "imported",
+      async () => {
+        api.importRows.mockResolvedValue({ kind: "projects", created: 2 });
+        return pressed("Imported 2 rows.");
+      },
+    ],
+  ]);
+});
+// pack:import-export:end
 
 /**
  * A feature nobody lists here is never scanned, so the list is checked against the folders: a feature is scanned

@@ -305,6 +305,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_files_s3.py",
       "apps/api/tests/unit/test_files_settings.py",
       "apps/api/tests/integration/test_files_api.py",
+      "apps/api/tests/integration/test_files_mcp.py",
       "apps/api/tests/integration/test_files_model_tools.py",
       // Its notice of a file that cannot be read; the second needs the notifications pack too, and the events a
       // customer may subscribe to need outgoing-webhooks.
@@ -364,30 +365,37 @@ export const PACKS = [
     job: "Read-only access for AI agents",
     provider: "MCP with Clerk OAuth",
     keys: "MCP_ENABLED (Clerk OAuth, no new account)",
-    // The endpoint, the agent-tool contract the modules contribute through, the identity module's access-token
-    // verifier, and their tests.
+    // The endpoint, the contracts the modules contribute tools, resources and prompts through, the identity module's
+    // access-token verifier, and their tests.
     owns: [
       "apps/api/app/modules/mcp/",
       "apps/api/app/kernel/http/agent_tools.py",
+      "apps/api/app/kernel/http/agent_resources.py",
       "apps/api/app/modules/identity/adapters/clerk_access_tokens.py",
       "apps/api/tests/mcp_client.py",
       "apps/api/tests/unit/test_agent_auth.py",
+      "apps/api/tests/unit/test_agent_resources.py",
       "apps/api/tests/unit/test_agent_tools.py",
       "apps/api/tests/unit/test_clerk_access_tokens.py",
       "apps/api/tests/unit/test_mcp_protocol.py",
+      "apps/api/tests/unit/test_mcp_resources.py",
       "apps/api/tests/unit/test_mcp_routes.py",
+      "apps/api/tests/integration/test_files_mcp.py",
       "apps/api/tests/integration/test_mcp.py",
       "apps/api/tests/integration/test_mcp_deleted_user.py",
       "apps/api/tests/integration/test_mcp_read_only.py",
+      "apps/api/tests/integration/test_mcp_resources.py",
       "apps/api/tests/integration/test_mcp_tools.py",
+      "apps/api/tests/integration/test_rag_mcp.py",
     ],
-    // `mcp` in any name (`McpModule`, `build_mcp`, `MCP_ENABLED`, `/api/v1/mcp`), the agent-tool machinery the modules
-    // contribute through, the access-token verifier, and the pack's words. Never the MCP that stays in every app: Next.js's
-    // own endpoint in `next dev` (NEXT_DEV_MCP_ENABLED, `devMcpServer`, `mcpServer`, `/_next/mcp`, next-devtools-mcp), a
-    // coding agent's client configuration and the servers it connects (`.mcp.json`, `claude mcp add`, a provider's MCP
-    // server), PostHog's `capture_webmcp`, and not "agent tooling" or a coding agent's.
+    // `mcp` in any name (`McpModule`, `build_mcp`, `MCP_ENABLED`, `/api/v1/mcp`), the agent tools, resources and
+    // prompts the modules contribute, the access-token verifier, and the pack's words. Never the MCP that stays in
+    // every app: Next.js's own endpoint in `next dev` (NEXT_DEV_MCP_ENABLED, `devMcpServer`, `mcpServer`,
+    // `/_next/mcp`, next-devtools-mcp), a coding agent's client configuration and the servers it connects
+    // (`.mcp.json`, `claude mcp add`, a provider's MCP server), PostHog's `capture_webmcp`, and not "agent tooling"
+    // or a coding agent's.
     identifiers:
-      /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
+      /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier|resource|prompt)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_(?:tools|resources|prompts)\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
     name: "websearch",
@@ -686,6 +694,34 @@ export const PACKS = [
     // The pack's own names (first_steps, FirstStep, firstSteps, /first-steps, "First steps", a module's first_step()).
     // Never "first step" alone, which any instruction or the name of another module's test may say.
     identifiers: /first[_-]?steps|firststep|\bfirst steps\b|(?:\.|def )first_step\(/i,
+  }),
+  pack({
+    name: "import-export",
+    aliases: ["csv", "import", "export"],
+    job: "Export a module's rows as a CSV file, and import one through the module's own create",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (no table: it reads through a module's list and writes through its create), the contract by which a
+    // module says what file it has (app.kernel.row_formats), the rules every format is tested by, the buttons of a
+    // list and the page /import-export, the client's reading of a CSV answer, their tests and the guide. A module's
+    // own format is marked lines of that module.
+    owns: [
+      "apps/api/app/modules/import_export/",
+      "apps/api/app/kernel/row_formats.py",
+      "apps/api/tests/row_format_rules.py",
+      "apps/api/tests/*/test_import_export_*.py",
+      "apps/web/src/features/import-export/",
+      "apps/web/src/app/import-export/",
+      "apps/web/src/lib/api/row-files.ts",
+      "apps/web/src/lib/api/row-files.test.ts",
+      // The stub of the dialog element that jsdom lacks, which the tests of the import dialog use.
+      "apps/web/src/ui/modal-dialog.testing.ts",
+      "docs/features/import-export.md",
+    ],
+    // The pack's own names in any spelling, what a module declares its file with, the two permissions, the client's
+    // calls and the stub. Never "import" or "export" alone, which every file of code uses, nor "format".
+    identifiers:
+      /import[_-]?export|(?<![a-z])row[_-]?(?:format|file)|\brows:(?:export|import)\b|\b(?:export|import)Rows\b|\bcheckImport\b|\bstubModalDialog\b|modal-dialog\.testing/i,
   }),
   pack({
     name: TEMPLATE,

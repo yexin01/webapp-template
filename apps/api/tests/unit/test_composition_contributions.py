@@ -27,6 +27,7 @@ from app.bootstrap import Container, build_container, registered_permissions
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, IntegrationProbe, Verdict
 from app.kernel.events import DomainEvent, EventHandlers, StoredEvent
+from app.kernel.http.agent_resources import AgentPrompt, AgentResource  # pack:mcp
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import requires
 from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
@@ -191,6 +192,9 @@ def also_contribute(
     # pack:mcp:start
     # Maps the module's own agent tools to those it contributes.
     agent_tools: Callable[[list[AgentTool]], list[AgentTool]] | None = None,
+    # Its own agent resources and prompts, likewise.
+    agent_resources: Callable[[list[AgentResource]], list[AgentResource]] | None = None,
+    agent_prompts: Callable[[list[AgentPrompt]], list[AgentPrompt]] | None = None,
     # pack:mcp:end
     # pack:assistant:start
     # Maps the module's own tools for the assistant to those it contributes.
@@ -216,6 +220,10 @@ def also_contribute(
         # pack:mcp:start
         if agent_tools is not None:
             module.contribution.agent_tools = agent_tools(module.contribution.agent_tools)
+        if agent_resources is not None:
+            module.contribution.agent_resources = agent_resources(module.contribution.agent_resources)
+        if agent_prompts is not None:
+            module.contribution.agent_prompts = agent_prompts(module.contribution.agent_prompts)
         # pack:mcp:end
         # pack:assistant:start
         if model_tools is not None:
@@ -408,6 +416,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "scholar",  # pack:scholar
             "nlp",  # pack:nlp
             "first_steps",  # pack:first-steps
+            "import_export",  # pack:import-export
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.
@@ -675,6 +684,7 @@ BUILDERS = [
     "build_outgoing_webhooks",  # pack:outgoing-webhooks
     "build_app_search",  # pack:app-search
     "build_first_steps",  # pack:first-steps
+    "build_import_export",  # pack:import-export
 ]
 
 
@@ -1275,6 +1285,57 @@ def test_an_agent_tool_that_declares_a_permission_no_module_registers_stops_star
     with pytest.raises(ValueError, match="no module registers") as caught:
         build_container(make_settings(mcp_enabled=enabled))
     assert str(caught.value).startswith(f"{REFUSAL}agent tool 'declaring_probe' declares {requirement.name}. ")
+    assert closed == ["build_projects", "database"]
+
+
+def with_a_resource(**changes: Any) -> Callable[[list[AgentResource]], list[AgentResource]]:
+    def resources(own: list[AgentResource]) -> list[AgentResource]:
+        [projects] = [resource for resource in own if resource.kind == "projects"]
+        probe = dataclasses.replace(projects, kind="declaring-probes", name="declaring_probe", **changes)
+        return [*own, probe]
+
+    return resources
+
+
+def with_a_prompt(**changes: Any) -> Callable[[list[AgentPrompt]], list[AgentPrompt]]:
+    def prompts(own: list[AgentPrompt]) -> list[AgentPrompt]:
+        [summarize] = [prompt for prompt in own if prompt.name == "summarize_project"]
+        return [*own, dataclasses.replace(summarize, name="declaring_probe", **changes)]
+
+    return prompts
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("requirement", [UNREGISTERED, REDEFINED], ids=["made-up", "registered-name"])
+def test_an_agent_resource_or_prompt_that_declares_an_unregistered_permission_stops_startup(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool, requirement: Permission
+) -> None:
+    """MCP on or off, as for the tools."""
+    closed = also_contribute(
+        monkeypatch,
+        "build_projects",
+        agent_resources=with_a_resource(requirement=requirement),
+        agent_prompts=with_a_prompt(requirement=requirement),
+    )
+    note_database_close(monkeypatch, closed)
+    with pytest.raises(ValueError, match="no module registers") as caught:
+        build_container(make_settings(mcp_enabled=enabled))
+    refused = [
+        f"agent resource 'declaring-probes' declares {requirement.name}",
+        f"agent prompt 'declaring_probe' declares {requirement.name}",
+    ]
+    assert str(caught.value).startswith(f"{REFUSAL}{'; '.join(refused)}. ")
+    assert closed == ["build_projects", "database"]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_an_agent_prompt_that_breaks_a_rule_stops_startup_and_closes_the_container(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    closed = also_contribute(monkeypatch, "build_projects", agent_prompts=with_a_prompt(attaches=("nothing",)))
+    note_database_close(monkeypatch, closed)
+    with pytest.raises(ValueError, match=r"invalid agent resources and prompts: .*attaches 'nothing'"):
+        build_container(make_settings(mcp_enabled=enabled))
     assert closed == ["build_projects", "database"]
 
 

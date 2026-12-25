@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from uuid import UUID
 
 from app.kernel.text import one_line
+from app.modules.rag.domain.chunking import joined
 
 # The constant of reciprocal rank fusion: a place counts 1/(K + rank), so that the first few places of a list do not
 # outweigh being in both.
@@ -82,9 +83,7 @@ def _beside(group: list[tuple[Candidate, float]], candidate: Candidate) -> bool:
 def _passage(group: list[tuple[Candidate, float]]) -> Passage:
     chunks = sorted((candidate for candidate, _ in group), key=lambda candidate: candidate.position)
     first = chunks[0]
-    text = first.text + "".join(
-        ("\n\n" if chunk.starts_run else "") + chunk.text[chunk.overlap :] for chunk in chunks[1:]
-    )
+    text = joined(chunks)
     labels = dict.fromkeys(chunk.label for chunk in chunks if chunk.label)
     return Passage(
         document_id=first.document_id,

@@ -13,11 +13,18 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.kernel.errors import ForbiddenError, InvalidRequestError, NotFoundError
+from app.kernel.http import agent_resources  # pack:mcp
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.idempotency import IdempotentCreate, IdempotentCreates, idempotency_responses
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.http.schemas import StrictInput, errors
-from app.kernel.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, decode_cursor, encode_cursor
+from app.kernel.pagination import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    PageCursor,  # pack:mcp
+    decode_cursor,
+    encode_cursor,
+)
 from app.kernel.request_context import request_id_var
 from app.kernel.tenancy import TenantContext
 from app.modules.files.domain import (
@@ -27,6 +34,7 @@ from app.modules.files.domain import (
     FILE_READ,
     File,
     FileCode,
+    FilePart,  # pack:mcp
     FileStatus,
     SignedRequest,
     may_delete,
@@ -147,6 +155,51 @@ def _created(ctx: TenantContext, file: File, upload: SignedRequest) -> CreatedFi
     )
 
 
+# pack:mcp:start
+# The most pages of parts that a file's resource reads, and the characters past which it reads no further: more than a
+# result holds.
+_RESOURCE_PAGES = 4
+_RESOURCE_CHARACTERS = 70_000
+
+
+def build_resources(files: FileService) -> list[agent_resources.AgentResource]:
+    """What an agent reads by its URI (AGT-09): a file's text, its labelled parts in order."""
+
+    def entries(ctx: TenantContext, limit: int, after: PageCursor | None) -> list[agent_resources.ResourceEntry]:
+        return [agent_resources.ResourceEntry(f.id, f.name, f.created_at) for f in files.list(ctx, limit, after)]
+
+    def read(ctx: TenantContext, file_id: UUID) -> agent_resources.ResourceContent:
+        file = files.get(ctx, file_id)
+        if file.status is not FileStatus.READY:
+            note = f"[This file has no text to read: its status is {file.status.value}.]"
+            return agent_resources.ResourceContent(note)
+        parts: list[FilePart] = []
+        characters = after = 0
+        for _ in range(_RESOURCE_PAGES):
+            found, more_after = files.text(ctx, file_id, after, MAX_TEXT_PARTS)
+            parts += found
+            characters += sum(len(part.text) for part in found)
+            if more_after is None or characters > _RESOURCE_CHARACTERS:
+                break
+            after = more_after
+        text = "\n\n".join(f"{part.label}\n{part.text}" if part.label else part.text for part in parts)
+        return agent_resources.ResourceContent(text, truncated=more_after is not None)
+
+    return [
+        agent_resources.AgentResource(
+            kind="files",
+            name="file",
+            title="File",
+            description="The text read from an uploaded file, part by part, from its start.",
+            mime_type="text/plain",
+            requirement=FILE_READ,
+            entries=entries,
+            read=read,
+        )
+    ]
+
+
+# pack:mcp:end
 def build_router(
     files: FileService,
     auth: AuthDeps,

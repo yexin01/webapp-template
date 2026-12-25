@@ -21,6 +21,7 @@ from app.modules.rag.domain.chunking import (
     Chunk,
     content_hash,
     embedded_text,
+    joined,
     split_into_passages,
 )
 from app.modules.rag.domain.model import (
@@ -109,6 +110,7 @@ __all__ = [
     "content_hash",
     "embedded_text",
     "fused",
+    "joined",
     "keep_citations",
     "may_delete",
     "may_delete_any",

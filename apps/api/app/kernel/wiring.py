@@ -21,6 +21,7 @@ from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
 from app.kernel.feature_flags import FeatureFlag, Flags  # pack:feature-flags
 from app.kernel.first_steps import FirstStep  # pack:first-steps
+from app.kernel.http.agent_resources import AgentPrompt, AgentResource  # pack:mcp
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
 from app.kernel.http.feature_flags import requires_flag  # pack:feature-flags
@@ -33,6 +34,7 @@ from app.kernel.model_tools import ModelTool  # pack:assistant
 from app.kernel.notices import NoticeKind, NoticeKinds, Notifier
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
+from app.kernel.row_formats import RowFormat  # pack:import-export
 from app.kernel.search_sources import SearchSource  # pack:app-search
 
 R = TypeVar("R")
@@ -131,6 +133,10 @@ class Contribution:
     # Read-only operations offered to AI agents (DEC-016). The MCP module checks them at startup even while
     # MCP_ENABLED is false, and serves them only while it is true.
     agent_tools: list[AgentTool] = field(default_factory=list)
+    # What the module lets an agent read by URI (AGT-09) and the prompts it offers (AGT-10), checked and served as
+    # the tools are (``app.kernel.http.agent_resources``).
+    agent_resources: list[AgentResource] = field(default_factory=list)
+    agent_prompts: list[AgentPrompt] = field(default_factory=list)
     # pack:mcp:end
     # pack:assistant:start
     # Read-only operations the assistant's model may call for the user it answers. Startup checks them
@@ -161,6 +167,11 @@ class Contribution:
     # under the module's name, and the first_steps module lists them (``app.kernel.first_steps``).
     first_steps: list[FirstStep] = field(default_factory=list)
     # pack:first-steps:end
+    # pack:import-export:start
+    # How the module's rows are written to a CSV file and read back (CSV-01). Startup checks them, and the
+    # import_export module serves each one to the callers who may read or create its rows (``app.kernel.row_formats``).
+    row_formats: list[RowFormat] = field(default_factory=list)
+    # pack:import-export:end
 
 
 class Overrides(Mapping[str, Any]):

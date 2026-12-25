@@ -63,6 +63,18 @@ def test_the_list_statement_names_the_callers_tenant(ctx: TenantContext) -> None
     assert values[: len(params)] == params
 
 
+# pack:mcp:start
+@CONTEXTS
+def test_the_statement_for_one_project_names_the_callers_tenant(ctx: TenantContext) -> None:
+    connection = RecordingConnection()
+    PgProjectRepository(connection).get(ctx, PROJECT)  # type: ignore[arg-type]
+    [(sql, values)] = connection.statements
+    predicate, params = tenant_filter(ctx)
+    assert f"WHERE id = %s AND {predicate}" in sql
+    assert values == (PROJECT, *params)
+
+
+# pack:mcp:end
 @CONTEXTS
 def test_the_delete_statement_names_the_callers_tenant(ctx: TenantContext) -> None:
     connection = RecordingConnection()

@@ -66,8 +66,9 @@ def request(
     params = params or {}
     body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": META}}
     sent = {"Content-Type": "application/json", "MCP-Protocol-Version": MODERN, "Mcp-Method": method, **headers}
-    if method == "tools/call":
-        sent["Mcp-Name"] = params["name"]
+    named = {"tools/call": "name", "resources/read": "uri", "prompts/get": "name"}.get(method)
+    if named is not None:
+        sent["Mcp-Name"] = params[named]
     if token is not None:
         sent["Authorization"] = f"Bearer {token}"
     return json.dumps(body).encode(), sent
