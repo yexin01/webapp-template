@@ -16,23 +16,26 @@ import json
 import logging
 from collections.abc import Callable, Iterator
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import Field
 
 from app import bootstrap
+from app.kernel.http.agent_resources import AgentResource, ResourceContent, ResourceEntry
 from app.kernel.http.agent_tools import AgentTool
 from app.kernel.http.schemas import StrictInput
 from app.kernel.infrastructure.observability import JsonFormatter
+from app.kernel.pagination import PageCursor
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.identity.domain import ExternalMembership
-from app.modules.projects.domain import PROJECT_CREATE
+from app.modules.projects.domain import PROJECT_CREATE, PROJECT_READ
 from app.modules.projects.routes import ProjectPage, page
 from app.modules.projects.service import ProjectService
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_mcp import tool_tables
 from tests.integration.test_read_only_transactions import counted
-from tests.mcp_client import ORGS_SCOPE, AgentTokenTable, call_tool, structured
+from tests.mcp_client import ORGS_SCOPE, AgentTokenTable, call, call_tool, structured
 
 pytestmark = pytest.mark.db
 
@@ -128,6 +131,69 @@ def test_a_tool_whose_use_case_writes_fails_closed_and_leaves_every_table_as_it_
     assert [(line["mcp_status"], line["mcp_outcome"]) for line in served] == [(500, "error"), (500, "error")]
     errors = [line["exc_type"] for line in lines if line["msg"] == "unhandled_exception"]
     assert errors == ["ReadOnlyTransactionError", "ReadOnlyTransactionError"]
+
+
+# -- A resource -----------------------------------------------------------------------------------------------------
+
+
+def writing_resource(projects: ProjectService) -> AgentResource:
+    """A resource whose list and whose read each run a use case that writes."""
+
+    def entries(ctx: TenantContext, limit: int, after: PageCursor | None) -> list[ResourceEntry]:
+        project = projects.create(ctx, "written by a list")
+        return [ResourceEntry(project.id, project.name, project.created_at)]
+
+    def read(ctx: TenantContext, record_id: UUID) -> ResourceContent:
+        projects.create(ctx, "written by a read")
+        return ResourceContent("read")
+
+    return AgentResource(
+        kind="writers",
+        name="writer",
+        title="Writer",
+        description="A resource of these tests whose use cases write.",
+        mime_type="text/plain",
+        requirement=PROJECT_CREATE,
+        entries=entries,
+        read=read,
+        scopes=(PROJECT_READ.name,),
+    )
+
+
+@pytest.fixture
+def with_a_writing_resource(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The projects module, with ``writing_resource`` among its agent resources."""
+    build = bootstrap.build_projects
+
+    def built(*args: Any, **kwargs: Any) -> Any:
+        module = build(*args, **kwargs)
+        module.contribution.agent_resources.append(writing_resource(module.service))
+        return module
+
+    monkeypatch.setattr(bootstrap, "build_projects", built)
+
+
+@pytest.mark.usefixtures("with_a_writing_resource")
+def test_a_resource_whose_use_case_writes_fails_closed_and_leaves_every_table_as_it_was(
+    make_harness: Callable[..., Harness], agents: AgentTokenTable, lines: list[dict[str, Any]]
+) -> None:
+    """Read and listed, for the user alone and in an organization: as for a tool (AGT-05)."""
+    h = make_harness({"mcp_enabled": True}, agent_verifier=agents)
+    h.directory.set(ALICE, [ExternalMembership(ACME, Role.ADMIN)])
+    token = agents.issue(ALICE, scopes=("project:read", ORGS_SCOPE), orgs=(ACME,))
+    call_tool(h.client, token, "list_organizations")  # provisions the user before the tables are read
+    before = tool_tables(h.database_url)
+    for method, params in (
+        ("resources/read", {"uri": f"app://writers/{uuid4()}"}),
+        ("resources/read", {"uri": f"app://orgs/{ACME}/writers/{uuid4()}"}),
+        ("resources/list", {}),
+    ):
+        response = call(h.client, token, method, params)
+        assert response.status_code == 500, response.text
+        assert response.json()["code"] == "INTERNAL_ERROR"
+    assert tool_tables(h.database_url) == before
+    errors = [line["exc_type"] for line in lines if line["msg"] == "unhandled_exception"]
+    assert errors == ["ReadOnlyTransactionError"] * 3
 
 
 def test_a_tool_call_still_writes_the_identity_mirror_and_its_request_counter(
