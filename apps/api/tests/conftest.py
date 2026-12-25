@@ -701,6 +701,7 @@ def make_settings(**overrides: Any) -> Settings:
         "analytics_mode": "disabled",  # pack:posthog
         "error_reporting_mode": "disabled",  # pack:sentry
         "rerank_mode": "mock",  # pack:rerank
+        "ocr_mode": "mock",  # pack:ocr
     }
     values.update(overrides)
     return load_settings(**values)
