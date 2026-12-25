@@ -187,8 +187,12 @@ function pageSummary(page: Schemas["WebPage"]): string {
   return `Read ${count(page.words, "word")}${page.truncated ? ", the first part only" : ""}.`;
 }
 
+/** A list that was cut before any page was found is not a site without pages. */
+const NONE_FOUND = "No page was found in what could be read";
+
 function listSummary({ pages, source, truncated }: Schemas["SitePageList"]): string {
-  if (truncated && pages.length > 0) {
+  if (truncated && pages.length === 0) return `${NONE_FOUND}.`;
+  if (truncated) {
     return `Listed the first ${count(pages.length, source === "links" ? "link" : "page")} only.`;
   }
   return `Found ${count(pages.length, "page")}.`;
@@ -316,8 +320,10 @@ function SitePages({
         <bdi>{found.url}</bdi>
       </p>
       {found.pages.length === 0 ? (
-        <p className="muted">
-          The site names no pages, and the page at this address links to none of its own.
+        <p className={found.truncated ? "notice notice-warning" : "muted"}>
+          {found.truncated
+            ? `${NONE_FOUND}, and not all of the site was read.`
+            : "The site names no pages, and the page at this address links to none of its own."}
         </p>
       ) : (
         <>

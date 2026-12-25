@@ -239,6 +239,17 @@ describe("listing a site's pages", () => {
 
     expect(await screen.findByText(/The site names no pages/)).toBeInTheDocument();
   });
+
+  it("says when the listing was cut before any page was found, not that the site names none", async () => {
+    api.listSitePages.mockResolvedValue({ ...SITE, source: "links", pages: [], truncated: true });
+
+    await list();
+
+    const card = await screen.findByRole("region", { name: "Pages of the site" });
+    expect(within(card).getByText(/No page was found in what could be read/)).toBeInTheDocument();
+    expect(screen.queryByText(/The site names no pages/)).toBeNull();
+    expect(announced()).toBe("No page was found in what could be read.");
+  });
 });
 
 describe("what goes wrong", () => {
