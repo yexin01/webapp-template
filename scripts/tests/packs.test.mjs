@@ -116,6 +116,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None of its own (the llm pack's)",
       "None (APP_BASE_URL)",
       "None",
+      "None",
       "",
     ],
   );
