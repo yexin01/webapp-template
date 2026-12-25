@@ -52,7 +52,7 @@ class _AsWritten(Compat32):
         return value
 
 
-class _Part(Message):  # type: ignore[type-arg]
+class _Part(Message):
     """A message or a part that knows how deep it is within the file."""
 
     depth = 0
@@ -65,16 +65,17 @@ class _Part(Message):  # type: ignore[type-arg]
 
 
 def _parse(data: bytes) -> Message:
+    written = _AsWritten()
     made = 0
 
-    def factory(policy: Policy) -> _Part:
+    def factory(policy: Policy[Any] = written) -> Message:  # the parser passes its policy
         nonlocal made
         made += 1
         if made > _MAX_PARTS + 1:  # the parser calls it once beforehand, to see how it is called
             raise UnreadableError(FileCode.TOO_LARGE)
         return _Part(policy=policy)
 
-    parser = BytesFeedParser(factory, policy=_AsWritten())
+    parser = BytesFeedParser(factory, policy=written)
     parser.feed(data)
     return parser.close()
 
