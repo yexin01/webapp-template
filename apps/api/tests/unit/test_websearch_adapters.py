@@ -668,3 +668,16 @@ def test_neither_the_key_nor_the_query_reaches_a_log_or_an_error(
         assert "websearch_request_failed" in written
     for secret in ("CANARY", "rare", "neighbour", KEY, "search.invalid"):  # the host alone: each path differs
         assert secret not in written, f"{secret} was written for {provider}, {outcome}"
+
+
+@pytest.mark.parametrize("provider", ENGINES)
+def test_a_refusal_that_is_one_string_is_not_read_as_a_code(provider: str, log_output: Callable[[], str]) -> None:
+    """WEB-05: a code is read only where the provider names one. A body that is one bare string, which could quote the
+    query in the shape of a code, is never logged."""
+    with pytest.raises(DomainError):
+        answering(provider, lambda _request: httpx.Response(400, json="CANARY_QUERY_ECHOED")).search(
+            WebSearch(query=QUERY)
+        )
+    written = log_output()
+    assert "websearch_request_failed" in written
+    assert "CANARY" not in written

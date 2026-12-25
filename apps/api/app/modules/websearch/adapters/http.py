@@ -77,9 +77,9 @@ class Refusal:
     headers: Mapping[str, str]
 
     def code(self, *path: str) -> str:
-        """The provider's error code at ``path`` of the body, or "". Only a code is read, never free text, which can
-        quote the query."""
-        value = self.body
+        """The provider's error code at ``path`` of the body, or "" (also where the provider names no path). Only a
+        code is read, never free text, which can quote the query."""
+        value = self.body if path else None  # a body that is one bare string is free text
         for name in path:
             value = value.get(name) if isinstance(value, dict) else None
         return value if isinstance(value, str) and _CODE.fullmatch(value) else ""
