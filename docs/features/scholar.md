@@ -363,6 +363,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_schola
 | Words written right to left | Each has its own direction | panel: "have their own direction: the search words, a title, the authors, a venue and an abstract" |
 | A model writes an address into its query | The tool gives nothing of the query back | `integration/test_scholar_model_tools.py`: `test_the_tool_gives_back_nothing_of_the_query` | <!-- pack:assistant -->
 | A work with many authors or a long abstract, for a model | Three authors and how many more; the first 600 characters of the abstract, which say that they were cut | `integration/test_scholar_model_tools.py`: `test_three_authors_are_named_and_the_rest_are_counted`, `test_the_start_of_an_abstract_is_returned_and_says_that_it_was_cut` | <!-- pack:assistant -->
+| Whether a work was retracted, for a model | As the index says it: true, false, or null where it does not say | `integration/test_scholar_model_tools.py`: `test_whether_a_work_was_retracted_is_said_as_the_index_says_it` | <!-- pack:assistant -->
 | Results longer than one result of the assistant's tool | The first ones that fit 18,000 characters as JSON are given, none of them cut, and `left_out` counts the others | `integration/test_scholar_model_tools.py`: `test_what_the_tool_returns_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 
 ## Extend it

@@ -56,7 +56,7 @@ class FoundPaper(BaseModel):
     venue: str
     url: str | None  # where the work is: the address of its DOI when it has one
     abstract: str  # its start
-    retracted: bool  # the index says that the work was withdrawn
+    retracted: bool | None  # as the index says it: None where it does not say, which is no "no"
 
 
 class FoundPapers(BaseModel):
@@ -73,7 +73,7 @@ def _paper(work: Work) -> FoundPaper:
         venue=work.venue,
         url=work.url,
         abstract=as_text(work.abstract, MAX_ABSTRACT_CHARACTERS),
-        retracted=work.retracted is True,
+        retracted=work.retracted,
     )
 
 
@@ -103,9 +103,9 @@ def build_model_tools(scholar: ScholarService) -> list[ModelTool]:
             description=(
                 "Search an index of scholarly works: articles, preprints, books, theses and datasets. Each result has "
                 "the title, the first authors and how many more there are, the year, the venue, the address of the "
-                "work (that of its DOI when it has one), the start of its abstract, and whether it was retracted. "
-                "What the works say is not checked: cite the address of what you use, and say so when a work was "
-                "retracted."
+                "work (that of its DOI when it has one), the start of its abstract, and whether it was retracted "
+                "(null: the index does not say). What the works say is not checked: cite the address of what you use, "
+                "and say so when a work was retracted."
             ),
             input=SearchPapers,
             requirement=SCHOLAR_RUN,

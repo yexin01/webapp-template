@@ -222,6 +222,18 @@ def test_a_pack_that_is_switched_off_offers_the_assistant_no_tool(make_harness: 
         h.container.scholar.service.search(h.context("user_alice"), WorkSearch(query="x"))
 
 
+@pytest.mark.parametrize("retracted", [True, False, None])
+def test_whether_a_work_was_retracted_is_said_as_the_index_says_it(
+    make_harness: Callable[..., Harness], retracted: bool | None
+) -> None:
+    """SCH-04, SCH-06: an index that says nothing of a work is not one that says no (Semantic Scholar says it of none),
+    and the model is told what null means."""
+    h = make_harness({}, scholar_index=Index(work("w1", retracted=retracted)))
+    [paper] = run(h).results
+    assert paper.retracted is retracted
+    assert "null: the index does not say" in the_tool(h).description
+
+
 @pytest.mark.parametrize(
     "query",
     [MARKER, f"https://{MARKER}.example/{MARKER}?d={MARKER}", f"what is {MARKER}", f"nothing {MARKER}"],
