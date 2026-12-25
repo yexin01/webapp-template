@@ -419,14 +419,13 @@ class _Writer:
         waiting = node.children[::-1]
         while waiting:
             child = waiting.pop()
-            wraps = (
-                not isinstance(child, str)
-                and child.holds_item
-                and child.tag != "li"
-                and child.tag not in LISTS
-                and (child.tag != "a" or self._target(child)[1])
-            )
-            if not wraps:
+            if (
+                isinstance(child, str)
+                or not child.holds_item
+                or child.tag == "li"
+                or child.tag in LISTS
+                or (child.tag == "a" and not self._target(child)[1])
+            ):
                 yield child
             elif not self._skips(child, within_content):
                 waiting.extend(child.children[::-1])

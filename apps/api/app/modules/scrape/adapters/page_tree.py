@@ -141,7 +141,7 @@ class Tree(HTMLParser):
         """Parse as far as the data goes, at once. Some patch releases of ``html.parser`` hold data back and parse it
         later, and then where a page is cut for an unfinished tag would depend on which of them runs."""
         self.rawdata += data
-        self.goahead(0)
+        self.goahead(False)
 
     def read(self, html: str, clock: Clock) -> None:
         html = html.replace("\r\n", "\n").replace("\r", "\n")
