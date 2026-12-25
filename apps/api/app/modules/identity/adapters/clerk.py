@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeGuard
+from urllib.parse import urlsplit
 
 import httpx
 import jwt
@@ -484,11 +485,14 @@ class ClerkMembershipDirectory:
         clock: Callable[[], float] = time.monotonic,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        # An http address is this machine's (the settings see to it): a proxy the environment names would be sent the
+        # secret key in clear text.
         self._client = httpx.Client(
             base_url=api_url.rstrip("/"),
             headers={"Authorization": f"Bearer {secret_key}"},
             timeout=timeout_seconds,
             transport=transport,
+            trust_env=urlsplit(api_url).scheme == "https",
         )
         self._clock = clock
         self._unavailable_until = float("-inf")
