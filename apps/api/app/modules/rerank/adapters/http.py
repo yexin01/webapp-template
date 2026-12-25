@@ -9,7 +9,7 @@ of failure. An adapter only says how its provider words a request, an answer and
   never after a ``200`` that cannot be used: each of those may have been run and billed (ADR-0010 G5, item 4).
 - **Deadline:** one for a call and its retries: the configured time, or the caller's if that is shorter; with none
   left, no attempt starts. It is not a watchdog. Connecting to one address of the provider's name takes at most
-  ``_CONNECT_SECONDS`` of what is left (the addresses are tried one after another), each later wait (to send, for the
+  ``CONNECT_SECONDS`` of what is left (the addresses are tried one after another), each later wait (to send, for the
   answer's headers, for each piece of the body) at most what was left when the attempt started, and the lookup of the
   name has no bound of the call's. So a name with several silent addresses, a slow lookup or a provider that sends in
   trickles can hold a call past it: a request that goes out late is still run, may be billed, and its answer is
@@ -26,15 +26,10 @@ names the provider, the status and the provider's short error code. An error say
 
 from __future__ import annotations
 
-import json
 import logging
-import random
-import re
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC
-from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -47,6 +42,16 @@ from app.kernel.errors import (
     ProviderRejectedError,
 )
 from app.kernel.infrastructure.provider_address import may_be_sent, trust_env_for
+from app.kernel.infrastructure.provider_http import (
+    UnreadAnswerError,
+    attempt_timeout,
+    encoded,
+    equal_jitter,
+    parsed,
+    read_bounded,
+    refusal_code,
+    retry_after,
+)
 from app.modules.rerank.domain import NotAnOrderError, Ranked, checked
 
 logger = logging.getLogger(__name__)
@@ -58,12 +63,6 @@ MAX_RETRIES = 2
 # The statuses that say a request was not accepted, so that sending it again cannot be billed twice.
 _NOT_ACCEPTED = frozenset({429, 503})
 _BACKOFF_SECONDS = 0.5
-# The longest wait to connect to one address of the provider's name (the TLS handshake too): a silent first address
-# must leave time to try the next.
-_CONNECT_SECONDS = 3.0
-_CODE = re.compile(r"[A-Z0-9_]{1,64}")
-# Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
-_RANDOM = random.SystemRandom()
 
 REFUSED = "The reranker refused the request. Try a shorter query or shorter documents."
 PLAN_USED_UP = "The reranker's plan is used up. Try again later."
@@ -71,31 +70,10 @@ UNAVAILABLE = "The reranker is temporarily unavailable. Try again shortly."
 _PLAN_USED_UP_WAIT_SECONDS = 3_600
 
 
-def equal_jitter(delay: float) -> float:
-    """Between half of ``delay`` and all of it, so that instances do not retry together and the exponential delay
-    stays the upper bound."""
-    return _RANDOM.uniform(delay / 2, delay)
-
-
 def used_up() -> BudgetExceededError:
     """A plan that is used up (RRK-03): a budget error, to be tried again in an hour, since no provider says when its
     plan has room again."""
     return BudgetExceededError(_PLAN_USED_UP_WAIT_SECONDS, PLAN_USED_UP)
-
-
-def asked_wait(headers: Mapping[str, str]) -> float | None:
-    """The wait a refusal names in ``Retry-After``, in seconds or as a date; ``None`` where it names none that can be
-    read."""
-    given = headers.get("retry-after", "").strip()
-    if given.isascii() and given.isdigit():  # ``isdigit`` alone also takes superscripts, which are no number
-        return float(given)
-    try:
-        date = parsedate_to_datetime(given)
-        if date.tzinfo is None:  # a date without a zone is one in UTC
-            date = date.replace(tzinfo=UTC)
-        return max(date.timestamp() - time.time(), 0.0)
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 @dataclass(frozen=True)
@@ -110,24 +88,7 @@ class Refusal:
         """The provider's error code at ``path`` of the body, or "". Only a code is read, never free text, which can
         quote the query or a document. Without a ``path`` there is none to read: a body that is one string is not
         one."""
-        value = self.body if path else None
-        for name in path:
-            value = value.get(name) if isinstance(value, dict) else None
-        return value if isinstance(value, str) and _CODE.fullmatch(value) else ""
-
-
-def _parsed(content: bytes) -> Any:
-    try:
-        return json.loads(content)
-    except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
-        return None
-
-
-def _encoded(body: Mapping[str, Any]) -> bytes:
-    try:
-        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
-    except UnicodeEncodeError:  # half a character, which the service's cleaning removes: written as an escape
-        return json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode()
+        return refusal_code(self.body, path)
 
 
 class _NotSentError(Exception):
@@ -135,7 +96,7 @@ class _NotSentError(Exception):
 
 
 class _UnusableError(Exception):
-    """An answer that is not used: compressed although asked not to be, larger than any order, or of another shape."""
+    """An answer that is not used, being of another shape than the provider's."""
 
 
 class HttpReranker:
@@ -227,7 +188,7 @@ class HttpReranker:
     def _fetch(self, body: dict[str, Any], deadline: float) -> Any:
         """What the provider's ``200`` holds for a POST of ``body``, as parsed JSON. ``deadline`` is for all attempts
         together, with the exceptions the module's docstring names: the lookup of the name, and waits that add up."""
-        content = _encoded(body)
+        content = encoded(body)
         attempt = 0
         while True:
             if time.monotonic() >= deadline:  # nothing is sent with no time left to read the answer
@@ -241,8 +202,8 @@ class HttpReranker:
                     continue
                 self._failed(reason=str(exc))
                 raise DependencyUnavailableError(UNAVAILABLE) from None
-            except _UnusableError as exc:
-                self._failed(reason=str(exc))
+            except UnreadAnswerError as exc:
+                self._failed(reason=f"answer_{exc.why}")
                 raise DependencyUnavailableError(UNAVAILABLE) from None
             except httpx.HTTPError as exc:
                 # Sent, and perhaps run: a read timeout or a lost connection. Never sent again (RRK-03). The type
@@ -250,10 +211,11 @@ class HttpReranker:
                 self._failed(reason=type(exc).__name__)
                 raise DependencyUnavailableError(UNAVAILABLE) from None
             if status == 200:
-                return _parsed(answer)
-            refusal = Refusal(status, _parsed(answer), headers)
+                return parsed(answer)
+            refusal = Refusal(status, parsed(answer), headers)
             error = self.final_error(refusal)
-            if error is None and status in _NOT_ACCEPTED and self._pause(attempt, asked_wait(headers), deadline):
+            asked = retry_after(headers, now=time.time)
+            if error is None and status in _NOT_ACCEPTED and self._pause(attempt, asked, deadline):
                 attempt += 1
                 continue
             self._failed(reason=refusal.code(*self.code_path), status=status)
@@ -261,19 +223,10 @@ class HttpReranker:
 
     def _send(self, content: bytes, deadline: float) -> tuple[int, Mapping[str, str], bytes]:
         left = max(deadline - time.monotonic(), 0.001)
-        timeout = httpx.Timeout(left, connect=min(left, _CONNECT_SECONDS))
         try:
-            with self._client.stream("POST", self.path, content=content, timeout=timeout) as response:
-                if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-                    raise _UnusableError("answer_compressed")
-                read = bytearray()
-                for chunk in response.iter_raw():
-                    read += chunk
-                    if len(read) > MAX_RESPONSE_BYTES:
-                        raise _UnusableError("answer_too_large")
-                    if time.monotonic() > deadline:
-                        raise httpx.ReadTimeout("the answer took too long")
-                return response.status_code, response.headers, bytes(read)
+            with self._client.stream("POST", self.path, content=content, timeout=attempt_timeout(left)) as response:
+                answer = b"".join(read_bounded(response, deadline, MAX_RESPONSE_BYTES, clock=time.monotonic))
+                return response.status_code, response.headers, answer
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
             raise _NotSentError(type(exc).__name__) from None
 

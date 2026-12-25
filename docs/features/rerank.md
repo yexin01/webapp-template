@@ -212,6 +212,7 @@ files:
   apps/api/app/kernel/http/own_threads.py
   apps/api/app/kernel/infrastructure/__init__.py
   apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
@@ -236,6 +237,7 @@ tests:
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
   apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/unit/test_rerank_adapters.py
   apps/api/tests/unit/test_rerank_domain.py
   apps/api/tests/unit/test_rerank_service.py

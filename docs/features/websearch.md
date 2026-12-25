@@ -131,6 +131,9 @@ files:
   apps/api/app/kernel/events.py
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
@@ -154,6 +157,8 @@ tests:
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/unit/test_text.py
   apps/api/tests/unit/test_web_address.py
   apps/api/tests/unit/test_websearch_adapters.py
@@ -207,7 +212,7 @@ Around the files, do what the index lists under [What the template does around e
 
 1. The route checks the session, the permission and the request's bounds, then gives the search to one of `WEBSEARCH_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow provider holds no request thread and no database transaction.
 2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute and today, everyone's searches today. Only then is the provider called. A search the provider refused still counts. The log says `websearch_budget_exhausted` once on a day whose searches for everyone are used up.
-3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429`, `500`, `502`, `503` or `504`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so a provider that answers in trickles can hold a call past it.
+3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429`, `500`, `502`, `503` or `504`. Before it does it waits as long as a `Retry-After` asks, in seconds or as a date, and without one up to half a second, then up to a second; it does not wait more than 5 seconds or past the deadline, but fails the call. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (connecting to each address of the provider's name takes at most 3 s of what is left, each later wait at most what was left when the attempt started), so a provider that answers in trickles can hold a call past it.
 4. Each item becomes a `SearchResult` or is dropped (`SearchResult.from_provider`), then `filter_results` applies the domain filters, drops duplicates and cuts to `count`.
 
 | | Tavily | Brave | Exa |

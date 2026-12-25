@@ -205,6 +205,9 @@ files:
   apps/api/app/kernel/events.py
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
@@ -232,6 +235,8 @@ tests:
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/unit/test_scholar_adapters.py
   apps/api/tests/unit/test_scholar_citations.py
   apps/api/tests/unit/test_scholar_domain.py
@@ -287,7 +292,7 @@ Around the files, do what the index lists under [What the template does around e
 
 1. The route checks the session, the permission and the request's bounds. A search or a lookup is then given to one of `SCHOLAR_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow index holds no request thread and no database transaction. Citations call nothing, so they run as a route that writes does: in the request's transaction, counted among the caller's writes of a minute.
 2. `ScholarService` checks, in this order: the permission, that the pack is enabled, a free place, the caller's searches this minute and today, everyone's searches today. Only then is the index called. A lookup counts as a search, and a call the index refused still counts. What is no DOI is refused before anything counts. The log says `scholar_budget_exhausted` once on a day whose searches for everyone are used up.
-3. The adapter calls the index with one deadline for all its attempts. It tries again at most twice and waits no more than 5 seconds: a lookup after a network failure or a `429`, `500`, `502`, `503` or `504`; a search, which OpenAlex bills, only after a failure that shows the index did not take it (no connection, a `429` or a `503`). It follows no redirect, asks for no compression, and reads at most 8 MB. Of an answer it reads as many records as the index was asked for, and no more. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so an index that answers in trickles can hold a call past it.
+3. The adapter calls the index with one deadline for all its attempts. It tries again at most twice: a lookup after a network failure or a `429`, `500`, `502`, `503` or `504`; a search, which OpenAlex bills, only after a failure that shows the index did not take it (no connection, a `429` or a `503`). Before it does it waits as long as a `Retry-After` asks, in seconds or as a date, and without one up to half a second, then up to a second; it does not wait more than 5 seconds or past the deadline, but fails the call. It follows no redirect, asks for no compression, and reads at most 8 MB. Of an answer it reads as many records as the index was asked for, and no more. The deadline does not bound the sum of the waits to connect and for the answer's headers (connecting to each address of the index's name takes at most 3 s of what is left, each later wait at most what was left when the attempt started), so an index that answers in trickles can hold a call past it.
 4. Each record becomes a `Work` or is left out (`Work.from_index`). Its texts are made plain: the markup of HTML, JATS and MathML goes, entities are read, invisible characters are dropped, and each text is cut at its bound. Its DOI is brought to its one form, and an address is kept only as an `http(s)` one with a host and without credentials. A record that cannot be made a work is left out and counted in the log (`scholar_records_left_out`), and the search answers with the others.
 5. `filter_works` applies the years and the free copy, drops a work that came twice (by its DOI, or its id) and cuts to `count`.
 6. Citations are functions of the works alone (`domain/citations.py`). A caller's works are made again first (`Work.from_caller`), so a DOI cannot be given another address and no text passes its bound.

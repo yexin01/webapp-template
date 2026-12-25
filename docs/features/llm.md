@@ -244,6 +244,7 @@ files:
   apps/api/app/kernel/http/own_threads.py
   apps/api/app/kernel/infrastructure/__init__.py
   apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
@@ -295,6 +296,7 @@ tests:
   apps/api/tests/unit/test_llm_usage_meter.py
   apps/api/tests/unit/test_own_threads.py
   apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/waiting.py
 packages:
   anyio

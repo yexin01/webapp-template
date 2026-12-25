@@ -150,6 +150,8 @@ files:
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
   apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/infrastructure/public_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
@@ -178,6 +180,8 @@ tests:
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/unit/test_public_http.py
   apps/api/tests/unit/test_public_http_send.py
   apps/api/tests/unit/test_scrape_cost.py

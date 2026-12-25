@@ -7,8 +7,8 @@ never the body, save where an adapter says a status is not enough (Gemini's
 ``400``, a compatible server's ``200``). With a compatible server an OK check
 proves the address and the model, not always the key: a server may show its
 models to anyone, as OpenRouter's public list does. Attempts share the timeout: each one gets what is left of it
-(for connecting, sending, and each read), and a retry happens only if its
-wait fits. It retries at most twice, and only when the provider provably did
+(for sending and each read; connecting to one address takes at most ``CONNECT_SECONDS`` of it), and a retry happens
+only if its wait fits. It retries at most twice, and only when the provider provably did
 not accept the request (LLM-03): the connection failed before anything was
 sent, or a ``429``/``503`` came with retry guidance short enough to honour.
 With no guidance the wait is exponential, spread by jitter (spec §15.3); the
@@ -18,7 +18,6 @@ provider's own guidance is waited as given.
 from __future__ import annotations
 
 import logging
-import random
 import re
 import time
 from collections.abc import Callable
@@ -26,6 +25,7 @@ from collections.abc import Callable
 import httpx
 
 from app.kernel.infrastructure.provider_address import may_be_sent, trust_env_for
+from app.kernel.infrastructure.provider_http import attempt_timeout, equal_jitter, retry_after
 from app.modules.llm.domain import LLMCheckResult
 
 logger = logging.getLogger(__name__)
@@ -34,8 +34,6 @@ MAX_RETRIES = 2
 _MAX_BACKOFF_SECONDS = 5.0
 # A provider's request ID, as far as a log line quotes it: printable ASCII, at most 128 characters.
 _REQUEST_ID = re.compile(r"[\x20-\x7e]{1,128}")
-# Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
-_RANDOM = random.SystemRandom()
 
 
 def _normalize_status(status: int) -> str:
@@ -49,12 +47,6 @@ def _normalize_status(status: int) -> str:
     return "invalid_request"  # including 404: the configured model does not exist
 
 
-def equal_jitter(delay: float) -> float:
-    """Between half of ``delay`` and all of it, so the exponential delay stays the upper bound and the deadline
-    logic does not move."""
-    return _RANDOM.uniform(delay / 2, delay)
-
-
 def request_id_of(response: httpx.Response, header: str) -> str | None:
     """The provider's own ID for this request, which its support asks for: bounded, so that a header cannot put
     anything else into a log line."""
@@ -66,11 +58,8 @@ def _retry_delay(response: httpx.Response) -> float | None:
     """The provider's own retry guidance, if it is short enough to wait for."""
     if response.status_code not in (429, 503):
         return None
-    retry_after = response.headers.get("retry-after", "")
-    # Delay-seconds are ASCII digits; ``isdigit`` alone also accepts superscripts that ``float`` rejects.
-    if not (retry_after.isascii() and retry_after.isdigit()) or float(retry_after) > _MAX_BACKOFF_SECONDS:
-        return None
-    return float(retry_after)
+    asked = retry_after(response.headers)
+    return asked if asked is not None and asked <= _MAX_BACKOFF_SECONDS else None
 
 
 class HttpModelCheck:
@@ -147,7 +136,7 @@ class HttpModelCheck:
             request_id = None  # only what the attempt that decides ``error`` was answered with
             try:
                 remaining = max(deadline - time.monotonic(), 0.001)
-                with self._client.stream("GET", self._path(), timeout=remaining) as response:
+                with self._client.stream("GET", self._path(), timeout=attempt_timeout(remaining)) as response:
                     status, guidance = response.status_code, _retry_delay(response)
                     request_id = request_id_of(response, self.request_id_header)
                     wrong = (self._doubt if status == 200 else self._check_error)(response, deadline)
