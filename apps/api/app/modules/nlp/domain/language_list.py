@@ -11,11 +11,18 @@ from dataclasses import dataclass
 
 from app.kernel.errors import InvalidRequestError
 
+_NO_SPACE_BETWEEN_SENTENCES = frozenset({"ja", "zh-Hans", "zh-Hant"})
+
 
 @dataclass(frozen=True)
 class Language:
     tag: str
     name: str
+
+    @property
+    def between_sentences(self) -> str:
+        """What is written between two sentences: a space, and nothing in Chinese and Japanese."""
+        return "" if self.tag in _NO_SPACE_BETWEEN_SENTENCES else " "
 
 
 LANGUAGES: tuple[Language, ...] = tuple(

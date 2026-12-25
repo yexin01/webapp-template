@@ -80,6 +80,7 @@ from app.modules.nlp.domain import (
     clean_fields,
     clean_labels,
     clean_text,
+    cleaned,
     extraction_instructions,
     fields_block,
     fields_schema,
@@ -262,7 +263,8 @@ class TextService:
                     again_when_stopped=False,
                 ),
             )
-            return Translation(cut.joined(translated), into, origin, False, len(cut.parts), run.spent, removed)
+            whole = cut.joined(translated, into.between_sentences)
+            return Translation(whole, into, origin, False, len(cut.parts), run.spent, removed)
 
     def redact(self, ctx: TenantContext, text: str, kinds: Collection[RedactionKind] = ALL_KINDS) -> Redacted:
         """``text`` with a mark where a match of ``kinds`` stood, and how many of each kind. No model is asked, and
@@ -441,7 +443,7 @@ def _checked_prose(answer: str, stop: StopReason, *, most: int | None = None) ->
 def _validated[T: BaseModel](schema: type[T], answer: str, cut: bool) -> T:
     found = checked_object(answer, cut=cut)
     try:
-        return schema.model_validate(found)
+        return schema.model_validate(cleaned(found))
     except ValidationError as error:
         # Each problem is its place and what is wrong there, without the value, which the model wrote itself.
         problems = (f'"{".".join(map(str, e["loc"])) or "the object"}": {e["msg"]}' for e in error.errors())

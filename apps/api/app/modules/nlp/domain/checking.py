@@ -57,6 +57,29 @@ def checked_text(answer: str, *, cut: bool, stopped: bool = False, most: int | N
     return text
 
 
+def cleaned(found: object) -> object:
+    """A value of JSON with each of its texts, the keys of its objects included, as ``shown`` writes it, so that what
+    a caller is handed holds no character that shows nothing (TXT-04). An object with two keys that are then the same
+    is unusable, as one with a key twice is."""
+    try:
+        return _cleaned(found)
+    except RecursionError:
+        raise Unusable(_NOT_AN_OBJECT) from None
+
+
+def _cleaned(found: object) -> object:
+    if isinstance(found, str):
+        return shown(found)
+    if isinstance(found, list):
+        return [_cleaned(item) for item in found]
+    if isinstance(found, Mapping):
+        made = {shown(key): _cleaned(value) for key, value in found.items()}
+        if len(made) != len(found):
+            raise Unusable(_NOT_AN_OBJECT)
+        return made
+    return found
+
+
 # -- Labels ----------------------------------------------------------------------------------------------------------
 
 

@@ -50,12 +50,13 @@ class Parts:
     gaps: tuple[str, ...]
     trail: str
 
-    def joined(self, parts: Sequence[str]) -> str:
-        """The text again with ``parts`` in the places of its own: as many, in the same order."""
+    def joined(self, parts: Sequence[str], between: str = "") -> str:
+        """The text again with ``parts`` in the places of its own: as many, in the same order. ``between`` goes where
+        nothing stood between two parts, as after a full stop of Chinese."""
         if len(parts) != len(self.parts):
             raise ValueError("as many parts as the text was cut into")
         pieces = [self.lead]
-        for part, gap in zip(parts, (*self.gaps, ""), strict=False):
+        for part, gap in zip(parts, (*(gap or between for gap in self.gaps), ""), strict=False):
             pieces += (part, gap)
         return "".join((*pieces, self.trail))
 

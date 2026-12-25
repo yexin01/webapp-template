@@ -9,6 +9,7 @@ from app.modules.nlp.domain.checking import (
     checked_object,
     checked_text,
     checked_values,
+    cleaned,
     fields_schema,
     labels_schema,
 )
@@ -147,6 +148,7 @@ __all__ = [
     "clean_fields",
     "clean_labels",
     "clean_text",
+    "cleaned",
     "extraction_instructions",
     "fields_block",
     "fields_schema",

@@ -717,6 +717,14 @@ def test_a_long_text_is_translated_part_by_part_and_put_back_as_it_was() -> None
         assert sent.max_output_tokens is None
 
 
+@pytest.mark.parametrize(("target", "joined"), [("en", "One. Two."), ("ja", "One.Two."), ("zh-Hant", "One.Two.")])
+def test_parts_with_nothing_between_them_are_joined_as_the_language_asked_for_writes(target: str, joined: str) -> None:
+    """TXT-01: a Chinese text is cut after a full stop that no space follows. English puts one between sentences."""
+    text = "\u8fd9\u662f\u4e00\u4e2a\u53e5\u5b50\u3002" * 1_000  # seven thousand characters: two parts
+    b = bench(says("One."), says("Two."))
+    assert b.texts.translate(CTX, text, target).text == joined
+
+
 def test_a_text_of_one_part_is_not_told_that_it_is_a_part() -> None:
     b = bench(says("Der Umsatz stieg."))
     b.texts.translate(CTX, "Revenue grew.", "de", source="en")
@@ -961,6 +969,33 @@ def test_a_model_of_the_callers_own_that_is_not_met_twice_is_the_packs_error() -
     refusing = bench(says("No.", StopReason.REFUSAL))
     with pytest.raises(RefusedError):
         refusing.texts.extract_as(CTX, REPORT, Invoice)
+
+
+def test_a_typed_answer_holds_no_character_that_shows_nothing() -> None:
+    """TXT-04: JSON's escapes are decoded after the answer was cleaned, so each string is cleaned again, as those of
+    the route's answers are. Two keys that are then one make the answer unusable."""
+
+    class Person(BaseModel):
+        name: str
+        notes: dict[str, list[str]]
+
+    escaped = '{"name": " Ada\\u202eeciv\\udb40\\udc41", "notes": {"a\\u200bb": ["x\\u2066y "]}}'
+    b = bench(says(escaped))
+    assert b.texts.extract_as(CTX, REPORT, Person) == Person(name="Adaeciv", notes={"ab": ["xy"]})
+    twice = '{"name": "Ada", "notes": {"ab": [], "a\\u200bb": []}}'
+    b = bench(says(twice), says('{"name": "Ada", "notes": {}}'))
+    assert b.texts.extract_as(CTX, REPORT, Person) == Person(name="Ada", notes={})
+    assert len(b.sent) == 2
+
+
+def test_a_typed_answer_nested_beyond_reading_is_unusable() -> None:
+    class Name(BaseModel):
+        name: str
+
+    nested = '{"name": "Ada", "more": ' + "[" * 2_000 + "]" * 2_000 + "}"
+    b = bench(says(nested), says(nested))
+    with pytest.raises(UnusableAnswerError):
+        b.texts.extract_as(CTX, REPORT, Name)
 
 
 # -- Nothing of a text in a log line or an error (TXT-06) ------------------------------------------------------------
