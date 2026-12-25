@@ -15,6 +15,7 @@ A chat inside the app: a language model answers from what the signed-in user may
   - `search_knowledge`, in an app with a knowledge base, while an embedding model is configured <!-- pack:rag -->
   - `list_files` and `read_file`, in an app with files <!-- pack:files -->
   - `list_webhook_endpoints`, in an app with outgoing webhooks <!-- pack:outgoing-webhooks -->
+  - `search_papers`, in an app that has scholarly works, unless they are switched off <!-- pack:scholar -->
 - A conversation belongs to the person who started it. Nobody else reads it, an administrator of the organization included (row-level security).
 
 Anyone signed in may use it (permission `assistant:use`, personal and every organization role).

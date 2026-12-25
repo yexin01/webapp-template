@@ -515,6 +515,28 @@ export const PACKS = [
       /outgoing[_ -]?webhook|webhook_?(?:endpoint|deliver(?:y|ies))|\/webhook-endpoints\b|webhook:manage|\bWEBHOOK_MANAGE\b|public_?events?\b|\bWebhooksPanel\b/i,
   }),
   pack({
+    name: "scholar",
+    aliases: ["references", "papers", "citations"],
+    job: "Find scholarly works, look one up by its DOI, write citations",
+    provider: "OpenAlex, Crossref or Semantic Scholar",
+    keys: "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
+    // The module (its port, the adapters of the three indexes and the mock, the citation writers, the tool for the
+    // assistant), its tests, the page /scholar and the feature's guide.
+    owns: [
+      "apps/api/app/modules/scholar/",
+      "apps/api/tests/*/test_scholar_*.py",
+      "apps/web/src/features/scholar/",
+      "apps/web/src/app/scholar/",
+      "docs/features/scholar.md",
+    ],
+    // Every case runs with SCHOLAR_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCHOLAR_MODE"] }],
+    // The pack's name in any form (SCHOLAR_MODE, ScholarService, scholarSearch, "Scholarly works", Semantic Scholar),
+    // its other two indexes by name, its tool, and a DOI, which nothing else in an app speaks of. Never "works",
+    // "papers" or "citations" alone: the knowledge base cites what it answers from.
+    identifiers: /scholar|openalex|crossref|search[_-]?papers|\bDOIs?\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",

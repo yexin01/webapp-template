@@ -43,6 +43,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S15 | Optional: to read real web pages, set `SCRAPE_MODE=sandbox` (no account); for pages drawn by JavaScript, create a Firecrawl key with a spending limit | `SCRAPE_MODE`, `SCRAPE_PROVIDER`, `SCRAPE_API_KEY` | [Reading web pages](#reading-web-pages) | <!-- pack:scrape -->
 | S16 | Optional: create a private bucket of an S3-compatible store, a key for it, and a CORS rule for your web app's origin | `FILES_S3_*`, `NEXT_PUBLIC_FILES_ORIGIN`, `FILES_MODE=sandbox` | [File store](#file-store) | <!-- pack:files -->
 | S17 | Optional: to send webhooks for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and a signing key | `OUTGOING_WEBHOOKS_MODE`, `OUTGOING_WEBHOOKS_SIGNING_KEY` | [Sending webhooks](#sending-webhooks) | <!-- pack:outgoing-webhooks -->
+| S18 | Optional: to search a real scholarly index, set `SCHOLAR_MODE=sandbox` (no account); for an allowance of your own, create a key at OpenAlex or Semantic Scholar, or give Crossref a contact address | `SCHOLAR_MODE`, `SCHOLAR_PROVIDER`, `SCHOLAR_API_KEY`, `SCHOLAR_CONTACT_EMAIL` | [Scholarly works](#scholarly-works) | <!-- pack:scholar -->
 
 ### Needed to deploy
 
@@ -71,6 +72,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D21 | If the app calls a language model, create a production key with a spending limit; else set `LLM_MODE=disabled` | [Language model production](deployment.md#language-model-production) | <!-- pack:llm -->
 | D22 | If the app searches the web, create a production key with a spending limit; else set `WEBSEARCH_MODE=disabled` | [Web search production](deployment.md#web-search-production) | <!-- pack:websearch -->
 | D23 | If the app reads web pages, set the production mode and your user agent, and for Firecrawl a production key with a spending limit; else set `SCRAPE_MODE=disabled` | [Web page reading production](deployment.md#web-page-reading-production) | <!-- pack:scrape -->
+| D24 | If the app searches scholarly works, set the production mode and what the chosen index asks for (a key at OpenAlex or Semantic Scholar, a contact address at Crossref); else set `SCHOLAR_MODE=disabled` | [Scholarly works production](deployment.md#scholarly-works-production) | <!-- pack:scholar -->
 
 ### Authorizations only the owner can give
 
@@ -441,6 +443,15 @@ Optional. In `mock` mode, the default, `/webhooks` records each delivery and sen
 2. Check: open `/webhooks`, add the address, choose **Send test**, and see the delivery under **Deliveries**. A failed one is tried again by `cd apps/api && uv run python -m app.cli job drain-outbox` once it is due.
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:scholar:start -->
+### Scholarly works
+
+Optional. In `mock` mode, the default, `/scholar` finds made-up works and calls nothing ([features/scholar.md](features/scholar.md)).
+
+1. **[YOU S18]** To search a real index, set `SCHOLAR_MODE=sandbox` and `SCHOLAR_PROVIDER` (`openalex`, `crossref` or `semantic_scholar`) in `.env`. No account is needed to try one: each index answers a caller it does not know, out of an allowance that caller shares with others, so searches can be refused at busy times. For an allowance of your own, create a free key at [OpenAlex](https://help.openalex.org/api/authentication) or ask [Semantic Scholar](https://www.semanticscholar.org/product/api) for one, and set `SCHOLAR_API_KEY`; for [Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), set `SCHOLAR_CONTACT_EMAIL` to an address of yours that Crossref may write to, which it then receives with every request.
+2. Check: **(A3)** `pnpm check:setup` looks one work up by its DOI, which counts against the index's allowance; while `SCHOLAR_MODE=sandbox`, every later run does too. Then search on `/scholar`. The index receives every query and every DOI ([features/scholar.md](features/scholar.md)).
+
+<!-- pack:scholar:end -->
 ### You are done with Part 2 when
 
 **(A3)** this command

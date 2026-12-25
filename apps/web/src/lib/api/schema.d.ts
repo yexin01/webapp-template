@@ -2758,7 +2758,7 @@ export interface components {
             volume: string;
             /**
              * Year
-             * @description The year of published
+             * @description The year it was published, when the index dates it
              */
             year: number | null;
         };

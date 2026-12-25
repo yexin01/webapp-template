@@ -160,7 +160,7 @@ class ScholarWork(BaseModel):
     last_author: ScholarAuthor | None = Field(
         description="The last author of the work, when authors were left out and the index names every one"
     )
-    year: int | None = Field(description="The year of published")
+    year: int | None = Field(description="The year it was published, when the index dates it")
     published: str | None = Field(description="YYYY, YYYY-MM or YYYY-MM-DD: as exact as the index is")
     venue: str = Field(description='The journal, the book or the repository, as plain text, or ""')
     type: WorkType

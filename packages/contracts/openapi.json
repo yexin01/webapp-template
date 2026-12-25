@@ -2526,7 +2526,7 @@
                 "type": "null"
               }
             ],
-            "description": "The year of published",
+            "description": "The year it was published, when the index dates it",
             "title": "Year"
           }
         },

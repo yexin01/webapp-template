@@ -24,6 +24,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | A chat that answers from what the user may read, with read-only tools, as the answer is written | pack `assistant` | `/assistant`, `/api/v1/assistant/conversations` | `RunService.prepare` and `events`; a `ModelTool` in the module's `Contribution` | [Assistant](assistant.md) | <!-- pack:assistant -->
 | Notifications inside the app: a bell, a list, read and unread, preferences | pack `notifications` | the header bell, `/notifications` | `kernel.notifier.notify(Notice(...))` from a handler or a job | [Notifications](notifications.md) | <!-- pack:notifications -->
 | Your app's events sent to your customers' servers, signed as Standard Webhooks describes | pack `outgoing-webhooks` | `/webhooks` | `Contribution.public_events` | [Outgoing webhooks](outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
+| Scholarly works, with OpenAlex, Crossref or Semantic Scholar: a search, a lookup by DOI, and citations as BibTeX, RIS, CSL-JSON or APA | pack `scholar` | `/scholar`, `POST /api/v1/scholar/search` | `ScholarService.search(ctx, WorkSearch(query=...))`, `citations(works, style)` | [Scholarly works](scholar.md) | <!-- pack:scholar -->
 
 A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
 

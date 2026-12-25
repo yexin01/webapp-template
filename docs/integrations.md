@@ -22,6 +22,7 @@ Each integration has a mode in `.env`:
 | `SCRAPE_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scrape -->
 | `FILES_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:files -->
 | `OUTGOING_WEBHOOKS_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:outgoing-webhooks -->
+| `SCHOLAR_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scholar -->
 | `ANALYTICS_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:posthog -->
 | `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:sentry -->
 
@@ -51,6 +52,7 @@ Status in this repository on 2026-12-22. Nothing has been run against a real pro
 | Web page reading: the API's own fetcher, Firecrawl | `PublicHttp` against HTTP and TLS servers on the loopback address; the converter, `robots.txt` and sitemaps; the Firecrawl adapter's requests, retries and refusals against a stub (`apps/api/tests/unit/test_public_http.py`, `test_scrape_*.py`). A real page and a real Firecrawl read | `mocked` and `local`. Real requests `NOT RUN` | `SCRAPE_MODE=sandbox`, then read a page on `/scrape`; with Firecrawl, `pnpm check:setup` checks the key | <!-- pack:scrape -->
 | File store (S3-compatible) | The adapter's signatures and requests against a loopback stub and AWS's published examples, the local store, the three steps of an upload, deletion, and the check (`apps/api/tests/unit/test_files_s3.py`, `test_files_local.py`, `test_files_probe.py`, `tests/integration/test_files_api.py`); the page (`apps/web/src/features/files/*.test.*`). A real store | `mocked` and `local`. Real store `NOT RUN` | `pnpm check:setup` (writes and deletes a small object, with `FILES_MODE=sandbox`) | <!-- pack:files -->
 | Outgoing webhooks (your customers' servers; no provider) | Signing against the Standard Webhooks test vector; delivery, retries and turning off against HTTPS servers on the loopback address (`apps/api/tests/unit/test_outgoing_webhooks_*.py`, `tests/integration/test_outgoing_webhooks.py`). A real receiver | `mocked` and `local`. A real receiver `NOT RUN` | A delivery to an address of yours that is public, in `sandbox` mode | <!-- pack:outgoing-webhooks -->
+| Scholarly works (OpenAlex, Crossref, Semantic Scholar) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the cleaning of records, DOIs, the four citation formats, and that neither the key, the contact address nor what was asked reaches a log (`apps/api/tests/unit/test_scholar_*.py`, `tests/integration/test_scholar_routes.py`); the page with its tests and axe. A real search and a real lookup | `mocked` and `local`. Real calls `NOT RUN` | `pnpm check:setup` (one lookup, with `SCHOLAR_MODE=sandbox`) | <!-- pack:scholar -->
 | Resend | Settings, message limits, the sandbox recipient rule, the adapter's requests, retries and refusals against a stub transport, the mock, and the check (`apps/api/tests/unit/test_email.py`, `tests/integration/test_email_check.py`). A real domain read and send | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (reads the domain), then `pnpm check:setup --send-test-events` (one email to `delivered@resend.dev`) | <!-- pack:resend -->
 | Vercel | Packaging and routing of the root `vercel.json` with the pinned CLI, no deployment (`pnpm test:vercel-build`) | `local`. The platform: `NOT VERIFIED` | A preview deployment you authorize ([deployment.md](deployment.md#verify-the-first-preview)) |
 
@@ -62,6 +64,7 @@ The preflight of `pnpm dev`, then the checks behind the Integrations page, run f
 
 - With `FILES_MODE=sandbox` the plain command writes, copies and deletes a small object in the bucket: run it only with the owner's go-ahead then. <!-- pack:files -->
 - With `WEBSEARCH_MODE=sandbox` the plain command spends one search of your provider's plan: run it only with the owner's go-ahead then. <!-- pack:websearch -->
+- With `SCHOLAR_MODE=sandbox` the plain command asks the scholarly index for one work by its DOI, which counts against the index's allowance: run it only with the owner's go-ahead then. <!-- pack:scholar -->
 - `--send-test-events` also sends one test event from each of these integrations that is in sandbox mode. Run it only with the owner's go-ahead.
   - PostHog: one event, to the sandbox project <!-- pack:posthog -->
   - Sentry: one issue, to the sandbox project <!-- pack:sentry -->
@@ -83,6 +86,7 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | Web search | Searches for the word `example` and shows that the provider accepted the key | One search of your provider's plan, counted against the application's limits | <!-- pack:websearch -->
 | Web pages | With Firecrawl, asks for the account's credits, which fails on a refused key. With the API's own fetcher there is no account to check: Skipped. No page is read | None | <!-- pack:scrape -->
 | File store | Writes, reads, copies and deletes a small object, checks that a copy conditional on an ETag is refused for another object, and reads a small text in the process that reads files | One small object, deleted again; counts against the diagnostics limits | <!-- pack:files -->
+| Scholarly works | Looks one fixed work up by its DOI (`10.7717/peerj.4375`), and fails when the index answers that it has none | One lookup, counted against the index's allowance and against the application's limits as one search | <!-- pack:scholar -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
 | Sentry | Sends a synthetic `IntegrationTestError` and flushes it | One issue in your project | <!-- pack:sentry -->
 
@@ -557,6 +561,32 @@ Your app's events, sent to addresses your customers register: API `apps/api/app/
 | `OUTGOING_WEBHOOKS_SIGNING_KEY` | api | At least 32 characters. Every endpoint's secret is derived from it; changing it changes them all |
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:scholar:start -->
+## Scholarly works
+
+A user's search for scholarly works, the lookup of one by its DOI, and citations of what was found. API: `apps/api/app/modules/scholar` (the `ScholarIndex` port, one adapter each for OpenAlex, Crossref and Semantic Scholar over `httpx`, a mock, the citation writers, and the check); web: `apps/web/src/features/scholar`, the page `/scholar`. The whole feature, with its rules and limits: [features/scholar.md](features/scholar.md). Steps: [setup.md](setup.md#scholarly-works).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `SCHOLAR_MODE` | api | `mock` (the default: made-up works, no call), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (every operation answers `503 NOT_CONFIGURED`) |
+| `SCHOLAR_PROVIDER` | api | `openalex` (the default), `crossref` or `semantic_scholar` |
+| `SCHOLAR_API_KEY` | api | Optional with `sandbox`: every index answers a caller it does not know, out of an allowance that caller shares with others. Required with `live` for OpenAlex and Semantic Scholar. For Crossref it is a Metadata Plus key, and optional |
+| `SCHOLAR_CONTACT_EMAIL` | api | The operator's address, which Crossref asks a client to name. Sent to Crossref alone, in the `User-Agent` header of each request; required with `live` for Crossref unless a key is set. Personal data when it is a person's ([data inventory](data-inventory.md#external-services)) |
+| `SCHOLAR_TIMEOUT_SECONDS`, `SCHOLAR_SEARCHES_PER_USER_PER_MINUTE`, `SCHOLAR_SEARCHES_PER_USER_PER_DAY`, `SCHOLAR_SEARCHES_GLOBAL_PER_DAY`, `SCHOLAR_MAX_CONCURRENT_SEARCHES` | api | Limits, in [`.env.example`](../.env.example) |
+
+**The index receives every query** of every user, with its years and its order, **and every DOI that is looked up**. What it keeps of them, and for how long, is its terms': read them before real users search. Crossref also receives `SCHOLAR_CONTACT_EMAIL`. The API logs no query, no DOI, no key and no address. Citations are written by the API itself: they call nothing.
+
+The adapters' facts come from the indexes' documentation, read on 2026-12-25, and no index has been called: each adapter's docstring names its pages, and [limitations](limitations.md) lists what was not observed.
+
+| What you see | Why | What to do |
+|---|---|---|
+| "Scholarly search is not set up in this deployment" (`not_configured`) | `SCHOLAR_MODE=disabled`, or the index refused the key or the request (`401`, `403`), or its address moved (a redirect is never followed) | Check `scholar_request_failed` in the logs (`http_status`, `reason`), then the key |
+| `BUDGET_EXCEEDED` | The user's searches today (`SCHOLAR_SEARCHES_PER_USER_PER_DAY`), everyone's (`SCHOLAR_SEARCHES_GLOBAL_PER_DAY`, `scholar_budget_exhausted` in the log), or the index's allowance (OpenAlex's day, a `402`) | Wait for `Retry-After`, raise the limit, or get a key with a larger allowance |
+| `DEPENDENCY_UNAVAILABLE` | The index did not answer in time, failed, slowed the caller down (`429`), or answered something that is not a search's answer | `reason` in the log line says which. Without a key the allowance is shared with strangers: set `SCHOLAR_API_KEY` (for Crossref, `SCHOLAR_CONTACT_EMAIL`) |
+| "The scholarly index has no work with this DOI." (`404`) | The index does not hold the work. Each index holds its own set, and Crossref only the DOIs registered with it | Search for the title, or choose another index |
+| `scholar_records_left_out` in the logs | A record of the index could not be made a work, and the search answered with the others | `parts` names what did not fit. If it repeats, the index changed a field: read its adapter's docstring against the index's documentation |
+
+<!-- pack:scholar:end -->
 ## Callback URL summary
 
 | Provider | URL | Environment |

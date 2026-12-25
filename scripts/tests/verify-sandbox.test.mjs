@@ -56,6 +56,7 @@ test("the configuration is read from names and modes, with the API's local defau
     files: "mock", // pack:files
     websearch: "mock", // pack:websearch
     scrape: "mock", // pack:scrape
+    scholar: "mock", // pack:scholar
     analytics: "disabled", // pack:posthog
     errors: "disabled", // pack:sentry
   });
@@ -85,6 +86,7 @@ test("a .env that still holds the placeholders and mocks is nothing configured",
     FILES_MODE: "mock", // pack:files
     WEBSEARCH_MODE: "mock", // pack:websearch
     SCRAPE_MODE: "mock", // pack:scrape
+    SCHOLAR_MODE: "mock", // pack:scholar
     ANALYTICS_MODE: "disabled", // pack:posthog
     ERROR_REPORTING_MODE: "disabled", // pack:sentry
   };
@@ -102,6 +104,7 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
     "FILES_MODE", // pack:files
     "WEBSEARCH_MODE", // pack:websearch
     "SCRAPE_MODE", // pack:scrape
+    "SCHOLAR_MODE", // pack:scholar
     "OUTGOING_WEBHOOKS_MODE", // pack:outgoing-webhooks
     "ANALYTICS_MODE", // pack:posthog
     "ERROR_REPORTING_MODE", // pack:sentry
