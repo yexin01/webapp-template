@@ -77,6 +77,7 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
           organization_scoped: false,
         }),
         llmCheck: async () => ({}), // pack:llm
+        rowFormats: async () => ({ formats: [] }), // pack:import-export
       };
     },
   };

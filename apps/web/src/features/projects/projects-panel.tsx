@@ -2,6 +2,7 @@
 
 import { useId, useState, type FormEvent } from "react";
 
+import { ImportExportButtons } from "@/features/import-export"; // pack:import-export
 import { submissionKeys } from "@/lib/api/client";
 import type { FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
@@ -169,6 +170,9 @@ function ProjectList({ orgId }: { orgId: string | null }) {
           {list.loadingMore ? "Loading…" : "Load more"}
         </button>
       )}
+      {/* pack:import-export:start */}
+      <ImportExportButtons orgId={orgId} kind="projects" onImported={list.restart} />
+      {/* pack:import-export:end */}
     </section>
   );
 }
