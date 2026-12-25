@@ -26,6 +26,7 @@ _FLAVOURS = {
     "application/json": "application/json",
     "text/tab-separated-values": "text/tab-separated-values",
 }
+_PIECE = 1 << 20
 _SKIPPED = frozenset({"script", "style", "template"})
 _BLOCKS = frozenset(
     [
@@ -130,10 +131,20 @@ def _decode_otherwise(data: bytes) -> str:
             return data.decode(declared.group(1).decode())
         except (LookupError, UnicodeDecodeError, ValueError):
             pass
-    text = data.decode(errors="replace")
-    bad = text.count("\ufffd")
-    good = len(text) - len(text.encode("ascii", "ignore")) - bad  # the characters past ASCII that UTF-8 did read
-    return text if good > bad else data.decode("cp1252", errors="replace")
+    return data.decode("utf-8" if _mostly_utf8(data) else "cp1252", errors="replace")
+
+
+def _mostly_utf8(data: bytes) -> bool:
+    """Whether more characters past ASCII read as UTF-8 than bytes do not. Counted a piece at a time: the reading
+    process may not have room to hold a large file decoded twice."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    good = bad = 0
+    for start in range(0, len(data), _PIECE):
+        text = decoder.decode(data[start : start + _PIECE], final=start + _PIECE >= len(data))
+        marked = text.count("\ufffd")
+        bad += marked
+        good += len(text) - len(text.encode("ascii", "ignore")) - marked
+    return good > bad
 
 
 class _Html(HTMLParser):

@@ -299,6 +299,13 @@ def test_text_is_read_in_the_encoding_its_bytes_show(data: bytes, declared: str,
         assert result.parts == (("Document", text),)
 
 
+def test_a_long_file_with_a_stray_byte_is_still_utf8() -> None:
+    """The count that decides goes a piece at a time, and a character across two pieces is one character."""
+    result = extract(b"." + "ü".encode() * 700_000 + b"\xff", "text/plain")
+    text = "".join(part for _, part in result.parts)
+    assert text == "." + "ü" * 700_000 + "\ufffd"
+
+
 @pytest.mark.parametrize(
     ("declared", "detected"),
     [
