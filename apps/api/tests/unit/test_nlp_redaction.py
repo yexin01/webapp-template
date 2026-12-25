@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Collection, Iterator
+from random import Random
 
 import pytest
 
@@ -178,6 +179,70 @@ def test_a_phone_number_and_a_card_side_by_side_are_each_whole_when_their_digits
         assert redact(f"{phone} {card}") == Redacted("[phone] [card]", counts(phone=1, card=1)), phone
 
 
+@pytest.mark.parametrize(
+    ("text", "expected", "cards_alone"),
+    [
+        # A number beside a card passes the checksum with a part of it: where the card starts or ends is then not
+        # known, and what shares digits is one mark.
+        ("14789046 4111 1111 1111 1111", "[card]", "[card]"),
+        ("020 4205 5526 4111 1111 1111 1111", "[phone] [card]", "020 4205 [card]"),
+        ("030/1578600 4111 1111 1111 1111", "[phone]/[card]", "030/[card]"),
+        ("(202) 555 6284 4111 1111 1111 1111", "[phone] [card]", "(202) 555 [card]"),
+        # A number that a card takes a part of is marked whole: the two national numbers here pass with no card in them.
+        ("020 1318 6091 020 3909 9603", "[phone] [card] [phone]", "020 [card] 9603"),
+        ("0800 5306 6612 0800 1108 3416", "[phone] [card]", "0800 5306 [card]"),
+        # A code stays beside a card that is written as cards are, and not beside a number that only passes like one.
+        ("(202)-555-0163 08204 134839 5555-5555-5555-4444", "[phone]-[card] [card]", "(202)-[card] [card]"),
+        # What starts with 0 before a card is no code: a card here passes over a phone number and a date.
+        ("020 7946 0194-2026-12-25", "[phone] [card]-25", "020 [card]-25"),
+        ("4111 1111 1111 1111 07 27", "[card] 07 27", "[card] 07 27"),
+        # An order number that is more than a code is a part of the run of the card, so of a phone number's form.
+        ("order 10045678 4111 1111 1111 1111", "order [phone] [card]", "order 10045678 [card]"),
+        # A security code, an expiry date, a year or the code of a country beside a card stays.
+        ("4111 1111 1111 1111 123", "[card] 123", "[card] 123"),
+        ("4111 1111 1111 1111 12 27", "[card] 12 27", "[card] 12 27"),
+        ("2026 4111 1111 1111 1111", "2026 [card]", "2026 [card]"),
+        ("+353 4111 1111 1111 1111", "+353 [card]", "+353 [card]"),
+        # Two cards side by side are two.
+        ("4111 1111 1111 1111 5555 5555 5555 4444", "[card] [card]", "[card] [card]"),
+    ],
+)
+def test_no_part_of_a_card_or_of_a_phone_number_is_left_because_a_number_stands_beside_it(
+    text: str, expected: str, cards_alone: str
+) -> None:
+    assert redact(text).text == expected
+    assert only(RedactionKind.CARD, text) == cards_alone
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A plus number ends at fifteen digits, which can be inside the number after it: that goes with it.
+        ("+44 20 1974 0497 020 8544 4152", "[phone]"),
+        ("+1 202 555 0100 202 555 0101", "[phone]"),
+        ("+44 20 7946 0958 030/1234567", "[phone]"),
+        ("+353 1 555 0987/0808 157 0737/12", "[phone]/12"),
+        # An area code in parentheses starts the next number.
+        ("+44 20 7946 0958 (202) 555 0100", "[phone] [phone]"),
+        ("+44 20 7946 0125-(202)-555-0141-(202) 555 0127", "[phone]-[phone]-[phone]"),
+        ("+44 20 7946 0958 020 7946 0959 (202) 555 0100", "[phone] [phone]"),
+        # A number before an at sign that is written in groups is one with the address.
+        ("020 7946 0958@example.com", "[email]"),
+        ("4111 1111 1111 1111@example.com", "[email]"),
+        # A name joined to a number by a dash makes its last group a part of an address.
+        ("+1 202 555 0100-ada@example.com", "[phone] [email]"),
+        ("04882 057892-ada@example.com", "[phone] [email]"),
+    ],
+)
+def test_a_number_that_another_takes_a_part_of_is_marked_whole(text: str, expected: str) -> None:
+    assert redact(text).text == expected
+
+
+def test_an_iban_is_whole_though_a_country_and_digits_before_it_pass_the_checksum_with_a_part_of_it() -> None:
+    assert only(RedactionKind.IBAN, "AT48 DE89 3704 0044 0532 0130 00 today") == "[iban] today"
+    assert only(RedactionKind.IBAN, "DE89 3704 0044 0532 0130 00") == "[iban]"
+
+
 # -- IBANs -----------------------------------------------------------------------------------------------------------
 
 IBANS = [
@@ -306,6 +371,28 @@ def test_what_is_no_email_address_is_left_alone(text: str) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        # Chinese, Japanese and Thai put no space between words, and a particle of Korean is written against one.
+        (
+            "\u90ae\u7bb1\u662fada@example.com\u3002\u8bf7\u5c3d\u5feb\u56de\u590d",
+            "\u90ae\u7bb1\u662f[email]\u3002\u8bf7\u5c3d\u5feb\u56de\u590d",
+        ),
+        ("\u8a73\u3057\u304f\u306fada@example.com\u307e\u3067", "\u8a73\u3057\u304f\u306f[email]\u307e\u3067"),
+        ("\ubb38\uc758 ada@example.com\uc73c\ub85c", "\ubb38\uc758 [email]\uc73c\ub85c"),
+        ("\u0e2a\u0e48\u0e07ada@example.com\u0e19\u0e30", "\u0e2a\u0e48\u0e07[email]\u0e19\u0e30"),
+        ("\u90ae\u7bb1\uff41\uff44\uff41@example.com", "\u90ae\u7bb1[email]"),  # full-width letters
+        # The full stop of a sentence is a dot of a host name only where a letter of one follows it.
+        ("ada@example.com\u3002\u8bf7", "[email]\u3002\u8bf7"),
+        ("ada@example.com\uff0e\u3088\u308d\u3057\u304f", "[email]\uff0e\u3088\u308d\u3057\u304f"),
+        ("ada@example\u3002com", "[email]"),
+    ],
+)
+def test_an_address_ends_where_ascii_meets_a_script_written_without_spaces(text: str, expected: str) -> None:
+    assert redact(text).text == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
         ("Mail ada@example.com. Then wait.", "Mail [email]. Then wait."),
         ("mailto:ada@example.com?subject=x", "mailto:[email]?subject=x"),
         ("<ada@example.com>", "<[email]>"),
@@ -380,6 +467,13 @@ def test_an_email_address_is_whole_under_its_mark(text: str, expected: str) -> N
         "+44 20 7946 0958/59",
         "020 7946 0958",
         "(202) 555-0100",
+        "(202)-555-0100",
+        "(202)\u2013555\u20130100",
+        "+1 (202)-555-0100",
+        "+1(202)-555-0100",
+        "+1-(202)-555-0100",
+        "+1.(202).555.0100",
+        "+49 (30)-1234567",
         "202-555-0100",
         "01 99 00 12 34",
         "030/1234567",
@@ -583,6 +677,7 @@ def test_what_stands_before_a_phone_number_takes_nothing_from_it(text: str, expe
         # An area code in parentheses starts a number whatever stands before it.
         ("1(202) 555-0100", "1[phone]"),
         ("Tel(202) 555-0100", "Tel[phone]"),
+        ("1-(800)-555-0100", "1-[phone]"),
         ("10:30(202) 555-0100", "10:30[phone]"),
         # An area code before a slash starts a number after other groups too.
         ("Ann 34 030/1234567", "Ann [phone]"),
@@ -646,6 +741,16 @@ def test_an_amount_written_with_spaces_is_taken_for_a_phone_number() -> None:
         ("mapped ::ffff:192.0.2.1 here", "mapped [ip] here"),
         ("It came from 2001:db8::1.", "It came from [ip]."),
         ("addr:2001:db8::1", "addr:[ip]"),
+        ("Source:2001:db8::1", "Source:[ip]"),
+        ("Device:fe80::1", "Device:[ip]"),
+        ("Node:2001:db8:0:0:0:0:0:1", "Node:[ip]"),
+        ("remote:2001:db8::1", "remote:[ip]"),
+        ("from mail ([IPv6:2001:db8::1]) by mx", "from mail ([IPv6:[ip]]) by mx"),
+        ("[IPv6:::1]", "[IPv6:[ip]]"),
+        ("SRC=2001:db8::1", "SRC=[ip]"),
+        ("src_2001:db8::1", "src_[ip]"),
+        ("host.2001:db8::1", "host.[ip]"),
+        ("Facade:2001:db8::1", "Facade:[ip]"),  # a word of the letters a to f alone, longer than a group
         ("net 2001:db8::/32", "net [ip]/32"),
         ("from 192.0.2.1via a proxy", "from [ip]via a proxy"),  # a letter after it ends it
         ("padded 192.000.002.001 so", "padded [ip] so"),  # parts filled up with zeros, as some tools print them
@@ -674,6 +779,8 @@ def test_an_ip_address_is_found(text: str, expected: str) -> None:
         "2001:db8::1::2",
         "12345::1",
         "x2001:db8::1",
+        "Source:10:30:45",  # a time after a label
+        "Node::Add",  # a name of a program
     ],
 )
 def test_what_is_no_ip_address_is_left_alone(text: str) -> None:
@@ -888,14 +995,14 @@ def written(groups: list[str], between: tuple[str, ...]) -> str:
     return "".join(pieces)
 
 
-def beside(after: list[str]) -> list[tuple[str, str]]:
+def beside(after: list[str], before_it: list[str] = BEFORE) -> list[tuple[str, str]]:
     """Each thing before a number and each thing after it, one at a time."""
-    return [(before, "") for before in BEFORE] + [("", then) for then in after if then]
+    return [(before, "") for before in before_it] + [("", then) for then in after if then]
 
 
-def around(after: list[str]) -> list[tuple[str, str]]:
+def around(after: list[str], before_it: list[str] = BEFORE) -> list[tuple[str, str]]:
     """Each thing before a number with each thing after it."""
-    return [(before, then) for before in BEFORE for then in after]
+    return [(before, then) for before in before_it for then in after]
 
 
 def hidden(before: str, number: str, after: str, kinds: Collection[RedactionKind] = ALL_KINDS) -> bool:
@@ -1012,7 +1119,9 @@ def test_no_digit_of_a_phone_number_is_left_whatever_stands_directly_before_and_
     assert (cases, as_a_time, as_a_name) == PHONE_CASES
 
 
-CARDS_AFTER = [*AFTER, ",5555 5555 5555 4444"]
+# Numbers one space apart: a group of digits and phone numbers, before a card and after one.
+CARDS_BEFORE = [*BEFORE, "10045678 ", "2026 ", "14789046 ", "020 4205 5526 ", "+44 20 7946 0958 "]
+CARDS_AFTER = [*AFTER, ",5555 5555 5555 4444", " 10045678", " 2026", " 020 7946 0958", " 030/1234567"]
 CARDS_AS_WRITTEN = [
     "4012888888881881",
     "4012 8888 8888 1881",
@@ -1033,7 +1142,7 @@ def card_cases() -> Iterator[tuple[str, str, str]]:
     with each thing before it and each thing after it, one at a time. And the forms a card number is written in,
     with each thing before and each thing after at once.
     """
-    one_at_a_time = beside(CARDS_AFTER)
+    one_at_a_time = beside(CARDS_AFTER, CARDS_BEFORE)
     for groups in groupings("4012888888881881", least=3):
         for number in sorted({written(groups, between) for between in (SPACES, DASHES, BOTH)}):
             yield from ((before, number, after) for before, after in one_at_a_time)
@@ -1041,7 +1150,7 @@ def card_cases() -> Iterator[tuple[str, str, str]]:
         for groups in groupings(digits, least=3):
             yield from ((before, written(groups, SPACES), after) for before, after in one_at_a_time)
     for number in CARDS_AS_WRITTEN:
-        yield from ((before, number, after) for before, after in around(CARDS_AFTER))
+        yield from ((before, number, after) for before, after in around(CARDS_AFTER, CARDS_BEFORE))
 
 
 def is_the_fraction_of_a_decimal_number(before: str, number: str) -> bool:
@@ -1051,7 +1160,7 @@ def is_the_fraction_of_a_decimal_number(before: str, number: str) -> bool:
 
 
 # How many cases there are, and how many of them are left out for the reading named above.
-CARD_CASES = (13245, 39)
+CARD_CASES = (20722, 55)
 
 
 @pytest.mark.parametrize("kinds", [ALL_KINDS, (RedactionKind.CARD,)], ids=["all kinds", "cards alone"])
@@ -1068,6 +1177,71 @@ def test_no_digit_of_a_card_number_is_left_whatever_stands_directly_before_and_a
             left.append(f"{before}{number}{after} -> {redact(before + number + after, kinds).text}")
     assert left == []
     assert (cases, as_a_fraction) == CARD_CASES
+
+
+# -- Numbers beside each other ---------------------------------------------------------------------------------------
+
+
+def phone_numbers(random: Random) -> Iterator[str]:
+    """Telephone numbers reserved for drama, in the forms a list of them has."""
+    for _ in range(40):
+        last = f"{random.randrange(1000):03d}"
+        yield f"020 7946 0{last}"
+        yield f"0808 157 0{last}"
+        yield f"+44 20 7946 0{last}"
+        yield f"+1 202 555 01{last[1:]}"
+        yield f"(202) 555 01{last[1:]}"
+        yield f"202 555 01{last[1:]}"
+        yield f"030 23125 {last}"
+        yield f"030/23125{last}"
+
+
+def numbers(random: Random) -> Iterator[str]:
+    """Groups of digits of every length up to twelve, and telephone numbers."""
+    for length in range(1, 13):
+        for _ in range(8):
+            yield str(random.randrange(10 ** (length - 1), 10**length))
+    yield from phone_numbers(random)
+
+
+CARDS_BESIDE = ["4111 1111 1111 1111", "4012888888881881", "5555 5555 5555 4444", "3782 822463 10005"]
+
+
+@pytest.mark.parametrize("kinds", [ALL_KINDS, (RedactionKind.CARD,)], ids=["all kinds", "cards alone"])
+def test_no_digit_of_a_card_is_left_beside_any_number(kinds: tuple[RedactionKind, ...]) -> None:
+    left = []
+    for neighbour in numbers(Random(20261225)):
+        for card in CARDS_BESIDE:
+            for before, after in (("", f" {neighbour}"), (f"{neighbour} ", ""), (f"{neighbour} ", f" {neighbour}")):
+                if not hidden(before, card, after, kinds):
+                    left.append(f"{before}{card}{after} -> {redact(before + card + after, kinds).text}")
+    assert left[:10] == []
+
+
+def test_no_digit_of_a_phone_number_is_left_beside_a_card_or_another_number() -> None:
+    left = []
+    random = Random(20261225)
+    for phone in phone_numbers(random):
+        other = next(phone_numbers(random))
+        for before, after in (("", " 4111 1111 1111 1111"), ("4111 1111 1111 1111 ", ""), ("5555555555554444 ", "")):
+            if not hidden(before, phone, after):
+                left.append(f"{before}{phone}{after} -> {redact(before + phone + after).text}")
+        for both in (f"{phone} {other}", f"{other} {phone}"):
+            if not hidden("", both, ""):
+                left.append(f"{both} -> {redact(both).text}")
+    assert left[:10] == []
+
+
+def test_no_digit_of_an_iban_is_left_beside_any_number() -> None:
+    left = []
+    neighbours = [*numbers(Random(20261225))][::3] + CARDS_BESIDE
+    for iban in IBANS:
+        for neighbour in neighbours:
+            for before, after in (("", f" {neighbour}"), (f"{neighbour} ", ""), (f"{neighbour} ", f" {neighbour}")):
+                out = redact(before + iban + after).text
+                if "[iban]" not in out or not hidden(before, iban, after):
+                    left.append(f"{before}{iban}{after} -> {out}")
+    assert left[:10] == []
 
 
 # -- The work grows with the text ------------------------------------------------------------------------------------
@@ -1127,6 +1301,12 @@ def spent(text: str) -> float:
         "01 02/" * 33_000,
         "1(" * 100_000,
         "x+1" * 66_000,
+        "4111 1111 1111 1111 020 " * 8_000,  # a card and a number that passes with a part of it, each time
+        "+44 20 7946 0958 020 7946 0959 " * 6_000,  # a plus number that ends inside the number after it
+        "(202) 555 6284 4111 1111 1111 1111 " * 5_000,
+        "1 1@a.bc " * 22_000,  # a number before each at sign
+        "\u90ae\u7bb1a@b.cd" * 20_000,
+        "ab:cd::1 " * 22_000,
     ],
     ids=lambda text: f"{text[:6]!r}x{len(text)}",
 )
