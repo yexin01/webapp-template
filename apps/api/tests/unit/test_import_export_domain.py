@@ -358,11 +358,20 @@ def test_a_byte_order_mark_and_any_line_end_are_read(mark: str, end: str) -> Non
         ('name,count\n"a,b",1\n', ","),
         ("name\nx;y\n", ","),
         ("count;name,count\n", ","),  # a tie: the comma
+        ("\tname\n0\tApollo\n", "\t"),  # a tie with the comma's "\tname": the one that needs no tab taken off a name
+        ("name\t,count\n1,2\n", ","),  # more names: the comma, whatever the tab beside one
     ],
     ids=repr,
 )
 def test_the_delimiter_is_the_one_that_names_the_most_columns(text: str, delimiter: str) -> None:
     assert reading(text, TWO_TYPES).delimiter == delimiter
+
+
+def test_a_table_written_with_its_index_reads_its_names_and_names_the_index() -> None:
+    found = reading("\tname\n0\tApollo\n1\tVega\n", NAME)
+
+    assert values(found) == [{"name": "Apollo"}, {"name": "Vega"}]
+    assert found.ignored == ("column 1 (no name)",)
 
 
 def test_a_semicolon_file_keeps_its_commas_and_quoted_semicolons() -> None:

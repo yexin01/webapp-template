@@ -215,8 +215,9 @@ def _blank(record: Sequence[str]) -> bool:
 
 
 def _delimiter(text: str, names: frozenset[str]) -> str:
-    """The separator that splits the first line with something on it into the most of the format's names; the comma
-    where none does better."""
+    """The separator that splits the first line with something on it into the most of the format's names; of equals,
+    the one that needs no tab taken off a name ("\\tname", the header of a table written with its index, is two cells),
+    then the comma."""
     found = re.search(r"[^ \t,;\r\n]", text)
     if found is None:
         return ","
@@ -224,12 +225,13 @@ def _delimiter(text: str, names: frozenset[str]) -> str:
     ends = [position for position in (text.find("\n", start), text.find("\r", start)) if position >= 0]
     line = text[start : min(ends, default=len(text))]
 
-    def named(delimiter: str) -> int:
+    def named(delimiter: str) -> tuple[int, int]:
         try:
             cells = next(csv.reader([line], delimiter=delimiter), [])
         except csv.Error:
-            return 0
-        return len({_name(cell) for cell in cells[: MAX_COLUMNS + 1]} & names)
+            return 0, 0
+        read = [(cell, _name(cell)) for cell in cells[: MAX_COLUMNS + 1]]
+        return len({name for _, name in read} & names), len({name for cell, name in read if "\t" not in cell} & names)
 
     return max(DELIMITERS, key=named)  # the first of equals
 

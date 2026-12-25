@@ -101,6 +101,29 @@ def test_a_check_reads_a_semicolon_file_with_a_byte_order_mark(harness: Harness)
     ]
 
 
+@pytest.mark.parametrize("org", [None, ACME], ids=["personal", "organization"])
+def test_a_table_written_with_its_index_is_split_by_its_tabs(harness: Harness, org: str | None) -> None:
+    """The first name of its header is empty, so the file begins with the tab that separates it."""
+    rules.people(harness)
+
+    response = imported(harness, "\tname\r\n0\tApollo\r\n1\tVega\r\n", org=org)
+
+    assert response.status_code == 201, response.text
+    assert response.json() == {"kind": "projects", "created": 2}
+    made = superuser_query(harness.database_url, "SELECT name FROM app.projects ORDER BY name")
+    assert [name for (name,) in made] == ["Apollo", "Vega"]
+
+
+@pytest.mark.parametrize("org", [None, ACME], ids=["personal", "organization"])
+def test_rows_are_numbered_from_the_first_line_of_the_file_that_was_sent(harness: Harness, org: str | None) -> None:
+    rules.people(harness)
+
+    response = check(harness, "\r\n\r\nname,colour\r\n,red\r\n", org=org)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["errors"] == [{"row": 4, "column": "name", "message": "A value is required."}]
+
+
 def test_more_rows_than_an_import_takes_are_refused(make_harness: Callable[..., Harness]) -> None:
     harness = make_harness({"import_export_max_import_rows": 3})
     text = "name\r\na\r\nb\r\nc\r\nd\r\n"

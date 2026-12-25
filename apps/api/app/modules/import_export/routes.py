@@ -6,7 +6,7 @@
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.kernel.authorization import Access
 from app.kernel.http.auth import AuthDeps, requires
@@ -94,7 +94,11 @@ class RowFormatList(BaseModel):
 
 
 class ImportFile(StrictInput):
-    text: str = Field(description="The CSV file, as text (decoded from UTF-8)")
+    # As it was sent. The gate's stripping would take the tab an empty first name begins with, and the blank lines a
+    # row's number counts (CSV-07).
+    text: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(
+        description="The CSV file, as text (decoded from UTF-8)"
+    )
 
 
 class RowProblem(BaseModel):
