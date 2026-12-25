@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 import re
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
@@ -40,7 +42,7 @@ class IdentitySettings(BaseModel):
     # AUTH-01: when set, a token's `aud` (a string, or a list) must include it. Unset: `aud` is not checked.
     clerk_audience: str | None = None
     clerk_webhook_signing_secret: SecretStr | None = None
-    clerk_api_url: str = "https://api.clerk.com"
+    clerk_api_url: str = "https://api.clerk.com"  # for tests and proofs: the secret key is sent there
     # Sessions started by someone else (Clerk dashboard impersonation, actor tokens, agent tasks) carry
     # an ``act`` claim. They are refused unless this is on; then the actor is recorded in the audit log.
     clerk_allow_impersonation: bool = False
@@ -110,6 +112,8 @@ def identity_problems(s: IdentitySettings, core: CoreSettings) -> list[str]:
         secret(s.clerk_webhook_signing_secret).strip()
     ):
         problems.append("CLERK_WEBHOOK_SIGNING_SECRET must be the endpoint's signing secret: whsec_ followed by base64")
+    if not _is_backend_api_address(s.clerk_api_url, core.app_env):
+        problems.append(CLERK_API_URL_PROBLEM)
     if core.app_env is AppEnv.TEST:
         return problems
     publishable = s.clerk_publishable_key
@@ -160,6 +164,35 @@ def identity_reservations(s: IdentitySettings) -> list[Reservation]:
             Reservation(None, CLERK_KEY_SET_THREADS, "Clerk key-set lookups while CLERK_JWT_KEY is empty")
         )
     return reservations
+
+
+CLERK_API_URL_PROBLEM = (
+    "CLERK_API_URL must be an https origin (scheme, host, optional port; no path), such as https://api.clerk.com; http "
+    "is accepted only to a loopback host outside production. Leave it unset to use Clerk"
+)
+
+
+def _is_backend_api_address(url: str, app_env: AppEnv) -> bool:
+    """Whether the secret key may be sent to ``url``: never in the clear over a network, and to an API's root, since a
+    path is put in front of every call's own (``/v1/v1/...`` answers 404, which reads as a user with no memberships).
+
+    A stub on this machine may be plain http: tests, and the DEC-001 proof, which runs as a preview.
+    """
+    origin = http_origin(url)
+    if origin is None:
+        return False
+    if origin.startswith("https://"):
+        return True
+    return app_env is not AppEnv.PRODUCTION and _is_loopback(urlsplit(origin).hostname or "")
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:  # a name: what it resolves to is not asked
+        return False
 
 
 def normalize_pem(value: str) -> str:
