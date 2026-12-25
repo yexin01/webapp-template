@@ -719,6 +719,46 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
             }),
       ),
     // pack:outgoing-webhooks:end
+    // pack:nlp:start
+    /** The languages a text can be translated to or summarized in, each with the tag to ask for it with. */
+    textLanguages: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/nlp/languages", readInit(readOptions))),
+    /** A summary of a text. A model writes it, part by part for a long text: the longer deadline. */
+    summarizeText: (orgId: string | null, body: Schemas["SummarizeRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/summarize", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/nlp/summarize", { body, ...viaProvider }),
+      ),
+    /** The labels a text fits, of those offered. A model chooses them: the longer deadline. */
+    classifyText: (orgId: string | null, body: Schemas["ClassifyRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/classify", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/nlp/classify", { body, ...viaProvider }),
+      ),
+    /** The value of each field in a text. A model reads them: the longer deadline. */
+    extractFromText: (orgId: string | null, body: Schemas["ExtractRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/extract", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/nlp/extract", { body, ...viaProvider }),
+      ),
+    /** A text in another language. A model writes it, part by part for a long text: the longer deadline. */
+    translateText: (orgId: string | null, body: Schemas["TranslateRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/translate", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/nlp/translate", { body, ...viaProvider }),
+      ),
+    /** A text with a mark where an IBAN, an address or a number stood. No model is asked. */
+    redactFromText: (orgId: string | null, body: Schemas["RedactRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/redact", { params: org(orgId), body })
+          : client.POST("/api/v1/nlp/redact", { body }),
+      ),
+    // pack:nlp:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

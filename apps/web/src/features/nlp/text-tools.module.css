@@ -1,0 +1,177 @@
+/* Only the text tools use these: the design system's own classes are in app/globals.css. */
+
+/* The tabs wrap on a narrow screen instead of widening it (WCAG 1.4.10). */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  padding: 0.5rem 0.9rem;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The open tab is marked by more than its colour (WCAG 1.4.1): an edge, and a line under its name. */
+.tab[aria-selected="true"] {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+}
+
+.field {
+  margin-top: 0.75rem;
+}
+
+.field > label,
+.group > legend {
+  display: block;
+  margin-bottom: 0.35rem;
+  padding: 0;
+  font-weight: 600;
+}
+
+.field > p,
+.option > p {
+  margin: 0.35rem 0 0;
+}
+
+/* A box to tick, with what it does under it. */
+.option {
+  margin-top: 0.75rem;
+}
+
+.textarea,
+.select,
+.input {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.textarea {
+  min-height: 12rem;
+  resize: vertical;
+}
+
+.labels {
+  min-height: 7rem;
+}
+
+.select,
+.input {
+  min-height: 2.5rem;
+}
+
+.textarea[aria-invalid="true"],
+.select[aria-invalid="true"],
+.input[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+
+/* Several fields side by side where there is room, one under the other where there is not. */
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0 1rem;
+}
+
+.group {
+  min-width: 0;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.check {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  font-weight: 400;
+}
+
+/* One field to extract: its own box, so that its controls read as one thing. */
+.row {
+  min-width: 0;
+  margin: 0.75rem 0 0;
+  padding: 0.25rem 1rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.row > legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+}
+
+.rowEnd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.run {
+  margin-top: 1rem;
+}
+
+/* What a model or a stranger wrote keeps its line breaks, and a long word wraps instead of widening the page. */
+.answer {
+  max-height: 32rem;
+  overflow: auto;
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.found {
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.values {
+  width: 100%;
+  margin-top: 0.75rem;
+  border-collapse: collapse;
+  overflow-wrap: anywhere;
+}
+
+.values th,
+.values td {
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.values code {
+  overflow-wrap: anywhere;
+}

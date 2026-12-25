@@ -12,6 +12,7 @@ import { NotificationBell, NotificationsPanel } from "@/features/notifications";
 import { ProjectsPanel } from "@/features/projects";
 import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
 import { ScrapePanel } from "@/features/scrape"; // pack:scrape
+import { TextToolsPanel } from "@/features/nlp"; // pack:nlp
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -44,6 +45,14 @@ const api = vi.hoisted(() => ({
   scrapePage: vi.fn(),
   listSitePages: vi.fn(),
   // pack:scrape:end
+  // pack:nlp:start
+  textLanguages: vi.fn(),
+  summarizeText: vi.fn(),
+  classifyText: vi.fn(),
+  extractFromText: vi.fn(),
+  translateText: vi.fn(),
+  redactFromText: vi.fn(),
+  // pack:nlp:end
   // pack:files:start
   listFiles: vi.fn(),
   createFile: vi.fn(),
@@ -282,6 +291,16 @@ const sitePages: Schemas["SitePageList"] = {
   truncated: false,
 };
 // pack:scrape:end
+// pack:nlp:start
+const textRun: Schemas["TextRun"] = {
+  provider: "mock",
+  model: "mock-model",
+  calls: 1,
+  input_tokens: 40,
+  output_tokens: 12,
+};
+const noneRemoved: Schemas["RedactionCounts"] = { iban: 0, email: 0, ip: 0, card: 0, phone: 0 };
+// pack:nlp:end
 // pack:files:start
 const stored = (id: string, name: string, patch: Partial<Schemas["FileOut"]> = {}): Schemas["FileOut"] => ({
   id,
@@ -481,6 +500,37 @@ beforeEach(() => {
   api.scrapePage.mockReset().mockResolvedValue(webPage);
   api.listSitePages.mockReset().mockResolvedValue(sitePages);
   // pack:scrape:end
+  // pack:nlp:start
+  api.textLanguages.mockReset().mockResolvedValue({
+    languages: [
+      { tag: "en", name: "English" },
+      { tag: "es", name: "Spanish" },
+    ],
+  });
+  api.summarizeText.mockReset().mockResolvedValue({
+    summary: "A summary.",
+    unchanged: false,
+    parts: 1,
+    run: textRun,
+    removed: { ...noneRemoved, email: 1 },
+  });
+  api.classifyText.mockReset().mockResolvedValue({ labels: ["Invoice"], run: textRun, removed: null });
+  api.extractFromText
+    .mockReset()
+    .mockResolvedValue({ values: { total: 12, due: null }, run: textRun, removed: null });
+  api.translateText.mockReset().mockResolvedValue({
+    translation: "Un texto.",
+    target: "es",
+    source: null,
+    unchanged: false,
+    parts: 1,
+    run: textRun,
+    removed: null,
+  });
+  api.redactFromText
+    .mockReset()
+    .mockResolvedValue({ text: "Write to [email].", counts: { ...noneRemoved, email: 1 } });
+  // pack:nlp:end
   // pack:files:start
   api.listFiles
     .mockReset()
@@ -1229,6 +1279,166 @@ describe("read a web page", () => {
 });
 
 // pack:scrape:end
+// pack:nlp:start
+describe("text tools", () => {
+  /** The panel once its languages are read, with a tab open and a text in the box. */
+  const shows = async (tab = "Summarize", text = "Some text.") => {
+    const { container } = render(<TextToolsPanel />);
+    await screen.findByRole("option", { name: "Spanish" });
+    if (tab !== "Summarize") await user().click(screen.getByRole("tab", { name: tab }));
+    if (text) await user().type(screen.getByLabelText("Text"), text);
+    return container;
+  };
+  const run = (name: string) => user().click(screen.getByRole("button", { name }));
+
+  scanned([
+    ["idle", async () => shows("Summarize", "")],
+    [
+      "nothing entered",
+      async () => {
+        const container = await shows("Summarize", "");
+        await run("Summarize");
+        await screen.findByText("Enter a text.");
+        return container;
+      },
+    ],
+    [
+      "summarizing",
+      async () => {
+        api.summarizeText.mockReturnValue(never());
+        const container = await shows();
+        await run("Summarize");
+        await screen.findByRole("button", { name: "Summarizing…" });
+        return container;
+      },
+    ],
+    [
+      "a summary by the mock model, with what was taken out first",
+      async () => {
+        const container = await shows();
+        await run("Summarize");
+        await screen.findByRole("heading", { name: "Summary", level: 2 });
+        await screen.findByText(/Taken out of the text first: 1 email address\./);
+        return container;
+      },
+    ],
+    [
+      "too few labels",
+      async () => {
+        const container = await shows("Classify");
+        await run("Classify");
+        await screen.findByText("Write 2 to 50 labels, one on each line.");
+        return container;
+      },
+    ],
+    [
+      "the labels that fit",
+      async () => {
+        const container = await shows("Classify");
+        await user().type(screen.getByRole("textbox", { name: "Labels" }), "Invoice{Enter}Other");
+        await run("Classify");
+        await screen.findByRole("heading", { name: "Labels", level: 2 });
+        return container;
+      },
+    ],
+    [
+      "fields to extract, one a choice, and a name that is not one",
+      async () => {
+        const container = await shows("Extract fields");
+        await user().click(screen.getByRole("button", { name: "Add a field" }));
+        await user().selectOptions(
+          screen.getAllByRole("combobox", { name: "Type" })[1] as HTMLElement,
+          "One of these values",
+        );
+        await run("Extract");
+        await screen.findByText(/^Field 1 needs a name/);
+        return container;
+      },
+    ],
+    [
+      "the values of fields",
+      async () => {
+        const container = await shows("Extract fields");
+        await user().type(screen.getByRole("textbox", { name: "Name" }), "total");
+        await run("Extract");
+        await screen.findByRole("table", { name: "The value of each field" });
+        return container;
+      },
+    ],
+    [
+      "no language chosen",
+      async () => {
+        const container = await shows("Translate");
+        await run("Translate");
+        await screen.findByText("Choose the language to translate into.");
+        return container;
+      },
+    ],
+    [
+      "a translation",
+      async () => {
+        const container = await shows("Translate");
+        await user().selectOptions(screen.getByLabelText("Translate into"), "Spanish");
+        await run("Translate");
+        await screen.findByRole("heading", { name: "Translation", level: 2 });
+        return container;
+      },
+    ],
+    [
+      "a redacted text",
+      async () => {
+        const container = await shows("Redact");
+        await run("Redact");
+        await screen.findByRole("heading", { name: "Redacted text", level: 2 });
+        return container;
+      },
+    ],
+    [
+      "no model is set up",
+      async () => {
+        api.summarizeText.mockRejectedValue(
+          new ApiError(503, "NOT_CONFIGURED", "No language model is configured.", "req_1"),
+        );
+        const container = await shows();
+        await run("Summarize");
+        await screen.findByText("No language model is configured.");
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.summarizeText.mockRejectedValue(unavailable);
+        const container = await shows();
+        await run("Summarize");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the languages could not be read",
+      async () => {
+        api.textLanguages.mockRejectedValue(unavailable);
+        const { container } = render(<TextToolsPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the card failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<TextToolsPanel />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:nlp:end
 // pack:files:start
 describe("files panel", () => {
   const shows = async () => {
