@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server"; // pack:seo
 
 import { AppSearchDialog, AppSearchPanel } from "@/features/app-search"; // pack:app-search
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
@@ -20,6 +21,7 @@ import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
 import { ScrapePanel } from "@/features/scrape"; // pack:scrape
 import { ScholarPanel } from "@/features/scholar"; // pack:scholar
 import { TextToolsPanel } from "@/features/nlp"; // pack:nlp
+import { StructuredData } from "@/features/seo"; // pack:seo
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -3055,6 +3057,24 @@ describe("billing", () => {
   });
 });
 // pack:stripe:end
+
+// pack:seo:start
+describe("structured data", () => {
+  // The one markup of the search-engine feature a page holds: the block the server writes, which React keeps.
+  it("has no accessibility finding in the page it is served in", async () => {
+    const page = document.body.appendChild(document.createElement("main"));
+    page.innerHTML = renderToString(
+      <>
+        <h1>A page</h1>
+        <StructuredData data={{ "@type": "WebSite", name: "Example App" }} />
+      </>,
+    );
+    expect(page.querySelector('script[type="application/ld+json"]')).not.toBeNull();
+    expect(await accessibilityFindings(page)).toEqual([]);
+    page.remove();
+  });
+});
+// pack:seo:end
 
 /**
  * A feature nobody lists here is never scanned, so the list is checked against the folders: a feature is scanned

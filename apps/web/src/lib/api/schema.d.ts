@@ -2136,7 +2136,7 @@ export interface components {
             snippet: string;
             /**
              * Title
-             * @description Plain text on one line, at most 200 characters, written by whoever named the row
+             * @description Plain text on one line, at most 200 characters, written by whoever named the row; Untitled when that shows nothing
              */
             title: string;
             /**

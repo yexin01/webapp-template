@@ -262,6 +262,14 @@ def test_a_title_and_a_snippet_are_plain_text_on_one_line_without_what_hides_or_
     assert (hit.title, hit.snippet) == (shown, shown)
 
 
+@pytest.mark.parametrize("written", ["", "  ", "\u200b\u2060"], ids=repr)
+def test_a_title_that_shows_nothing_reads_untitled_and_a_snippet_stays_empty(written: str) -> None:
+    """FIND-06: a hit is a link, and a link has a name."""
+    hit = source().hit(Found(ROW, written, WHEN, written))
+
+    assert (hit.title, hit.snippet) == ("Untitled", "")
+
+
 def test_a_title_and_a_snippet_have_a_bound() -> None:
     hit = source().hit(Found(ROW, "t" * 1000, WHEN, "s" * 1000))
 
