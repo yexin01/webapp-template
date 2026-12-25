@@ -8,15 +8,19 @@ Rules are set with the service the operator's command uses (``test_feature_flags
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
+from fastapi import APIRouter, Depends
 
 from app import bootstrap
 from app.kernel.feature_flags import FeatureFlag
-from app.kernel.tenancy import Role
+from app.kernel.http.app import API_PREFIX
+from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.ports import ExternalMembership
+from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_platform import SVIX_SECRET, clerk_send
 
@@ -137,6 +141,34 @@ def test_a_request_reads_the_rules_once_and_one_that_asks_for_none_reads_none(
     assert flags.client.get("/api/v1/me", headers=flags.login("user_a")).status_code == 200
     assert flags.client.get("/api/v1/projects", headers=flags.login("user_a")).status_code == 200
     assert rule_reads == []
+
+
+def test_a_request_keeps_what_it_read_and_the_handler_of_its_event_reads_anew(flags: Harness) -> None:
+    kernel, auth = flags.container.kernel, flags.container.identity.auth
+    mine = user_id(flags, "user_a")  # a user who is stored, so that the command's kind of write can name them
+    own = kernel.transactions(lambda conn: conn)
+    asked: list[TenantContext] = []
+    after: list[bool] = []
+    kernel.handlers.subscribe(
+        ProjectCreated, "test.flags", lambda event: after.append(kernel.flags.enabled(asked[0], BOARD))
+    )
+    router = APIRouter(dependencies=[Depends(auth.authenticate), Depends(kernel.request_transaction, scope="function")])
+
+    @router.get("/changes-a-rule")
+    def changes_a_rule(ctx: TenantContext = Depends(auth.personal)) -> list[bool]:  # noqa: B008 - a probe
+        asked.append(ctx)
+        before = kernel.flags.enabled(ctx, BOARD)
+        set_rule(flags, BOARD.key, user=mine)  # committed at once, in a transaction of its own
+        with own.as_tenant(ctx) as t:
+            t.record(ProjectCreated(project_id=uuid4(), user_id=ctx.user_id, org_id=None, context=ContextKind.PERSONAL))
+        return [before, kernel.flags.enabled(ctx, BOARD)]
+
+    flags.client.app.include_router(router, prefix=API_PREFIX)  # type: ignore[attr-defined]
+
+    response = flags.client.get(f"{API_PREFIX}/changes-a-rule", headers=flags.login("user_a"))
+
+    assert (response.status_code, response.json()) == (200, [False, False])
+    assert after == [True]
 
 
 def rules_of(h: Harness) -> list[tuple[Any, ...]]:
