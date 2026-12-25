@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import itertools
-import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -29,6 +28,7 @@ from app.modules.assistant.domain import (
 from app.modules.assistant.service.history import addresses_from, build_history, shortened
 from app.modules.assistant.service.prompt import HeldResult, as_sent, system_prompt, wrapped
 from app.modules.llm.api import Message, Role, TextPart, ToolCall, ToolResult
+from tests.cpu_budget import within
 
 BOUNDARY = "b0undary"
 AT = datetime(2026, 12, 22, tzinfo=UTC)
@@ -316,10 +316,12 @@ def test_a_title_is_the_first_line_that_shows_something() -> None:
 )
 def test_a_full_conversation_is_read_in_time_no_faster_than_its_text(text: str) -> None:
     messages = [user(text) if n % 2 == 0 else reply(Text(text), call("x"), result("x", text)) for n in range(200)]
-    started = time.thread_time()
-    shortened(build_history(messages))
-    addresses_from(messages, lambda _name: None)
-    assert time.thread_time() - started < 3
+
+    def read() -> None:
+        shortened(build_history(messages))
+        addresses_from(messages, lambda _name: None)
+
+    within(3, read)
 
 
 def test_a_shortened_turn_holds_no_blank_text() -> None:
@@ -377,7 +379,5 @@ def test_the_worst_conversation_there_can_be_is_read_for_addresses_quickly() -> 
         parts = [call("a", query=arguments)] if arguments else []
         messages += [user(said), reply(*parts, result("a", links=links))]
     messages.append(user(f"now read {newest}"))
-    started = time.thread_time()
-    addresses = addresses_from(messages, opens_of)
-    assert time.thread_time() - started < 1.5
+    addresses = within(1.5, lambda: addresses_from(messages, opens_of))
     assert addresses.match(newest) == newest

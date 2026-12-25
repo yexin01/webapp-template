@@ -4,11 +4,12 @@ and nothing that a script or an emoji needs."""
 from __future__ import annotations
 
 import random
-import time
+from functools import partial
 
 import pytest
 
 from app.kernel.text import one_line, shows_something, visible
+from tests.cpu_budget import within
 
 
 def flag(subdivision: str) -> str:
@@ -150,9 +151,7 @@ def test_cleaning_twice_changes_nothing_more() -> None:
 def test_a_long_text_takes_time_in_proportion_to_its_length() -> None:
     """A page or a file is up to millions of characters, all of one kind if its author wants: no run is read twice."""
     for text in ("\ufe0f" * 1_000_000, "\u200d" * 1_000_000, "\u2764\ufe0f" * 500_000, "\r" * 1_000_000):
-        started = time.monotonic()
-        visible(text)
-        assert time.monotonic() - started < 5
+        within(5, partial(visible, text))
 
 
 UNSEEN = [
@@ -187,10 +186,8 @@ def test_a_line_of_which_something_can_be_seen_stays(seen: str) -> None:
 def test_whether_something_shows_is_decided_at_the_first_character_that_does() -> None:
     """A page's text is asked too: the answer does not take reading all of it."""
     text = "a" + "\u200d" * 2_000_000
-    started = time.perf_counter()
-    for _ in range(1_000):
-        assert shows_something(text)
-    assert time.perf_counter() - started < 5  # a thousand answers; reading the text once takes longer than that
+    # A thousand answers: reading the text once takes longer than that.
+    assert all(within(5, lambda: [shows_something(text) for _ in range(1_000)]))
 
 
 def test_a_line_cleaned_twice_changes_nothing_more() -> None:

@@ -235,6 +235,7 @@ files:
   apps/api/app/modules/files/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
   apps/api/tests/files_documents.py
   apps/api/tests/files_s3_stub.py
   apps/api/tests/frozen_clock.py

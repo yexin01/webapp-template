@@ -26,6 +26,7 @@ from app.modules.llm.adapters import (
 )
 from app.modules.llm.adapters.http import ServerSentEvent
 from app.modules.llm.domain import ChatResult
+from tests.cpu_budget import within
 from tests.stub_server import Recorded
 
 KEY = "llm-key-not-real-" + "k" * 12
@@ -34,21 +35,26 @@ MODEL = "model-x"
 # A piece of a streamed answer, and how many of them make about the largest answer that is read.
 PIECE = "x" * 1024
 PIECES = 16_000
-# The most CPU time that putting so many together may take: well above what it takes (under a second), for a slow or
-# busy machine, and well below what copying the whole for every piece takes (five seconds and more).
+# The most CPU time that putting so many together may take, in seconds of the machine the limits were measured on
+# (``tests.cpu_budget``): well above what it takes (under a second), and well below what copying the whole for every
+# piece takes (five seconds and more).
 WITHIN = 3.0
 # The limits of a call and of a check where a test proves nothing about time: a busy machine must not reach them. A test
 # of a limit passes its own.
 AMPLE_SECONDS = 60.0
 
 
-def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> tuple[ChatResult, float]:
-    """What ``model`` makes of the events of a stream, with no network in between, and the CPU time that took: for a
-    test that the work grows as the text does and no faster."""
+def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> ChatResult:
+    """What ``model`` makes of the events of a stream, with no network in between, once that took no more CPU time
+    than ``WITHIN``: for a test that the work grows as the text does and no faster."""
     sent = [ServerSentEvent("", data if isinstance(data, str) else json.dumps(data)) for data in events]
-    started = time.thread_time()
-    *_, completed = model._events(iter(sent))
-    return completed.result, time.thread_time() - started
+
+    def read() -> ChatResult:
+        *_, completed = model._events(iter(sent))
+        result: ChatResult = completed.result
+        return result
+
+    return within(WITHIN, read)
 
 
 @dataclass(frozen=True)

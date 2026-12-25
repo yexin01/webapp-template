@@ -175,6 +175,7 @@ files:
   apps/api/app/modules/rag/service/notices.py
   apps/api/app/modules/rag/settings.py
 tests:
+  apps/api/tests/cpu_budget.py
   apps/api/tests/unit/test_rag_answering.py
   apps/api/tests/unit/test_rag_chunking.py
   apps/api/tests/unit/test_rag_ranking.py

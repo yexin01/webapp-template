@@ -17,6 +17,7 @@ from pypdf import PdfWriter
 from app.modules.files.adapters.extraction import common, extract, office
 from app.modules.files.adapters.extraction.common import Parts, UnreadableError, feed, xml_parser
 from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus, names_no_place
+from tests.cpu_budget import within
 from tests.files_documents import (
     R,
     S,
@@ -221,9 +222,8 @@ def test_a_cell_counts_when_it_is_read_whether_or_not_its_row_closes() -> None:
     """FILE-06, T-31: a row that opens drops the cells before it. They were read, and each looked at its shared
     string, so they count: else a few kilobytes of cells and rows cost as much work as they like."""
     cells = f"{shared_cell('A1', 0)}<row/>" * 8_000
-    started = time.thread_time()
-    refused(extract(xlsx([("S", cells)], strings=["x\t" * 15_000]), XLSX), FileCode.TOO_LARGE)
-    assert time.thread_time() - started < 5
+    data = xlsx([("S", cells)], strings=["x\t" * 15_000])
+    refused(within(5, lambda: extract(data, XLSX)), FileCode.TOO_LARGE)
 
 
 def test_the_tabs_between_far_apart_cells_count_against_the_bound_as_the_rows_are_built() -> None:
@@ -244,9 +244,7 @@ def test_the_tabs_between_far_apart_cells_count_against_the_bound_as_the_rows_ar
 def test_a_table_row_of_a_hundred_thousand_cells_is_read_once() -> None:
     """FILE-06, T-31: a row of an HTML table is not joined again at every cell (over 30 s of work when it was)."""
     page = b"<!doctype html><table><tr>" + b"<td>x</td>" * 100_000
-    started = time.thread_time()
-    result = extract(page, "text/html")
-    assert time.thread_time() - started < 10
+    result = within(10, lambda: extract(page, "text/html"))
     assert (result.status, "".join(text for _, text in result.parts).count("x")) == (FileStatus.READY, 100_000)
 
 
@@ -699,11 +697,9 @@ def test_more_styles_than_a_workbook_has_are_not_kept_and_the_work_grows_with_th
     styles = cell_styles([0, *([14] * 100_000)], own)
     rows = "".join(f"<row>{styled_cell('A1', '46387.5', 1)}</row>" for _ in range(200_000))
     data = xlsx([("One", rows)], extra={"xl/styles.xml": styles})
-    started = time.thread_time()
 
-    result = extract(data, XLSX)
+    result = within(15, lambda: extract(data, XLSX))
 
-    assert time.thread_time() - started < 15
     assert result.code is None, result.code
     assert "".join(text for _, text in result.parts).count("2026-12-31") == 200_000
 
@@ -797,9 +793,7 @@ def test_the_largest_input_of_each_reader_takes_seconds(
     its input: one character repeated, a mark that never ends, combining marks. A reader that grew with the square of
     these sizes would take minutes."""
     data = build()
-    started = time.thread_time()
-    result = extract(data, declared)
-    assert time.thread_time() - started < 15
+    result = within(15, lambda: extract(data, declared))
     assert result.code is code, result.code
     if code is None:
         assert result.characters >= 100_000
