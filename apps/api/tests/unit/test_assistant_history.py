@@ -305,6 +305,7 @@ def test_a_stream_cut_into_pieces_reads_as_the_whole_answer_does(pieces: list[st
 
 def test_a_title_is_the_first_line_that_shows_something() -> None:
     assert title_from("\u200b\n  What\u00ad is   new? \nmore") == "What is new?"
+    assert title_from("\u200d\n \u0301 \u2800\nWhat is new?") == "What is new?"  # a joiner, an accent, a blank pattern
     assert title_from("x" * 200) == "x" * (MAX_TITLE_CHARS - 1) + "…"
 
 
