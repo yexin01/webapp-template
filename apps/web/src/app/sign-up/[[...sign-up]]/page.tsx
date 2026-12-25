@@ -1,11 +1,7 @@
-import { SignUp } from "@clerk/nextjs";
+import { ClerkForm } from "../../sign-in/clerk-form";
 
 export const metadata = { title: "Sign up" };
 
 export default function SignUpPage() {
-  return (
-    <div className="auth-page">
-      <SignUp />
-    </div>
-  );
+  return <ClerkForm form="sign-up" />;
 }
