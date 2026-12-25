@@ -64,8 +64,10 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 
 1. Cohere (the default), Voyage and Jina behind one port, and `compatible` for a server of one's own that takes the same request. Alternative considered: a chat model as the reranker; not built, since it is slower and costs more than a cross-encoder for a worse order, and the port takes one if an adopter wants it.
 2. Documents are cut to 4,000 characters and counted to at most 100 before a call, so that one call's cost has a ceiling whatever a caller sends.
-3. The knowledge base uses the reranker when the pack is there and on, for the first 40 candidates of a search: each search then costs one call. When the reranker is off, over a limit or down, the search answers in its fused order: a worse order is better than no answer. `RERANK_KNOWLEDGE=false` turns only this off. Alternative: fail the search; cost of reversal: one condition.
+3. The knowledge base uses the reranker when the pack is there and one is set up (`RERANK_MODE` `sandbox` or `live`), for the first 40 candidates of a search: each search then costs one call. When the reranker is over a limit or down, the search answers in its fused order: a worse order is better than no answer. `RERANK_KNOWLEDGE=false` turns only this off. In `mock`, the default on a developer's machine, and in `disabled` the knowledge base asks no reranker: the mock's order is by shared words and can be worse than the fused one, and a mock shows a feature on that feature's own page, not by changing what another feature answers. Alternatives: fail the search; let the mock reorder (cost of reversal: one condition each).
 4. A call that timed out while its answer was read is not sent again: it may have been billed.
+5. A call's time limit is not a hard bound: looking up a name, connecting to one address after another (at most 3 s each) and a provider that answers in trickles can pass it. A deadline that always holds needs a thread or a connection of the kernel's own, one decision for every provider adapter (`websearch` and `llm` behave alike); not built.
+6. The rule of which host is this machine is written twice in the pack, in the adapter and in the settings, held equal by a test: a settings file may import only the kernel's configuration, and `llm` and `files` keep two copies of a rule of their own for the same reason. Alternative: one file in the kernel; cost: small, and it should take those two packs with it.
 
 ## G6 — `nlp`
 
@@ -129,7 +131,7 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 1. Are the packs of the three waves the right ones, and is the first wave first (G1)?
 2. Of the five things left out (G2), which do you want? Each reverses or completes a decision of yours.
 3. `scholar`: OpenAlex as the default; do you want a contact address sent (G4, item 2)?
-4. `rerank`: Cohere as the default, and the knowledge base reranking whenever the pack is on, at one call per search (G5, item 3)?
+4. `rerank`: Cohere as the default, and the knowledge base reranking wherever a reranker is set up, at one call per search (G5, item 3)?
 5. The budgets (§15.3): 500 scholarly searches and 2,000 reranker calls per user per day; 5,000 and 20,000 for everyone.
 6. Each pack adds a selection to CI's `compose` job, which ADR-0007 keeps whole on every pull request. With this round's packs it grows from 15 selections toward 30. Keep every selection on every pull request, or run a part of them per pull request and all of them nightly?
 7. Which providers do you give sandbox keys for first (DEC-006)?
