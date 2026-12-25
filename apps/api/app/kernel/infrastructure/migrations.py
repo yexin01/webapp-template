@@ -26,6 +26,7 @@ import hashlib
 import logging
 import os
 import re
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -201,9 +202,9 @@ def discover(directory: Path | None = None) -> list[Migration]:
             raise MigrationError(f"Migration file name must start with a numeric version: {path.name}")
         checksum = hashlib.sha256(path.read_bytes()).hexdigest()
         migrations.append(Migration(version, path, checksum))
-    versions = [m.version for m in migrations]
-    if len(versions) != len(set(versions)):
-        raise MigrationError("Duplicate migration versions found.")
+    counted = Counter(m.version for m in migrations)
+    if shared := [m.path.name for m in migrations if counted[m.version] > 1]:
+        raise MigrationError(f"Migrations share a version: {', '.join(shared)}. Give each its own.")
     return migrations
 
 
