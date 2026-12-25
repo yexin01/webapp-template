@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadSeo, SITE } from "./site.testing";
+import { isPublicPage } from "@/lib/page-access";
+
+import { loadSeo, randomText, seeded, SITE } from "./site.testing";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -80,10 +82,28 @@ describe("pageMetadata", () => {
 
   it("never indexes a page that is not public, whatever path it is given", async () => {
     const { pageMetadata } = await loadSeo();
-    expect(pageMetadata({ description: "d", path: "/dashboard" }).robots).toEqual({
-      index: false,
-      follow: false,
-    });
+    const random = seeded(77);
+    const segments = [
+      "/",
+      "/",
+      "dashboard",
+      "sign-in",
+      "sign-up",
+      "sign-inx",
+      "Sign-in",
+      "%73",
+      "é",
+      "a",
+      "-",
+    ];
+    const paths = Array.from({ length: 2000 }, () => `/${randomText(random, segments, 5)}`);
+    let held = 0;
+    for (const path of ["/dashboard", "/Sign-in", "/%73ign-in", ...paths]) {
+      if (isPublicPage(path) || path.startsWith("//")) continue;
+      held += 1;
+      expect(pageMetadata({ description: "d", path }).robots, path).toEqual({ index: false, follow: false });
+    }
+    expect(held, "the generator makes paths of pages behind the sign-in").toBeGreaterThan(500);
   });
 
   it("never indexes a public page that is not meant to be found", async () => {
