@@ -405,6 +405,7 @@ class EventHandlers:
 
     def __init__(self) -> None:
         self._handlers: dict[str, list[tuple[str, EventHandler]]] = {}
+        self._classes: dict[str, type[DomainEvent]] = {}
         self._slow: set[str] = set()
 
     def subscribe[E: DomainEvent](
@@ -415,13 +416,18 @@ class EventHandlers:
         With ``slow`` the event's type is slow, for every handler of it (``is_slow``).
 
         Raises ``TypeError`` for a field of a type a payload cannot hold, and ``ValueError`` for a malformed event
-        type or handler name, or a name already subscribed to that event.
+        type or handler name, a name already subscribed to that event, or a second class for one event type (each
+        handler of either would get the other's events).
         """
         if not _EVENT_TYPE.fullmatch(event.event_type):
             raise ValueError(f"event_type must look like 'module.fact': {event.event_type!r}")
         if not _HANDLER_NAME.fullmatch(name):
             raise ValueError(f"invalid handler name: {name!r}")
         _readers(event)  # a field type events cannot hold fails here, at composition, not when an event is delivered
+        first = self._classes.get(event.event_type, event)
+        if first is not event:
+            raise ValueError(f"two event classes are named {event.event_type}: {first.__name__} and {event.__name__}")
+        self._classes[event.event_type] = event
         existing = self._handlers.setdefault(event.event_type, [])
         if any(n == name for n, _ in existing):
             raise ValueError(f"handler {name!r} is already subscribed to {event.event_type}")

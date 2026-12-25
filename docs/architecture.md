@@ -316,7 +316,7 @@ Contribution(
 
 The handler takes a `Delivered[ProjectCreated]`. That is the stored event (`id`, `payload`, ...), and its `.event` reads the payload back as a `ProjectCreated`, so `delivered.event.project_id` is a `UUID`. A handler that takes a `StoredEvent` and reads `payload` itself still works.
 
-**Payload fields.** A field is a `str`, `int`, `float`, `bool`, `UUID`, `datetime`, or an `Enum` (stored by its value), or one of these or `None`. `subscribe` refuses any other type, and the application does not start.
+**Payload fields.** A field is a `str`, `int`, `float`, `bool`, `UUID`, `datetime`, or an `Enum` (stored by its value), or one of these or `None`. `subscribe` refuses any other type, and the application does not start. The outbox tells events apart by their type alone, so two classes cannot share one: `subscribe` refuses the second, and `tests/architecture/test_events.py` fails on two among the modules.
 
 - No field can be named `version` or `_v`. `version` is the class's payload version, declared as `version: ClassVar[int]`, and `_v` is its key in a payload. The class statement itself raises `ValueError` for either.
 - A field the class sets itself (`field(init=False)`, set in `__post_init__`) is written to the payload, but `.event` does not read it back: the class sets it again.
