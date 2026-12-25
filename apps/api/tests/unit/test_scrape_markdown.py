@@ -12,6 +12,7 @@ import pytest
 
 from app.modules.scrape.adapters.markdown import read_html
 from app.modules.scrape.domain import MAX_LINKS, MAX_MARKDOWN, Link
+from tests.cpu_budget import within
 
 URL = "https://site.test/docs/page"
 
@@ -711,11 +712,9 @@ def test_what_react_streamed_is_written_once(page: str) -> None:
 
 def test_many_streamed_pieces_are_read_in_time_that_grows_with_the_page() -> None:
     page = "<body><main><p>Kept.</p></main>" + '<div hidden id="S:0"><p>x</p></div>' * 30_000 + "</body>"
-    started = time.thread_time()
 
-    document = read_html(page, URL)
+    document = within(10, lambda: read_html(page, URL))
 
-    assert time.thread_time() - started < 10
     assert document.markdown.startswith("Kept.")
 
 

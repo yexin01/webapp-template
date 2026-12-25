@@ -4,7 +4,6 @@ nothing of the text is lost or said twice when the passages are put together aga
 from __future__ import annotations
 
 import random
-import time
 import unicodedata
 from itertools import pairwise
 
@@ -20,6 +19,7 @@ from app.modules.rag.domain import (
     embedded_text,
     split_into_passages,
 )
+from tests.cpu_budget import within
 
 
 def rebuilt(chunks: list[Chunk]) -> str:
@@ -281,12 +281,15 @@ def test_no_passage_is_ever_longer_than_it_may_be(seed: int) -> None:
 )
 def test_cutting_a_megabyte_takes_no_longer_than_its_length(piece: str) -> None:
     """A document's text is from outside: nothing in cutting it may grow faster than it (a quadratic step over a
-    megabyte takes hours; this bound is far above what a slow machine needs for a linear one)."""
+    megabyte takes hours; this bound is far above what a linear one needs)."""
     text = "a" + piece * (1_000_000 // len(piece)) + "a"
-    started = time.thread_time()
-    chunks = split_into_passages([("", text)])
-    content_hash([("", text)])
-    assert time.thread_time() - started < 20
+
+    def cut_and_hashed() -> list[Chunk]:
+        chunks = split_into_passages([("", text)])
+        content_hash([("", text)])
+        return chunks
+
+    chunks = within(20, cut_and_hashed)
     for chunk in chunks:
         assert chunk.text.strip()  # the embedding service refuses an empty text
         assert len(chunk.text) <= CHUNK_CHARACTERS
