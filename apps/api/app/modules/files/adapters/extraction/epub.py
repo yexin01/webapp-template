@@ -80,11 +80,12 @@ def _encrypted(archive: Archive) -> list[tuple[str, str | None]]:
         if local(data.tag) != "EncryptedData":
             continue
         algorithm, path = "", None
-        for element in data.iter():
-            if local(element.tag) == "EncryptionMethod":
-                algorithm = attribute(element, "Algorithm") or ""
-            elif local(element.tag) == "CipherReference":
-                path = _resolve("", attribute(element, "URI") or "")
+        for child in data:  # its own children only: what is nested deeper is looked at once, by its own turn
+            if local(child.tag) == "EncryptionMethod":
+                algorithm = attribute(child, "Algorithm") or ""
+            elif local(child.tag) == "CipherData":
+                for reference in (e for e in child if local(e.tag) == "CipherReference"):
+                    path = _resolve("", attribute(reference, "URI") or "")
         found.append((algorithm, path))
     return found
 

@@ -224,6 +224,14 @@ def test_encrypted_data_that_names_no_file_is_encrypted() -> None:
     refused(read_book(data), FileCode.ENCRYPTED)
 
 
+def test_an_encryption_file_nested_on_itself_is_looked_at_once() -> None:
+    deep = "<EncryptedData>" * 450 + "<x/>" * 100_000 + "</EncryptedData>" * 450
+    data = epub(
+        [("a.xhtml", chapter("<p>a</p>"))], extra={"META-INF/encryption.xml": f"<encryption>{deep}</encryption>"}
+    )
+    refused(within(2, lambda: read_book(data)), FileCode.ENCRYPTED)
+
+
 @pytest.mark.parametrize(
     "extra",
     [
