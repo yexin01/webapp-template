@@ -57,7 +57,7 @@ PUT /api/v1/first-steps/dismissal
 - `steps` are in the order the modules are composed. `complete` is true when every listed step is done, and false for a list with no step.
 - The same `PUT` twice changes nothing more and answers the same.
 - **Refusals.** `400` `INVALID_REQUEST` for a body that cannot be read. `401` without a valid token. `403` `FORBIDDEN` for a session that someone else started (impersonation), and for a role without `first_steps:use`, which every role has as shipped. `404` `NOT_FOUND` on an organization's route for a caller who is not a member. `422` `VALIDATION_FAILED` for a body that is not exactly `dismissed`. `429` `RATE_LIMITED` with `Retry-After` past the user's writes per minute (`WRITES_PER_USER_PER_MINUTE`), which a `PUT` counts among. `503` while the database does not answer or the server has no place or connection free for the request in time, and on an organization's route when the caller's memberships must be read again from Clerk and cannot be. A read keeps its place while that happens, so a slow Clerk can fill the places, and then the list, personal ones too, answers `503`.
-- A check that fails fails the whole request (`500`, or `503` for the database): the dashboard then shows no card, and the page `/first-steps` shows the error with a way to try again.
+- A check that fails fails the whole request (`500`, `503` for the database, or the status of the module's own error): the dashboard then shows no card, and the page `/first-steps` shows the error with a way to try again. A `403` is no failure: that read is refused to this caller, and only its step is left out ([a step from a module of your own](#a-step-from-a-module-of-your-own)).
 
 ### A step from a module of your own
 
@@ -160,7 +160,7 @@ The rules of a declaration, which stop startup when they are broken:
 | `done(ctx)` | A function of the caller's `TenantContext` |
 | The application | At most twelve steps: each is one more read for every request of the list |
 
-A check that the module refuses with `ForbiddenError`, because its read asks for more than the step's permission, leaves the step out of that answer and logs `first_step_check_refused` with the step's key; the rest is answered.
+A check that the module refuses with a `403`, because its read asks for more than the step's permission (`ForbiddenError`) or for a plan the caller lacks, leaves the step out of that answer and logs `first_step_check_refused` with the step's key; the rest is answered. Any other error of a check fails the request.
 
 **When the step is taken on the page that shows the card**, as a project is on the dashboard, its panel says so, and the card asks again: `useFirstStepsSignal(has)` of `features/first-steps`, where `has` is whether the panel has what the step asks for, or `undefined` while it does not know. A step taken on another page shows done when the dashboard is shown again; nothing polls.
 
@@ -272,7 +272,8 @@ What to put in place elsewhere:
 | No step at all, or none the caller may take | An empty list, not complete; no card; the page says there is nothing to do first | `test_the_list_is_complete_when_it_has_a_step_and_every_step_is_done`, "is absent when there is no step", "says so when there is no step for the caller" |
 | Every step done | `complete`; the card goes; the page says so | `test_the_list_is_complete_once_every_step_is_done`, "is absent when every step is done", "says so when every step is done, and lists them still" |
 | A step whose permission the caller lacks | Not listed, and not read | `test_a_step_whose_permission_the_caller_lacks_is_neither_listed_nor_asked`, `test_a_member_is_not_told_a_step_that_needs_an_admin`, `test_an_admin_is_told_the_step_for_admins` |
-| A module whose list asks for more than the step's permission | Its step is left out, with a log line; no `403` reaches the caller of the list, whether the module refuses before its transaction or inside it | `test_a_check_that_the_module_refuses_leaves_its_step_out`, `test_a_step_whose_module_refuses_the_read_is_left_out_and_the_rest_is_answered`, `test_a_check_refused_inside_its_transaction_leaves_the_rest_of_the_list` |
+| A module's read that is refused to the caller: more than the step's permission, or a plan they lack | Its step is left out, with a log line; no `403` reaches the caller of the list, whether the module refuses before its transaction or inside it | `test_a_check_that_the_module_refuses_leaves_its_step_out`, `test_a_step_whose_module_refuses_the_read_is_left_out_and_the_rest_is_answered`, `test_a_check_refused_inside_its_transaction_leaves_the_rest_of_the_list` |
+| A step behind a plan of billing | Left out for a caller without the plan, as billing refuses with `403` `ENTITLEMENT_REQUIRED` | `test_a_step_behind_a_plan_is_left_out_for_a_caller_without_it` | <!-- pack:stripe -->
 | The thing is deleted after its step was done | The step is open again | `test_a_step_is_done_while_its_row_is_there_and_open_again_when_it_is_gone` |
 | Somebody else's row, or a row of another organization of the same user | Takes no step | `test_a_personal_row_takes_the_step_in_its_owners_personal_context_alone`, `test_an_organizations_row_takes_the_step_in_that_organization_alone` |
 | Put away in one workspace | Put away there alone, for that user alone | `test_putting_the_list_away_is_the_callers_own_and_of_that_context` |

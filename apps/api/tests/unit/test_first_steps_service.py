@@ -12,7 +12,7 @@ from dataclasses import replace
 import pytest
 
 from app.kernel.authorization import ADMIN_ONLY, ALL_ROLES, Permission
-from app.kernel.errors import ForbiddenError, NotFoundError
+from app.kernel.errors import DomainError, ForbiddenError, NotFoundError
 from app.kernel.first_steps import FirstStep, FirstSteps
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.first_steps.domain import Checklist, StepState
@@ -135,10 +135,20 @@ def test_the_list_is_complete_when_it_has_a_step_and_every_step_is_done(
     assert service(*steps).list(MEMBER).complete is complete
 
 
-def test_a_check_that_the_module_refuses_leaves_its_step_out(caplog: pytest.LogCaptureFixture) -> None:
-    """A module whose list asks for more than the step's permission is refused inside the check: the step is left
-    out, and the route answers, never a 403 (the route asked ``is_allowed`` first)."""
-    refused, other = Check(ForbiddenError()), Check(True)
+class PlanRequiredError(DomainError):
+    """A 403 that is no ``ForbiddenError``, as a check of a plan raises one."""
+
+    code = "PLAN_REQUIRED"
+    status = 403
+
+
+@pytest.mark.parametrize("refusal", [ForbiddenError(), PlanRequiredError()], ids=["permission", "plan"])
+def test_a_check_that_the_module_refuses_leaves_its_step_out(
+    refusal: DomainError, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A read refused to this caller, because it asks for more than the step's permission or for something their plan
+    lacks, leaves the step out, and the route answers, never a 403 (the route asked ``is_allowed`` first)."""
+    refused, other = Check(refusal), Check(True)
 
     with caplog.at_level(logging.WARNING):
         listed = service(step("things.refused", refused), step("things.add", other)).list(PERSONAL)

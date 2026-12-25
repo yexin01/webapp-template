@@ -11,7 +11,7 @@ import logging
 
 from app.kernel.application.tenant_writes import require_member
 from app.kernel.authorization import authorize, is_allowed
-from app.kernel.errors import ForbiddenError
+from app.kernel.errors import DomainError
 from app.kernel.first_steps import FirstStep, FirstSteps
 from app.kernel.ports import Transactions
 from app.kernel.tenancy import TenantContext
@@ -52,9 +52,12 @@ class FirstStepsService:
             return None
         try:
             done = step.done(ctx)
-        except ForbiddenError:
-            # The module's read asks for more than the step's permission: the step is left out and the rest is
-            # answered, never that refusal.
+        except DomainError as error:
+            # A 403 is the module's read refused to this caller: it asks for more than the step's permission, or for
+            # something their plan lacks. That step is left out and the rest is answered, never the refusal. Anything
+            # else is a check that failed, and fails the list.
+            if error.status != 403:
+                raise
             logger.warning("first_step_check_refused", extra={"step": step.key})
             return None
         return StepState(step.key, step.title, step.description, step.path, done)

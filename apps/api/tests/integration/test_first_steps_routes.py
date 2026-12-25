@@ -14,6 +14,7 @@ from app.kernel.authorization import authorize
 from app.kernel.errors import ForbiddenError
 from app.kernel.first_steps import FirstStep
 from app.kernel.tenancy import Role, TenantContext
+from app.modules.billing.domain import PRO_INSIGHT  # pack:stripe
 from app.modules.identity.domain import ExternalMembership
 from app.modules.projects.domain import PROJECT_DELETE, PROJECT_READ
 from tests.conftest import Harness, superuser_query
@@ -198,6 +199,21 @@ def test_a_check_refused_inside_its_transaction_leaves_the_rest_of_the_list(peop
     assert "projects.audit" not in [step["key"] for step in body["steps"]]
     assert [step["done"] for step in body["steps"] if step["key"] == "projects.create"] == [True]
     assert body["dismissed"] is False
+
+
+# pack:stripe:start
+def test_a_step_behind_a_plan_is_left_out_for_a_caller_without_it(people: Harness) -> None:
+    """Billing refuses with its own 403, ``ENTITLEMENT_REQUIRED``: it leaves the step out too, never the list."""
+    billing = people.container.billing.service
+    also(people, "projects.insight", PROJECT_READ, lambda ctx: billing.require_feature(ctx, PRO_INSIGHT) is None)
+
+    keys = [step["key"] for step in read(people, ALICE)["steps"]]
+
+    assert "projects.create" in keys
+    assert "projects.insight" not in keys
+
+
+# pack:stripe:end
 
 
 def test_a_check_that_fails_fails_the_request(people: Harness) -> None:
