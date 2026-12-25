@@ -65,6 +65,15 @@ function tabStops(dialog: HTMLElement): HTMLElement[] {
   );
 }
 
+/**
+ * Whether a key is the input method's: struck while a character is being composed, or the one that ended the
+ * composition. Safari sends that one's keydown after the composition has ended: it is no longer composing, and
+ * only its key code, 229, says so.
+ */
+function isOfComposition(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
 /** Tab and Shift+Tab stay in the dialog: past its last stop comes its first, and before its first its last. */
 function keepInside(event: KeyboardEvent, dialog: HTMLElement) {
   const stops = tabStops(dialog);
@@ -111,7 +120,7 @@ function Dialog() {
     (input.current ?? closeButton.current)?.focus();
     // On the document: the keys work wherever the keyboard is, also after a press on the dialog's edge.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return; // Escape then ends the composition, not the search.
+      if (isOfComposition(event)) return; // Escape then ends the composition, not the search.
       if (event.key === "Tab") keepInside(event, frame);
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -221,8 +230,8 @@ function Box({
   function onKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     // With a modifier the keys are the field's own (select to the start, a word to the left), and so are they
     // while a character is being composed.
-    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-      return;
+    if (isOfComposition(event.nativeEvent)) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const last = options.length - 1;
     let next: number;
     switch (event.key) {

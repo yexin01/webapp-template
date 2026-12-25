@@ -174,6 +174,17 @@ describe("opening and closing", () => {
     expect(isOpen()).toBe(true);
   });
 
+  // Safari ends the composition before it sends the key that ended it: that keydown says it is not composing, and
+  // has the key code 229.
+  it("leaves the Escape that cancelled a composition to the input method, as Safari sends it", async () => {
+    render(<Page />);
+    await userEvent.click(trigger());
+    await userEvent.type(box(), "ro");
+    fireEvent.keyDown(box(), { key: "Escape", keyCode: 229 });
+    expect(isOpen()).toBe(true);
+    expect(box()).toHaveValue("ro");
+  });
+
   it("closes on its Close button", async () => {
     render(<Page />);
     await userEvent.click(trigger());
@@ -505,6 +516,9 @@ describe("the combobox", () => {
     key("ArrowDown");
     expect(key("ArrowDown", { isComposing: true })).toBe(true);
     expect(key("Enter", { isComposing: true })).toBe(true);
+    // The same keys as Safari sends the one that ended a composition: not composing, and the key code 229.
+    expect(key("ArrowDown", { keyCode: 229 })).toBe(true);
+    expect(key("Enter", { keyCode: 229 })).toBe(true);
     expect(chosen()).toBe("Roadmap");
     expect(router.push).not.toHaveBeenCalled();
   });
