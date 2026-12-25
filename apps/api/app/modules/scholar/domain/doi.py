@@ -16,6 +16,7 @@ import unicodedata
 
 from app.kernel.errors import InvalidRequestError
 from app.kernel.text import visible
+from app.kernel.web_address import web_address
 
 MAX_DOI_LENGTH = 300
 # What may be sent as a DOI before it is brought to its one form: a resolver's address before it, and every character
@@ -71,15 +72,24 @@ def doi_or_none(value: object) -> str | None:
 
 def is_doi(text: str) -> bool:
     """Whether ``text`` is a DOI in its one form: ``10.``, 4 to 9 digits, a slash and a name, of at most 300 characters,
-    with nothing that is a space, a control character or invisible, no capital of ASCII, and no part of its name that
-    is ``.`` or ``..`` (in an address, those climb out of the path)."""
-    return (
+    with nothing that is a space, a control character or invisible, no capital of ASCII, no part of its name that
+    is ``.`` or ``..`` (in an address, those climb out of the path), and an address (``doi_address``) that the kernel
+    takes as one and has nothing to rewrite in.
+
+    The last is a bound of its own: a letter that is not ASCII is up to twelve characters of the address, and an
+    address is bounded too. With it, whatever holds a DOI can hold its address, and what is sent of a DOI in a
+    provider's path is bounded as an address is.
+    """
+    if not (
         len(text) <= MAX_DOI_LENGTH
         and _DOI.fullmatch(text) is not None
         and visible(text) == text
         and _folded(text) == text
         and not any(part in (".", "..") for part in text.split("/")[1:])
-    )
+    ):
+        return False
+    address = doi_address(text)
+    return web_address(address) == address
 
 
 def doi_in_path(doi: str, *, slashes: bool) -> str:
@@ -97,7 +107,8 @@ def doi_address(doi: str) -> str:
 
     The characters a path may hold as they are stay readable, brackets, colons and semicolons among them, which many
     DOIs have. The rest is written as escapes: what would end the path (``?``, ``#``), a ``%``, a ``+``, and whatever
-    is not ASCII. The result is in the one form the kernel gives an address.
+    is not ASCII. For a DOI in its one form the result is in the one form the kernel gives an address: ``is_doi``
+    says no to a DOI whose address would be too long to be one.
     """
     return RESOLVER + _escaped(doi, _IN_ADDRESS)
 

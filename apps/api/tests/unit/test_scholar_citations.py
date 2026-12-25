@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import random
 import re
 import time
 from collections.abc import Callable
@@ -476,6 +477,98 @@ class TestBibtex:
         assert "doi" not in fields
         assert fields["url"].startswith("https://doi.org/10.5555/")
         assert not set(fields["url"]) & set("{}\\")
+
+    @pytest.mark.parametrize(
+        ("doi", "address"),
+        [
+            ("10.5555/^^5cinput^^7bx^^7d", "https://doi.org/10.5555/%5E%5E5cinput%5E%5E7bx%5E%5E7d"),
+            ("10.5555/^^^^005c", "https://doi.org/10.5555/%5E%5E%5E%5E005c"),
+            ("10.5555/a^^m", "https://doi.org/10.5555/a%5E%5Em"),
+            ("10.5555/^^", "https://doi.org/10.5555/%5E%5E"),
+            ("10.5555/a^^^b", "https://doi.org/10.5555/a%5E%5E%5Eb"),
+        ],
+    )
+    def test_a_doi_that_spells_a_character_for_tex_is_given_as_its_address(self, doi: str, address: str) -> None:
+        """The review of 49df13c5, finding 3. To TeX, ``^^5c`` is a backslash and ``^^7b`` a brace wherever ``^`` has
+        its usual category (and ``^^^^005c`` to XeTeX and LuaTeX), so two carets are the third way to write what a
+        DOI's field cannot hold. In the address a caret is an escape."""
+        fields = bibtex_fields(work(doi=doi))
+        assert "doi" not in fields
+        assert fields["url"] == address
+        assert "^" not in citations([work(doi=doi)], CitationStyle.BIBTEX)
+
+    @pytest.mark.parametrize("doi", ["10.5555/a^b", "10.5555/^", "10.5555/a^b^c", "10.5555/x^"])
+    def test_one_caret_in_a_doi_stays(self, doi: str) -> None:
+        """One caret alone spells nothing."""
+        fields = bibtex_fields(work(doi=doi))
+        assert fields["doi"] == doi
+        assert "url" not in fields
+
+    def test_what_stays_as_it_is_in_a_doi_is_what_reference_managers_write_there(self) -> None:
+        """The decision of the review: ``%``, ``#``, ``_``, ``&``, ``$`` and ``~`` are written as they are, as the
+        reference managers write a DOI and as the styles that link it expect; escaped, they would be printed and
+        linked with their backslashes."""
+        assert bibtex_fields(work(doi="10.5555/a%b#c_d&e$f~g"))["doi"] == "10.5555/a%b#c_d&e$f~g"
+
+    def test_no_entry_holds_what_tex_reads_before_any_command(self) -> None:
+        """The review of 49df13c5, finding 3, for works with any text in every field, their DOI and their address
+        included: no entry holds two carets in a row, a brace without its partner, or a backslash that is not one
+        of the commands this writer puts there."""
+        drawn = random.Random(20261225)
+        units = (
+            *"^^^{}\\%#_&$~<>|\"abcXYZ019 .,;:()[]/+-=@!?'",
+            "^^5c",
+            "^^7b",
+            "^^7d",
+            "^^M",
+            "^^^^005c",
+            "\\input{",
+            "}{",
+            "{\\'e}",
+            " and ",
+            "\u00e9",
+            "\u5b57",
+        )
+
+        def drawn_text(most: int) -> str:
+            return "".join(drawn.choice(units) for _ in range(drawn.randint(0, most)))
+
+        with_doi = with_address = 0
+        for _ in range(400):
+            authors = (
+                Author.from_index(family=drawn_text(8), given=drawn_text(8), suffix=drawn_text(4), text=as_text),
+                Author.from_index(name=drawn_text(12), text=as_text),
+            )
+            cited = work(
+                *(author for author in authors if author is not None),
+                doi=drawn.choice((None, "10.5555/" + (drawn_text(12).replace(" ", "") or "x"))),
+                url=drawn.choice((None, "https://example.com/" + drawn_text(12))),
+                title=drawn_text(30),
+                venue=drawn_text(20),
+                volume=drawn_text(6),
+                issue=drawn_text(6),
+                pages=drawn_text(6),
+                publisher=drawn_text(12),
+                year=drawn.choice((None, 2020)),
+                type=drawn.choice(tuple(WorkType)),
+            )
+            written = citations([cited], CitationStyle.BIBTEX)
+            ((_, _, fields),) = bibtex_entries(written)  # the entry reads back as one: its braces balance
+            assert "^^" not in written, repr(written)
+            assert "\\" not in _TEX_COMMAND.sub("", written), repr(written)
+            depth = 0
+            for character in written:
+                depth += {"{": 1, "}": -1}.get(character, 0)
+                assert depth >= 0, repr(written)
+            assert depth == 0
+            if cited.doi and "doi" in fields:
+                assert fields["doi"] == cited.doi
+                with_doi += 1
+            if cited.doi and "doi" not in fields:
+                assert fields["url"] == cited.url
+                with_address += 1
+        assert with_doi > 20  # the draw makes both: a DOI that is written as it is, and one given as its address
+        assert with_address > 20
 
     def test_the_address_is_given_only_without_a_doi(self) -> None:
         assert (

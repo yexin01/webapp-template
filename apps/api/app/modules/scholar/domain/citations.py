@@ -172,6 +172,10 @@ _TEX = str.maketrans(
 )
 # The word that separates two names of a list, in any case, with space on both sides.
 _AND = re.compile(r"(?:^|\s)and(?:\s|$)", re.IGNORECASE)
+# What cannot stand in a field that is written as it is, since BibTeX or TeX reads it before any command does: a
+# brace, which BibTeX counts; a backslash; and two carets, which TeX reads as the character they spell wherever "^" has
+# its usual category ("^^5c" is a backslash, "^^7b" a brace, and so is "^^^^005c" to XeTeX and LuaTeX).
+_NOT_AS_IT_IS = re.compile(r"[{}\\]|\^\^")
 
 
 def _tex(text: str) -> str:
@@ -204,9 +208,11 @@ def _bibtex_entry(key: str, work: Work) -> str:
     kind = _BIBTEX_TYPES.get(work.type, "misc")
     names = " and ".join(map(_bibtex_name, work.authors))
     first, last = _pages(work)
-    # A DOI goes into the file as it is, since styles print it with a command that reads it character by character.
-    # One with a brace or a backslash cannot stand there: its address, where they are escapes, is given instead.
-    plain_doi = work.doi if work.doi and not any(character in work.doi for character in "{}\\") else None
+    # A DOI goes into the file as it is: "%", "#", "_", "&", "$", "~" and a single "^" are written unescaped, which
+    # is how reference managers write a DOI and what the styles that print and link it expect (they read it
+    # character by character; escaped, it would be printed and linked with its backslashes). A DOI with what
+    # cannot stand there (``_NOT_AS_IT_IS``) is given as its address instead, where those are escapes.
+    plain_doi = work.doi if work.doi and not _NOT_AS_IT_IS.search(work.doi) else None
     fields = (
         ("author", f"{names} and others" if names and work.authors_left_out else names),
         # The second pair of braces keeps the capitals of the title as they are: a style would lower them.

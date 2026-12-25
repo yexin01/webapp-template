@@ -28,6 +28,9 @@ _HIDDEN_END = {
     "script": re.compile(r"</script(?![a-z0-9-])", re.IGNORECASE),
     "style": re.compile(r"</style(?![a-z0-9-])", re.IGNORECASE),
 }
+# How often the kernel's rule for a line is applied again to what it returned, until it changes nothing more. Once
+# more settles a line under the rule as it is; the rest is for a rule that changes.
+_SETTLING_PASSES = 4
 # A tag that a cut splits: what follows it in the value closes it. And an entity that a cut splits.
 _CUT_TAG = re.compile(r"<(?:[a-zA-Z/!?][^<>]*+)?+\Z")
 _CUT_ENTITY = re.compile(r"&#?+[a-zA-Z0-9]{0,40}+\Z")
@@ -130,12 +133,29 @@ def abstract_from_index(index: object, limit: int) -> str:
     return " ".join(kept)
 
 
-def _line(text: str, limit: int, *, cut: bool) -> str:
-    """``text`` on one line of at most ``limit`` characters. Where it is only the start of a longer value (``cut``),
-    it ends in an ellipsis, as a line that is cut at the limit does."""
+def settled(text: str, limit: int) -> str:
+    """``text`` on one line of at most ``limit`` characters that the kernel's rule for such a line
+    (``kernel.text.one_line``) leaves as it is: the rule, applied until it changes nothing more.
+
+    ``Work`` and ``Author`` check their texts with that rule, and applied once it does not always return what it
+    would leave alone: a character that shows nothing can lose its reason to stay when the space before it becomes a
+    plain one. A text that does not settle is not kept: empty, and never one that a work would refuse.
+    """
     line = one_line(text, limit)
+    for _ in range(_SETTLING_PASSES):
+        again = one_line(line, limit)
+        if again == line:
+            return line
+        line = again
+    return ""
+
+
+def _line(text: str, limit: int, *, cut: bool) -> str:
+    """``text`` on one line of at most ``limit`` characters (``settled``). Where it is only the start of a longer
+    value (``cut``), it ends in an ellipsis, as a line that is cut at the limit does."""
+    line = settled(text, limit)
     if cut and line and not line.endswith(_ELLIPSIS):
-        line = line[: limit - 1].rstrip() + _ELLIPSIS
+        line = settled(line[: limit - 1].rstrip() + _ELLIPSIS, limit)
     return line
 
 

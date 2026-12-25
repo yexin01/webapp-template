@@ -3,7 +3,9 @@
 What an index returns is text from strangers: publishers, repositories, and whoever filled in a record. A work is kept
 with its title, names, venue and abstract as plain text of bounded length, its addresses in the one form the kernel
 gives an address, its DOI in its one form, and a bounded number of its authors. Once made, a work is all of that:
-``Work`` refuses to be anything else.
+``Work`` refuses to be anything else (``WorkPartError``), and what makes one of a record (``Work.from_index``,
+``Work.from_caller``, ``Author.from_index``, ``Author.from_caller``) raises nothing, whatever it is given: a part
+that does not fit is left out.
 """
 
 from __future__ import annotations
@@ -14,13 +16,14 @@ import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from itertools import islice
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
 from app.kernel.text import one_line, visible
 from app.kernel.web_address import web_address
 from app.modules.scholar.domain.doi import doi_address, doi_or_none, is_doi
-from app.modules.scholar.domain.text import as_text, plain_text
+from app.modules.scholar.domain.text import as_text, plain_text, settled
 
 # Anyone signed in may search: a search reads nothing of a tenant, and its cost is bounded by limits.
 SCHOLAR_RUN = Permission("scholar:run", personal=True, org_roles=ALL_ROLES)
@@ -47,6 +50,18 @@ MAX_ABSTRACT_LENGTH = 3_000
 MAX_DETAIL_LENGTH = 50
 # More than any work counts, and what a number in JSON holds exactly.
 MAX_COUNT = 2**53
+
+
+class WorkPartError(ValueError):
+    """A part of a work, or of an author, that is not what ``Work`` and ``Author`` hold.
+
+    ``part`` names it in a word of this module (``title``, ``doi``, ``author.name``), and the message is a rule of
+    this module: neither holds the text that was refused, so both can be logged.
+    """
+
+    def __init__(self, part: str, rule: str) -> None:
+        super().__init__(rule)
+        self.part = part
 
 
 class Sort(StrEnum):
@@ -195,12 +210,14 @@ class Author:
             ("suffix", self.suffix, MAX_SUFFIX_LENGTH),
         )
         for part, value, limit in parts:
-            if one_line(value, limit) != value:
-                raise ValueError(f"an author's {part} is one line of at most {limit} characters")
+            if not isinstance(value, str) or one_line(value, limit) != value:
+                raise WorkPartError(f"author.{part}", f"an author's {part} is one line of at most {limit} characters")
         if not self.name or ((self.given or self.suffix) and not self.family):
-            raise ValueError("an author has a name, and a given name or a suffix only beside a family name")
+            rule = "an author has a name, and a given name or a suffix only beside a family name"
+            raise WorkPartError("author.parts", rule)
         if self.orcid is not None and read_orcid(self.orcid) != self.orcid:
-            raise ValueError("an author's ORCID iD is sixteen characters in groups of four, with its check")
+            rule = "an author's ORCID iD is sixteen characters in groups of four, with its check"
+            raise WorkPartError("author.orcid", rule)
 
     @classmethod
     def from_index(
@@ -213,19 +230,16 @@ class Author:
         orcid: object = None,
         text: _Text = plain_text,
     ) -> Author | None:
-        """The author made of what an index sent, cleaned, or ``None`` when it sent no name."""
+        """The author made of what an index sent, cleaned, or ``None`` when it sent no name. Raises nothing."""
         family_name = text(family, MAX_NAME_LENGTH)
         if not family_name:
             whole = text(name, MAX_NAME_LENGTH) or text(given, MAX_NAME_LENGTH)
             return cls(name=whole, orcid=read_orcid(orcid)) if whole else None
         given_name, name_suffix = text(given, MAX_NAME_LENGTH), text(suffix, MAX_SUFFIX_LENGTH)
-        return cls(
-            name=one_line(" ".join(part for part in (given_name, family_name, name_suffix) if part), MAX_NAME_LENGTH),
-            family=family_name,
-            given=given_name,
-            suffix=name_suffix,
-            orcid=read_orcid(orcid),
-        )
+        whole = settled(" ".join(part for part in (given_name, family_name, name_suffix) if part), MAX_NAME_LENGTH)
+        if not whole:
+            return None
+        return cls(name=whole, family=family_name, given=given_name, suffix=name_suffix, orcid=read_orcid(orcid))
 
     @classmethod
     def from_caller(
@@ -263,8 +277,10 @@ class Byline:
         can have thousands.
 
         ``total`` is how many the index says the work has, where it says so, and ``complete`` whether ``records``
-        ends with the work's last author (an index may list only the first of them).
+        ends with the work's last author (an index may list only the first of them). What is no list names nobody.
         """
+        if not isinstance(records, list | tuple):
+            return cls()
         named = len(records)
         count = total if type(total) is int and named <= total <= MAX_COUNT else named
         left_out = count - min(named, MAX_AUTHORS)
@@ -333,28 +349,40 @@ class Work:
             ("publisher", self.publisher, MAX_PUBLISHER_LENGTH),
         )
         for part, value, limit in lines:
-            if one_line(value, limit) != value:
-                raise ValueError(f"a work's {part} is one line of at most {limit} characters")
+            if not isinstance(value, str) or one_line(value, limit) != value:
+                raise WorkPartError(part, f"a work's {part} is one line of at most {limit} characters")
         if not self.id:
-            raise ValueError("a work has an id")
-        if self.doi is not None and not is_doi(self.doi):
-            raise ValueError("a work's DOI is in its one form")
-        for address in (self.url, self.open_access_url):
-            if address is not None and web_address(address) != address:
-                raise ValueError("a work's address is http(s) with a host and no credentials, in its one form")
-        if len(self.authors) > MAX_AUTHORS or not 0 <= self.authors_left_out <= MAX_COUNT:
-            raise ValueError(f"a work names at most {MAX_AUTHORS} authors, and says how many it leaves out")
-        if self.last_author is not None and not self.authors_left_out:
-            raise ValueError("a work names its last author apart only when it leaves authors out")
+            raise WorkPartError("id", "a work has an id")
+        if self.doi is not None and not (isinstance(self.doi, str) and is_doi(self.doi)):
+            raise WorkPartError("doi", "a work's DOI is in its one form")
+        for part, address in (("url", self.url), ("open_access_url", self.open_access_url)):
+            if address is not None and not (isinstance(address, str) and web_address(address) == address):
+                rule = "a work's address is http(s) with a host and no credentials, in its one form"
+                raise WorkPartError(part, rule)
+        if (
+            not isinstance(self.authors, tuple)
+            or len(self.authors) > MAX_AUTHORS
+            or not all(isinstance(author, Author) for author in self.authors)
+            or _count(self.authors_left_out) is None
+        ):
+            rule = f"a work names at most {MAX_AUTHORS} authors, and says how many it leaves out"
+            raise WorkPartError("authors", rule)
+        if self.last_author is not None and not (isinstance(self.last_author, Author) and self.authors_left_out):
+            rule = "a work names its last author apart only when it leaves authors out"
+            raise WorkPartError("last_author", rule)
         if (self.published is None) != (self.year is None) or (
             self.published is not None
             and (read_date(self.published) != self.published or int(self.published[:4]) != self.year)
         ):
-            raise ValueError("a work's date is YYYY, YYYY-MM or YYYY-MM-DD, and its year is that date's")
-        if self.cited_by is not None and not 0 <= self.cited_by <= MAX_COUNT:
-            raise ValueError("a work is cited zero times or more")
+            raise WorkPartError(
+                "published", "a work's date is YYYY, YYYY-MM or YYYY-MM-DD, and its year is that date's"
+            )
+        if self.cited_by is not None and _count(self.cited_by) is None:
+            raise WorkPartError("cited_by", "a work is cited zero times or more")
+        if self.retracted is not None and not isinstance(self.retracted, bool):
+            raise WorkPartError("retracted", "a work is retracted, is not, or its index does not say")
         if not isinstance(self.type, WorkType):
-            raise ValueError("a work's type is one of the seven kinds")
+            raise WorkPartError("type", "a work's type is one of the seven kinds")
 
     @classmethod
     def from_index(
@@ -383,25 +411,28 @@ class Work:
         """The work made of what an index sent, cleaned, or ``None`` when it has no id to tell it from another.
 
         What does not fit is left out, not guessed at: an address that cannot be shown, a DOI that is none, a date
-        that is no date, a count below zero.
+        that is no date, a count below zero, a kind that is none of the seven, authors that are none. Raises
+        nothing, whatever it is given: one record of a stranger must not fail the search it came in.
         """
         identity = as_text(id, MAX_ID_LENGTH)
         if not identity:
             return None
-        byline = byline or Byline()
+        listed = byline.authors if isinstance(byline, Byline) and isinstance(byline.authors, tuple) else ()
+        left_out = (_count(byline.left_out) or 0) if isinstance(byline, Byline) else 0
+        last = byline.last if isinstance(byline, Byline) and left_out and isinstance(byline.last, Author) else None
         name = doi_or_none(doi)
         date = read_date(published) or partial_date(year)
         return cls(
             id=identity,
             doi=name,
             title=text(title, MAX_TITLE_LENGTH),
-            authors=byline.authors[:MAX_AUTHORS],
-            authors_left_out=byline.left_out if 0 <= byline.left_out <= MAX_COUNT else 0,
-            last_author=byline.last if 0 < byline.left_out <= MAX_COUNT else None,
+            authors=tuple(author for author in listed[:MAX_AUTHORS] if isinstance(author, Author)),
+            authors_left_out=left_out,
+            last_author=last,
             year=int(date[:4]) if date else None,
             published=date,
             venue=text(venue, MAX_VENUE_LENGTH),
-            type=type,
+            type=type if isinstance(type, WorkType) else WorkType.OTHER,
             abstract=text(abstract, MAX_ABSTRACT_LENGTH),
             url=doi_address(name) if name else _address(url),
             open_access_url=_address(open_access_url),
@@ -409,7 +440,7 @@ class Work:
             retracted=retracted if isinstance(retracted, bool) else None,
             volume=_detail(volume, text),
             issue=_detail(issue, text),
-            pages=one_line(page_range(_detail(pages, text), _detail(last_page, text)), MAX_DETAIL_LENGTH),
+            pages=settled(page_range(_detail(pages, text), _detail(last_page, text)), MAX_DETAIL_LENGTH),
             publisher=text(publisher, MAX_PUBLISHER_LENGTH),
         )
 
@@ -438,9 +469,10 @@ class Work:
         publisher: object = None,
     ) -> Work | None:
         """A work a caller repeats from an earlier answer, to have it cited: the same bounds again, since it comes
-        from outside like any other input, but no markup is looked for in what is text already."""
+        from outside like any other input, but no markup is looked for in what is text already. Raises nothing."""
+        listed = islice(authors, MAX_AUTHORS) if isinstance(authors, Iterable) else ()
         byline = Byline(
-            authors=tuple(author for author in authors if author is not None),
+            authors=tuple(author for author in listed if isinstance(author, Author)),
             left_out=_count(authors_left_out) or 0,
             last=last_author,
         )
@@ -467,7 +499,10 @@ class Work:
 
 
 def _address(value: object) -> str | None:
-    return web_address(value) if isinstance(value, str) else None
+    """``value`` as an address in the kernel's one form, or ``None``: also for one that the kernel, asked again,
+    would write differently, which a work would refuse."""
+    address = web_address(value) if isinstance(value, str) else None
+    return address if address is not None and web_address(address) == address else None
 
 
 def _count(value: object) -> int | None:
@@ -475,8 +510,8 @@ def _count(value: object) -> int | None:
 
 
 def _detail(value: object, text: _Text) -> str:
-    """A volume, an issue or a page, which an index gives as text or as a number."""
-    return text(str(value) if type(value) is int else value, MAX_DETAIL_LENGTH)
+    """A volume, an issue or a page, which an index gives as text or as a number: one that counts something."""
+    return text(str(value) if _count(value) is not None else value, MAX_DETAIL_LENGTH)
 
 
 def sorted_works(works: Iterable[Work], sort: Sort) -> tuple[Work, ...]:

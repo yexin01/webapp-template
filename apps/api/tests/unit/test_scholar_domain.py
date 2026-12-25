@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import random
 import re
 import time
 from collections.abc import Callable
@@ -17,7 +18,8 @@ from collections.abc import Callable
 import pytest
 
 from app.kernel.errors import InvalidRequestError
-from app.kernel.web_address import web_address
+from app.kernel.text import one_line
+from app.kernel.web_address import MAX_ADDRESS_LENGTH, web_address
 from app.modules.scholar.domain import (
     DEFAULT_RESULTS,
     MAX_ABSTRACT_LENGTH,
@@ -30,6 +32,7 @@ from app.modules.scholar.domain import (
     MAX_RAW_DOI_LENGTH,
     MAX_RAW_QUERY_LENGTH,
     MAX_RESULTS,
+    MAX_SUFFIX_LENGTH,
     MAX_TITLE_LENGTH,
     MAX_VENUE_LENGTH,
     MAX_YEAR,
@@ -58,6 +61,8 @@ from app.modules.scholar.domain import (
     read_orcid,
     sorted_works,
 )
+from app.modules.scholar.domain import text as domain_text
+from app.modules.scholar.domain import works as domain_works
 
 ELLIPSIS = "\u2026"
 
@@ -428,6 +433,83 @@ class TestDoi:
         address = doi_address(doi)
         assert web_address(address) == address
         assert _unescaped(address.removeprefix("https://doi.org/")) == doi
+
+    @pytest.mark.parametrize(
+        ("letter", "count", "accepted"),
+        [
+            ("\u00e9", 292, True),  # 6 characters of the address each: 1,776 in all
+            ("\u5b57", 224, True),  # 9 each: 2,040
+            ("\u5b57", 225, False),  # 2,049: one more than the kernel takes as an address
+            ("\u5b57", 292, False),
+            ("\U0001d49c", 168, True),  # 12 each: 2,040
+            ("\U0001d49c", 169, False),
+            ("\U0001d49c", 292, False),
+        ],
+    )
+    def test_a_doi_whose_address_is_none_is_no_doi(self, letter: str, count: int, accepted: bool) -> None:
+        """The review of 49df13c5, finding 1. A DOI has at most 300 characters and an address at most 2,048, and one
+        character of a DOI is up to twelve of its address. A DOI is in its one form only when its address is: else a
+        work could not hold both, and one such record of an index failed the whole search."""
+        doi = "10.1234/" + letter * count
+        assert len(doi) <= MAX_DOI_LENGTH
+        assert is_doi(doi) is accepted
+        assert (web_address(doi_address(doi)) == doi_address(doi)) is accepted
+        assert doi_or_none(doi) == (doi if accepted else None)
+        assert doi_or_none(f"https://doi.org/{doi}") == (doi if accepted else None)
+        if accepted:
+            assert normalize_doi(doi) == doi
+        else:
+            with pytest.raises(InvalidRequestError, match=re.escape(NOT_A_DOI)):
+                normalize_doi(doi)
+        for make in (Work.from_index, Work.from_caller):
+            made = make(id="w1", doi=doi, title="t")
+            assert made is not None
+            assert (made.doi, made.url) == ((doi, doi_address(doi)) if accepted else (None, None))
+
+    def test_the_address_of_every_doi_is_in_its_one_form(self) -> None:
+        """The review of 49df13c5, finding 1, for names drawn from every class of character that the writing of a DOI
+        treats apart: for every text ``is_doi`` accepts, the kernel has nothing to rewrite in its address, a work
+        holds both, and what is sent in a provider's path is bounded with it."""
+        drawn = random.Random(20261225)
+        classes: tuple[tuple[str, ...], ...] = (
+            tuple("/#?%<>;()[]{}:@!$&'*,=\\^`|\"~"),
+            ("%", "%2f", "%2F", "%2e", "%2E%2e", "%25", "%zz", "%c3%a9", "%00"),
+            ("+",),
+            (".", "..", "/", "//", "/./", "/../", "./", "/.", "..."),
+            tuple("()[]{}<>"),
+            tuple("abcxyz0189-_"),
+            ("\u00e9", "\u00df", "\u044f", "\u03c9"),
+            ("\u5b57", "\u3042", "\u20ac", "\u0e01"),
+            ("\U0001d49c", "\U0001f600", "\U00020000"),
+        )
+        lengths = (1, 2, 3, 10, 60, 150, 168, 169, 224, 225, 291, 292, 293, 400)
+        accepted = too_long = 0
+        for _ in range(1_500):
+            units = [unit for units in drawn.sample(classes, drawn.randint(1, 3)) for unit in units]
+            length = drawn.choice(lengths)
+            name = ""
+            while len(name) < length:
+                name += drawn.choice(units)
+            written = "10.5555/" + name[:length]
+            candidates = {written, doi_or_none(written), doi_or_none(f"https://doi.org/{written}")}
+            with contextlib.suppress(InvalidRequestError):
+                candidates.add(normalize_doi(written))
+            for doi in candidates:
+                if doi is None:
+                    continue
+                address = doi_address(doi)
+                if not is_doi(doi):
+                    too_long += len(doi) <= MAX_DOI_LENGTH and len(address) > MAX_ADDRESS_LENGTH
+                    continue
+                accepted += 1
+                assert web_address(address) == address, repr(doi)
+                made = Work.from_index(id="w1", doi=doi)
+                assert made is not None
+                assert (made.doi, made.url) == (doi, address)
+                for slashes in (True, False):
+                    assert len(doi_in_path(doi, slashes=slashes)) <= MAX_ADDRESS_LENGTH + 2 * MAX_DOI_LENGTH
+        assert accepted > 500  # the draw makes DOIs, and ones that their address alone refuses
+        assert too_long > 20
 
 
 class TestText:
@@ -1084,6 +1166,292 @@ class TestWork:
         repeated = Work.from_caller(id="W1", authors=many)
         assert repeated is not None
         assert len(repeated.authors) == MAX_AUTHORS
+
+
+# -- Whatever is given (the review of 49df13c5, finding 2) ---------------------------------------------------------
+
+# The characters over which two rules that clean a text can differ: every kind of space, and what shows nothing.
+_SPACES = tuple(
+    " \t\n\r\x0b\x0c\x1c\x1d\x1e\x1f\x85\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009"
+    "\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+_SELECTORS = ("\ufe00", "\ufe0e", "\ufe0f", "\u180b", "\u180d", "\u180f", "\U000e0100", "\U000e01ef")
+_JOINERS = ("\u200c", "\u200d", "\u200e", "\u200f", "\u061c", "\u180e")
+_TAG_CHARACTERS = ("\U000e0001", "\U000e0020", "\U000e0041", "\U000e007f")
+_MARKS = ("\u0301", "\u0331", "\u0308", "\u20e3", "\u034f")
+_KEYCAPS = ("#\ufe0f\u20e3", "1\ufe0f\u20e3", "*\ufe0f\u20e3", "#\ufe0f", "9\ufe0e")
+_CONTROLS = ("\x00", "\x01", "\x08", "\x1b", "\x7f", "\x80", "\x9f", "\u00ad", "\u200b", "\u2060", "\ufeff")
+_REORDERING = ("\u202e", "\u202a", "\u2066", "\u2069", "\ufff9", "\ufffb")
+_SURROGATES = ("\ud800", "\udbff", "\udc00", "\udc80", "\udfff")
+_LETTERS = ("a", "B", "\u00e9", "\u5b57", "\U0001f600", "1", ".", ",", "-", "(", ")", "/")
+_MARKUP = ("<b>", "</jats:p>", "<br/>", "&amp;", "&#x202e;", "&#xfe0f;", "&nbsp;", "&#12288;", "<!--", "-->", "<", "&")
+_POOLS = (
+    _SPACES,
+    _SELECTORS,
+    _JOINERS,
+    _TAG_CHARACTERS,
+    _MARKS,
+    _KEYCAPS,
+    _CONTROLS,
+    _REORDERING,
+    _SURROGATES,
+    _LETTERS,
+    _MARKUP,
+)
+# What a field can be given that is no text: JSON has all but the last three.
+_NOT_TEXT = (None, True, False, 0, -1, 7, 2021, 10**30, 10**5_000, 1.5, float("nan"), float("inf"), [], ["a"], {})
+_NOT_JSON = ({"a": 1}, b"bytes", (1, 2), object())
+# What begins a value that a field can keep, so that the draw reaches what follows the first check.
+_BEGINNINGS = ("", "", "", "10.5555/", "https://doi.org/10.5555/", "https://example.com/", "2021-03-", "W")
+_LENGTHS = (0, 1, 2, 3, 5, 12, 40, 250, 600, 5_000, 30_000)
+
+
+def _hostile_text(drawn: random.Random) -> str:
+    """A text of a few of the kinds above, mixed, from nothing to longer than what is read of any field: a few of
+    their characters in a drawn order, as often as the length takes."""
+    units = [unit for pool in drawn.sample(_POOLS, drawn.randint(1, 4)) for unit in pool]
+    run = "".join(drawn.choice(units) for _ in range(drawn.randint(1, 24)))
+    length = drawn.choice(_LENGTHS)
+    return drawn.choice(_BEGINNINGS) + (run * (length // len(run) + 1))[:length]
+
+
+def _hostile_value(drawn: random.Random) -> object:
+    return drawn.choice(_NOT_TEXT + _NOT_JSON) if drawn.random() < 0.2 else _hostile_text(drawn)
+
+
+_SELECTOR_AFTER_SPACE = re.compile(r"(?<=\s)[\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]+")
+
+
+def _selector_after_any_space_is_idle(text: str, limit: int) -> str:
+    """The rule the kernel is getting on another branch: a selector after a space of any kind selects nothing."""
+    return one_line(_SELECTOR_AFTER_SPACE.sub("", text), limit)
+
+
+def _never_settles(text: str, limit: int) -> str:
+    """A rule that is none: each time it is applied, a line loses its last character."""
+    return one_line(text, limit)[:-1]
+
+
+# The rule of this branch's kernel, the one it is getting, and one that no text but the empty one satisfies.
+_RULES = {
+    "this kernel": one_line,
+    "a kernel where a selector after any space is idle": _selector_after_any_space_is_idle,
+    "a kernel whose rule never settles": _never_settles,
+}
+_SETTLING = [name for name in _RULES if name != "a kernel whose rule never settles"]
+
+_WORK_TEXTS = ("title", "venue", "abstract", "volume", "issue", "pages", "publisher")
+_WORK_FIELDS = ("id", *_WORK_TEXTS, "doi", "year", "published", "url", "open_access_url", "cited_by", "retracted")
+_AUTHOR_FIELDS = ("name", "family", "given", "suffix", "orcid")
+
+
+def _under(monkeypatch: pytest.MonkeyPatch, rule: str) -> Callable[[str, int], str]:
+    """The pack's domain with ``rule`` as the kernel's ``one_line``."""
+    for module in (domain_text, domain_works):
+        monkeypatch.setattr(module, "one_line", _RULES[rule])
+    return _RULES[rule]
+
+
+def _repeated(made: Work) -> Work | None:
+    """``made`` as a caller sends it back to have it cited."""
+    fields = {field.name: getattr(made, field.name) for field in dataclasses.fields(made)}
+    return Work.from_caller(**fields)
+
+
+class TestWhateverIsGiven:
+    """The review of 49df13c5, finding 2: ``Work.from_index``, ``Work.from_caller``, ``Author.from_index`` and
+    ``Author.from_caller`` return a work, an author or ``None``, whatever they are given. ``Work`` and ``Author``
+    check their texts with the kernel's ``one_line``; on this branch that rule changes some lines once more when it is
+    applied again, so what was made plain once was refused. Every test here holds under this branch's rule and under
+    the one it is getting."""
+
+    @pytest.mark.parametrize("rule", _SETTLING)
+    @pytest.mark.parametrize(
+        ("given", "kept"),
+        [
+            ("a\u3000\ufe0fb", "a b"),
+            ("a\u00a0\ufe0fb", "a b"),
+            ("\u2003\ufe0fb", "b"),
+            ("a\u3000\ufe0f\ufe0f\u3000b", "a b"),
+            ("a\u2028\ufe0f\u200d\ufe0fb", "a \u200db"),
+            ("a&#12288;&#xfe0f;b", "a b"),
+            ("a<br/>\ufe0fb", "a b"),
+        ],
+    )
+    def test_a_selector_after_a_space_of_any_kind_goes(
+        self, given: str, kept: str, rule: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The cases of the finding, by name: a variation selector after a space that is not ASCII stayed when the
+        text was cleaned and went when it was checked."""
+        _under(monkeypatch, rule)
+        markup = "&" in given or "<" in given
+        for text in (plain_text,) if markup else (plain_text, as_text):
+            assert text(given, 100) == kept
+            made = Work.from_index(id="w1", **dict.fromkeys(_WORK_TEXTS, given), text=text)  # type: ignore[arg-type]
+            assert made is not None
+            assert {getattr(made, name) for name in _WORK_TEXTS} == {kept}
+            named = Author.from_index(name=given, text=text)
+            parted = Author.from_index(family=given, given=given, suffix=given, text=text)
+            assert named is not None
+            assert parted is not None
+            assert named.name == kept
+            assert (parted.family, parted.given, parted.suffix, parted.name) == (
+                kept,
+                kept,
+                kept,
+                f"{kept} {kept} {kept}",
+            )
+        if not markup:  # an id is never markup, and neither is what a caller repeats
+            repeated = Work.from_caller(id=given, title=given, authors=[Author.from_caller(name=given)])
+            assert repeated is not None
+            assert (repeated.id, repeated.title, repeated.authors) == (kept, kept, (Author(name=kept),))
+
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_a_text_that_was_made_plain_is_one_the_kernel_leaves_alone(
+        self, rule: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """What ``plain_text`` and ``as_text`` return is what ``Work`` checks for: a line of at most the limit that
+        the kernel's rule, applied again, does not change. Under a rule that never settles, that is the empty text."""
+        check = _under(monkeypatch, rule)
+        drawn = random.Random(20261225)
+        kept = 0
+        for _ in range(300):
+            value = _hostile_text(drawn)
+            for limit in (MAX_SUFFIX_LENGTH, MAX_NAME_LENGTH, MAX_ABSTRACT_LENGTH):
+                for text in (plain_text, as_text):
+                    line = text(value, limit)
+                    assert check(line, limit) == line, repr(value[:200])
+                    assert len(line) <= limit
+                    kept += bool(line)
+        assert (kept > 500) is (rule in _SETTLING)
+
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_a_work_and_an_author_are_made_of_anything_or_not_at_all(
+        self, rule: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every field of an index's record and of a caller's work, given text of every kind and what is no text."""
+        _under(monkeypatch, rule)
+        drawn = random.Random(20261226)
+        works = authors = 0
+        for _ in range(250):
+            people: list[object] = []
+            for _ in range(drawn.choice((0, 1, 2, 55))):
+                fields = {name: _hostile_value(drawn) for name in _AUTHOR_FIELDS}
+                for make in (Author.from_index, Author.from_caller):
+                    author = make(**fields)
+                    assert author is None or isinstance(author, Author)
+                    people.append(author)
+                    authors += author is not None
+            records = [_hostile_value(drawn) for _ in range(drawn.choice((0, 1, 3, 120)))]
+            byline = Byline.of(
+                drawn.choice((records, _hostile_value(drawn))),  # type: ignore[arg-type]
+                lambda record: Author.from_index(name=record, orcid=record),
+                total=_hostile_value(drawn),
+                complete=drawn.random() < 0.5,
+            )
+            fields = {name: _hostile_value(drawn) for name in _WORK_FIELDS}
+            kind = drawn.choice((*WorkType, _hostile_value(drawn)))
+            made = Work.from_index(
+                **fields,  # type: ignore[arg-type]
+                byline=drawn.choice((byline, None, _hostile_value(drawn))),  # type: ignore[arg-type]
+                type=kind,  # type: ignore[arg-type]
+                last_page=_hostile_value(drawn),
+            )
+            repeated = Work.from_caller(
+                **fields,  # type: ignore[arg-type]
+                authors=drawn.choice((people, _hostile_value(drawn))),  # type: ignore[arg-type]
+                authors_left_out=_hostile_value(drawn),
+                last_author=drawn.choice((*people, None, _hostile_value(drawn))),  # type: ignore[arg-type]
+                type=kind,  # type: ignore[arg-type]
+            )
+            for work_made in (made, repeated):
+                assert work_made is None or isinstance(work_made, Work)
+                works += work_made is not None
+        assert (works > 100 and authors > 200) is (rule in _SETTLING)
+
+    @pytest.mark.parametrize("rule", _SETTLING)
+    def test_a_work_that_was_made_is_made_again_of_itself(self, rule: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        """SCH-05: what a search returned is what the citations route takes back, unchanged."""
+        _under(monkeypatch, rule)
+        drawn = random.Random(20261227)
+        compared = 0
+        for _ in range(300):
+            people = [Author.from_index(**{name: _hostile_value(drawn) for name in _AUTHOR_FIELDS}) for _ in range(3)]
+            byline = Byline.of(
+                people, lambda made: made if isinstance(made, Author) else None, total=drawn.choice((3, 90))
+            )
+            made = Work.from_index(
+                **{name: _hostile_value(drawn) for name in _WORK_FIELDS},  # type: ignore[arg-type]
+                byline=byline,
+                type=drawn.choice(tuple(WorkType)),
+            )
+            if made is not None:
+                assert _repeated(made) == made
+                compared += 1
+        assert compared > 150
+
+    def test_under_a_rule_that_never_settles_a_text_is_left_out(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Whatever the kernel's rule is, a text is one that rule leaves alone, or it is not kept: a work without
+        an id is none, and nothing raises."""
+        _under(monkeypatch, "a kernel whose rule never settles")
+        assert plain_text("A title", MAX_TITLE_LENGTH) == as_text("A title", MAX_TITLE_LENGTH) == ""
+        assert Work.from_index(id="w1", title="A title") is None
+        assert Author.from_index(name="Ada Quillfeather") is None
+        assert Author.from_caller(family="Quillfeather", given="Ada") is None
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"volume": 10**5_000},  # a number too long to be written as text
+            {"issue": -3},
+            {"pages": float("nan")},
+            {"type": "article"},
+            {"type": None},
+            {"byline": "Ada Quillfeather"},
+            {"byline": Byline(authors=("Ada", None, 5), left_out="many", last="Zed")},  # type: ignore[arg-type]
+            {"byline": Byline(left_out=-1, last=Author(name="Zed"))},
+            {"cited_by": 10**30},
+            {"year": 10**5_000},
+            {"published": 20210309},
+            {"retracted": "yes"},
+            {"doi": 10.5555},
+            {"url": ["https://example.com/"]},
+        ],
+    )
+    def test_a_part_that_is_not_what_it_should_be_is_left_out(self, fields: dict[str, object]) -> None:
+        assert Work.from_index(id="w1", title="A title", **fields) == Work(id="w1", title="A title")  # type: ignore[arg-type]
+
+    def test_of_a_byline_the_authors_are_kept_and_nothing_else(self) -> None:
+        mixed = Byline(authors=(Author(name="Ada"), "Bram", None, Author(name="Cleo")), left_out=2.5)  # type: ignore[arg-type]
+        made = Work.from_index(id="w1", byline=mixed)
+        assert made == Work(id="w1", authors=(Author(name="Ada"), Author(name="Cleo")))
+
+    @pytest.mark.parametrize("authors", [None, 5, "Ada", {"name": "Ada"}, [None, "Ada", 5, {"name": "Ada"}]])
+    def test_a_caller_s_authors_that_are_none_are_left_out(self, authors: object) -> None:
+        repeated = Work.from_caller(id="w1", authors=authors, last_author="Zed", authors_left_out="3")  # type: ignore[arg-type]
+        assert repeated == Work(id="w1")
+
+    @pytest.mark.parametrize("records", [None, 5, "Ada", {"name": "Ada"}, b"Ada"])
+    def test_authors_that_are_no_list_are_none(self, records: object) -> None:
+        assert Byline.of(records, lambda record: Author(name="Ada")) == Byline()  # type: ignore[arg-type]
+
+    def test_an_address_is_kept_only_in_the_form_the_kernel_leaves_alone(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The same promise for an address, whatever the kernel's rule for one is: under a rule that changes what it
+        gave itself, no address is kept, and nothing raises."""
+        made = Work.from_index(
+            id="w1", url="HTTPS://Example.COM/a/../b c", open_access_url="https://example.com/%7e{x}"
+        )
+        assert made is not None
+        assert (made.url, made.open_access_url) == ("https://example.com/b%20c", "https://example.com/%7e%7Bx%7D")
+
+        def longer_each_time(text: str) -> str | None:
+            address = web_address(text)
+            return None if address is None else f"{address}/more"
+
+        monkeypatch.setattr(domain_works, "web_address", longer_each_time)
+        unsettled = Work.from_index(id="w1", url="https://example.com/a", open_access_url="https://example.com/b")
+        assert unsettled is not None
+        assert (unsettled.url, unsettled.open_access_url) == (None, None)
 
 
 def numbered(number: int, **fields: object) -> Work:
