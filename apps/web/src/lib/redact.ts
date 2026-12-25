@@ -79,6 +79,7 @@ export const KEY_SHAPES: readonly RegExp[] = [
   /\bAIza[A-Za-z0-9_-]{35}/g, // pack:llm
   /\btvly-[A-Za-z0-9_-]{16,}/g, // pack:websearch
   /\bfc-[A-Za-z0-9]{24,}/g, // pack:scrape
+  /\b[a-z][a-z0-9-]{1,40}_apikey_[0-9A-Za-z]{16,}/g, // pack:api-keys
 ];
 
 // Each pattern runs in linear time: no long run of characters is rescanned from every position in it.

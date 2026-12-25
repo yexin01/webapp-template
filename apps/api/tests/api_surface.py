@@ -225,6 +225,20 @@ SURFACE += Counter(
     personal_routes=4,
 )
 # pack:import-export:end
+# pack:api-keys:start
+# Besides its own six operations, the pack adds a 429 to the two project lists, which take a key (two more pairs).
+SURFACE += Counter(
+    operations=6,
+    secured=6,
+    declares_401=6,
+    pairs=43,
+    declares_422=5,
+    permissions=3,
+    served=6,
+    organization_routes=3,
+    personal_routes=3,
+)
+# pack:api-keys:end
 # pack:ocr:start
 SURFACE += Counter(
     operations=2,

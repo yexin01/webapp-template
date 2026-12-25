@@ -1133,6 +1133,27 @@ describe("api client", () => {
   });
 
   // pack:websearch:end
+  // pack:api-keys:start
+  it.each([
+    ["personal", null, "/api/v1/api-keys"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/api-keys"],
+  ])("asks for each thing about %s API keys at its path", async (_context, orgId, base) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    await client.listApiKeys(orgId);
+    await client.createApiKey(orgId, { name: "CI", permissions: ["project:read"], expires_in_days: 7 });
+    await client.revokeApiKey(orgId, "k/1");
+
+    expect(requestedUrls).toEqual([base, base, `${base}/k%2F1`]);
+    const sent = requestedUrls.map((_url, index) => sentRequest(fetchMock, index));
+    expect(sent.map((request) => request.method).join(" ")).toBe("GET POST DELETE");
+    // A key is made only by this request, and the answer is not stored: no Idempotency-Key.
+    expect(sent[1]?.headers.has("Idempotency-Key")).toBe(false);
+    expect(await sent[1]?.text()).toBe(
+      JSON.stringify({ name: "CI", permissions: ["project:read"], expires_in_days: 7 }),
+    );
+  });
+  // pack:api-keys:end
   // pack:rerank:start
   it("sends a reranking call to the personal or the organization route, under the longer deadline", async () => {
     const answer = { results: [{ index: 0, score: 1 }], provider: "mock", model: "shared-words" };
@@ -1598,6 +1619,11 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"checkImport">>().toEqualTypeOf<Schemas["ImportCheck"]>();
     expectTypeOf<Result<"importRows">>().toEqualTypeOf<Schemas["ImportResult"]>();
     // pack:import-export:end
+    // pack:api-keys:start
+    expectTypeOf<Result<"listApiKeys">>().toEqualTypeOf<Schemas["ApiKeyList"]>();
+    expectTypeOf<Result<"createApiKey">>().toEqualTypeOf<Schemas["ApiKeyCreated"]>();
+    expectTypeOf<Result<"revokeApiKey">>().toEqualTypeOf<void>();
+    // pack:api-keys:end
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();
@@ -1647,6 +1673,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     >();
     // pack:import-export:end
     expectTypeOf<Args<"textLanguages">>().toEqualTypeOf<[readOptions?: ReadOptions]>(); // pack:nlp
+    expectTypeOf<Args<"listApiKeys">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>(); // pack:api-keys
     expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
   });
 

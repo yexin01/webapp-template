@@ -326,6 +326,26 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Done when:** every test of the files pack, the tests that hold the whole together, the web tests of the feature, the linters and type checks pass; the removal check of `no-files` and `pnpm check:packs` pass. Files written by real programs (LibreOffice, `textutil`, Python's `email`) are read once, by hand, and what was not tried is named in the guide.
 
+### Task 11: `api-keys`
+
+**Goal:** the pack of design §16: a person's key with which a program reads the app's API, in one context, and changes nothing. It is a second door beside the session, so every choice is the narrow one and the threats are written before the code.
+
+**Read first:** design §3 and §16; ADR-0010 G15; how the sign-in works (`app/modules/identity/routes.py`, `service.py`, `app/kernel/http/auth.py`, `app/kernel/authorization.py`); how work is made read-only (`read_only_transactions` in `app/kernel/infrastructure/db.py`, and its use by the MCP dispatcher); `outgoing-webhooks` (a secret shown once, a page, organization routes) and `mcp` (a second way to be known); API-04, AUTH-07, TEN-07, DEC-009 and KEY-01 to KEY-10 in the specification.
+
+**Build**
+
+1. **The kernel's part** (the pack's files, and marked lines of the shared ones): the identity of a key and the contract the pack fulfils; `requires(..., accepts_api_key=True)`; the restriction of a context to the key's permissions; the read-only wrapper of the sign-in, and a request transaction that may be joined while it is read-only; the key's shape in the redaction.
+2. **The module** `app/modules/api_keys/`: the key's form, the permissions `api_key:read`, `api_key:create` and `api_key:revoke`, the table `app.api_keys` under forced row-level security, the sign-in (refusing an owner who may no longer sign in, as the identity module reads it from Clerk within DEC-009's bound), the routes of a person and of an organization, the settings, the deletion of a deleted user's keys, and the operator's command that ends a user's keys.
+3. **The routes that take a key:** the two project lists, each a marked line.
+4. **Web:** the feature `src/features/api-keys` and the page `/api-keys`: the list, the form, the key shown once with a copy button, revoke with a confirmation.
+5. Everything the pack touches, and `docs/features/api-keys.md`.
+
+**Edge cases, each with a test:** design §16's list and its threats.
+
+**Requirement IDs:** KEY-01 to KEY-10 (§10.18).
+
+**Done when:** as Task 1, with the removal checks of `no-api-keys` and `no-mcp` (the two doors must not depend on each other).
+
 ### Task 12: `ocr`
 
 **Goal:** design §17: a scanned PDF and a picture become text through a recognizer, in the worker of `files`, as a pack of its own.

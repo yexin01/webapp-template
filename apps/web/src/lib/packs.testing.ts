@@ -25,5 +25,6 @@ export const PACKS: readonly string[] = [
   "feature-flags", // pack:feature-flags
   "first-steps", // pack:first-steps
   "import-export", // pack:import-export
+  "api-keys", // pack:api-keys
   "ocr", // pack:ocr
 ];

@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from fastapi import APIRouter
 
+from app.kernel.http.api_keys import API_KEY_AUTH  # pack:api-keys
 from app.kernel.http.app import API_VERSION, BEARER_AUTH
 from tests.api_surface import SURFACE
 from tests.conftest import Harness
@@ -73,6 +74,13 @@ def test_an_operation_asks_for_the_bearer_token_exactly_when_its_route_authentic
     }
     operations = _operations(app.openapi())  # type: ignore[attr-defined]
     secured = {key for key, operation in operations.items() if operation["security"] == [{BEARER_AUTH: []}]}
+    # pack:api-keys:start
+    # The two operations that also take an API key name it beside the session token (KEY-02).
+    either = [{BEARER_AUTH: []}, {API_KEY_AUTH: []}]
+    taking_keys = {key for key, operation in operations.items() if operation["security"] == either}
+    assert taking_keys == {("GET", "/api/v1/projects"), ("GET", "/api/v1/orgs/{org_id}/projects")}
+    secured |= taking_keys
+    # pack:api-keys:end
     unsecured = {key for key, operation in operations.items() if operation["security"] == []}
     assert len(secured) >= SURFACE["secured"] - 4  # 15 in the complete template (tests/api_surface.py)
     assert secured | unsecured == set(operations), "an operation has a security requirement of another kind"
@@ -84,7 +92,9 @@ def test_the_bearer_scheme_is_declared_once_and_no_requirement_applies_by_defaul
     document = harness.client.app.openapi()  # type: ignore[attr-defined]
     assert "security" not in document
     schemes = document["components"]["securitySchemes"]
-    assert list(schemes) == [BEARER_AUTH]
+    declared = [BEARER_AUTH]
+    declared.append(API_KEY_AUTH)  # pack:api-keys
+    assert list(schemes) == declared
     assert {key: schemes[BEARER_AUTH][key] for key in ("type", "scheme", "bearerFormat")} == {
         "type": "http",
         "scheme": "bearer",

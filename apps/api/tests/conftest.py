@@ -92,6 +92,7 @@ _ENV_PREFIXES = (
     "OCR_",  # pack:ocr
     "NLP_",  # pack:nlp
     "IMPORT_EXPORT_",  # pack:import-export
+    "API_KEYS_",  # pack:api-keys
 )
 
 

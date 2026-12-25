@@ -908,6 +908,33 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       );
     },
     // pack:import-export:end
+    // pack:api-keys:start
+    /** The caller's keys of the app's API in this context, what may be done with them and what a new one may hold. */
+    listApiKeys: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/api-keys", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/api-keys", readInit(readOptions)),
+      ),
+    /**
+     * Makes a key: this answer holds its text, and no other does. No `Idempotency-Key`: the stored answer would keep
+     * the key's text. A request whose answer is lost may have made a key, which the list then shows.
+     */
+    createApiKey: (orgId: string | null, body: Schemas["ApiKeyCreate"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/api-keys", { params: org(orgId), body })
+          : client.POST("/api/v1/api-keys", { body }),
+      ),
+    revokeApiKey: (orgId: string | null, id: string): Promise<void> =>
+      send(
+        orgId
+          ? client.DELETE("/api/v1/orgs/{org_id}/api-keys/{key_id}", {
+              params: { path: { org_id: orgId, key_id: id } },
+            })
+          : client.DELETE("/api/v1/api-keys/{key_id}", { params: { path: { key_id: id } } }),
+      ),
+    // pack:api-keys:end
     // pack:ocr:start
     /** Whether scans are read, and how many pages of today are left to the caller. */
     getOcr: (orgId: string | null, readOptions?: ReadOptions) =>

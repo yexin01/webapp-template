@@ -31,6 +31,7 @@ from app.kernel.errors import (
     WebhookSignatureError,
 )
 from app.kernel.infrastructure.provider_address import trust_env_for
+from app.kernel.infrastructure.provider_http import UnreadAnswerError, parsed, read_bounded  # pack:api-keys
 from app.kernel.tenancy import VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership, is_valid_external_user_id, role_from_external
 from app.modules.identity.ports import (
@@ -93,6 +94,9 @@ _DIRECTORY_COOLDOWN_SECONDS = 5.0
 # memberships are read only if there are at most 4,999.
 _MEMBERSHIP_PAGE_SIZE = 500
 _MEMBERSHIP_MAX_PAGES = 10
+# The most one user's record may weigh before the answer is taken for something else. Clerk caps each of a user's
+# metadata at kilobytes.  # pack:api-keys
+_USER_MAX_BYTES = 1_048_576  # pack:api-keys
 
 
 def fetch_jwks(url: str, *, transport: httpx.BaseTransport | None = None) -> object:
@@ -496,6 +500,8 @@ class ClerkMembershipDirectory:
         )
         self._clock = clock
         self._unavailable_until = float("-inf")
+        self._users_unavailable_until = float("-inf")  # pack:api-keys
+        self._timeout_seconds = timeout_seconds  # pack:api-keys
 
     def list_user_memberships(self, external_user_id: str) -> list[ExternalMembership]:
         if self._clock() < self._unavailable_until:
@@ -547,6 +553,64 @@ class ClerkMembershipDirectory:
         logger.warning("clerk_directory_truncated", extra={"pages": _MEMBERSHIP_MAX_PAGES})
         raise MembershipListTooLargeError()
 
+    # pack:api-keys:start
+    def user_may_sign_in(self, external_user_id: str) -> bool:
+        """``GET /v1/users/{user_id}``: False for a user Clerk marks ``banned`` or ``deprovisioned``, or does not know
+        (a 404 with its error document): those whose sessions Clerk ends. ``locked`` is not read: a lock only stops new
+        sign-ins, and anyone who knows a sign-in identifier can cause one. An answer that does not say clearly is an
+        outage, never a yes.
+
+        Built from Clerk's Backend User object (https://clerk.com/docs/reference/backend/types/backend-user), its
+        Backend API specification, operation ``GetUser``
+        (https://github.com/clerk/openapi-specs/blob/main/bapi/2026-11-18.yml), and its pages on banning and locking a
+        user (https://clerk.com/docs/reference/backend/user/ban-user and .../lock-user), all read 2026-12-25; never
+        observed against a real instance.
+
+        Its failures open a breaker of its own, so that no read for a key makes a session's membership read fail; the
+        membership reads' breaker holds it back too, as a provider that is down does.
+        """
+        if self._clock() < max(self._unavailable_until, self._users_unavailable_until):
+            raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
+        try:
+            return self._read_user(external_user_id)
+        except DependencyUnavailableError:
+            self._users_unavailable_until = self._clock() + _DIRECTORY_COOLDOWN_SECONDS
+            raise
+
+    def _read_user(self, external_user_id: str) -> bool:
+        # The whole answer within one timeout, as it was sent: a read that drips holds a provider read in flight.
+        deadline = self._clock() + self._timeout_seconds
+        try:
+            with self._client.stream(
+                "GET", f"/v1/users/{external_user_id}", headers={"Accept-Encoding": "identity"}
+            ) as response:
+                try:
+                    content = b"".join(read_bounded(response, deadline, _USER_MAX_BYTES, clock=self._clock))
+                except UnreadAnswerError as exc:  # compressed although not asked, or past the bound
+                    logger.warning("clerk_directory_malformed", extra={"status_code": response.status_code})
+                    raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from exc
+        except httpx.HTTPError as exc:
+            raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from exc
+        status = response.status_code
+        if status == 404 and _is_clerk_error(httpx.Response(status, content=content)):
+            return False  # Clerk knows no such user
+        if status != 200:
+            logger.warning("clerk_directory_error", extra={"status_code": status})
+            cause = ClerkRejected(status) if status in (401, 403, 404) else None
+            raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from cause
+        body = parsed(content)
+        try:
+            if not isinstance(body, dict) or body.get("id") != external_user_id:
+                raise ValueError("not the user asked for")
+            flags = (body["banned"], body.get("deprovisioned", False))
+            if not all(isinstance(flag, bool) for flag in flags):
+                raise ValueError("a restriction that is not true or false")
+        except (ValueError, KeyError) as exc:
+            logger.warning("clerk_directory_malformed", extra={"status_code": status})
+            raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from exc
+        return not any(flags)
+
+    # pack:api-keys:end
     def signing_keys(self) -> tuple[SigningKey, ...]:
         """The keys the secret key's instance signs session tokens with (``GET /v1/jwks``), for the probe."""
         try:

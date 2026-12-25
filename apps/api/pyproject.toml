@@ -105,6 +105,7 @@ source_modules = [
   "app.kernel.feature_flags",  # pack:feature-flags
   "app.kernel.first_steps",  # pack:first-steps
   "app.kernel.row_formats",  # pack:import-export
+  "app.kernel.api_keys",  # pack:api-keys
 ]
 forbidden_modules = [
   "app.kernel.infrastructure", "app.kernel.http", "app.kernel.wiring",

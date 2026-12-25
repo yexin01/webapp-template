@@ -30,6 +30,7 @@ If you were asked to build a feature with this repository as the reference, read
 - [Feature flags](docs/features/feature-flags.md): a feature turned on for one user, one organization or a growing share of users, and off again, without a deployment <!-- pack:feature-flags -->
 - [First steps](docs/features/first-steps.md): what a new user does first, as a list on the dashboard that knows what is done, and how a module adds its step <!-- pack:first-steps -->
 - [Import and export of rows](docs/features/import-export.md): a list's rows as a CSV file and back through the module's own create, checked first, every row or none, no text taken for a formula <!-- pack:import-export -->
+- [API keys](docs/features/api-keys.md): a user's keys for the app's API, read-only, and how a route says that it takes one <!-- pack:api-keys -->
 - [Reading scans](docs/features/ocr.md): a scanned PDF or a picture made into text, page by page, through Mistral OCR or a mock <!-- pack:ocr -->
 - [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->
 - [Stripe](docs/integrations.md#stripe): Free and Pro subscriptions, a customer portal and a paywall <!-- pack:stripe -->

@@ -15,6 +15,7 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter
 
+from app.kernel.api_keys import ApiKeysOutlet  # pack:api-keys
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
@@ -66,6 +67,11 @@ class Kernel:
     # Whether the flags the modules declare are on for a caller (``app.kernel.feature_flags``).
     flags: Flags
     # pack:feature-flags:end
+    # pack:api-keys:start
+    # Whether a bearer token is an API key, and who it signs in (``app.kernel.api_keys``): None while keys are off.
+    # No token is one until the pack connects to it.
+    api_keys: ApiKeysOutlet | None
+    # pack:api-keys:end
 
     def limit_writes(self, auth: AuthDeps) -> Any:
         """The router dependency that counts a user's writes (SEC-09): list it after ``auth.authenticate``

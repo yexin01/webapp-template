@@ -18,6 +18,10 @@ class StaticMembershipDirectory:
         self._memberships: dict[str, list[ExternalMembership]] = {}
         self.available = True
         self.calls = 0
+        # pack:api-keys:start
+        self.barred: set[str] = set()  # barred: banned, deprovisioned or unknown
+        self.account_reads = 0
+        # pack:api-keys:end
 
     def list_user_memberships(self, external_user_id: str) -> list[ExternalMembership]:
         with self._lock:
@@ -26,6 +30,15 @@ class StaticMembershipDirectory:
                 raise DependencyUnavailableError("Organization directory is unavailable.")
             return list(self._memberships.get(external_user_id, []))
 
+    # pack:api-keys:start
+    def user_may_sign_in(self, external_user_id: str) -> bool:
+        with self._lock:
+            self.account_reads += 1
+            if not self.available:
+                raise DependencyUnavailableError("Organization directory is unavailable.")
+            return external_user_id not in self.barred
+
+    # pack:api-keys:end
     def set(self, external_user_id: str, memberships: list[ExternalMembership]) -> None:
         with self._lock:
             self._memberships[external_user_id] = list(memberships)

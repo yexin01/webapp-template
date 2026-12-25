@@ -270,6 +270,27 @@ class TestSecretsInAddressesAndHeaders:
         assert redact({"headers": {header: "CANARY"}}) == {"headers": {header: REDACTED}}
 
 
+# pack:api-keys:start
+# The app's own keys: the app's slug, "_apikey_", then 49 letters and digits (apps/api/app/modules/api_keys).
+APP_KEY = "my-app_apikey_" + "CANARY0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+
+
+class TestKeysOfTheAppsApi:
+    """A key of the app's own API (T-38) is redacted whole, whatever slug the app was given."""
+
+    @pytest.mark.parametrize("key", [APP_KEY, APP_KEY.removeprefix("my-"), "a1-" + APP_KEY, APP_KEY[:30]])
+    @pytest.mark.parametrize("before", ["refused ", "\u5bc6\u94a5", "key="])
+    def test_a_key_is_redacted(self, before: str, key: str) -> None:
+        assert redact_text(f"{before}{key} now") == f"{before}{REDACTED} now"
+
+    @pytest.mark.parametrize(
+        "text", ["my-app_apikey_", "my-app_apikey_rotation", "API_KEYS_ENABLED", "api_keys_requests_per_key"]
+    )
+    def test_words_that_only_look_like_one_stay(self, text: str) -> None:
+        assert redact_text(f"x {text} y") == f"x {text} y"
+
+
+# pack:api-keys:end
 class TestQueriesAreCutFromText:
     """An address inside a sentence loses its query and fragment: they hold what a user typed."""
 

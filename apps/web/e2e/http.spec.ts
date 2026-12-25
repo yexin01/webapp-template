@@ -35,6 +35,7 @@ for (const path of [
   "/feature-flags", // pack:feature-flags
   "/first-steps", // pack:first-steps
   "/import-export", // pack:import-export
+  "/api-keys", // pack:api-keys
   "/integrations",
   "/files", // pack:files
 ]) {

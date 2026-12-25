@@ -52,6 +52,7 @@ PACKS = (
     "rerank",  # pack:rerank
     "app-search",  # pack:app-search
     "nlp",  # pack:nlp
+    "api-keys",  # pack:api-keys
     "ocr",  # pack:ocr
 )
 PLATFORM_LEAD = "# Set by the platform"

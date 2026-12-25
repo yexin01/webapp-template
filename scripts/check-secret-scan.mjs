@@ -259,6 +259,15 @@ const FORMATS = [
     make: (r) => token(`fc-${r.chars(HEX, 32)}`),
   },
   {
+    // The app's own keys (.gitleaks.toml): the slug an initialized app has, "_apikey_", 49 letters and digits.
+    id: "app-api-key",
+    label: "a key of this app's API (<slug>_apikey_)",
+    env: "PROGRAM_BEARER",
+    rule: "template-app-api-key",
+    floor: 3.5,
+    make: (r) => token(`my-app_apikey_${r.chars(BASE62, 49)}`),
+  },
+  {
     // A default rule covers it: the control that shows the scan itself works.
     id: "stripe-sk-live",
     label: "Stripe secret key (sk_live_), a default rule",
@@ -451,6 +460,13 @@ const FORMATS = [
     env: "CRAWL_LABEL",
     near: "template-fc-api-key",
     make: (r) => token(`fc-${r.chars(HEX, 31)}`),
+  },
+  {
+    id: "app-api-key-48",
+    label: "a key of this app's API, one character short",
+    env: "PROGRAM_LABEL",
+    near: "template-app-api-key",
+    make: (r) => token(`my-app_apikey_${r.chars(BASE62, 48)}`),
   },
   {
     // Code that checks a key's type may name this constant, and the generic rule flags it by its entropy.

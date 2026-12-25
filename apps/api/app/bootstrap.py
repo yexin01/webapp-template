@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from starlette.middleware import Middleware
 
 import app.modules as module_packages
+from app.kernel.api_keys import ApiKeysOutlet  # pack:api-keys
 from app.kernel.application.job_guard import JobGuard
 from app.kernel.application.outbox import OutboxDispatcher, note_recorded_event, recorded_events
 from app.kernel.application.probes import DatabaseProbe
@@ -29,6 +30,7 @@ from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import EventHandlers
 from app.kernel.feature_flags import FlagDeclarations, FlagsOutlet  # pack:feature-flags
+from app.kernel.http.api_keys import routes_taking_keys  # pack:api-keys
 from app.kernel.http.app import (
     API_PREFIX,
     API_VERSION,  # pack:mcp
@@ -64,6 +66,7 @@ from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
+from app.modules.api_keys.module import ApiKeysModule, build_api_keys  # pack:api-keys
 from app.modules.app_search.module import AppSearchModule, build_app_search  # pack:app-search
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
@@ -95,6 +98,10 @@ from app.modules.websearch.module import WebSearchModule, build_websearch  # pac
 from app.settings import Settings, load_settings, reserved_request_threads
 
 API_TITLE = "SaaS Template API"
+# pack:api-keys:start
+# What every API key starts with, so that a secret scanner can tell one (KEY-04); init-template renames it.
+API_KEY_PREFIX = "saas-template_apikey_"
+# pack:api-keys:end
 # The fields of ``Container`` that hold no module. Every other field holds one.
 PLATFORM_FIELDS = frozenset({"settings", "kernel", "closers"})
 
@@ -125,6 +132,7 @@ class Container:
     app_search: AppSearchModule  # pack:app-search
     first_steps: FirstStepsModule  # pack:first-steps
     import_export: ImportExportModule  # pack:import-export
+    api_keys: ApiKeysModule  # pack:api-keys
     closers: list[Callable[[], None]] = field(default_factory=list)
 
     # pack:first-steps:start
@@ -391,6 +399,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         request_transaction=request_transaction(database),
         writes_per_user_per_minute=settings.writes_per_user_per_minute,
         flags=flags,  # pack:feature-flags
+        api_keys=ApiKeysOutlet() if settings.api_keys_enabled else None,  # pack:api-keys
     )
     # Daily schedules work on every Vercel plan; tighten drain-outbox where the plan allows.
     jobs.register(Job("drain-outbox", "Dispatch outbox events left after requests.", "15 2 * * *", _drain(outbox)))
@@ -490,6 +499,20 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # below, once every module is built.
     import_export = built.add(build_import_export(settings, kernel, identity.auth))
     # pack:import-export:end
+    # pack:api-keys:start
+    # It takes keys for the routes that say so, of every module: offered below, once every module is built.
+    api_keys = built.add(
+        build_api_keys(
+            settings,
+            kernel,
+            identity.auth,
+            personal=identity.resolver.personal,
+            organization=identity.resolver.organization,
+            may_sign_in=identity.resolver.may_sign_in,
+            prefix=API_KEY_PREFIX,
+        )
+    )
+    # pack:api-keys:end
     container = Container(
         settings=settings,
         kernel=kernel,
@@ -513,6 +536,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         app_search=app_search,  # pack:app-search
         first_steps=first_steps,  # pack:first-steps
         import_export=import_export,  # pack:import-export
+        api_keys=api_keys,  # pack:api-keys
         closers=closers,
     )
     built.container = container  # from here on, the container closes what composition opened
@@ -538,6 +562,14 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             jobs.register(job)
         for subscription in contribution.subscriptions:
             handlers.subscribe(subscription.event, subscription.name, subscription.handler, slow=subscription.slow)
+    # pack:api-keys:start
+    # What a new key can hold: the permissions of the routes that take one (KEY-05). While keys are off there is no
+    # outlet and the sign-in is as without the pack: no token is a key (KEY-01).
+    offered_to_keys = routes_taking_keys(router for c in container.contributions() for router in c.routers)
+    api_keys.service.offer(offered_to_keys.values())
+    if kernel.api_keys is not None:
+        kernel.api_keys.connect(api_keys.service)
+    # pack:api-keys:end
     # pack:feature-flags:start
     # A module's flags under the name of its field or part, which a flag's key begins with (FLAG-01).
     for name, part in vars(container).items():

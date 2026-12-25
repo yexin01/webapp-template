@@ -37,7 +37,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "import-export", "ocr"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "import-export", "api-keys", "ocr"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -93,6 +93,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["feature-flags", ["flags", "toggles"], "Turn a feature on for one user, one organization or a share of users", "None: the app's own database"],
       ["first-steps", ["onboarding", "getting-started", "checklist"], "A short list of first steps for a new user, taken from the modules", "None: the app's own database"],
       ["import-export", ["csv", "import", "export"], "Export a module's rows as a CSV file, and import one through the module's own create", "None: the app's own database"],
+      ["api-keys", ["api-tokens", "personal-access-tokens"], "Keys that let a program read the app's API", "None: the app's own database"],
       ["ocr", ["text-recognition", "scans"], "Read scanned PDFs and pictures as text", "Mistral OCR"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -118,6 +119,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "None of its own (the llm pack's)",
       "None (APP_BASE_URL)",
+      "None",
       "None",
       "None",
       "None",
@@ -867,6 +869,45 @@ test("import-export's identifiers match its module, contract, permissions, route
     "exportedRows(null)",
   ]) {
     assert.doesNotMatch(miss, importExport, miss);
+  }
+});
+
+test("api-keys' identifiers match its module, table, routes, names and key shape, and no provider's API key", () => {
+  const apiKeys = PACKS.find((p) => p.name === "api-keys").identifiers;
+  for (const own of [
+    "from app.modules.api_keys.module import build_api_keys",
+    "INSERT INTO app.api_keys (id)",
+    'client.get("/api/v1/orgs/{org_id}/api-keys")',
+    'import { ApiKeysPanel } from "@/features/api-keys";',
+    "kernel = Kernel(api_keys=ApiKeysOutlet())",
+    "requires(PROJECT_READ, accepts_api_key=True)",
+    '{"apiKeyAuth": []}',
+    "isinstance(identity, KeyIdentity)",
+    'Permission("api_key:create", personal=True)',
+    "API_KEYS_ENABLED=",
+    "(KEY-05)",
+    "(KEY-10)",
+    'API_KEY_PREFIX = "saas-template_apikey_"',
+    "--selection no-api-keys",
+    "if not self._may_sign_in(key.user_id, key.external_user_id):",
+    "self.directory.user_may_sign_in(external_user_id)",
+    "ALTER TABLE app.users ADD COLUMN sign_in_barred boolean",
+    "repo.invalidate_sign_in_state(external_user_id)",
+    "ADD COLUMN sign_in_generation bigint NOT NULL DEFAULT 0",
+    "def get_sign_in_state(self, user_id: UUID) -> SignInState | None: ...",
+  ]) {
+    assert.ok(apiKeys.test(own), `not matched: ${own}`);
+  }
+  for (const other of [
+    "const apiKey = process.env.RESEND_API_KEY;",
+    "RERANK_API_KEY=",
+    "Create an API key for this environment",
+    "[Resend: API keys](https://resend.com/docs/dashboard/api-keys/introduction)",
+    "https://docs.stripe.com/api-reference/api-keys",
+    "KEY-11",
+    "sk_live_and_a_key",
+  ]) {
+    assert.ok(!apiKeys.test(other), `matched: ${other}`);
   }
 });
 
