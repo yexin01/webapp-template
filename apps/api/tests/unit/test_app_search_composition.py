@@ -16,7 +16,7 @@ from app.kernel.http.auth import Requires
 from app.kernel.search_sources import Found, SearchSource
 from app.kernel.tenancy import TenantContext
 from app.kernel.wiring import Contribution
-from app.modules.app_search.domain import SEARCH_RUN
+from app.modules.app_search.domain import SEARCH_RUN  # pack:assistant
 from app.modules.app_search.routes import Admission
 from app.modules.projects.domain import PROJECT_READ
 from app.modules.projects.service import ProjectService
