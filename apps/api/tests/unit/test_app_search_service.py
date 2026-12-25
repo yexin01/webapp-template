@@ -302,7 +302,7 @@ def test_the_blocks_close_when_a_source_raises() -> None:
 
 
 def test_a_search_that_has_run_too_long_asks_no_further_source() -> None:
-    """FIND-05: every source may take its two seconds, so many slow ones could hold a request for a long time.
+    """FIND-05: every source may take two seconds for a statement, so many slow ones could hold a request long.
     Past the search's own time, the sources not asked yet are answered as failed."""
     clock = Clock()
 

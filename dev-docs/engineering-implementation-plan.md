@@ -1245,7 +1245,7 @@ The assistant is the agent inside the application. Agents outside it reach the A
 - **FIND-02** A source reads through its module's own service, with the tenant predicates of its list, under forced row-level security (DB-06, TEN-01 to TEN-06). A search finds only what its caller may list, in the context it was asked in: a person's own, or one organization's.
 - **FIND-03** Searching needs the permission `search:run`. It is a `POST`, so that the query reaches no access log, and it is bounded: 2 to 200 characters after normalization, 1 to 20 hits for each kind, and the user's searches per minute. The query is in no log line, error or trace.
 - **FIND-04** Matching is by the words of a title, in any script and any letter case. The wildcard characters of `LIKE` are escaped by one function of the kernel, which every source uses. Titles that begin with the query come first, then the newest.
-- **FIND-05** A source that fails, or that takes longer than two seconds, fails alone: the answer has the other kinds, and says which one failed.
+- **FIND-05** A source that fails, or whose statement runs longer than two seconds, fails alone: the answer has the other kinds, and says which one failed.
 - **FIND-06** Titles and snippets are text somebody wrote: plain text of bounded length in the answer, rendered as text. The search dialog opens from every signed-in page by a button and by a key, is a combobox with a grouped list that the keyboard and a screen reader can use, and never shows the answer to an older question. The assistant searches through the tool `search_app`, declared `untrusted` (AST-04). A module made by `pnpm new:module` has its source.
 
 ### 10.14 Feature flags (the `feature-flags` pack, DEC-018)
@@ -1564,7 +1564,7 @@ These are initial engineering defaults, held in configuration. They are **not** 
 | Scholarly searches | 15 s; 25 results; 20 per user per minute, 500 per user per day and 5,000 a day for everyone (a lookup counts as a search) |
 | Reranker calls | 10 s; 100 documents of at most 4,000 characters each; 60 per user per minute, 2,000 per user per day and 20,000 a day for everyone; the knowledge base reranks the first 40 candidates of a search |
 | Text operations | 120 s a request; 200,000 characters to summarize, 50,000 to translate, 20,000 to classify or to extract from; 20 calls per user per minute; tokens under the language model's budgets |
-| Search over the app's rows | A query of 2 to 200 characters; 20 hits for each kind; 2 s a source; 120 searches per user per minute |
+| Search over the app's rows | A query of 2 to 200 characters; 20 hits for each kind; 2 s for each statement of a source; 120 searches per user per minute |
 | Feature flags | 200 flags declared; a key of at most 80 characters; a share of 0 to 100 percent; one read of the rules for each request that asks |
 | First steps | 12 steps declared; one read for each step of a request |
 | Import and export of rows | 1,000 rows an import and 10,000 an export; 50 columns; 10,000 characters a cell; 10 imports per user per hour, 20 checks and 6 exports per user per minute; 2 runs at once |

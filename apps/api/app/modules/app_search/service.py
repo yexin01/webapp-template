@@ -24,8 +24,9 @@ _MINUTE = 60
 _SQLSTATE = re.compile(r"[0-9A-Z]{5}")
 # The longest a statement of a source may run (FIND-05): the server cancels it then, and that source has failed.
 SOURCE_TIMEOUT_MS = 2_000
-# A search asks no further source once it has run this long: each source may take its two seconds and the wait for
-# a connection, so many slow ones would otherwise hold a request, and its thread, for as long as there are sources.
+# A search asks no further source once it has run this long: each source may take the wait for a connection and two
+# seconds for each of its statements, so many slow ones would otherwise hold a request, and its thread, for as long
+# as there are sources.
 SEARCH_BUDGET_SECONDS = 8.0
 
 

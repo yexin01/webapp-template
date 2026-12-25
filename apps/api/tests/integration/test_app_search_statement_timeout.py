@@ -1,5 +1,5 @@
 """The kernel's shorter statement timeout for one piece of work (``statement_timeout`` in
-``app/kernel/infrastructure/db.py``), on PostgreSQL: what lets a search give each source two seconds (FIND-05).
+``app/kernel/infrastructure/db.py``), on PostgreSQL: what lets a search give each statement of a source two seconds (FIND-05).
 
 Inside the block every transaction that opens, on either pool, in its thread or one given its context, starts with
 that statement timeout (in the setup statement, transaction-local), never a longer one than the configured
@@ -107,7 +107,7 @@ def test_the_setup_statement_carries_the_shorter_timeout_in_its_one_round_trip(h
 
 
 def test_it_goes_with_read_only_transactions(harness: Harness) -> None:
-    """What a search asks of each source: read only, and for two seconds at most."""
+    """What a search asks of each source: read only, and each statement for two seconds at most."""
     database = harness.container.kernel.database
     with read_only_transactions("the test's work"), statement_timeout(250), database.transaction(API_ROLE, {}) as conn:
         assert conn.execute("SHOW transaction_read_only").fetchone() == ("on",)

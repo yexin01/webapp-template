@@ -5,7 +5,7 @@ A source reads through its module's own service and repository. These checks pro
 PostgreSQL, as the runtime role under forced row-level security: a row of another user, of another organization the
 same user belongs to, of an organization the user left, and a deleted row are not found; the explicit tenant predicate
 and the table's policy each keep them out without the other; the wildcards of ``LIKE`` are text; the read is
-read-only and ends within the source's two seconds.
+read-only, and each of its statements has the source's two seconds.
 
 Call them for each source from its module's test (``tests/integration/test_app_search_sources.py`` for the core's;
 a module made by ``pnpm new:module`` gets its own). ``Rows`` says how the test makes rows of that kind.
