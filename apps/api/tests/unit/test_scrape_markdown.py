@@ -257,6 +257,24 @@ def test_past_the_levels_of_marks_written_blocks_are_kept_apart_too() -> None:
     assert "deep\n\n" + "  " * 6 + "***" in markdown(body)
 
 
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        ("<ul><x-wrap><li>a</li><li>b</li></x-wrap></ul>", "- a\n- b"),
+        ("<ul><span><span><li>a</li><li>b</li></span></span></ul>", "- a\n- b"),
+        ("<ul><div><li>a</li><li>b</li></div></ul>", "- a\n- b"),
+        ("<ul><a name='x'><li>a</li><li>b</li></a></ul>", "- a\n- b"),
+        ("<ul><x-wrap><li>a</li><ul><li>b</li></ul></x-wrap></ul>", "- a\n  - b"),
+        ("<ol><li>a</li><x-wrap><li>b</li><li>c</li></x-wrap><li>d</li></ol>", "1. a\n2. b\n3. c\n4. d"),
+        ("<ul><a href='/x'><li>a</li></a></ul>", "- [a](https://site.test/x)"),
+        ("<ul><x-wrap hidden><li>a</li></x-wrap><li>b</li></ul>", "- b"),
+    ],
+)
+def test_the_items_a_wrapper_holds_are_items_of_the_list_around_it(body: str, written: str) -> None:
+    """A browser draws a bullet for each, whatever element of a site stands between the list and its items."""
+    assert markdown(body) == written
+
+
 def test_unclosed_list_items_and_paragraphs_do_not_nest() -> None:
     assert markdown("<ul><li>a<li>b<li>c</ul><p>x<p>y") == "- a\n- b\n- c\n\nx\n\ny"
 
@@ -318,6 +336,30 @@ def test_links_are_resolved_and_only_web_addresses_are_links() -> None:
         "",
     ):
         assert markdown(f"<p>Go <a href='{href}'>here</a>.</p>") == "Go here.", href
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "<a name='top'>",
+        "<a id='top'>",
+        "<a href='javascript:void(0)'>",
+        "<a href='mailto:a@b.test'>",
+        "<a href='#top'>",
+        "<a href='/docs/page'>",
+    ],
+)
+@pytest.mark.parametrize("closing", ["</a>", ""], ids=["closed", "never closed"])
+def test_an_anchor_that_links_nowhere_else_keeps_the_blocks_within_it(opening: str, closing: str) -> None:
+    body = f"{opening}<h1>Title</h1><p>One.</p><ul><li>a</li><li>b</li></ul>{closing}<p>Two.</p>"
+
+    assert markdown(body) == "# Title\n\nOne.\n\n- a\n- b\n\nTwo."
+
+
+def test_a_link_around_blocks_to_another_page_is_one_link() -> None:
+    body = "<a href='/more'><h3>Card</h3><p>Its text.</p></a>"
+
+    assert markdown(body) == "[Card Its text.](https://site.test/more)"
 
 
 def test_a_base_element_says_what_links_are_relative_to() -> None:
@@ -573,10 +615,33 @@ def test_a_placeholder_beside_scripts_is_not_the_text(page: str) -> None:
         "<body><p>Short.</p></body>",
         "<head><script type='application/ld+json'>{}</script></head><body><p>x</p></body>",
         f"<body><p>{FILLER}</p><script src='/x.js'></script></body>",
+        "<body><nav><a href='/a'>A menu and nothing else, without scripts</a></nav></body>",
     ],
 )
 def test_a_page_with_its_text_or_without_scripts_does_not_ask_for_javascript(page: str) -> None:
     assert read_html(page, URL).needs_javascript is False
+
+
+def test_a_page_of_scripts_whose_only_text_is_around_it_asks_for_javascript() -> None:
+    """SCR-04: a page that draws its content under a menu the server wrote is not an empty page."""
+    page = (
+        "<body><nav><a href='/a'>Products and services</a> <a href='/b'>Pricing and plans</a></nav>"
+        "<div id=root></div><script src='/app.js'></script></body>"
+    )
+
+    document = read_html(page, URL)
+
+    assert (document.markdown, document.needs_javascript) == ("", True)
+    assert [link.text for link in document.links] == ["Products and services", "Pricing and plans"]
+
+
+def test_a_page_cut_before_its_text_is_not_said_to_need_javascript() -> None:
+    """What was never read is not known to be drawn by scripts: the page is cut, and says that."""
+    page = f"<body><script src='/x.js'></script><img src='data:,{'A' * 700_000}'><p>{FILLER}</p></body>"
+
+    document = read_html(page, URL)
+
+    assert (document.markdown, document.truncated, document.needs_javascript) == ("", True, False)
 
 
 def test_an_empty_page_is_empty() -> None:
@@ -723,6 +788,17 @@ def test_a_long_script_style_or_inline_image_does_not_end_the_page(wrapper: str)
 
     assert document.markdown.endswith("After it, the text of the page goes on as before.")
     assert document.truncated is False
+
+
+def test_where_a_page_is_cut_does_not_depend_on_when_the_parser_parses() -> None:
+    """Some patch releases of ``html.parser`` (CI's 3.12.3) parse what they were given later than others: here a
+    comment too long to be one a site wrote, after a long script, is cut on every one of them."""
+    words = "The words before the script, enough of them to be the text of a page."
+    page = f"<p>{words}</p><script>{'a<b;' * 500_000}</script><!--{'x' * 600_000}--><p>After it.</p>"
+
+    document = read_html(page, URL)
+
+    assert (document.markdown, document.truncated) == (words, True)
 
 
 def test_text_past_the_limit_is_cut_and_says_so() -> None:
