@@ -92,6 +92,20 @@ it.each([
   expect(container).toBeEmptyDOMElement();
 });
 
+it("shows a step taken on another page as done when the dashboard is shown again", async () => {
+  const { unmount } = render(<FirstStepsCard />);
+  expect(await shown()).toHaveTextContent("1 of 2 done");
+  unmount(); // to the page where the step is taken
+
+  api.firstSteps.mockResolvedValue(
+    checklist({ steps: [PROJECT, { ...THING, done: true }, step("x.y", "Y", false)] }),
+  );
+  render(<FirstStepsCard />);
+
+  expect(await screen.findByText("2 of 3 done")).toBeInTheDocument();
+  expect(api.firstSteps).toHaveBeenCalledTimes(2);
+});
+
 it("asks nothing before Clerk has named the workspace", async () => {
   active.isLoaded = false;
 

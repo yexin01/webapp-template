@@ -93,7 +93,7 @@ In `module.py`, one line of the `Contribution`:
 
 That is all. In this repository the lines go between `# pack:first-steps:start` and `# pack:first-steps:end`, so that they go with the pack; a line of a web panel ends in `// pack:first-steps`. <!-- pack:template -->
 
-`done` asks **the module's own use case**, the one its list route calls, with the caller's context. Its authorization, its tenant predicates and row-level security then hold as for the list: a row of another user, or of another organization, takes no step. Do not write a query or a count for it. Ask for one row: it is read at every request of the list.
+`done` asks **the module's own use case**, the one its list route calls, with the caller's context. Its authorization, its tenant predicates and row-level security then hold as for the list: a row of another user, or of another organization, takes no step. Do not write a query or a count for it. Ask for one row: it is read at every request of the list. The list waits for every check, so one that calls a provider slows the card for everyone.
 
 **A step for admins only** names a permission that only they hold. An organization's members are then not told of it, and it is not read for them; with `personal=False`, as here, nor is it told in a personal workspace:
 
