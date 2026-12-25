@@ -340,6 +340,24 @@ def test_the_mock_sender_keeps_one_email_per_key_and_logs_no_address(caplog: pyt
     assert "Welcome" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("sender", "message"),
+    [
+        (FROM, _replace(MESSAGE, text="Another text")),
+        (FROM, _replace(MESSAGE, to=("grace@example.org",))),
+        ("Other <other@example.com>", MESSAGE),
+    ],
+)
+def test_the_mock_refuses_a_key_reused_for_a_different_email_as_resend_does(sender: str, message: EmailMessage) -> None:
+    """Resend answers 409 invalid_idempotent_request: a handler that reuses a key must fail here too, not only in
+    production, where the second email would never be sent."""
+    mock = MockEmailSender()
+    mock.send(FROM, MESSAGE, idempotency_key="k")
+    with pytest.raises(InvalidRequestError, match="already used for a different email"):
+        mock.send(sender, message, idempotency_key="k")
+    assert len(mock.sent) == 1
+
+
 # --- the Resend adapter, against a mock transport -----------------------------------------------------------
 
 

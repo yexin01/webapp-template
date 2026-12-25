@@ -18,6 +18,7 @@ address, a subject or a body.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import random
 import re
@@ -42,6 +43,7 @@ _MAX_RETRIES = 2
 _MAX_BACKOFF_SECONDS = 5.0
 _DOMAINS_PER_PAGE = 100  # Resend's maximum
 _MAX_DOMAIN_PAGES = 10
+_REUSED_KEY = "The idempotency key was already used for a different email."
 _RETRIED_STATUSES = frozenset({409, 429, 500, 502, 503, 504})
 _QUOTA_ERRORS = frozenset({"daily_quota_exceeded", "monthly_quota_exceeded"})
 _ERROR_NAME = re.compile(r"[a-z_]{1,64}")
@@ -100,7 +102,7 @@ def _refusal(action: str, response: httpx.Response, name: str) -> Exception:
             return DependencyUnavailableError("The Resend sending quota of this account is used up.")
         return DependencyUnavailableError("Resend is rate limiting this account. Try again shortly.")
     if status == 409 and name == "invalid_idempotent_request":
-        return InvalidRequestError("The idempotency key was already used for a different email.")
+        return InvalidRequestError(_REUSED_KEY)
     if 400 <= status < 500 and status not in (404, 405, 409):
         return InvalidRequestError(f"Resend refused the email ({name}).")
     return DependencyUnavailableError("Email is temporarily unavailable.")
@@ -240,7 +242,8 @@ def _json(response: httpx.Response) -> dict[str, Any]:
 
 
 class MockEmailSender:
-    """In-memory sender for tests and mock mode: keeps the last 100 emails, and a repeated key returns its first ID.
+    """In-memory sender for tests and mock mode: keeps the last 100 emails. A repeated key returns the first ID, and
+    one repeated with a different email is refused, as Resend does.
 
     Nothing leaves the process, and the log line says how many recipients, never who.
     """
@@ -250,17 +253,21 @@ class MockEmailSender:
 
     def __init__(self) -> None:
         self.sent: deque[tuple[str, EmailMessage, str]] = deque(maxlen=100)
-        self._ids: OrderedDict[str, str] = OrderedDict()
+        self._ids: OrderedDict[str, tuple[str, bytes]] = OrderedDict()  # key -> ID and the email's digest
         self._count = 0
         self._lock = threading.Lock()
 
     def send(self, sender: str, message: EmailMessage, *, idempotency_key: str) -> str:
+        digest = hashlib.sha256(repr((sender, message)).encode("utf-8", "backslashreplace")).digest()
         with self._lock:
             if idempotency_key in self._ids:
-                return self._ids[idempotency_key]
+                email_id, first = self._ids[idempotency_key]
+                if digest != first:
+                    raise InvalidRequestError(_REUSED_KEY)
+                return email_id
             self._count += 1
             email_id = f"mock-email-{self._count}"
-            self._ids[idempotency_key] = email_id
+            self._ids[idempotency_key] = (email_id, digest)
             if len(self._ids) > self._MAX_KEYS:
                 self._ids.popitem(last=False)
             self.sent.append((sender, message, idempotency_key))
