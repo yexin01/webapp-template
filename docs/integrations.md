@@ -416,7 +416,9 @@ Transactional email. API: `apps/api/app/modules/email` (the `EmailSender` port, 
 | `EMAIL_SANDBOX_RECIPIENTS` | api | Sandbox only: addresses or `@domains`, separated by commas, that may receive email besides Resend's test addresses |
 | `EMAIL_TIMEOUT_SECONDS`, `EMAIL_MAX_CONCURRENT_SENDS` | api | Limits, in [`.env.example`](../.env.example) |
 
-**Sending from a feature.** Send from an outbox handler, not inline in a request: handlers run after the commit, on threads of their own, at least once, and every handler of an event runs again when one of them fails. Event payloads hold internal IDs only, so the handler reads the recipient's address when it runs (for a user, from Clerk), and the idempotency key is the handler's name and the event's ID, so a repeated run sends nothing new:
+**Sending from a feature.** Send from an outbox handler, not inline in a request: handlers run after the commit, on threads of their own, at least once, and every handler of an event runs again when one of them fails. The handler waits for Resend, so subscribe it with `slow=True` ([slow work](architecture.md#domain-events-and-the-outbox)). Your module gets the service from `build_container` (`app/bootstrap.py`): pass `email.service`, an `EmailService` (`app.modules.email.api`), to your module's builder. Event payloads hold internal IDs only, so the handler reads the recipient's address when it runs, and the idempotency key is the handler's name and the event's ID, so a repeated run sends nothing new.
+
+The template has no way to read a user's email address: identity reads a user's memberships from Clerk, not their address. An app that mails its users adds that read to the identity module, offered through the module's `api.py` with a fake for tests, or mails an address the user gave it. `UserSignedUp` below stands for an event of your own: the template records none at sign-up.
 
 ```python
 from app.kernel.events import Delivered
@@ -433,7 +435,7 @@ def send_welcome(delivered: Delivered[UserSignedUp]) -> None:
 
 
 # In the module's Contribution:
-subscriptions = [Subscription(UserSignedUp, "accounts.welcome_email", send_welcome)]
+subscriptions = [Subscription(UserSignedUp, "accounts.welcome_email", send_welcome, slow=True)]
 ```
 
 `Delivered` is a `StoredEvent`, so `delivered.id` is the outbox event's ID, and `delivered.event` reads the payload as `UserSignedUp` ([architecture.md](architecture.md#domain-events-and-the-outbox)).
