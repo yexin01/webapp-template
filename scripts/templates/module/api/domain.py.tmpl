@@ -12,6 +12,7 @@ from app.kernel.authorization import ADMIN_ONLY, ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
 from app.kernel.events import DomainEvent
 from app.kernel.tenancy import ContextKind
+from app.kernel.text import shows_something
 
 MAX_NAME_LENGTH = 120
 # The bidirectional formatting characters (marks, embeddings, overrides, isolates): wherever a name is shown, they
@@ -49,8 +50,9 @@ def clean_name(name: str) -> str:
     too long, or that holds a control character (Unicode category Cc: the C0 and C1 controls, TAB, LF, CR and DEL
     among them), a bidirectional formatting character, a character that renders as nothing (the soft hyphen, U+200B,
     U+2060, U+FEFF), or a line or paragraph separator. Zero-width joiners and non-joiners, variation selectors and
-    tag characters stay: emoji sequences and some scripts need them. The name is not normalized: NFC would rewrite
-    CJK compatibility ideographs.
+    tag characters stay: emoji sequences and some scripts need them. A name made only of those, or of marks that go on
+    a letter, or of blank characters such as the Hangul fillers, is refused too: a list would show a row with nothing
+    to read or click. The name is not normalized: NFC would rewrite CJK compatibility ideographs.
     """
     clean = name.strip()
     if "\x00" in clean:
@@ -63,6 +65,8 @@ def clean_name(name: str) -> str:
         )
     if not 1 <= len(clean) <= MAX_NAME_LENGTH:
         raise InvalidRequestError(f"Name must be 1 to {MAX_NAME_LENGTH} characters.")
+    if not shows_something(clean):
+        raise InvalidRequestError("Name must contain a character that can be seen.")
     return clean
 
 

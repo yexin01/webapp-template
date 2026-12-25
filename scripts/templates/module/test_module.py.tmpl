@@ -321,6 +321,13 @@ def test_clean_name_refuses_a_character_that_hides_reorders_or_breaks_text() -> 
     assert answers == dict.fromkeys(answers, "INVALID_REQUEST")
 
 
+def test_clean_name_refuses_a_name_of_which_nothing_can_be_seen() -> None:
+    """A list would show a row with nothing to read or click."""
+    blank = ["\u0301", "\u2800", "\u3164", "\u115f\u1160", "\uffa0", "\ufe0f", "\u200d", "\u200c\u200d"]
+    answers = {" ".join(f"U+{ord(char):04X}" for char in name): refused_as(name) for name in blank}
+    assert answers == dict.fromkeys(answers, "INVALID_REQUEST")
+
+
 def test_create_refuses_a_name_that_clean_name_refuses(make_harness: Callable[..., Harness]) -> None:
     """And stores nothing. NUL never reaches clean_name: every request body refuses it first (422, StrictInput)."""
     h = make_harness({"writes_per_user_per_minute": 600})  # every attempt counts as a write
