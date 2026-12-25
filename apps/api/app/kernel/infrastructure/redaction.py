@@ -23,6 +23,9 @@ SENSITIVE_KEYS = frozenset(
         "cookie",
         "set-cookie",
         "x-api-key",
+        "x-goog-api-key",  # pack:llm
+        "x-subscription-token",  # pack:websearch
+        "proxy-authorization",
         "stripe-signature",  # pack:stripe
         "svix-signature",
         "webhook-signature",
@@ -56,10 +59,12 @@ _EMAIL_GLUE = rf"[\d_.%+\-{_ACCENTS}]"
 _EMAIL = re.compile(
     rf"(?<!{_EMAIL_LOCAL}){_EMAIL_LOCAL}+{_EMAIL_DOMAIN}(?:{_EMAIL_GLUE}{_EMAIL_LOCAL}*{_EMAIL_DOMAIN})*"
 )
-# Query parameters holding credentials, one-time tokens, or session IDs: common token names, and every one
-# apps/web/src/lib/redact.ts lists (Clerk's tickets and handshakes, redirect targets that can embed them).
+# Query and fragment parameters holding credentials, one-time tokens, or session IDs: common token names, the
+# signatures of signed storage addresses (each a capability to read or write an object until it expires), and every
+# one apps/web/src/lib/redact.ts lists (Clerk's tickets and handshakes, redirect targets that can embed them).
 _SENSITIVE_QUERY = re.compile(
-    r"(?i)([?&](?:token|access_token|id_token|code|session_id|key|api_key|secret|signature|ticket|password"
+    r"(?i)([?&#](?:token|access_token|refresh_token|id_token|code|session_id|key|api_key|apikey|secret|client_secret"
+    r"|signature|sig|x-(?:amz|goog)-(?:signature|credential|security-token)|ticket|password"
     r"|x-vercel-protection-bypass|redirect_url|__clerk[a-z_]*)=)[^&\s\"']+"
 )
 
@@ -88,6 +93,13 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], .
     (re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}"), REDACTED),  # Clerk's keys and keys of their shape
     (re.compile(r"\bwhsec_[A-Za-z0-9+/=]{6,}"), REDACTED),  # webhook secrets
     (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}"), REDACTED),  # the sk- key shape several providers use
+    # The other keys the secret scanner knows (.gitleaks.toml), and those of the template's providers.
+    (re.compile(r"\bsb_secret_[A-Za-z0-9_-]{20,}|\bsbp_[0-9a-fA-F]{40}"), REDACTED),  # Supabase
+    (re.compile(r"\bre_(?:[A-Za-z0-9]{6,12}_[A-Za-z0-9]{20,}|[A-Za-z0-9]{30,})"), REDACTED),  # pack:resend
+    (re.compile(r"\bph[xs]_[A-Za-z0-9]{30,}"), REDACTED),  # pack:posthog
+    (re.compile(r"\bAIza[A-Za-z0-9_-]{35}"), REDACTED),  # pack:llm
+    (re.compile(r"\btvly-[A-Za-z0-9_-]{16,}"), REDACTED),  # pack:websearch
+    (re.compile(r"\bfc-[A-Za-z0-9]{24,}"), REDACTED),  # pack:scrape
     # A JWT ([\w-] is [A-Za-z0-9_-]): tried once per run of token characters, from its first "eyJ".
     (
         re.compile(
