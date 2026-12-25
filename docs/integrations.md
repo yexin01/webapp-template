@@ -486,7 +486,7 @@ The adapters' facts come from the providers' documentation, read on 2026-12-22, 
 
 | What you see | Why | What to do |
 |---|---|---|
-| "Web search is not set up in this deployment" (`not_configured`) | `WEBSEARCH_MODE=disabled`, or the provider refused the key or the request (Brave also: a plan without web search) | Check `websearch_request_failed` in the logs (`http_status`, `reason`), then the key and its plan |
+| "Web search is not set up in this deployment" (`not_configured`) | `WEBSEARCH_MODE=disabled`, or the provider refused the key or the request (Brave also: a plan without web search; Exa: a plan that allows fewer results than asked) | Check `websearch_request_failed` in the logs (`http_status`, `reason`), then the key and its plan |
 | `BUDGET_EXCEEDED` | The user's searches today (`WEBSEARCH_SEARCHES_PER_USER_PER_DAY`), everyone's (`WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`, `websearch_budget_exhausted` in the log), or the provider's plan | Wait for `Retry-After`, or raise the limit or the plan |
 | `DEPENDENCY_UNAVAILABLE` | The provider did not answer in time, failed, or answered something that is not a search's answer | `reason` in the log line says which |
 
