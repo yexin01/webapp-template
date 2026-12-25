@@ -369,7 +369,13 @@ def _cells(
 
 
 def _too_long(number: int, record: Sequence[str], header: Sequence[str], problems: _Problems) -> bool:
-    long = [place for place, cell in enumerate(record) if len(cell) > MAX_CELL_LENGTH]
+    # The apostrophes an export put before formulas do not count, or its own file could not be imported again. Taking
+    # them away only shortens a cell, so one short enough as written needs no look.
+    long = [
+        place
+        for place, cell in enumerate(record)
+        if len(cell) > MAX_CELL_LENGTH and len(unescaped(cell)) > MAX_CELL_LENGTH
+    ]
     for place in long:
         name = one_line(_name(header[place]), MAX_NAME_SHOWN) if place < len(header) else ""
         problems.add(number, name or f"column {place + 1}", "A cell holds at most 10,000 characters.")

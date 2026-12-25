@@ -340,7 +340,7 @@ The contract's tests are in `apps/api/tests/unit/test_import_export_row_formats.
 
 ## Limits and cost
 
-- An import: at most 1,000 rows, a megabyte (`MAX_REQUEST_BODY_BYTES`), 50 columns and 10,000 characters a cell; 10 an hour for each user.
+- An import: at most 1,000 rows, a megabyte (`MAX_REQUEST_BODY_BYTES`), 50 columns and 10,000 characters a cell (the apostrophes an export adds not counted); 10 an hour for each user.
 - An export file: at most 10,000 rows and 4,000,000 bytes, read 100 rows a query; 6 a minute for each user.
 - A check: 20 a minute for each user.
 - Files read or written at once per API instance: 2.

@@ -496,6 +496,18 @@ def test_a_cell_longer_than_10_000_characters_is_an_error() -> None:
     ]
 
 
+def test_a_text_at_the_bound_is_read_back_from_its_own_export_whatever_apostrophes_it_adds() -> None:
+    # Each of its lines begins like a formula: the export's cell is longer than the text by an apostrophe a line.
+    note = "- item\n" * 1_428 + "- ab"
+    assert len(note) == MAX_CELL_LENGTH
+
+    found = reading(written(TWO, {"name": "row", "note": note}), TWO)
+    longer = reading(written(TWO, {"name": "row", "note": note + "c"}), TWO)
+
+    assert values(found) == [{"name": "row", "note": note}]
+    assert messages(longer) == [(2, "note", "A cell holds at most 10,000 characters.")]
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -650,6 +662,8 @@ def test_the_first_hundred_errors_are_named_and_all_are_counted() -> None:
         "name\n" + ('"' + ";" * 9_990 + '="\n') * 100,
         "name\n" + ('"' + "\n" * 9_990 + '="\n') * 100,
         "name,note\n" + ("x," + "\u200d" * 9_990 + "\n") * 100,
+        # Cells over the bound as written and not once their apostrophes are taken away.
+        "name,note\n" + ('"' + "'-\n" * 3_400 + '",y\n') * 95,
     ],
     ids=lambda text: f"{text[:8]!r}x{len(text)}",
 )
