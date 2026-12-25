@@ -334,6 +334,10 @@ class PgKnowledgeRepository:
         )
         return int(rows[0]["step"])
 
+    def renew(self, document_id: UUID) -> int:
+        rows = self._rows("UPDATE app.rag_documents SET step = step + 1 WHERE id = %s RETURNING step", (document_id,))
+        return int(rows[0]["step"])
+
     def finish(self, document_id: UUID) -> None:
         self._conn.execute(
             """
@@ -406,14 +410,15 @@ class PgKnowledgeRepository:
         )
         return bool(rows[0]["found"])
 
-    def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
+    def unchanged_for(self, hours: int, limit: int, after: Document | None = None) -> builtins.list[Document]:
+        cursor_sql, params = ("AND (updated_at, id) > (%s, %s)", (after.updated_at, after.id)) if after else ("", ())
         rows = self._rows(
             f"""
             SELECT {_COLUMNS} FROM app.rag_documents
-            WHERE status IN ('waiting', 'processing') AND updated_at < now() - make_interval(hours => %s)
+            WHERE status IN ('waiting', 'processing') AND updated_at < now() - make_interval(hours => %s) {cursor_sql}
             ORDER BY updated_at, id LIMIT %s
             """,  # noqa: S608
-            (hours, limit),
+            (hours, *params, limit),
         )
         return [_document(row) for row in rows]
 
