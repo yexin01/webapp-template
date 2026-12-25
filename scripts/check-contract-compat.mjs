@@ -38,7 +38,7 @@ const ANNOTATIONS = new Set(["title", "description", "default", "examples", "exa
 const SCHEMA_KEYWORDS = new Set([
   ...ANNOTATIONS,
   ...["$ref", "type", "properties", "required", "additionalProperties", "items", "enum", "const", "anyOf"],
-  ...["format", "minLength", "maxLength", "minimum", "maximum"],
+  ...["format", "pattern", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minItems", "maxItems"],
 ]);
 const OPERATION_KEYS = new Set(["tags", "summary", "description", "operationId", "parameters", "requestBody", "responses", "security", "deprecated"]);
 const PARAMETER_KEYS = new Set(["name", "in", "required", "schema", "description", "deprecated", "example", "examples"]);
@@ -56,7 +56,11 @@ const METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "tr
 const JSON_TYPES = new Set(["string", "number", "integer", "boolean", "null", "array", "object"]);
 const LOCATIONS = new Set(["path", "query", "header", "cookie"]);
 const STATUS = /^(?:[1-5]\d\d|[1-5]XX|default)$/;
-const NUMBER_KEYWORDS = ["minLength", "maxLength", "minimum", "maximum"];
+// The limits a value must stay above, and below.
+const LOWER_BOUNDS = ["minLength", "minimum", "exclusiveMinimum", "minItems"];
+const UPPER_BOUNDS = ["maxLength", "maximum", "exclusiveMaximum", "maxItems"];
+const NUMBER_KEYWORDS = [...LOWER_BOUNDS, ...UPPER_BOUNDS];
+const TEXT_KEYWORDS = ["format", "pattern"];
 
 /** The document uses something this script has no rule for: teach it before trusting a pass. */
 export class UnsupportedError extends Error {}
@@ -132,7 +136,9 @@ function checkDocument(document, label) {
       const types = [node.type].flat();
       if (!types.length || !types.every((type) => JSON_TYPES.has(type))) refuse(`schema type ${show(node.type)} is not understood`, where);
     }
-    if ("format" in node && typeof node.format !== "string") refuse('schema keyword "format" is not a string', where);
+    for (const key of TEXT_KEYWORDS) {
+      if (key in node && typeof node[key] !== "string") refuse(`schema keyword "${key}" is not a string`, where);
+    }
     for (const key of NUMBER_KEYWORDS) {
       if (key in node && !Number.isFinite(node[key])) refuse(`schema keyword "${key}" is not a number`, where);
     }
@@ -320,13 +326,14 @@ function valueIs(value, type) {
 }
 
 // The limits that constrain values of each type (OpenAPI gives numbers formats too, such as int64).
-const LIMITS_OF = { string: ["format", "minLength", "maxLength"], integer: ["format", "minimum", "maximum"], number: ["format", "minimum", "maximum"] };
+const NUMERIC_LIMITS = ["format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"];
+const LIMITS_OF = { string: ["format", "pattern", "minLength", "maxLength"], integer: NUMERIC_LIMITS, number: NUMERIC_LIMITS, array: ["minItems", "maxItems"] };
 
 /** `node` as it applies to the values of one JSON type; null when nothing of that type is left. */
 function restrict(node, type) {
   const copy = { ...node, type };
   // In ["string", "null"] with a format, the format limits the strings only: the null branch must not carry it.
-  for (const key of ["format", ...NUMBER_KEYWORDS]) if (!(LIMITS_OF[type] ?? []).includes(key)) delete copy[key];
+  for (const key of [...TEXT_KEYWORDS, ...NUMBER_KEYWORDS]) if (!(LIMITS_OF[type] ?? []).includes(key)) delete copy[key];
   if ("const" in node && !valueIs(node.const, type)) return null;
   if ("enum" in node) {
     copy.enum = node.enum.filter((value) => valueIs(value, type));
@@ -486,21 +493,21 @@ function compareValues(context, base, head, where) {
   else emit.notice(where, `enum value added: ${listOf(added)}`);
 }
 
-/** What a request may no longer carry: a format, a longer minimum, a shorter maximum. */
+/** What a request may no longer carry: a format or pattern, a longer minimum, a shorter maximum. */
 function compareLimits(context, base, head, where) {
   const { emit } = context;
-  for (const key of ["minLength", "minimum"]) {
+  for (const key of LOWER_BOUNDS) {
     if (!(key in head)) continue;
     if (!(key in base)) emit.breaking(where, `${key} added: ${head[key]}`);
     else if (head[key] > base[key]) emit.breaking(where, `${key} raised ${base[key]} -> ${head[key]}`);
   }
-  for (const key of ["maxLength", "maximum"]) {
+  for (const key of UPPER_BOUNDS) {
     if (!(key in head)) continue;
     if (!(key in base)) emit.breaking(where, `${key} added: ${head[key]}`);
     else if (head[key] < base[key]) emit.breaking(where, `${key} lowered ${base[key]} -> ${head[key]}`);
   }
-  if ("format" in head && head.format !== base.format) {
-    emit.breaking(where, "format" in base ? `format changed ${base.format} -> ${head.format}` : `format added: ${head.format}`);
+  for (const key of TEXT_KEYWORDS) {
+    if (key in head && head[key] !== base[key]) emit.breaking(where, key in base ? `${key} changed ${base[key]} -> ${head[key]}` : `${key} added: ${head[key]}`);
   }
 }
 
@@ -514,9 +521,12 @@ function compareResponseLimits(context, base, head, where) {
   if ("format" in base && head.format !== base.format) {
     emit.breaking(where, "format" in head ? `format changed ${base.format} -> ${head.format}` : `format removed (was ${base.format})`);
   }
+  if ("pattern" in base && head.pattern !== base.pattern) {
+    emit.notice(where, "pattern" in head ? `pattern changed ${base.pattern} -> ${head.pattern}` : `pattern removed (was ${base.pattern})`);
+  }
   for (const key of NUMBER_KEYWORDS) {
     if (!(key in base)) continue;
-    const lower = key.startsWith("min");
+    const lower = LOWER_BOUNDS.includes(key);
     if (!(key in head)) emit.notice(where, `${key} removed (was ${base[key]})`);
     else if (lower ? head[key] < base[key] : head[key] > base[key]) {
       emit.notice(where, `${key} ${lower ? "lowered" : "raised"} ${base[key]} -> ${head[key]}`);
@@ -693,7 +703,9 @@ const credentials = (alternative) =>
 function compareSecurity(base, head, documents, emit) {
   const was = securityOf(base.spec, documents.base);
   const now = securityOf(head.spec, documents.head);
-  if (!requiresAuth(was) && requiresAuth(now)) {
+  // No client breaks when an operation opens up, but whoever reads the run should see it.
+  if (requiresAuth(was) && !requiresAuth(now)) emit.notice("security", "removed: the operation no longer requires authentication");
+  else if (!requiresAuth(was) && requiresAuth(now)) {
     const schemes = documents.base.components?.securitySchemes;
     if (isObject(schemes) && Object.keys(schemes).length > 0) emit.breaking("security", "added: the operation now requires authentication");
     else emit.notice("security", "added (the base declares no security schemes, so this documents what the API already did)");

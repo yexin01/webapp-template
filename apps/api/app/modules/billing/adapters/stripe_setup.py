@@ -113,8 +113,13 @@ def _ensure_prices(
     client: stripe.StripeClient, amounts: Amounts, out: Callable[[str], None]
 ) -> tuple[dict[PlanKey, str], str]:
     """The price IDs and the ID of the product they belong to, creating what is missing."""
-    found = client.v1.prices.list(params={"lookup_keys": [plan.value for plan, *_ in _PRICES], "limit": 10})
-    existing = {str(_get(p, "lookup_key")): p for p in found.data}
+    keys = [plan.value for plan, *_ in _PRICES]
+    existing: dict[str, Any] = {}
+    # Stripe lists only active prices unless asked, so an archived price under one of these keys is asked for too;
+    # an active one under the same key wins. https://docs.stripe.com/api/prices/list
+    for active in (False, True):
+        found = client.v1.prices.list(params={"lookup_keys": keys, "active": active, "limit": 10})
+        existing.update({str(_get(p, "lookup_key")): p for p in found.data})
 
     differences: list[str] = []
     for plan, interval, _name, _variable in _PRICES:

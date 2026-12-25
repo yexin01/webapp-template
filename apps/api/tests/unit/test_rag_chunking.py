@@ -4,12 +4,12 @@ nothing of the text is lost or said twice when the passages are put together aga
 from __future__ import annotations
 
 import random
-import time
 import unicodedata
 from itertools import pairwise
 
 import pytest
 
+from app.kernel.text import one_line, shows_something
 from app.modules.rag.domain import (
     CHUNK_CHARACTERS,
     MAX_CHUNKS,
@@ -19,6 +19,7 @@ from app.modules.rag.domain import (
     embedded_text,
     split_into_passages,
 )
+from tests.cpu_budget import within
 
 
 def rebuilt(chunks: list[Chunk]) -> str:
@@ -50,6 +51,51 @@ def test_a_short_text_is_one_passage_with_the_label_of_its_part() -> None:
 
 def test_a_text_with_nothing_to_read_has_no_passage() -> None:
     assert split_into_passages([("", "   \n\n \x00\u200b "), ("Page 2", "")]) == []
+
+
+# What ``kernel.text.visible`` keeps one of, for the scripts and emoji that need it: alone, none of it is seen.
+UNSEEN = ["\u200d", "\u200c", "\u200e", "\u200f", "\u061c", "\u2800", "\u0301", "\u20dd", "\ufe0f"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [*UNSEEN, "\u200d\n\n\u0301 \u2800\n\u200f", "\u0301" * 5_000, "\u2800\n" * 4_000],
+    ids=[*(f"U+{ord(char):04X}" for char in UNSEEN), "several", "long-accents", "long-blank-lines"],
+)
+def test_a_text_of_which_nothing_is_seen_has_no_passage(text: str) -> None:
+    assert split_into_passages([("", text), ("Page 2", text)]) == []
+
+
+def test_no_passage_is_made_of_what_nothing_is_seen_of() -> None:
+    """A passage is embedded under its document's title, so one of which nothing is seen would be found by the title
+    and show nothing: not as a part of its own, and not as a run of paragraphs between two that are seen."""
+    blank = "\u200d\n\n" * 3_000
+    text = f"Refunds take 14 days.\n\n{blank}Parcels arrive on Friday."
+
+    parts = split_into_passages([("Page 1", sentences(40)), ("Page 2", "\u2800"), ("Page 3", sentences(40))])
+    chunks = checked(cut(text))
+
+    assert {chunk.label for chunk in parts} == {"Page 1", "Page 3"}
+    assert [shows_something(chunk.text) for chunk in chunks] == [True, True]
+    seen = [line for line in rebuilt(chunks).splitlines() if shows_something(line)]
+    assert seen == ["Refunds take 14 days.", "Parcels arrive on Friday."]
+    # After a passage that is not made there is nothing to repeat: the next one begins a run of its own.
+    assert (chunks[1].overlap, chunks[1].starts_run) == (0, True)
+
+
+@pytest.mark.parametrize(
+    "after",
+    ["\n\n" + "\u2800\n\n" * 3_000, "\n" + "\u2800\n" * 3_000, "\n" + "\u0301\n" * 3_000, " " + "\u2800" * 5_000],
+    ids=["paragraphs", "lines", "accents-on-lines-of-their-own", "one-long-blank-word"],
+)
+def test_no_passage_is_made_of_a_repeat_and_nothing_seen_after_it(after: str) -> None:
+    """The repeated end of the passage before can be seen; a passage that adds nothing to it is not one."""
+    text = sentences(45) + after
+
+    chunks = checked(cut(text))
+
+    assert [shows_something(chunk.text[chunk.overlap :]) for chunk in chunks] == [True] * len(chunks)
+    assert [word for word in rebuilt(chunks).split() if shows_something(word)] == sentences(45).split()
 
 
 def test_hidden_characters_are_not_kept() -> None:
@@ -113,6 +159,61 @@ def test_a_heading_names_the_passages_under_it_and_is_never_left_at_the_end_of_o
     assert [c.label for c in starts_refunds] == ["Refunds"]
 
 
+def test_headings_that_stand_together_go_on_together() -> None:
+    text = "\n\n".join([sentences(40), "## Part Two", "### Refunds", sentences(40, "refund")])
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+    for chunk in chunks:
+        assert not chunk.text.rstrip().splitlines()[-1].startswith("#")
+    section = next(chunk for chunk in chunks if "## Part Two" in chunk.text[chunk.overlap :])
+    assert section.text[section.overlap :].lstrip().startswith("## Part Two\n\n### Refunds\n\nSentence 0 ")
+
+
+def test_a_text_of_headings_only_is_not_cut_into_one_passage_each() -> None:
+    text = "\n".join(f"## Entry {n} of the contents" for n in range(400))
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+    assert len(chunks) < 20
+
+
+def test_a_heading_that_leaves_no_room_stays_behind_rather_than_overfill_a_passage() -> None:
+    heading = "#" + " " * 199 + "t" * 100  # as long a line as a heading of 100 characters can be
+    text = "\n\n".join(["Intro. " * 100, heading, ("word " * 319).strip()])
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+
+
+def test_a_heading_longer_than_a_label_still_begins_its_section() -> None:
+    long = "## How refunds are handled when " + "the goods come back late and " * 4 + "the box is gone"
+    text = "\n\n".join(["## Shipping", sentences(40, "ship"), long, sentences(40, "refund")])
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+    assert chunks[-1].label == one_line(long.removeprefix("## "), 100)  # cut, with an ellipsis
+
+
+@pytest.mark.parametrize(
+    ("opening", "inner", "closing"),
+    [("```bash", "~~~", "```"), ("~~~~", "```", "~~~~~"), ("   ````", "```", "````")],
+    ids=["backticks", "tildes", "longer-and-indented"],
+)
+def test_a_comment_in_a_code_block_is_not_a_heading(opening: str, inner: str, closing: str) -> None:
+    """Web pages and Markdown files show commands in fenced blocks: "# start the database" there names no section."""
+    code = "\n".join([opening, "# start the database", inner, "", "# run the migrations", closing])
+    text = "\n\n".join(["## Setup", sentences(20), code, sentences(60, "after")])
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+    assert {chunk.label for chunk in chunks} == {"Setup"}
+
+
+def test_a_fence_that_holds_a_whole_text_hides_no_heading() -> None:
+    """The web reader shows a plain text or Markdown file as one block of code (SCR-07): its headings still count."""
+    inside = "\n\n".join(["## Shipping", sentences(90, "ship"), "```sh\n# a comment\n```", "## Refunds", sentences(90)])
+    chunks = checked(cut(f"````\n{inside}\n````"))
+    assert {chunk.label for chunk in chunks[1:]} == {"Shipping", "Refunds"}
+    # A block that names its language is nobody's wrapper.
+    assert [chunk.label for chunk in cut("```bash\n# start the database\npnpm db:up\n```")] == [""]
+
+
 def test_the_label_of_a_part_wins_over_a_heading_in_it() -> None:
     assert cut("## Terms\n\nBe kind.", "Page 9") == [Chunk("Page 9", "## Terms\n\nBe kind.", 0, starts_run=True)]
 
@@ -171,6 +272,8 @@ _WORST = [
     "。",
     "# ",
     "## Title\n",
+    "```\n",
+    "~~~ sh\n",
     "\u0301",
     "\u200d",
     "ก",
@@ -223,12 +326,15 @@ def test_no_passage_is_ever_longer_than_it_may_be(seed: int) -> None:
 )
 def test_cutting_a_megabyte_takes_no_longer_than_its_length(piece: str) -> None:
     """A document's text is from outside: nothing in cutting it may grow faster than it (a quadratic step over a
-    megabyte takes hours; this bound is far above what a slow machine needs for a linear one)."""
+    megabyte takes hours; this bound is far above what a linear one needs)."""
     text = "a" + piece * (1_000_000 // len(piece)) + "a"
-    started = time.thread_time()
-    chunks = split_into_passages([("", text)])
-    content_hash([("", text)])
-    assert time.thread_time() - started < 20
+
+    def cut_and_hashed() -> list[Chunk]:
+        chunks = split_into_passages([("", text)])
+        content_hash([("", text)])
+        return chunks
+
+    chunks = within(20, cut_and_hashed)
     for chunk in chunks:
         assert chunk.text.strip()  # the embedding service refuses an empty text
         assert len(chunk.text) <= CHUNK_CHARACTERS

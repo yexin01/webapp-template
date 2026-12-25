@@ -3,16 +3,9 @@
 import { catchError, type ErrorInfo } from "next/error";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
+import { digestOf } from "@/lib/error-digest";
 import { reportError } from "@/lib/error-reporting";
 import { focusIn, useFocusAfterRender } from "@/ui/use-focus-after-render";
-
-/** The server's reference for what was thrown, if it has one. Anything can be thrown, so nothing is assumed. */
-function digestOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "digest" in error && typeof error.digest === "string") {
-    return error.digest;
-  }
-  return undefined;
-}
 
 type FallbackProps = {
   /** Called as Try again starts over, with the element that had focus if it was Try again, and null otherwise. */

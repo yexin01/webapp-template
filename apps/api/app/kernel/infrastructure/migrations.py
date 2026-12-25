@@ -26,10 +26,12 @@ import hashlib
 import logging
 import os
 import re
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 import psycopg
 from psycopg import sql
@@ -79,6 +81,10 @@ END $$;
 """
 _LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('app_schema_migrations', 0))"
 _LOCK_TIMEOUT = "5s"
+# No statement timeout for the runner's transactions, whatever the database or the role sets (Supabase caps its
+# migration role at two minutes): an index build or a backfill on a large table may run that long, and the wait for a
+# concurrent run is bounded by that run. Waits for table locks stay bounded by _LOCK_TIMEOUT.
+_NO_STATEMENT_TIMEOUT = "SET LOCAL statement_timeout = 0"
 _CONNECT_TIMEOUT_SECONDS = 10
 
 # The ledger of the Supabase CLI (``supabase db push``), which supabase/README.md forbids. Only its ``version``
@@ -197,9 +203,9 @@ def discover(directory: Path | None = None) -> list[Migration]:
             raise MigrationError(f"Migration file name must start with a numeric version: {path.name}")
         checksum = hashlib.sha256(path.read_bytes()).hexdigest()
         migrations.append(Migration(version, path, checksum))
-    versions = [m.version for m in migrations]
-    if len(versions) != len(set(versions)):
-        raise MigrationError("Duplicate migration versions found.")
+    counted = Counter(m.version for m in migrations)
+    if shared := [m.path.name for m in migrations if counted[m.version] > 1]:
+        raise MigrationError(f"Migrations share a version: {', '.join(shared)}. Give each its own.")
     return migrations
 
 
@@ -492,6 +498,7 @@ def migrate(url: str, directory: Path | None = None) -> list[str]:
     applied_now: list[str] = []
     with _connect(url, autocommit=True) as conn:
         with conn.transaction():
+            conn.execute(_NO_STATEMENT_TIMEOUT)
             conn.execute(_LOCK)
             conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
             conn.execute(_LEDGER_DDL)
@@ -502,19 +509,27 @@ def migrate(url: str, directory: Path | None = None) -> list[str]:
         if orphans := _orphans(files, ledger):
             logger.warning("%s", _orphans_warning(orphans))
         for migration in files:
-            with conn.transaction():
-                # Serializes concurrent runs; the ledger is re-read under the lock.
-                conn.execute(_LOCK)
-                if _is_applied(migration, _read_ledger(conn)):
-                    continue
-                text = migration.path.read_text(encoding="utf-8")
-                _refuse_invalid_index(migration, text, _invalid_indexes(conn))
-                conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")  # after the advisory lock
-                conn.execute(text)
-                conn.execute(
-                    "INSERT INTO public.app_schema_migrations (version, checksum) VALUES (%s, %s)",
-                    (migration.version, migration.checksum),
+            try:
+                with conn.transaction():
+                    # Serializes concurrent runs; the ledger is re-read under the lock.
+                    conn.execute(_NO_STATEMENT_TIMEOUT)
+                    conn.execute(_LOCK)
+                    if _is_applied(migration, _read_ledger(conn)):
+                        continue
+                    text = migration.path.read_text(encoding="utf-8")
+                    _refuse_invalid_index(migration, text, _invalid_indexes(conn))
+                    conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")  # after the advisory lock
+                    conn.execute(text)
+                    conn.execute(
+                        "INSERT INTO public.app_schema_migrations (version, checksum) VALUES (%s, %s)",
+                        (migration.version, migration.checksum),
+                    )
+            except psycopg.Error as error:
+                error.add_note(
+                    f"While applying {migration.path.name}. The files before it are applied; "
+                    "`migrate --plan` lists what is left."
                 )
+                raise
             applied_now.append(migration.path.name)
     return applied_now
 
@@ -585,4 +600,6 @@ def runtime_url_template(url: str, role: str = APP_LOGIN_ROLE) -> str | None:
     ref = str(params.get("user") or "").partition(".")[2] if pooled else ""
     number = TRANSACTION_POOLER_PORT if pooled else params.get("port")
     port = f":{number}" if number else ""
-    return f"postgresql://{role}{'.' + ref if ref else ''}:<password>@{host}{port}/{params.get('dbname') or ''}"
+    address = f"[{host}]" if ":" in host else host  # an IPv6 address
+    database = quote(str(params.get("dbname") or ""), safe="")
+    return f"postgresql://{role}{'.' + ref if ref else ''}:<password>@{address}{port}/{database}"

@@ -40,6 +40,6 @@ class NotificationRepository(Protocol):
     def turn_on(self, user_id: UUID, kind: str) -> None: ...
 
     def prune(self, read_before: datetime, all_before: datetime, limit: int) -> int:
-        """As the worker: delete up to ``limit``, oldest first, of those made before ``all_before`` and of the read
-        ones made before ``read_before``."""
+        """As the worker: delete up to ``limit`` of those made before ``all_before``, and then of the read ones made
+        before ``read_before``, oldest first. Fewer than ``limit`` means that none of either is left."""
         ...

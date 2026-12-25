@@ -33,7 +33,9 @@ The part that keeps requests away from your own network, `PublicHttp` (`apps/api
 | `SCRAPE_PAGES_GLOBAL_PER_DAY` | `5000` | Everyone together, 1 to 1,000,000 |
 | `SCRAPE_MAX_CONCURRENT_PAGES` | `4` | Reads in flight at once per API instance, 1 to 16 |
 
-`mock` needs no account at a provider: run `pnpm dev`, open `/scrape` and read `https://example.com/article`. The mock has that article, an empty page (`/empty`), a page that needs JavaScript (`/javascript`), no other page of `example.com`, and one sample article for every other host.
+`mock` needs no account at a provider: run `pnpm dev`, open `/scrape` and read `https://example.com/article`. The mock has that article (at `/` too), an empty page (`/empty`), a page that needs JavaScript (`/javascript`) and an overview (`/overview`), and no other page of `example.com`. It has a page of its own at `https://example.org/questions` and at `https://example.net/closer-look` too. Every other address reads as a sample page with a number made from the address: the same address reads the same every time, and two addresses read as two pages, so that whatever tells pages apart by their text can be tried. No page quotes its address.
+
+The overview and those two pages are the three addresses the mock of [web search](websearch.md) finds: what it finds can be opened here. <!-- pack:websearch -->
 
 To read real pages, set `SCRAPE_MODE=sandbox` in `.env`: the `direct` provider needs nothing else. Set `SCRAPE_USER_AGENT` to a name of your own product, so that a site can tell who reads it. For pages that draw themselves with JavaScript:
 
@@ -88,7 +90,7 @@ Content-Type: application/json
 }
 ```
 
-`source` is `sitemap`, or `links` when the site names no pages in a sitemap. At most 200 pages of the same host; `truncated` says there are more, or that not all of them could be read in time. A list counts as one page read, and is made by the API's own fetcher even with Firecrawl. It reads at most 10 sitemaps and makes at most 20 requests, redirects and `robots.txt` included, within the time of one read; a sitemap that leads to another host is left there.
+`source` is `sitemap`, or `links` when the site names no pages in a sitemap. At most 200 pages of the same host; `truncated` says there are more, or that not all of them were read: the time ran out, or a sitemap or the start page is longer than `SCRAPE_MAX_BYTES`. A list counts as one page read, and is made by the API's own fetcher even with Firecrawl. It reads at most 10 sitemaps and makes at most 20 requests, redirects and `robots.txt` included, within the time of one read; a sitemap that leads to another host is left there.
 
 | Status | `code` | When |
 |---|---|---|
@@ -120,7 +122,7 @@ A read that fails raises the errors of the table above. A `503 DEPENDENCY_UNAVAI
 
 A `429 BUDGET_EXCEEDED` is one person's day or everyone's: a job that reads for many people catches `OwnDayUsedUpError` (from `scrape.api`) first and goes on with the next person, and any other `BudgetExceededError` ends its run.
 
-The call blocks while the site answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does. A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`).
+The call blocks while the site answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does, and hold no request transaction: the router of a module from `pnpm new:module` opens one for each of its routes, so give this route a router of its own without it ([architecture.md](../architecture.md#data-access), Admission and threads). A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`).
 
 ### In the UI
 
@@ -170,6 +172,8 @@ files:
   apps/api/app/modules/scrape/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
+  apps/api/tests/deadlines.py
   apps/api/tests/public_web.py
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
@@ -181,11 +185,13 @@ tests:
   apps/api/tests/unit/test_scrape_firecrawl.py
   apps/api/tests/unit/test_scrape_markdown.py
   apps/api/tests/unit/test_scrape_markdown_safety.py
+  apps/api/tests/unit/test_scrape_mock.py
   apps/api/tests/unit/test_scrape_robots.py
   apps/api/tests/unit/test_scrape_service.py
   apps/api/tests/unit/test_scrape_sitemaps.py
   apps/api/tests/unit/test_text.py
   apps/api/tests/unit/test_web_address.py
+  apps/api/tests/waiting.py
 packages:
   anyio
   cryptography
@@ -206,7 +212,7 @@ Write or adapt these:
 | `modules/scrape/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `http = PublicHttp(user_agent)`, `direct = DirectReader(http, Robots(http, product_token), max_bytes=…, timeout_seconds=…)` (or `FirecrawlReader(api_key=…, http=http, robots=…, timeout_seconds=…)` to read), `SiteReader(direct)` to list a site, then `ScrapeService(reader, lister, limiter, clock, pages_per_user_per_minute=…, pages_per_user_per_day=…, pages_global_per_day=…, max_concurrent_pages=…)`. `MockReader(http)` is both in `mock`, `None` in `disabled`. Call `reader.close()` at shutdown, where there is a reader |
 | `modules/scrape/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving a `TenantContext`, request models that inherit `StrictInput`, and `await OwnThreads(places).run(lambda: …)` around `service.read(ctx, url)` and `service.list_pages(ctx, url)` |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
-| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
+| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts. Nothing you copy calls it: run the limiter's `prune(60)` once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
 | `tests/architecture/test_http_clients.py`, with an empty `tests/architecture/__init__.py` (optional; without that file: `No module named 'app'`) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else, which is how every request to a named address stays behind `public_http.py`. Put your source folders and your files in the lists at its top |
 | `modules/scrape/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
 | `modules/scrape/tools.py` (test: `tests/unit/test_scrape_model_tools.py`) | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete both if no model calls tools | <!-- pack:assistant -->
@@ -259,8 +265,11 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_public
 | A lying `Content-Length`, an encoding nobody offered, a broken stream | Refused, or cut and said so | `test_a_content_length_longer_than_the_body_is_refused`, `test_an_encoding_that_was_not_offered_is_refused`, `test_a_broken_compressed_body_is_refused` |
 | A lying `Content-Type`, or none | The first bytes decide; only HTML and text are read | `unit/test_scrape_direct.py`: `test_what_is_not_a_page_of_text_is_refused_whatever_it_calls_itself`, `test_html_is_read_as_html_whether_or_not_the_site_says_it_is` |
 | A missing or wrong character set | Byte order mark, header, `<meta>`, else UTF-8 with replacement | `unit/test_scrape_direct.py`: `test_the_character_set_is_the_one_the_page_is_written_in` |
-| An empty page that needs JavaScript | `needs_javascript`, not an empty page | `unit/test_scrape_direct.py`: `test_a_page_that_needs_javascript_is_reported_as_that` |
+| An empty page that needs JavaScript, or one whose only text is its menu | `needs_javascript`, not an empty page | `unit/test_scrape_direct.py`: `test_a_page_that_needs_javascript_is_reported_as_that`; `unit/test_scrape_markdown.py`: `test_a_page_of_scripts_whose_only_text_is_around_it_asks_for_javascript` |
+| A page cut before its text is reached | Said to be cut, not to need JavaScript or to have no text | `unit/test_scrape_markdown.py`: `test_a_page_cut_before_its_text_is_not_said_to_need_javascript`; `unit/test_scrape_direct.py`: `test_a_page_cut_at_the_byte_limit_before_its_text_is_not_said_to_need_javascript`; panel: "says when none of a page's text could be read" |
 | A page React sends in pieces (Next.js with a loading state) | The late pieces, sent hidden, are read, after the part that waits for them; nothing else that is hidden is | `unit/test_scrape_markdown.py`: `test_what_react_streamed_is_read`, `test_nothing_else_that_is_hidden_is_read`, `test_what_react_streamed_is_written_once` |
+| An anchor around the content that leads nowhere; list items inside an element of the site's own | Headings, lists and tables are kept; each item stays an item | `unit/test_scrape_markdown.py`: `test_an_anchor_that_links_nowhere_else_keeps_the_blocks_within_it`, `test_the_items_a_wrapper_holds_are_items_of_the_list_around_it` |
+| Another patch release of Python | A page is cut at the same place | `unit/test_scrape_markdown.py`: `test_where_a_page_is_cut_does_not_depend_on_when_the_parser_parses` |
 | Broken, deeply nested or huge HTML, a tag that never ends | Read as far as it goes, within bounds | `unit/test_scrape_markdown.py`: `test_broken_html_is_read_as_far_as_it_goes`, `test_a_deeply_nested_page_is_read_without_running_out_of_stack`, `test_a_tag_that_does_not_end_cannot_take_the_memory` |
 | The largest hostile inputs: one character or mark repeated | The work grows no faster than the text | `unit/test_scrape_cost.py` |
 | A tag that repeats an attribute, or a `<body>` inside something hidden | The first counts, and what is hidden stays hidden, as in a browser | `unit/test_scrape_markdown.py`: `test_of_a_repeated_attribute_the_first_counts_as_in_a_browser`, `test_a_body_inside_something_hidden_does_not_show_what_follows` |
@@ -271,12 +280,14 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_public
 | `<base href>` | Links are resolved against it | `unit/test_scrape_markdown.py`: `test_a_base_element_says_what_links_are_relative_to` |
 | A page's text that pretends to be Markdown, HTML or an image; hidden or reordering characters | Written as text; removed | `unit/test_scrape_markdown_safety.py`: `test_no_generated_page_writes_a_link_or_an_image_of_its_own`; `unit/test_scrape_markdown.py`: `test_nothing_that_hides_or_reorders_text_is_kept_and_an_emoji_is` |
 | `robots.txt`: none (`4xx`), failing (`5xx` or silence), redirected, huge | Read; not read; followed with the same checks; the first 500 KiB | `unit/test_scrape_robots.py`: `test_a_site_without_rules_to_give_allows_everything`, `test_a_site_that_fails_to_give_its_rules_is_not_read`, `test_a_redirect_of_robots_txt_to_a_private_address_is_refused_like_any_other`, `test_only_the_beginning_of_a_very_large_file_is_read` |
+| A `*` or `$` of an address that `robots.txt` writes as `%2A` or `%24`; another kind of line break in a comment; a cut file with CR line ends | Matched as the rule writes it; only CR and LF end a line; whole lines are kept | `unit/test_scrape_robots.py`: `test_a_star_or_dollar_of_an_address_is_matched_by_its_escape`, `test_only_carriage_returns_and_line_feeds_end_a_line`, `test_a_file_cut_off_in_the_middle_of_a_line_leaves_that_line_out` |
+| A sitemap or a start page longer than the byte limit | The list says there are more; one cut before any page does not say the site names none | `unit/test_scrape_sitemaps.py`: `test_a_list_from_a_sitemap_cut_at_the_byte_limit_says_there_are_more`, `test_links_of_a_start_page_cut_at_the_byte_limit_say_there_are_more`; panel: "says when the listing was cut before any page was found" |
 | A sitemap index, a compressed sitemap, a sitemap of another host, one with a `DOCTYPE` | Followed; unpacked within the limit; left out; not read | `unit/test_scrape_sitemaps.py`: `test_a_sitemap_index_is_followed_to_the_sitemaps_of_the_same_host`, `test_a_compressed_sitemap_is_read`, `test_addresses_of_other_hosts_and_of_no_web_page_are_left_out`, `test_a_sitemap_with_a_document_type_is_not_read_so_no_entity_can_grow` |
 | A sitemap in an encoding that cannot be read, or one that leads to another host; a site of many redirects | It names nothing; it is not followed there; at most 20 requests | `unit/test_scrape_sitemaps.py`: `test_a_sitemap_in_an_encoding_the_parser_cannot_use_is_no_sitemap`, `test_a_sitemap_that_leads_to_another_host_is_not_followed_there`, `test_one_listing_makes_at_most_20_requests_redirects_and_rules_included` |
 | What Firecrawl answers instead of a page | A page that is not there, a file, the site's failure or a key's refusal, each said as what it is | `unit/test_scrape_firecrawl.py`: `test_a_page_firecrawl_could_not_read_is_not_blamed_on_firecrawl`, `test_an_answer_of_firecrawl_that_is_no_page_says_what_it_means` |
 | Markup in what Firecrawl gives; an answer too large or encoded | The pack writes the Markdown from the HTML; refused unread | `unit/test_scrape_firecrawl.py`: `test_the_html_firecrawl_gives_is_written_by_the_pack_s_own_converter`, `test_an_answer_larger_than_the_limit_is_not_read_into_memory`, `test_a_compressed_answer_is_not_unpacked` |
 | A job must know whether the site failed or Firecrawl did | `ProviderUnavailableError` where Firecrawl cannot answer; a refused connection, a name that cannot be looked up, a broken `robots.txt`, the site's failure and our time running out are not that | `unit/test_scrape_firecrawl.py`: `test_a_site_that_cannot_be_reached_is_not_the_provider_s_failure`, `test_an_answer_of_firecrawl_that_is_no_page_says_what_it_means`, `test_a_connection_firecrawl_drops_without_an_answer_is_the_provider_s_failure`, `test_an_answer_still_arriving_when_our_time_is_up_is_the_page_s_failure`, `test_one_deadline_covers_the_checks_and_the_call` |
-| LinkedIn, Instagram, TikTok and X with Firecrawl | Never handed over | `unit/test_scrape_firecrawl.py`: `test_a_site_firecrawl_answers_from_data_brokers_is_never_handed_over` |
+| LinkedIn, Instagram, TikTok and X with Firecrawl | Never handed over, and counted against no limit | `unit/test_scrape_firecrawl.py`: `test_a_site_firecrawl_answers_from_data_brokers_is_never_handed_over`, `test_a_data_broker_address_is_refused_as_an_address_before_a_read_is_counted` |
 | An international host name | Put into the one form (`xn--`) that is checked and connected to | `test_an_address_is_put_into_one_form` |
 | A limit reached, or no free place | The site is not asked | `unit/test_scrape_service.py`: `test_each_user_has_a_number_of_pages_a_minute`, `test_reads_in_flight_are_bounded_and_a_refused_one_uses_no_allowance` |
 | One person reading all day | They stop at their own number for the day, and the others go on | `integration/test_scrape_routes.py`: `test_a_persons_day_of_pages_is_their_own_and_comes_back_with_the_next_one` |
@@ -292,9 +303,9 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_public
 
 ## Extend it
 
-- **Another provider:** a class in `adapters/` with `check_url(url)`, `read(url) -> PageContent` and `close()` (`ports.py`), a value in `ScrapeProviderName`, a branch in `_providers` in `module.py`. Put its fixed host in `architecture/test_http_clients.py` with the reason, give it the same address checks and `robots.txt` as `firecrawl.py` does, and write the facts it relies on, with the date read, in its docstring.
-- **More from a page** (its headings as a list, its date): add the field to `Document` in `markdown.py`, then to `PageContent`, `ScrapedPage` and `WebPage`, and run `pnpm contracts`.
-- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `service.py` before the site is asked.
+- **Another provider:** a class in `adapters/` with `check_url(url)`, `read(url) -> PageContent` and `close()` (`ports.py`), a value in `ScrapeProviderName`, a branch in `_providers` in `module.py`. If it has a key, require it in `settings.py`. Give `describe` in `module.py` its name and `probe.py` its check, or `/integrations` calls it the API's own fetcher, with no account to check. Put its fixed host in `architecture/test_http_clients.py` with the reason, give it the same address checks and `robots.txt` as `firecrawl.py` does, and write the facts it relies on, with the date read, in its docstring.
+- **More from a page** (its headings as a list, its date): add the field to `Document` in `markdown.py`, then to `PageContent`, `ScrapedPage` and `WebPage`, hand it on where each of the four is built (`markdown.py`, `direct.py`, `firecrawl.py`, `mock.py`, `service.py`, `_page` in `routes.py`), and run `pnpm contracts`.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, passed to `ScrapeService` in `module.py`, and the check in `service.py` before the site is asked.
 - **Another request of an address a user gave** (a webhook test, a picture): `PublicHttp.get`, never a client of your own.
 
 ## Limits and cost

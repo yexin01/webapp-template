@@ -39,7 +39,7 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 | `FILES_EXTRACT_SECONDS` | `60` | For reading one file's text, 1 to 240. Keep it at least 120 under the longest a function may run (180 or less where that is 300 s): the reading starts up to 60 seconds after the response and also waits for the store |
 | `FILES_LOCAL_DIR` | | `mock` only: the folder. Empty: one under the system's temporary folder |
 
-`mock` needs no account at a provider: run `pnpm dev`, open `/files` and upload. The mock's signed addresses point at the API's own origin (through the web app's `/api/v1/…` rewrite), so no store origin is needed.
+`mock` needs no account at a provider: run `pnpm dev`, open `/files` and upload. The mock's signed addresses point at the web app's own origin (`APP_BASE_URL`), whose `/api/v1/…` rewrite hands them to the API, so no store origin is needed.
 
 **In an app as shipped, run the job `drain-outbox` every minute** (or every few minutes) if your plan allows it. Reading a file, and deleting a deleted one's object, are slow events of the outbox ([which events wait for which](../operations.md#outbox)): after a response they run when one of the four places for slow events on that instance is free. One left over is taken by a run that is going, by a later request that records an event, or by the job, which takes slow events after every other. Until then the file stays `processing`, as it does when a reading failed and waits for its retry. As shipped the job runs once a day, so a file can stay like that for a day; from ten minutes after it was added, its row says that reading is taking longer than usual, that it is tried again by itself and that nothing has to be done ([Scheduled jobs](../operations.md#scheduled-jobs)). On a laptop: `cd apps/api && uv run python -m app.cli job drain-outbox`.
 
@@ -71,6 +71,7 @@ What follows was read on 2026-12-22 in the stores' documentation and, where it s
 | `FILES_S3_REGION` | the bucket's | `auto` | the project's | any, unless the server is configured with one |
 | A copy conditional on the object's ETag | yes | yes | yes | yes |
 | A download address can ask for `attachment` | yes | **not documented** | yes (source) | yes (source) |
+| A kept object says `attachment` itself | yes | yes | **no** (source, read 2026-12-25) | yes (source, read 2026-12-25) |
 
 **AWS S3.** Create a bucket and leave public access blocked. Put the JSON above in the bucket's CORS setting (the console takes JSON only). Make an IAM access key with this policy, for this bucket only:
 
@@ -95,7 +96,7 @@ What follows was read on 2026-12-22 in the stores' documentation and, where it s
 ### Check it
 
 1. `pnpm check:setup` (it contacts a store only when `FILES_MODE` is `sandbox`) or `/integrations` when signed in: the check writes, reads, copies and deletes a small object, verifies that a copy conditional on an ETag is refused for another object, reads its object back through a signed download address and fails when the answer is not an attachment, and reads a small text in the process that reads files.
-2. In the app, upload one file and then **download it**: the browser must save it, not open it. The object that is kept says `application/octet-stream` and `Content-Disposition: attachment` itself, and a download address asks for both once more (`response-content-type`, `response-content-disposition`, with the file's name), so a store that ignores what an address asks still sends an attachment, without the name.
+2. In the app, upload one file and then **download it**: the browser must save it, not open it. The object that is kept says `application/octet-stream` and `Content-Disposition: attachment` itself, and a download address asks for both once more (`response-content-type`, `response-content-disposition`, with the file's name), so a store that ignores what an address asks still sends an attachment, without the name. One store keeps no `Content-Disposition` on the copy (Supabase Storage, in the table above): there the object's `application/octet-stream` and what the address asks make it a download.
 
 ### HTTP
 
@@ -151,7 +152,7 @@ The answer is the file (`200`), now `processing`. Read it again until it is `rea
 | `404` | `NOT_FOUND` | No such file for this user or organization |
 | `409` | `CONFLICT` | No space left; 50 uploads under way; the bytes have not arrived, the address expired, or what arrived is not what was declared; the upload is not complete (download) |
 | `422` | `VALIDATION_FAILED` | A field outside its bounds |
-| `429` | `RATE_LIMITED` | Uploads a minute or a day, completions a minute, or no free place; `Retry-After` |
+| `429` | `RATE_LIMITED` | Uploads a minute or a day; the user's writes a minute (`WRITES_PER_USER_PER_MINUTE`: declaring, completing, downloading and deleting each count); or no free place; `Retry-After` |
 | `503` | `NOT_CONFIGURED` | `FILES_MODE=disabled`, or the store refused the key or the request |
 | `503` | `DEPENDENCY_UNAVAILABLE` | The store did not answer: send the completion again |
 
@@ -238,6 +239,8 @@ files:
   apps/api/app/modules/files/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
+  apps/api/tests/deadlines.py
   apps/api/tests/files_documents.py
   apps/api/tests/files_s3_stub.py
   apps/api/tests/frozen_clock.py
@@ -253,10 +256,11 @@ tests:
 packages:
   anyio
   cryptography
+  httpcore>=1.0.9,<2
   httpx>=0.28,<0.29
   psycopg[binary]>=3.3,<3.4
   pydantic>=2.14,<3
-  pypdf>=7.2,<8
+  pypdf>=7.3.1,<8
   pytest>=9.1,<10
 web files:
   apps/web/src/features/files/use-leave-warning.ts
@@ -271,10 +275,10 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/files/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without the endpoint, bucket and keys in `sandbox` or `live`. Refuse a `FILES_S3_ENDPOINT` that is not `https` (`http` only to `localhost`, `127.0.0.1` or `::1`) or holds credentials, a query or a fragment: the files and their signed addresses would cross the network in the clear. Refuse a bucket, region or key ID with a slash or a space: each is part of an address |
-| `modules/files/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps`, `API_PREFIX` | `store = S3FileStore(endpoint=…, region=…, bucket=…, access_key_id=…, secret_access_key=…, clock=clock)` (`LocalFileStore(directory=…, public_url=…, clock=clock)` for `mock`, `DisabledFileStore()`), then `FileService(tx, store, ChildProcessExtractor(timeout_seconds=…), limiter, clock, FileLimits(…), NoopNotifier(kinds))`. `NoopNotifier`, of `app/kernel/notices.py`, tells nobody; it takes `kinds = NoticeKinds()` with `kinds.register([FILE_FAILED_NOTICE])`. Hand in your own `notify(Notice)` instead to tell an uploader of a file that cannot be read. Run `service.sweep` once a day and close the S3 store at shutdown |
+| `modules/files/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps`, `API_PREFIX` | `store = S3FileStore(endpoint=…, region=…, bucket=…, access_key_id=…, secret_access_key=…, clock=clock)` (`LocalFileStore(directory=…, public_url=…, clock=clock)` for `mock`, with `public_url` the address the browser reaches its route at; `DisabledFileStore()` for `disabled`, and then `available=False` to `FileService`), then `FileService(tx, store, ChildProcessExtractor(timeout_seconds=…), limiter, clock, FileLimits(…), NoopNotifier(kinds))`. `NoopNotifier`, of `app/kernel/notices.py`, tells nobody; it takes `kinds = NoticeKinds()` with `kinds.register([FILE_FAILED_NOTICE])`. Hand in your own `notify(Notice)` instead to tell an uploader of a file that cannot be read. Run `service.sweep` once a day and close the S3 store at shutdown |
 | `modules/files/routes.py` | `AuthDeps`, `errors`, the idempotency dependencies, the page cursors, `request_context`, FastAPI and `anyio` | Your router. A completion waits for the store, so run it on `OwnThreads`, as `build_completion_router` does. For `mock` the router also takes the upload, up to `FILES_MAX_BYTES`, and serves the download: the `PUT` and the `GET` on the address `LocalFileStore` signs |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
-| The queue | `tx.record(event)` and a `Subscription` | A queue that retries and calls `service.extract(delivered)` for each `FileUploaded`, `service.delete_objects(delivered)` for each `FileDeleted` and `service.tell_failed(delivered)` for each `FileFailed`, where `delivered.event` is that event and `delivered.attempts` counts the tries. The first two wait for the store: keep them off your request threads |
+| The queue | `tx.record(event)` and a `Subscription` | A queue that retries and calls `service.extract(delivered)` for each `FileUploaded`, `service.delete_objects(delivered)` for each `FileDeleted` and `service.tell_failed(delivered)` for each `FileFailed`, where `delivered.event` is that event and `delivered.attempts` counts the tries, this one included. `FileLimits.outbox_max_attempts` is the number your queue stops at: on that try a file that still cannot be read is marked failed. A `PutOffError` (files are turned off) is no try: run the handler again at its `until`. The first two wait for the store: keep them off your request threads |
 | The transactions and `supabase/migrations/20261222000200_files.sql` | `adapters/repository.py` asks a psycopg connection; the migration names the template's users, organizations, roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgFileRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: the owner filters every query |
 | The limiter | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)`, or `rate_limit.py` with a store of counters your instances share, and `prune(60)` of it once a day, or the counts pile up |
 | `modules/files/tools.py` | `StrictInput` through `kernel/http/schemas.py` and the model tools of `kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, leave it out, with its test `tests/integration/test_files_model_tools.py` and the lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
@@ -294,7 +298,7 @@ The web part, apart from `use-leave-warning.ts`:
 |---|---|---|
 | `features/files/upload.ts`, `upload-queue.ts`, `describe.ts` and `xhr.testing.ts` | The generated types, `ApiError`, `hasCode` and `formErrors`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your types and error type: `upload-queue.ts` needs only the calls of its port |
 | `lib/api/use-processing-refresh.ts`, a hook of the core that `/files` asks with | `useApi` and `hasCode` | Your own asking again while a file is read |
-| The rest of `features/files/` and `app/files/page.tsx` | React; `useApi`, the paged list, the list panel and state helpers, `TenantScope`, the shared classes | Your own list and calls |
+| The rest of `features/files/` and `app/files/page.tsx` | React, `next/link` and `usePathname`; `useApi`, `useAction`, the paged list, the list panel, focus and state helpers, `PanelBoundary`, `TenantScope`, `presentError`, `signInUrlFor`, the shared classes | Your own list and calls |
 
 Tests that stay behind, and what to test in their place:
 
@@ -337,6 +341,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_it` |
 | The same file twice | Not added while it is uploading; added again once it failed or is done | queue: "does not add the same file twice, and adds it again once it has failed or is done"; panel: "does not take the same file twice" |
 | An empty file | Not added | queue: "does not add a file that is empty" |
+| A text file with a stray byte, or a last character cut off | Read as UTF-8 with that byte shown as `�`; a file that mostly is not UTF-8 is read as Windows-1252, or as an HTML page declares | `unit/test_files_extraction.py`: `test_text_is_read_in_the_encoding_its_bytes_show` |
 | A date, a time, a percentage or a price in a spreadsheet | Read as its sheet shows it, by the cell's style (`xl/styles.xml`, read within the same bounds); without a style to go by, the number as stored, a decimal to 15 digits | `unit/test_files_extraction.py`: `test_a_number_reads_as_its_sheet_shows_it`, `test_a_total_that_a_formula_worked_out_reads_as_it_is_meant`, `test_without_a_style_to_go_by_a_number_is_read_as_it_is`, `test_more_styles_than_a_workbook_has_are_not_kept_and_the_work_grows_with_the_text` |
 | A drop of a folder, or of text | Said; the files beside a folder are taken | panel: "takes the files of a drop, and says that a folder in it cannot be uploaded" |
 | No store (`FILES_MODE=disabled`) | The page says who sets what instead of offering an upload; what is stored stays listed, with its text and Delete; a file still to be read says that its text is read once files are on again, and the page does not ask about it | panel: "says so where files would be added", "keeps what is stored listed", "says of a file still to be read what would get it read"; `integration/test_files_api.py`: `test_disabled_refuses_what_needs_the_store_and_keeps_the_rest` |
@@ -355,17 +360,19 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | A reading that failed once and waits for its retry | Ten minutes after the file was added, its row says that it is taking longer than usual and that nothing has to be done | panel: "says, ten minutes after it was added, that it takes longer than usual and needs nothing done" |
 | Two files of one name | Buttons are described by the size; the question before a deletion gives size and date | panel: "tells two files of one name apart, by their size on the buttons and in the question" |
 | A file name that is markup | Shown as text | panel: "names a file as text, never as markup" |
-| A name that is a path, or has control or reordering characters | Refused | `unit/test_files_domain.py`: `test_a_name_that_could_mislead_or_escape_is_refused` |
+| A name that is a path, has control or reordering characters, or shows nothing (a combining mark alone, the blank braille pattern) | Refused | `unit/test_files_domain.py`: `test_a_name_that_could_mislead_or_escape_is_refused` |
+| A page, a sheet or a whole document of which nothing can be seen (joiners, accents with no letter, the blank braille pattern) | The page or sheet is no part and counts no characters; a file of nothing else is `unsupported` with `no_text`, as a scanned PDF is | `unit/test_files_extraction.py`: `test_a_text_of_which_nothing_is_seen_is_unsupported`, `test_a_part_of_which_nothing_is_seen_is_not_kept_or_counted` |
 | An upload address still valid after completion | Cannot change the file | `integration/test_files_api.py`: `test_an_upload_address_that_is_still_valid_cannot_change_a_completed_file` |
 | A file, or a list of files, longer than one result of the assistant's tools | `read_file` gives a portion of at most 18,000 characters as JSON, never cutting a letter from its marks, and says where to go on in `next_part` and `next_character`; `list_files` lists the newest that fit and says `has_more` | `integration/test_files_model_tools.py`: `test_a_file_is_read_to_its_end_with_nothing_skipped_and_nothing_twice`, `test_what_the_tools_return_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 | The object replaced between the check and the copy | Not taken | `integration/test_files_api.py`: `test_an_object_replaced_between_the_check_and_the_copy_is_not_taken` |
 | Completing twice | One completion | `integration/test_files_api.py`: `test_completing_twice_is_one_completion` |
 | A hostile document: a bomb, entity expansion, a macro | `unsupported` or `failed` with a code, within the bounds | `unit/test_files_extraction.py`: `test_a_zip_bomb_stops_at_the_decompression_bound`, `test_xml_with_a_document_type_or_entities_is_refused`, `test_a_macro_document_is_unsupported` |
-| A PDF whose character map is built to take memory | `too_large`. pypdf 7.2 counts the entries of a line before it splits it; what pypdf still splits before it counts (before 7.3.1, the whole map at every `<`) is stopped by the reading process's memory limit, on Linux only | `unit/test_files_extraction.py`: `test_a_line_of_millions_in_a_character_map_is_not_split_whole`; `unit/test_files_extractor.py`: `test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large` (Linux) |
+| A PDF whose character map is built to take memory | `too_large`. pypdf counts a map's entries before it splits a line (7.2) or cuts the map at every `<` (7.3.1) | `unit/test_files_extraction.py`: `test_a_line_of_millions_in_a_character_map_is_not_split_whole`, `test_a_character_map_is_counted_before_it_is_cut` |
 | A PDF over 75 MB with a broken cross-reference table | `failed`: pypdf repairs a table only up to 75 MB, so the file is damaged or too large, by how its table is broken. Only `FILES_MAX_BYTES` above 75,000,000 lets such a file in | `unit/test_files_extraction.py`: `test_a_pdf_without_its_table_is_repaired_only_up_to_75_mb` |
 | Memory that runs out while a file is read, also where a library catches it and goes on | `too_large`, never read with a part missing. On Linux so is a reading that came within 4 MiB of its memory limit, whether or not anything said so | `unit/test_files_extractor.py`: `test_memory_that_runs_out_and_is_caught_is_still_too_large`; on Linux `test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large` and `test_a_reading_that_came_to_the_memory_limit_is_too_large_though_nothing_was_raised` |
 | No process can read a file | Retried, then `processing_failed`; the file stays | `integration/test_files_api.py`: `test_where_no_child_can_be_started_the_file_waits_and_is_then_marked_failed` |
 | The store is down | A completion answers `503`; reading and deleting are retried | `integration/test_files_api.py`: `test_a_store_that_fails_leaves_the_upload_to_be_completed_again`, `test_a_deletion_while_the_store_is_down_is_retried_soon` |
+| A `404` that names no missing object (an endpoint with the wrong path, a proxy) | Refused, never taken for gone: a deletion stays queued and is tried again | `unit/test_files_s3.py`: `test_a_404_that_names_no_missing_key_is_not_taken_for_gone` |
 | Another user's or organization's file | `404`, and no row is visible to the database role | `integration/test_files_api.py`: `test_one_owners_files_are_not_found_by_another`; `integration/test_files_rls.py`: `test_a_request_reads_its_own_owners_files_and_text_only` |
 | A download | An attachment with a safe name; the page follows only `http(s)` addresses | `unit/test_files_s3.py`: `test_a_download_address_downloads_and_never_displays`; panel: "follows no address that is not a web one" |
 | A download address that arrives after the page was left, another workspace chosen, or a sign-out | No download starts | panel: "starts no download whose address arrives after %s" |
@@ -378,9 +385,9 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 
 ## Extend it
 
-- **Another store:** any S3-compatible one needs no code. A different kind: a class with the methods of `FileStore` (`ports.py`) and a mode or a provider setting in `settings.py`.
-- **Another file type:** its declared type in `DECLARED_TYPES` (`domain.py`) and a reader in `adapters/extraction/`, with hostile-file tests.
-- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `service.py` before the address is signed.
+- **Another store:** any S3-compatible one needs no code. A different kind: a class with the methods of `FileStore` (`ports.py`), a mode or a provider setting in `settings.py`, and a branch in `_store` in `module.py`, where `describe` and the closing at shutdown know the S3 store alone. The browser sends to it with a `PUT` and the headers `upload_url` gives (`UploadTarget` in `routes.py`); name its origin in `NEXT_PUBLIC_FILES_ORIGIN`.
+- **Another file type:** its declared type in `DECLARED_TYPES` (`domain.py`), a reader in `adapters/extraction/` and its branch in `extract` (that folder's `__init__.py`), which chooses by the file's bytes, not by the declared type, with hostile-file tests.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, passed to `FileLimits` in `module.py`, and the check in `service.py` before the address is signed.
 - **Using files elsewhere:** subscribe to `FileReady` and read with `FileService.read_text` in your handler.
 
 ## Limits and cost

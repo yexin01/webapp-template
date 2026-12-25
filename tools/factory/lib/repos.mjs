@@ -95,6 +95,17 @@ function repoFolderOf(home, dir) {
 }
 
 /**
+ * The name under which the data directory keeps what belongs to the folder `top`, the top of a working tree: that of
+ * the stored repository whose checkout it is, or whose data folder holds it, else the name its folder gives. No git
+ * is run, so a `.git` that leads nowhere is named too, and left to whoever reads it to refuse.
+ */
+export function repoNameAt(home, top) {
+  const folder = repoFolderOf(home, top);
+  if (folder !== null && readRepoInfo(repoLayout(home, folder).repoJson) !== null) return folder;
+  return storedRepos(home).find((info) => sameFolder(info.checkout, top))?.name ?? safeName(path.basename(top));
+}
+
+/**
  * The repository `name`, when it is given; else the one that the folder `cwd` belongs to: its checkout or a folder in
  * it, or its data folder (the clone, a worktree, a feature's folder). Any stored entry counts, registered or not.
  * A checkout the factory has no entry for comes back as `{registered: false, name, checkout}` (the name made from
@@ -167,8 +178,14 @@ export function ensureClone({ home, checkout, name, mainBranch, env }) {
   if (inspectClone({ clone, checkout, name, env })) return { clone, created: false };
   requireBranch(checkout, mainBranch, env);
   mkdirSync(path.dirname(clone), { recursive: true });
+  // Made under another name and moved into place, as the agents' repository is. A clone that was killed half way (out
+  // of memory, the machine stopped) would else be taken for the whole one, its working tree short of files, the
+  // committed configuration among them.
+  const making = `${clone}.new`;
+  rmSync(making, { recursive: true, force: true });
   // the one place that names the branch short: `--branch` takes a branch before a tag of the same name
-  gitOk(["--no-optional-locks", "clone", "--no-local", "--single-branch", "--origin", OWNER_REMOTE, "--branch", mainBranch, "--", checkout, clone], { cwd: path.dirname(clone), env });
+  gitOk(["--no-optional-locks", "clone", "--no-local", "--single-branch", "--origin", OWNER_REMOTE, "--branch", mainBranch, "--", checkout, making], { cwd: path.dirname(clone), env });
+  renameSync(making, clone);
   return { clone, created: true };
 }
 
@@ -413,14 +430,19 @@ function planConfig({ home, name, top, layout, sets }) {
   if (source === "committed" && sets.length > 0) {
     throw new FactoryError("--set cannot change a configuration that is committed in the repository", { hint: "edit .factory/config.json in the checkout instead" });
   }
+  const check = (config) => {
+    const problems = validateRepoConfig(config);
+    if (problems.length > 0) {
+      throw new FactoryError(`the configuration of ${name} has problems: ${problems.join("; ")}`, { hint: FIX_FOR[source](layout.config) });
+    }
+  };
+  // a file that holds no object has nothing to fill in, or to lay a --set over: it is refused as it is
+  if (loaded === null || typeof loaded !== "object" || Array.isArray(loaded)) check(loaded);
   const lacking = source === "data" ? missingSafety(layout.config) : [];
   const proposed = lacking.length === 0 ? {} : proposeRepoConfig(top, { name });
   const complete = { ...loaded, ...Object.fromEntries(lacking.map((key) => [key, proposed[key]])) };
   const config = sets.reduce((current, [key, raw]) => setPath(current, key, raw), complete);
-  const problems = validateRepoConfig(config);
-  if (problems.length > 0) {
-    throw new FactoryError(`the configuration of ${name} has problems: ${problems.join("; ")}`, { hint: FIX_FOR[source](layout.config) });
-  }
+  check(config);
   const write =
     source === "defaults"
       ? `write the configuration ${layout.config} (proposed from the checkout's files)`

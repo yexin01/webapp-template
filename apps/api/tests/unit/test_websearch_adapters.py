@@ -438,6 +438,8 @@ class TestExa:
         ("status", "tag", "error", "calls"),
         [
             (400, "INVALID_REQUEST_BODY", InvalidRequestError, 1),
+            (400, "NUM_RESULTS_EXCEEDED", ProviderRejectedError, 1),  # the plan allows fewer results
+            (400, "FEATURE_UNAVAILABLE_IN_REGION", ProviderRejectedError, 1),
             (401, "INVALID_API_KEY", ProviderRejectedError, 1),
             (402, "NO_MORE_CREDITS", BudgetExceededError, 1),
             (402, "API_KEY_BUDGET_EXCEEDED", BudgetExceededError, 1),
@@ -572,6 +574,22 @@ class TestCalls:
         """WEB-06."""
         raised, _ = fails("tavily", lambda: httpx.Response(200, content=content))
         assert type(raised) is DependencyUnavailableError
+
+    @pytest.mark.parametrize(
+        "results",
+        [["https://example.com/a"], [{"link": "https://example.com/a", "title": "A"}], [{"url": None}, 5]],
+        ids=["strings", "the address under another name", "no address"],
+    )
+    def test_a_list_whose_items_have_no_address_is_an_outage(self, results: list[Any]) -> None:
+        """WEB-06: a provider that changes the shape of its items is noticed, not read as "nothing found"."""
+        raised, made = fails("tavily", lambda: httpx.Response(200, json={"results": results}))
+        assert (type(raised), made) == (DependencyUnavailableError, 1)
+
+    def test_an_item_with_an_address_that_cannot_be_shown_is_dropped_without_a_fuss(self) -> None:
+        """WEB-04: such an address is the page's, and the answer is a search's."""
+        answer = {"results": [{"url": "ftp://example.com/a"}, {"title": "no address"}]}
+        with stub_server(lambda _r: (200, answer)) as stub:
+            assert engine("tavily", stub.url).search(WebSearch(query="x")) == ()
 
     def test_the_client_is_closed_with_the_adapter(self) -> None:
         built = engine("tavily")

@@ -230,6 +230,18 @@ def test_the_largest_texts_are_read_in_parts_on_the_mock(harness: Harness) -> No
     assert run(harness, alice, "redact", text="9" * 200_000).status_code == 200
 
 
+def test_the_most_fields_with_the_most_choices_are_read(make_harness: Callable[..., Harness]) -> None:
+    """TXT-02: the bounds themselves are inside: 30 fields, each a choice of 50 values."""
+    names = [f"field_{number}" for number in range(30)]
+    values = [f"choice {number}" for number in range(50)]
+    model = ScriptedChatModel(says(json.dumps(dict.fromkeys(names))))
+    h = make_harness(chat_model=model)
+    fields = [{"name": name, "type": "choice", "values": values} for name in names]
+    answered = run(h, member(h), "extract", fields=fields)
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["values"] == dict.fromkeys(names)
+
+
 # -- Who may call ----------------------------------------------------------------------------------------------------
 
 

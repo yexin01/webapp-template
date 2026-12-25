@@ -26,6 +26,7 @@ If you were asked to build a feature with this repository as the reference, read
 - [Scholarly works](docs/features/scholar.md): OpenAlex, Crossref or Semantic Scholar behind one port, a lookup by DOI, and citations as BibTeX, RIS, CSL-JSON or APA <!-- pack:scholar -->
 - [Search over the app's rows](docs/features/app-search.md): one box on every signed-in page finds what the person may list, in every module <!-- pack:app-search -->
 - [Text tools](docs/features/nlp.md): a text summarized, sorted into labels, read for fields or translated by the language model with every answer checked, and redacted by pattern without a model <!-- pack:nlp -->
+- [Public pages for search engines](docs/features/seo.md): robots.txt, a sitemap, canonical addresses, social cards and JSON-LD for the public pages, with crawlers asked to leave what is behind the sign-in alone and only a production build indexed at all <!-- pack:seo -->
 - [First steps](docs/features/first-steps.md): what a new user does first, as a list on the dashboard that knows what is done, and how a module adds its step <!-- pack:first-steps -->
 - [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->
 - [Stripe](docs/integrations.md#stripe): Free and Pro subscriptions, a customer portal and a paywall <!-- pack:stripe -->

@@ -112,7 +112,7 @@
             "type": "string"
           },
           "title": {
-            "description": "Plain text on one line, at most 200 characters, written by whoever named the row",
+            "description": "Plain text on one line, at most 200 characters, written by whoever named the row; Untitled when that shows nothing",
             "title": "Title",
             "type": "string"
           },
@@ -141,6 +141,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 20,
             "title": "Kinds",
             "type": "array"
           },
@@ -419,6 +420,7 @@
             "items": {
               "$ref": "#/components/schemas/ClassifyLabel"
             },
+            "maxItems": 50,
             "title": "Labels",
             "type": "array"
           },
@@ -558,11 +560,16 @@
           },
           "document": {
             "$ref": "#/components/schemas/DocumentOut"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
           "document",
-          "already_added"
+          "already_added",
+          "truncated"
         ],
         "title": "CreatedDocument",
         "type": "object"
@@ -906,6 +913,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 50,
             "title": "Values",
             "type": "array"
           }
@@ -924,6 +932,7 @@
             "items": {
               "$ref": "#/components/schemas/ExtractField"
             },
+            "maxItems": 30,
             "title": "Fields",
             "type": "array"
           },
@@ -2457,6 +2466,7 @@
             "items": {
               "$ref": "#/components/schemas/RedactionKind"
             },
+            "maxItems": 5,
             "title": "Kinds",
             "type": "array"
           },
@@ -2559,6 +2569,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 100,
             "title": "Documents",
             "type": "array"
           },
@@ -2697,6 +2708,7 @@
             "items": {
               "$ref": "#/components/schemas/ScholarCitedWork"
             },
+            "maxItems": 50,
             "title": "Works",
             "type": "array"
           }
@@ -2786,6 +2798,7 @@
             "items": {
               "$ref": "#/components/schemas/ScholarCitedAuthor"
             },
+            "maxItems": 50,
             "title": "Authors",
             "type": "array"
           },
@@ -4052,7 +4065,7 @@
             "type": "array"
           },
           "query": {
-            "description": "1 to 400 characters once control characters are removed and each run of whitespace is one space. The search provider receives it. Brave is sent the first 75 words only.",
+            "description": "1 to 400 characters once control characters are removed and each run of whitespace is one space; at least one of them must be visible. The search provider receives it. Brave is sent the first 75 words only.",
             "maxLength": 4000,
             "minLength": 1,
             "title": "Query",
@@ -4583,7 +4596,7 @@
     }
   },
   "info": {
-    "description": "Every operation lives under `/api/v1`, and every request and response body is JSON.\n\n**Authentication.** An operation with the `bearerAuth` requirement needs `Authorization: Bearer <token>`, where the token is a Clerk session token; cookies are not accepted. Without a valid token it answers 401 with `WWW-Authenticate: Bearer`, except that a body it cannot read is refused first, before the token is checked: 413 when it is larger than the limit, 400 when it is not UTF-8, 422 when its JSON does not parse. The two webhooks are authenticated by their provider's signature on the raw body instead.\n\n**Errors** are problem details (RFC 9457) sent as `application/problem+json`: a stable `code` from `ErrorCode`, a `detail` written for people, and the `request_id`. A 422 also lists the invalid fields in `errors` (at most 20; `errors_truncated` is then true). Codes may be added within `/api/v1`: treat a code you do not know by the status.\n\n**Request IDs.** Every response carries `X-Request-ID`. A request may send its own (8 to 64 letters, digits, `.`, `_` or `-`); otherwise the API assigns one. Quote it when you report a problem.\n\n**Pages.** An operation that pages its results answers `items` and `next_cursor`: send that value as `cursor` for the next page, until it is null. `limit` is 1 to 100.\n\n**Limits.** A 429 carries `Retry-After`, in seconds. Any operation may answer 413 for a body larger than the configured limit (1,000,000 bytes by default) and 500 for an unexpected failure, both as problems.\n\n**Versioning.** `info.version` raises its leading non-zero component when a change breaks a client of the previous version. Operations, optional inputs, and response fields may be added within `/api/v1`.",
+    "description": "Every operation lives under `/api/v1`, and every request and response body is JSON.\n\n**Authentication.** An operation with the `bearerAuth` requirement needs `Authorization: Bearer <token>`, where the token is a Clerk session token; cookies are not accepted. Without a valid token it answers 401 with `WWW-Authenticate: Bearer`, except that a body it cannot read is refused first, before the token is checked: 413 when it is larger than the limit, 400 when it is not UTF-8, 422 when its JSON does not parse. The two webhooks are authenticated by their provider's signature on the raw body instead.\n\n**Errors** are problem details (RFC 9457) sent as `application/problem+json`: a stable `code` from `ErrorCode`, a `detail` written for people, and the `request_id`. A 422 also lists the invalid fields in `errors` (at most 20; `errors_truncated` is then true). Codes may be added within `/api/v1`: treat a code you do not know by the status.\n\n**Request IDs.** Every response carries `X-Request-ID`. A request may send its own (8 to 64 letters, digits, `.`, `_` or `-`); otherwise the API assigns one. Quote it when you report a problem.\n\n**Pages.** An operation that pages its results answers `items` and `next_cursor`: send that value as `cursor` for the next page, until it is null. `limit` is 1 to 100.\n\n**Limits.** A 429 carries `Retry-After`, in seconds. Any operation may answer 413 for a body larger than the configured limit (1,000,000 bytes by default) and 500 for an unexpected failure, both as problems. A body holds at most 1,000 list items and object members in all, unless its operation says more: past that the answer is one 422.\n\n**Versioning.** `info.version` raises its leading non-zero component when a change breaks a client of the previous version. Operations, optional inputs, and response fields may be added within `/api/v1`.",
     "license": {
       "identifier": "Apache-2.0",
       "name": "Apache-2.0"

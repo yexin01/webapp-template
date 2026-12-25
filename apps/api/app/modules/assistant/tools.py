@@ -35,5 +35,6 @@ def build_model_tools(clock: Clock) -> list[ModelTool]:
             input=CurrentTime,
             requirement=ASSISTANT_USE,
             run=current_time,
+            untrusted=False,  # nobody else wrote a word of it
         )
     ]

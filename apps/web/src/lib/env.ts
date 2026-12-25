@@ -4,8 +4,10 @@
  * Next.js inlines each `process.env.NEXT_PUBLIC_*` read below at build time.
  * NEXT_PUBLIC_APP_ENV and the NEXT_PUBLIC_*_ENABLED flags are derived from
  * server settings by next.config.ts. Every value was validated when
- * next.config.ts loaded (see env.server.ts), so this module only types them.
- * Server-only settings belong in env.server.ts, never here.
+ * next.config.ts loaded (see env.server.ts), so this module only types them,
+ * after trimming what a pasted or piped value may carry around it: the server
+ * validates each value without it. Server-only settings belong in
+ * env.server.ts, never here.
  */
 
 export const APP_ENVS = ["local", "test", "preview", "production"] as const;
@@ -26,20 +28,25 @@ export type PublicEnv = Readonly<{
   // pack:stripe:end
   analytics: Readonly<{ enabled: boolean; key: string; host: string }>; // pack:posthog
   errorReporting: Readonly<{ enabled: boolean; dsn: string }>; // pack:sentry
+  // pack:seo:start
+  /** The origin of APP_BASE_URL and the app's name, for cards and canonical addresses: next.config.ts derives both. */
+  siteOrigin: string;
+  siteName: string;
+  // pack:seo:end
 }>;
 
-const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY ?? ""; // pack:posthog
-const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN ?? ""; // pack:sentry
+const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim() ?? ""; // pack:posthog
+const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN?.trim() ?? ""; // pack:sentry
 
 export const publicEnv: PublicEnv = Object.freeze({
   appEnv: isAppEnv(process.env.NEXT_PUBLIC_APP_ENV) ? process.env.NEXT_PUBLIC_APP_ENV : "local",
-  clerkPublishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "",
+  clerkPublishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
   stripeCustomDomain: process.env.NEXT_PUBLIC_STRIPE_CUSTOM_DOMAIN ?? "", // pack:stripe
   // pack:posthog:start
   analytics: Object.freeze({
     enabled: process.env.NEXT_PUBLIC_ANALYTICS_ENABLED === "true" && Boolean(posthogKey),
     key: posthogKey,
-    host: process.env.NEXT_PUBLIC_POSTHOG_HOST || DEFAULT_POSTHOG_HOST,
+    host: process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST,
   }),
   // pack:posthog:end
   // pack:sentry:start
@@ -48,4 +55,9 @@ export const publicEnv: PublicEnv = Object.freeze({
     dsn: sentryDsn,
   }),
   // pack:sentry:end
+  // pack:seo:start
+  // The default is env.server.ts's own for an unset APP_BASE_URL: what code no build configured (a unit test) reads.
+  siteOrigin: process.env.NEXT_PUBLIC_SITE_ORIGIN || "http://localhost:3000",
+  siteName: process.env.NEXT_PUBLIC_SITE_NAME ?? "",
+  // pack:seo:end
 });

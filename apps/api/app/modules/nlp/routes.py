@@ -9,7 +9,7 @@ outside its bounds is the validation problem (422), which names the field and ne
 # dependency aliases defined inside the router factories at definition time.
 
 from collections.abc import Callable, Mapping
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, ClassVar, Self
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, field_validator
@@ -205,8 +205,10 @@ class ClassifyLabel(StrictInput):
 
 class ClassifyRequest(StrictInput):
     text: str = _text(MAX_CLASSIFY_CHARACTERS)
-    # Their number is checked below: a bound in the schema ("maxItems") is one the contract check cannot compare.
-    labels: list[ClassifyLabel] = Field(description=f"{MIN_LABELS} to {MAX_LABELS} labels to sort the text into")
+    # Their number is checked below, before one of them is read; ``max_length`` puts the bound in the schema too.
+    labels: list[ClassifyLabel] = Field(
+        max_length=MAX_LABELS, description=f"{MIN_LABELS} to {MAX_LABELS} labels to sort the text into"
+    )
     multiple: bool = Field(
         default=False, description="Every label that fits, none included, instead of the one that fits best"
     )
@@ -273,6 +275,7 @@ class ExtractField(StrictInput):
     # Their number is checked below, as that of the fields is.
     values: list[str] = Field(
         default_factory=list,
+        max_length=MAX_CHOICES,
         description=f"The values of a choice: {MIN_CHOICES} to {MAX_CHOICES}, each of at most {MAX_CHOICE_LENGTH} "
         "characters. Empty for every other type",
     )
@@ -287,8 +290,13 @@ class ExtractField(StrictInput):
 
 
 class ExtractRequest(StrictInput):
+    # What 30 fields of 50 choices each hold, every member sent, rounded up (1,713 at those bounds).
+    max_items: ClassVar[int] = 2_000
+
     text: str = _text(MAX_EXTRACT_CHARACTERS)
-    fields: list[ExtractField] = Field(description=f"{MIN_FIELDS} to {MAX_FIELDS} fields to read the text for")
+    fields: list[ExtractField] = Field(
+        max_length=MAX_FIELDS, description=f"{MIN_FIELDS} to {MAX_FIELDS} fields to read the text for"
+    )
     redact: bool = Field(default=False, description=_REDACT_FIRST)
 
     @field_validator("text")
@@ -376,6 +384,7 @@ class RedactRequest(StrictInput):
     text: str = _text(MAX_REDACT_CHARACTERS)
     kinds: list[RedactionKind] = Field(
         default_factory=lambda: list(ALL_KINDS),
+        max_length=len(ALL_KINDS),
         description="What to take out, each kind named once. Left out: every kind",
     )
 

@@ -4,6 +4,7 @@
  * so the only way to notice is to ask the API for its health.
  */
 export const HEALTH_URL = "http://127.0.0.1:8000/api/v1/health";
+export const READY_URL = "http://127.0.0.1:8000/api/v1/ready";
 
 /**
  * Polls `url` until it answers 200, `timeoutMs` pass, or `isStopped()`.
@@ -39,6 +40,19 @@ export async function waitForHealth({
     await sleep(intervalMs);
   }
   return { ok: false, reason: "stopped" };
+}
+
+/**
+ * Whether the API reaches its database. /health checks no dependency, so a stopped database is otherwise seen only
+ * as each request failing. No answer at all is not a database problem: it counts as true.
+ */
+export async function databaseAnswers({ url = READY_URL, fetchImpl = fetch, requestTimeoutMs = 10_000 } = {}) {
+  try {
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(requestTimeoutMs) });
+    return response.status !== 503;
+  } catch {
+    return true;
+  }
 }
 
 /** The last line of API output that names an error (a traceback's last line, or uvicorn's `ERROR:`), or null. */

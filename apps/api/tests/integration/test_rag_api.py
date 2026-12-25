@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from dataclasses import replace  # pack:scrape
 from typing import Any
 from uuid import uuid4
 
@@ -12,7 +13,9 @@ import pytest
 from httpx import Response  # pack:scrape
 
 from app.kernel.tenancy import Role
+from app.kernel.text import shows_something
 from app.modules.identity.domain import ExternalMembership
+from app.modules.scrape.adapters import mock as mock_reader  # pack:scrape
 from app.modules.scrape.service import ScrapeService  # pack:scrape
 from tests.conftest import Harness, superuser_query
 from tests.llm_fakes import ScriptedChatModel, says
@@ -132,10 +135,47 @@ def test_a_document_is_one_file_or_a_title_and_a_text(harness: Harness, body: di
     assert r.status_code == 422, r.text
 
 
-@pytest.mark.parametrize(("title", "text"), [("x", "\u200b\u2063\u00ad"), ("\u200b", "Some words.")])
-def test_text_nobody_can_see_is_no_text(harness: Harness, title: str, text: str) -> None:
-    r = add_text(harness, "user_alice", title, text)
-    assert r.status_code == 400, r.text
+# Text that nothing is seen of: what ``kernel.text.visible`` takes out, and what it keeps for the letters that need it (a
+# joiner, a mark of direction, the blank braille pattern, an accent with no letter).
+UNSEEN = {
+    "removed": "\u200b\u2063\u00ad",
+    "joiner": "\u200d",
+    "non-joiner": "\u200c",
+    "direction-marks": "\u200e\n\n\u200f",
+    "blank-braille": "\u2800",
+    "accent-alone": "\u0301",
+    "several": "\u200d\n\n\u0301 \u2800",
+}
+
+
+@pytest.mark.parametrize(
+    ("title", "text"),
+    [*(("x", text) for text in UNSEEN.values()), ("\u200b", "Some words."), ("\u200d", "Some words.")],
+    ids=[*UNSEEN, "title-removed", "title-joiner"],
+)
+def test_text_nobody_can_see_is_no_text(make_harness: Callable[..., Harness], title: str, text: str) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder)
+
+    r = add_text(h, "user_alice", title, text)
+
+    assert (r.status_code, r.json().get("code")) == (400, "INVALID_REQUEST"), r.text
+    assert superuser_query(h.database_url, "SELECT count(*) FROM app.rag_documents") == [(0,)]
+    assert embedder.batches == []
+
+
+def test_no_passage_of_a_document_is_one_that_nothing_is_seen_of(make_harness: Callable[..., Harness]) -> None:
+    """RAG-04: a long run of blank paragraphs between two that say something is embedded and paid for by no one."""
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder)
+    text = "Refunds take 14 days.\n\n" + "\u200d\n\n" * 3_000 + "Parcels arrive on Friday."
+
+    document_id = added(add_text(h, "user_alice", "Handbook", text))
+
+    assert document(h, "user_alice", document_id)["status"] == "ready"
+    sent = [passage.split("\n\n", 1)[1] for passage in embedder.embedded_passages()]  # without the line about it
+    assert [shows_something(passage) for passage in sent] == [True, True]
+    assert [text for _, text, _ in passages(h, document_id)] == sent
 
 
 def test_the_same_text_twice_is_one_document(make_harness: Callable[..., Harness]) -> None:
@@ -189,6 +229,20 @@ def test_a_file_with_the_content_of_a_text_is_a_duplicate(harness: Harness) -> N
     assert passages(harness, document_id) == []
 
 
+def test_a_long_file_with_the_content_of_a_text_is_a_duplicate(harness: Harness) -> None:
+    """A text file past 100,000 characters is read in parts, at a line's end: where the file was cut is no content."""
+    text = "\n".join(f"Rule {n}: refunds of kind {n} are paid within fourteen days." for n in range(2_500))
+    assert 100_000 < len(text) < 200_000
+    added(add_text(harness, "user_alice", "Rules", text))
+    file_id = upload(harness, "user_alice", "rules.txt", text.encode())
+
+    document_id = added(add_file(harness, "user_alice", file_id))
+
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.file_parts") == [(2,)]
+    failed = document(harness, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "duplicate")
+
+
 def test_the_same_file_twice_is_one_document(harness: Harness) -> None:
     file_id = upload(harness, "user_alice", "handbook.txt", HANDBOOK.encode())
     first = added(add_file(harness, "user_alice", file_id))
@@ -216,14 +270,18 @@ def test_a_file_with_no_text_in_it_is_not_added(harness: Harness) -> None:
     assert add_file(harness, "user_alice", blank).status_code == 400
 
 
-def test_a_document_whose_text_is_nothing_anyone_sees_says_so(harness: Harness) -> None:
-    file_id = upload(harness, "user_alice", "hidden.txt", b"Something.")
-    superuser_query(harness.database_url, "UPDATE app.file_parts SET text = %s", ("\u200b\u2063\u00ad",))
+@pytest.mark.parametrize("text", UNSEEN.values(), ids=UNSEEN)
+def test_a_document_whose_text_is_nothing_anyone_sees_says_so(make_harness: Callable[..., Harness], text: str) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder)
+    file_id = upload(h, "user_alice", "hidden.txt", b"Something.")
+    superuser_query(h.database_url, "UPDATE app.file_parts SET text = %s", (text,))
 
-    document_id = added(add_file(harness, "user_alice", file_id))
+    document_id = added(add_file(h, "user_alice", file_id))
 
-    failed = document(harness, "user_alice", document_id)
+    failed = document(h, "user_alice", document_id)
     assert (failed["status"], failed["code"], failed["passage_count"]) == ("failed", "no_text", None)
+    assert embedder.batches == []
 
 
 def test_a_file_deleted_while_it_is_added_is_not_found(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -496,6 +554,104 @@ def test_a_page_is_read_added_and_found(harness: Harness) -> None:
     assert any("Headings and paragraphs" in text for text in found(harness, "user_alice", "headings and paragraphs"))
     again = add_page(harness, "user_alice", ARTICLE)
     assert (again.json()["already_added"], again.json()["document"]["id"]) == (True, created["id"])
+
+
+def test_two_addresses_the_mock_has_no_copy_of_are_two_documents(harness: Harness) -> None:
+    """A document is found again by its text (RAG-02): the mock gives each address a page of its own."""
+    urls = ["https://example.org/pricing", "https://example.org/about", "https://example.org/pricing"]
+
+    answers = [add_page(harness, "user_alice", url).json() for url in urls]
+
+    assert [answer["already_added"] for answer in answers] == [False, False, True]
+    assert answers[0]["document"]["id"] != answers[1]["document"]["id"]
+
+
+# pack:websearch:start
+def test_what_the_web_search_finds_can_be_added_and_told_apart(harness: Harness) -> None:
+    """The mocks of web search, page reading and the models work together on a first run."""
+    r = harness.client.post("/api/v1/websearch", json={"query": "passkeys"}, headers=harness.login("user_alice"))
+    assert r.status_code == 200, r.text
+
+    answers = [add_page(harness, "user_alice", result["url"]) for result in r.json()["results"]]
+
+    assert [(a.status_code, a.json().get("already_added")) for a in answers] == [(201, False)] * 3, answers[0].text
+    documents = [a.json()["document"] for a in answers]
+    assert [d["title"] for d in documents] == ["An overview", "Questions and answers", "A closer look"]
+    r = search(harness, "user_alice", "questions and answers")
+    assert r.json()["passages"][0]["document_id"] == documents[1]["id"]
+
+
+# pack:websearch:end
+
+
+def test_a_page_longer_than_is_read_is_added_in_its_first_part_and_says_so(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paragraphs = "".join(f"<p>Rule {n} about refunds.</p>" for n in range(6_000))  # more than one read keeps
+    monkeypatch.setitem(mock_reader._PAGES, "/long", f"<title>Every rule</title><body>{paragraphs}</body>")
+
+    r = add_page(harness, "user_alice", "https://example.com/long")
+
+    assert (r.status_code, r.json()["truncated"]) == (201, True), r.text
+    assert add_page(harness, "user_alice", ARTICLE).json()["truncated"] is False
+
+
+def test_an_address_too_long_to_keep_after_a_redirect_leaves_the_one_asked_for(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cut to what the column holds, it would be the address of another page, or of none."""
+    read = mock_reader.MockReader.read
+
+    def redirected(reader: mock_reader.MockReader, url: str) -> object:
+        return replace(read(reader, url), final_url=f"{url}?session={'x' * 2_000}")
+
+    monkeypatch.setattr(mock_reader.MockReader, "read", redirected)
+
+    r = add_page(harness, "user_alice", ARTICLE)
+
+    assert (r.status_code, r.json()["document"]["url"]) == (201, ARTICLE), r.text
+
+
+@pytest.mark.parametrize("needs_javascript", [False, True])
+def test_a_page_cut_before_any_of_its_text_is_not_said_to_hold_none(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, needs_javascript: bool
+) -> None:
+    """A large script or picture ahead of the text, or a read that ran out of time: what the page holds is not known,
+    nor whether it needs its scripts to show it."""
+    read = mock_reader.MockReader.read
+
+    def cut(reader: mock_reader.MockReader, url: str) -> object:
+        return replace(read(reader, url), markdown="", truncated=True, needs_javascript=needs_javascript)
+
+    monkeypatch.setattr(mock_reader.MockReader, "read", cut)
+
+    r = add_page(harness, "user_alice", ARTICLE)
+
+    assert (r.status_code, r.json()["code"], r.json()["detail"]) == (
+        400,
+        "INVALID_REQUEST",
+        "None of this page's text could be read, so it cannot be added. It is too large, or reading it took too long.",
+    )
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.rag_documents") == [(0,)]
+
+
+@pytest.mark.parametrize("truncated", [False, True], ids=["whole", "cut"])
+@pytest.mark.parametrize("markdown", UNSEEN.values(), ids=UNSEEN)
+def test_a_page_of_which_nothing_is_seen_adds_nothing(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, markdown: str, truncated: bool
+) -> None:
+    read = mock_reader.MockReader.read
+
+    def unseen(reader: mock_reader.MockReader, url: str) -> object:
+        return replace(read(reader, url), markdown=markdown, truncated=truncated)
+
+    monkeypatch.setattr(mock_reader.MockReader, "read", unseen)
+
+    r = add_page(harness, "user_alice", ARTICLE)
+
+    assert (r.status_code, r.json().get("code")) == (400, "INVALID_REQUEST"), r.text
+    assert r.json()["detail"].startswith("None of this page's text" if truncated else "This page holds no text")
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.rag_documents") == [(0,)]
 
 
 @pytest.mark.parametrize(

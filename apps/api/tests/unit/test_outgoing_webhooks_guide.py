@@ -78,3 +78,10 @@ def test_it_refuses_what_was_not_signed_for_it_or_is_old(
 ) -> None:
     with pytest.raises(ValueError, match=says):
         verify({**REQUEST["headers"], **changed}, body, secret, SIGNED_AT + seconds_later)
+
+
+def test_a_time_past_any_clock_is_refused_as_an_old_one_is(verify: Callable[..., Any]) -> None:
+    """With the clock of a real receiver, which gives a float: a number too large to convert to one is still a number
+    that no header may make the receiver fail on."""
+    with pytest.raises(ValueError, match="long ago"):
+        verify({**REQUEST["headers"], "webhook-timestamp": "9" * 400}, BODY, SECRET)

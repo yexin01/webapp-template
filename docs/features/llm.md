@@ -106,7 +106,7 @@ GET /api/v1/llm/usage
  "features": [{"feature": "digests", "used": 53}]}
 ```
 
-It reads the caller's own tokens of today in every workspace, and no one else's. A session that someone else started (impersonation) is refused `403`.
+It reads the caller's own tokens of today in every workspace, and no one else's. A session that someone else started (impersonation) is refused `403`, unless `CLERK_ALLOW_IMPERSONATION=true`.
 
 ```http
 POST /api/v1/llm/check
@@ -143,7 +143,7 @@ class DigestsService:
         return self._embeddings.embed_documents(Caller.of(ctx, "digests"), texts)
 ```
 
-- `generate` returns the whole answer. `stream(caller, request)` yields `TextDelta` events and last a `Completed` one with the whole answer. `generate_object(caller, request, Schema)` returns a validated Pydantic object, after one repair round if the first answer does not fit. With `timeout_seconds` on the request the two questions share it; without it each may take `LLM_ANSWER_TIMEOUT_SECONDS`, so a call that needs the repair can take twice that.
+- `generate` returns the whole answer. `stream(caller, request)` yields `TextDelta` events and last a `Completed` one with the whole answer. `generate_object(caller, request, Schema)` returns a validated Pydantic object, after one repair round if the first answer does not fit. An answer that does not fit because it was cut at its token limit gets no repair round (`llm_object_cut` in the log): allow a longer answer, or ask for less. With `timeout_seconds` on the request the two questions share it; without it each may take `LLM_ANSWER_TIMEOUT_SECONDS`, so a call that needs the repair can take twice that.
 - **Read a stream to its end, or close it** (`with contextlib.closing(model.stream(caller, request)) as events:`). Closing is what counts an answer you stop reading: a stream that is only dropped gives its place back when Python collects it, logs `llm_stream_dropped`, and is **not counted**, because a garbage collector can run on any thread, the event loop's included, and asks nothing of the database there.
 - `embed_query(caller, text)` embeds a question, `embed_documents` the texts that will be searched; some models treat them differently.
 - For a long list, take the vectors one request at a time: `for part in embeddings.embed_in_batches(caller, texts):`. The parts come in the order of the texts. Store each before asking for the next, and a later failure or a used-up budget loses nothing you paid for; stop asking and nothing more is sent. `embed_documents` is all of them or nothing.
@@ -161,11 +161,12 @@ from app.kernel.authorization import Access
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.http.schemas import errors
+from app.kernel.strict_input import StrictInput
 from app.kernel.tenancy import TenantContext
 from app.modules.digests.service import DigestsService
 
 
-class Text(BaseModel):
+class Text(StrictInput):  # every request body is one: a test fails a route whose body is not
     text: str
 
 
@@ -191,7 +192,7 @@ def build_router(service: DigestsService, auth: AuthDeps, write_limit: Any) -> A
     return router
 ```
 
-Wire it in `module.py` (`build_router(service, auth, kernel.limit_writes(auth))`) and in `app/bootstrap.py`, after the lines that build `llm`: hand `llm.language_model` and `llm.embeddings` to your builder. In the mock mode this answers without a key. A module from `pnpm new:module` runs its routes inside a request transaction: take the call out of it, as above, and declare the threads as a `Reservation` of 0 request threads ([architecture.md](../architecture.md#calling-a-language-model)).
+Wire it in `module.py` (`build_router(service, auth, kernel.limit_writes(auth))`) and in `app/bootstrap.py`, after the lines that build `llm`: hand `llm.language_model` and `llm.embeddings` to your builder. Then run `pnpm contracts`: the committed OpenAPI document must hold the new route. In the mock mode this answers without a key. A module from `pnpm new:module` runs its routes inside a request transaction: take the call out of it, as above, and declare the threads as a `Reservation` of 0 request threads ([architecture.md](../architecture.md#calling-a-language-model)).
 
 What a caller sees when a call fails: `NotConfiguredError` (`503 NOT_CONFIGURED`: nothing configured, or the provider refused the key or the model), `DependencyUnavailableError` (`503`: down, busy or unreadable; a provider that is still busy after the retries is its subclass `BusyError`, with `retry_after_seconds` when the provider named a time, for work that can come back later: nothing ran), `BudgetExceededError` (`429 BUDGET_EXCEEDED` with `Retry-After`: the day's tokens, or the provider's own quota), `RateLimitedError` (`429`: too many calls this minute, or too many in flight), `ContextTooLongError` (`400 CONTEXT_TOO_LONG`: a caller that can shorten what it sends catches it and tries again).
 
@@ -271,6 +272,8 @@ files:
   apps/api/app/modules/llm/service/usage.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
+  apps/api/tests/deadlines.py
   apps/api/tests/frozen_clock.py
   apps/api/tests/llm_fakes.py
   apps/api/tests/llm_stubs.py
@@ -288,8 +291,10 @@ tests:
   apps/api/tests/unit/test_llm_service.py
   apps/api/tests/unit/test_llm_usage_meter.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/waiting.py
 packages:
   anyio
+  httpcore>=1.0.9,<2
   httpx>=0.28,<0.29
   psycopg[binary]>=3.3,<3.4
   pydantic>=2.14,<3
@@ -306,7 +311,7 @@ Write or adapt these:
 | `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | The block under this table. Call its `close` at shutdown, and `meter.prune(60)` once a day |
 | `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | A `GET` over `meter.today(ctx)`, the signed-in user's own counts. A check of the provider is optional: `LLMService(provider, rate_limiter, analytics, transactions=…, checks_per_user_per_minute=…, checks_global_per_day=…)` with the `provider` the block returns, then `check_as_operator(ctx, request_id)`, for your operators alone. `analytics` needs `capture(user_id, event, properties)`, and `as_tenant(ctx)` of `transactions=` needs `audit(entry)`, which the block's `transactions` do not have |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
-| The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day, or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
+| The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts (nothing you copy calls it: run the limiter's `prune(60)` once a day), or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
 | The transactions the usage counts use | `adapters/usage.py` is a repository over one psycopg connection | `as_system()` and `as_tenant(ctx)`, each opening a transaction and giving an object whose `.repo` is `PgUsageRepository(conn)`. `as_system` runs as `app_worker`; `as_tenant` as `app_api` with the setting `app.user_id` set to the user's ID, so that row-level security applies |
 | `supabase/migrations/20261222000100_llm_usage.sql` | `app.users`, `app.organizations`, `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your own tables of users and organizations under those names, or the same tables written against yours. Apply it before the code that uses it: without it every call fails, because the budget cannot be read |
 
@@ -392,7 +397,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product, with the tokens counted to whoever asked |
 | `features/llm/llm-check.test.tsx`, `features/llm/usage-panel.test.tsx` | The template's web kit | A new check hides the earlier answer, two clicks start one check, and the day's count is said in words |
 
-For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py` and `service/embeddings.py`, their tests (`test_llm_embeddings.py`, `test_llm_usage_meter.py`), and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`. Keep `service/usage.py`: `generation.py` imports it, and a `LanguageModelService` built without a meter counts nothing, so no daily budget holds either.
+For text generation only, leave out `adapters/embeddings.py`, `service/embeddings.py` and `test_llm_embeddings.py`, and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`, and the lines of the wiring above that build `vectors` and `embeddings`. `test_language_model.py`, `test_llm_http.py` and `test_llm_usage_meter.py` stay: delete from them the cases that build an `EmbeddingService` or an embeddings adapter. Keep both `usage.py` files: they count the text calls and hold the daily budgets.
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The counts are in a table of users and organizations: that is where the last row applies.
 
@@ -432,9 +437,12 @@ Around the files, do what the index lists under [What the template does around e
 | A stream dropped without being closed | Its place is given back and `llm_stream_dropped` logged; it is not counted | `test_one_that_is_only_dropped_gives_its_place_back_and_asks_the_database_nothing` |
 | The count cannot be written | The answer is kept, `llm_usage_not_recorded` is logged | `test_a_record_that_cannot_be_written_does_not_lose_the_answer` |
 | A call that could not be counted at all | Refused before the provider | `test_a_call_that_could_not_be_counted_is_not_made` |
+| An answer that fails to be read in a way nobody foresaw | Counted, and the error is raised as it is | `test_a_whole_call_that_fails_in_no_foreseen_way_counts_what_was_sent` |
+| Tool arguments nested deeper than Python recurses | Read, like any others | `test_arguments_nested_past_what_python_recurses_are_read` |
+| An object asked for, its answer cut at the token limit | Not asked for again; `llm_object_cut` is logged | `test_an_answer_cut_at_its_limit_is_not_asked_for_again` |
 | A user asks for another's use | There is no way to: the route takes no ID, and row-level security shows a user's own rows | `test_a_request_sees_its_users_rows_only_and_never_everyones_total` |
 
-The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_meter.py` and `tests/integration/test_llm_usage.py`; those of the adapters and the order of the checks are beside them (`test_chat_model_contract.py`, `test_llm_http.py`, `test_llm_<provider>.py`, `integration/test_llm_limits.py`).
+The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_meter.py` and `tests/integration/test_llm_usage.py`; those of the adapters and the order of the checks are beside them (`test_chat_model_contract.py`, `test_language_model.py`, `test_llm_http.py`, `test_llm_<provider>.py`, `integration/test_llm_limits.py`).
 
 ## Extend it
 
@@ -448,7 +456,7 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 4. Add its dialect to `tests/llm_stubs.py`, so that `test_chat_model_contract.py` runs every case against it, a test file of its own for the request it sends, and its name to `PROVIDERS` in `test_llm_settings.py`.
    Add the file to the pack's `owns` in `scripts/lib/packs.mjs`. <!-- pack:template -->
 
-**Another tool** for a model is the caller's: pass a `ToolSpec` in the request, run the tool when the answer holds a `ToolCall`, and send its `ToolResult` back in the next user message. The `raw` content of the answer goes back with it, unchanged.
+**Another tool** for a model is the caller's: pass a `ToolSpec` in the request, run the tool when the answer holds a `ToolCall`, and send its `ToolResult` back in the next user message. The next request holds the earlier messages, then `result.message` as it came (its `raw` content goes back with it, unchanged), then `Message(Role.USER, …)` with one `ToolResult` for every call, under the same system text and tools. Never run a call marked `malformed` (its arguments were not a JSON object): answer it with `is_error=True`. Bound the loop, and end it with `tool_choice=ToolChoice.NONE` and the tools still listed, never by leaving them out.
 
 ## Limits and cost
 

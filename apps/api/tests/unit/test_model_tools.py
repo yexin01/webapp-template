@@ -57,8 +57,9 @@ def test_a_valid_tool_has_no_problem(requirement: Permission | Access) -> None:
     validate_model_tools([valid])
 
 
-def test_a_tool_is_trusted_and_opens_nothing_unless_it_says_so() -> None:
-    assert (tool().untrusted, tool().opens) == (False, None)
+def test_a_tools_result_is_data_unless_it_says_otherwise_and_it_opens_nothing() -> None:
+    """AST-04, T-28: a tool that forgets to say so must not hand others' text to the model as if it were ours."""
+    assert (tool().untrusted, tool().opens) == (True, None)
 
 
 def test_a_tool_names_no_document_unless_it_says_which() -> None:

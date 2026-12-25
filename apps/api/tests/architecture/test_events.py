@@ -18,6 +18,7 @@ import pkgutil
 import sys
 import types
 import typing
+from collections import Counter
 from datetime import UTC, datetime
 from enum import Enum
 from uuid import UUID
@@ -92,6 +93,13 @@ optional_fields = pytest.mark.parametrize("present", [True, False], ids=["option
 
 def test_the_events_of_the_modules_are_found() -> None:
     assert {event.event_type for event in EVENTS} >= KNOWN_EVENT_TYPES
+
+
+def test_no_two_events_of_the_modules_share_a_type() -> None:
+    """The outbox tells events apart by their type alone. A subscription refuses a second class for a type; this holds
+    the same for an event that nothing subscribes to."""
+    declared = Counter(event.event_type for event in EVENTS)
+    assert [event_type for event_type, classes in declared.items() if classes > 1] == []
 
 
 @pytest.mark.parametrize("event", EVENTS, ids=_name)

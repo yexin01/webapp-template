@@ -417,6 +417,17 @@ rows("a response is widened", [
   ],
 ]);
 
+// The limits pydantic writes for a list's length, gt/lt and a pattern: a request may not tighten them, and a response
+// that loosens them is a notice.
+rows("list, strict-bound and pattern limits", [
+  ["a request list gets a least and a most", (d) => Object.assign(create(d).tags, { minItems: 1, maxItems: 5 }), [breaking(CREATE, "request body $.tags", "minItems added: 1"), breaking(CREATE, "request body $.tags", "maxItems added: 5")]],
+  ["a request number gets a strict bound", (d) => (create(d).size.exclusiveMinimum = 0), [breaking(CREATE, "request body $.size", "exclusiveMinimum added: 0")]],
+  ["a request string gets a pattern", (d) => (create(d).name.pattern = "^a"), [breaking(CREATE, "request body $.name", "pattern added: ^a")]],
+  ["a request pattern changes", (d) => (create(d).name.pattern = "^b"), [breaking(CREATE, "request body $.name", "pattern changed ^a -> ^b")], (d) => (create(d).name.pattern = "^a")],
+  ["a request list may get longer", (d) => (create(d).tags.maxItems = 9), [], (d) => (create(d).tags.maxItems = 5)],
+  ["a request strict bound is lowered", (d) => (create(d).size.exclusiveMaximum = 5), [breaking(CREATE, "request body $.size", "exclusiveMaximum lowered 9 -> 5")], (d) => (create(d).size.exclusiveMaximum = 9)],
+]);
+
 // ---- BREAKING and NOTICE: security -----------------------------------------------------------------------------
 
 const REQUIRES_AUTH = "added: the operation now requires authentication";
@@ -470,9 +481,9 @@ rows("security", [
     secured,
   ],
   [
-    "removed",
+    "removed: no client breaks, and the run says it",
     (d) => delete get(d).security,
-    [],
+    [notice(LIST, "security", "removed: the operation no longer requires authentication")],
     (d) => {
       secured(d);
       get(d).security = [{ bearer: [] }];
@@ -855,12 +866,13 @@ test("an operation is matched by method and path, so the same path with another 
 // ---- Stopping instead of guessing ------------------------------------------------------------------------------
 
 const unsupported = [
-  ["a schema keyword `pattern`", (d) => (create(d).name.pattern = "^a"), /schema keyword "pattern" is not understood/],
+  ["a schema keyword `patternProperties`", (d) => (item(d).owner.patternProperties = {}), /schema keyword "patternProperties" is not understood/],
   ["a schema keyword `oneOf`", (d) => (item(d).note = { oneOf: [{ type: "string" }, { type: "null" }] }), /schema keyword "oneOf" is not understood/],
   ["a schema keyword `allOf`", (d) => (item(d).owner = { allOf: [{ type: "object" }] }), /schema keyword "allOf" is not understood/],
   ["a schema keyword `not`", (d) => (item(d).owner = { not: { type: "string" } }), /schema keyword "not" is not understood/],
-  ["a schema keyword `minItems`", (d) => (create(d).tags.minItems = 1), /schema keyword "minItems" is not understood/],
-  ["a schema keyword `exclusiveMinimum`", (d) => (create(d).size.exclusiveMinimum = 0), /schema keyword "exclusiveMinimum" is not understood/],
+  ["a schema keyword `uniqueItems`", (d) => (create(d).tags.uniqueItems = true), /schema keyword "uniqueItems" is not understood/],
+  ["a schema keyword `multipleOf`", (d) => (create(d).size.multipleOf = 2), /schema keyword "multipleOf" is not understood/],
+  ["a pattern that is not text", (d) => (create(d).name.pattern = 1), /schema keyword "pattern" is not a string/],
   ["the OpenAPI 3.0 keyword `nullable`", (d) => (create(d).note.nullable = true), /schema keyword "nullable" is not understood/],
   ["a schema keyword `discriminator`", (d) => (item(d).owner.discriminator = { propertyName: "kind" }), /schema keyword "discriminator" is not understood/],
   ["a type that JSON Schema does not have", (d) => (create(d).note.type = "text"), /schema type "text" is not understood/],
@@ -973,15 +985,15 @@ test("every keyword that is not understood is named once, with the first place i
   assert.throws(
     () =>
       compare((d) => {
-        create(d).name.pattern = "^a";
-        create(d).note.pattern = "^b";
+        create(d).name.multipleOf = 2;
+        create(d).note.multipleOf = 3;
         item(d).name.contentMediaType = "text/plain";
       }),
     (caught) => ((error = caught), caught instanceof UnsupportedError),
   );
   assert.deepEqual(error.message.split("\n"), [
     'head document: GET /api/v1/items: response 200 $.items[].name: schema keyword "contentMediaType" is not understood',
-    'head document: POST /api/v1/items: request body $.name: schema keyword "pattern" is not understood',
+    'head document: POST /api/v1/items: request body $.name: schema keyword "multipleOf" is not understood',
     "Teach scripts/check-contract-compat.mjs before trusting a pass.",
   ]);
 });
@@ -1138,9 +1150,9 @@ for (const [from, to, removes, status, summary] of versionCases) {
 /** [what is not understood, how the head document uses it, the exact first line printed] */
 const stops = [
   [
-    "a schema keyword (pattern)",
-    (d) => (create(d).name.pattern = "^a"),
-    'head document: POST /api/v1/items: request body $.name: schema keyword "pattern" is not understood',
+    "a schema keyword (multipleOf)",
+    (d) => (create(d).name.multipleOf = 2),
+    'head document: POST /api/v1/items: request body $.name: schema keyword "multipleOf" is not understood',
   ],
   [
     "a schema keyword (oneOf)",

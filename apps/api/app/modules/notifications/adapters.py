@@ -127,17 +127,30 @@ class PgNotificationRepository:
         self._conn.execute("DELETE FROM app.notification_preferences WHERE user_id = %s AND kind = %s", (user_id, kind))
 
     def prune(self, read_before: datetime, all_before: datetime, limit: int) -> int:
+        # Two statements, each walking an index that holds only what it deletes (the age one, and that of the read
+        # ones). As one, the read ones past 90 days are reached only past every unread one of the same age, which stays
+        # for a year: a batch then costs as much as that backlog, and with enough of it outlasts its timeout.
         cur = self._conn.execute(
             """
             DELETE FROM app.notifications WHERE id IN (
-              SELECT id FROM app.notifications
-              WHERE created_at < %(read_before)s AND (read_at IS NOT NULL OR created_at < %(all_before)s)
-              ORDER BY created_at LIMIT %(limit)s
+              SELECT id FROM app.notifications WHERE created_at < %(before)s ORDER BY created_at LIMIT %(limit)s
             )
             """,
-            {"read_before": read_before, "all_before": all_before, "limit": limit},
+            {"before": all_before, "limit": limit},
         )
-        return cur.rowcount
+        deleted = cur.rowcount
+        if deleted < limit:
+            cur = self._conn.execute(
+                """
+                DELETE FROM app.notifications WHERE id IN (
+                  SELECT id FROM app.notifications WHERE read_at IS NOT NULL AND created_at < %(before)s
+                  ORDER BY created_at LIMIT %(limit)s
+                )
+                """,
+                {"before": read_before, "limit": limit - deleted},
+            )
+            deleted += cur.rowcount
+        return deleted
 
 
 def _notification(row: dict[str, Any]) -> Notification:

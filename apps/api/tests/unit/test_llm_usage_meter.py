@@ -60,7 +60,7 @@ from app.modules.llm.service.limits import CallLimits, Places
 from app.modules.llm.service.usage import UsageMeter
 from tests.frozen_clock import FrozenClock
 from tests.llm_fakes import ScriptedChatModel, Step, call, calls, says
-from tests.llm_stubs import KEY, Reply, provider_stub, sse
+from tests.llm_stubs import AMPLE_SECONDS, KEY, Reply, provider_stub, sse
 
 NOW = datetime(2026, 6, 1, 23, 59, tzinfo=UTC)
 CALLER = Caller(uuid4(), None, "test")
@@ -158,6 +158,15 @@ class TestWhatIsCounted:
         service = LanguageModelService(ScriptedChatModel(UnansweredError()), usage=meter(store), monotonic=still)
         with pytest.raises(UnansweredError):
             service.generate(CALLER, HELLO)
+        assert store.usages == [Usage(estimated_tokens(30))]
+
+    def test_a_whole_call_that_fails_in_no_foreseen_way_counts_what_was_sent(self) -> None:
+        """LLM-15: as a stream does. An answer this code cannot read is one the provider ran and bills; the failure is
+        raised as it is, so that the log says where it came from."""
+        store = MemoryStore()
+        model = ScriptedChatModel(KeyError("candidates"))
+        with pytest.raises(KeyError):
+            LanguageModelService(model, usage=meter(store), monotonic=still).generate(CALLER, HELLO)
         assert store.usages == [Usage(estimated_tokens(30))]
 
     @pytest.mark.parametrize("refusal", [DependencyUnavailableError(), ProviderRejectedError(), ContextTooLongError()])
@@ -279,7 +288,14 @@ def test_a_caller_names_its_feature() -> None:
         Caller(uuid4(), None, "")
 
 
-OPTIONS = {"model": "model-x", "api_key": KEY, "timeout_seconds": 0.3, "answer_timeout_seconds": 10.0}
+# No call here is meant to run out of time (a lost reply is one the stub cuts off or closes), and every one of them is
+# about what is counted: a limit that a busy machine reaches would count a good reply as a lost one.
+OPTIONS = {
+    "model": "model-x",
+    "api_key": KEY,
+    "timeout_seconds": AMPLE_SECONDS,
+    "answer_timeout_seconds": AMPLE_SECONDS,
+}
 FAILED = {"error": {"code": "server_error", "message": "boom"}}
 SPENT = {"input_tokens": 1000, "output_tokens": 800}
 
@@ -804,6 +820,12 @@ class TestEmbeddingCalls:
         store = MemoryStore()
         with pytest.raises(UnansweredError):
             EmbeddingService(Vectors(UnansweredError()), usage=meter(store)).embed_query(CALLER, "x" * 30)
+        assert store.usages == [Usage(estimated_tokens(30))]
+
+    def test_a_batch_that_fails_in_no_foreseen_way_counts_what_was_sent(self) -> None:
+        store = MemoryStore()
+        with pytest.raises(KeyError):
+            EmbeddingService(Vectors(KeyError("data")), usage=meter(store)).embed_query(CALLER, "x" * 30)
         assert store.usages == [Usage(estimated_tokens(30))]
 
     def test_a_model_that_counts_nothing_is_counted_by_the_characters(self) -> None:

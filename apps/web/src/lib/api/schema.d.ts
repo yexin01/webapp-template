@@ -2177,7 +2177,7 @@ export interface components {
             snippet: string;
             /**
              * Title
-             * @description Plain text on one line, at most 200 characters, written by whoever named the row
+             * @description Plain text on one line, at most 200 characters, written by whoever named the row; Untitled when that shows nothing
              */
             title: string;
             /**
@@ -2368,6 +2368,8 @@ export interface components {
             /** Already Added */
             already_added: boolean;
             document: components["schemas"]["DocumentOut"];
+            /** Truncated */
+            truncated: boolean;
         };
         /** CreatedFile */
         CreatedFile: {
@@ -3897,7 +3899,7 @@ export interface components {
             include_domains?: string[];
             /**
              * Query
-             * @description 1 to 400 characters once control characters are removed and each run of whitespace is one space. The search provider receives it. Brave is sent the first 75 words only.
+             * @description 1 to 400 characters once control characters are removed and each run of whitespace is one space; at least one of them must be visible. The search provider receives it. Brave is sent the first 75 words only.
              */
             query: string;
         };

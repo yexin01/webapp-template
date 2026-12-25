@@ -100,8 +100,9 @@ def test_create_outside_a_request_scope_rechecks_the_membership(harness: Harness
 def test_writes_in_an_organization_deleted_after_resolution_are_not_found(
     harness: Harness, acme: dict[str, Any]
 ) -> None:
-    """organization.deleted can land between resolution and the write while a membership row remains (a refresh that
-    raced the webhook): the locked re-check counts a deleted organization as no membership (TEN-05)."""
+    """organization.deleted can land between resolution and the write. Should a membership row still be in the deleted
+    organization then (a refresh holds the organization, so one no longer leaves it there: test_membership_guards.py),
+    the locked re-check counts a deleted organization as no membership (TEN-05)."""
     ctx = harness.container.identity.resolver.organization(VerifiedIdentity("user_alice"), ACME)
     superuser_query(
         harness.database_url, "UPDATE app.organizations SET deleted_at = now() WHERE id = %s", (ctx.org_id,)

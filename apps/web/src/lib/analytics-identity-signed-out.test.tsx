@@ -11,7 +11,7 @@ import {
   installPostHogTransport,
   isNotEarlierUser,
   storeEarlierIdentifiedUser,
-  transmitted,
+  transmittedOnce,
 } from "./posthog-transport.testing";
 
 const auth = vi.hoisted(() => ({ isLoaded: false, userId: undefined as string | null | undefined }));
@@ -34,9 +34,11 @@ it("sends a signed-out visitor's landing pageview anonymously, not as the previo
   auth.isLoaded = true;
   auth.userId = null;
   view.rerender(<AnalyticsProvider />);
-  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
-  const { events } = await transmitted(sent);
+  // The SDK is imported, started and sends its first pageview a tick later: waited for, not slept through.
+  const { events } = await act(() =>
+    transmittedOnce(sent, (seen) => seen.some((e) => e.event === "$pageview")),
+  );
   expect(events.map((e) => e.event)).toContain("$pageview");
   expect(events.filter((e) => !isNotEarlierUser(e))).toEqual([]);
 });

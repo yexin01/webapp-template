@@ -10,7 +10,6 @@ from __future__ import annotations
 import random
 import re
 import string
-import time
 from html import escape
 from itertools import count
 
@@ -20,6 +19,7 @@ from app.kernel.web_address import web_address
 from app.modules.scrape.adapters import page_tree
 from app.modules.scrape.adapters.markdown import fenced_text, read_html
 from app.modules.scrape.domain import MAX_MARKDOWN, cut_markdown
+from tests.cpu_budget import within
 
 URL = "https://site.test/docs/page"
 
@@ -457,13 +457,10 @@ NESTED = {
 def test_deeply_nested_pages_are_read_in_time_that_grows_with_their_size(page: str) -> None:
     """SCR-02, T-30: no page may keep the interpreter busy for long, and with it every other request.
 
-    Processor time, so that a busy machine does not decide. A walk within a walk takes minutes for some of these.
+    Processor time, measured against this machine's own speed (``tests.cpu_budget``), so that a slow or busy machine
+    does not decide. A walk within a walk takes minutes for some of these.
     """
-    started = time.thread_time()
-
-    read_html(page, URL)
-
-    assert time.thread_time() - started < 20
+    within(20, lambda: read_html(page, URL))
 
 
 def _ticking(monkeypatch: pytest.MonkeyPatch) -> None:

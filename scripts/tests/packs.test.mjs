@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "first-steps"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "first-steps"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -88,6 +88,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
       ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
       ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
+      ["seo", ["sitemap", "robots", "open-graph"], "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data", "None: the app itself"],
       ["first-steps", ["onboarding", "getting-started", "checklist"], "A short list of first steps for a new user, taken from the modules", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -112,6 +113,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
       "None",
       "None of its own (the llm pack's)",
+      "None (APP_BASE_URL)",
       "None",
       "",
     ],
@@ -392,7 +394,7 @@ test("files' identifiers match its module, settings, tables, events and routes, 
     "upload_limits=upload_limits,",
     "/api/v1/jobs/sweep-files",
     'const origin = process.env.NEXT_PUBLIC_FILES_ORIGIN;',
-    '"pypdf>=7.2,<8",',
+    '"pypdf>=7.3.1,<8",',
   ]) {
     assert.match(hit, files, hit);
   }
@@ -697,6 +699,43 @@ test("nlp's identifiers match its module, settings, page and names, and never th
     "kernlp",
   ]) {
     assert.doesNotMatch(miss, nlp, miss);
+  }
+});
+
+test("seo's identifiers match its feature, settings and files, and never what the scrape pack or the kernel says", () => {
+  const seo = PACKS.find((p) => p.name === "seo").identifiers;
+  for (const hit of [
+    'import { pageMetadata, StructuredData } from "@/features/seo";',
+    "export const metadata = pageMetadata({ description: LEAD, path: \"/\" });",
+    "[the guide](docs/features/seo.md)",
+    "--selection no-seo",
+    "SEO-03: only production is indexed",
+    "apps/web/src/app/opengraph-image.tsx",
+    'openGraph: { type: "website", siteName }',
+    "a JSON-LD block, serializeJsonLd, a json_ld field",
+    "NEXT_PUBLIC_SITE_ORIGIN, NEXT_PUBLIC_SITE_NAME",
+    "siteOrigin: browserOrigin(value), siteName",
+    'return { robots: { index: false }, other: "noindex" };',
+    "apps/web/src/app/robots.ts and app/sitemap.ts",
+  ]) {
+    assert.match(hit, seo, hit);
+  }
+  for (const miss of [
+    // The scrape pack reads other sites' robots.txt and sitemaps.
+    "robots = RobotsRules.parse(await fetch_robots(origin))",
+    "apps/api/app/modules/scrape/adapters/robots.py",
+    "sitemap.xml names the pages of a site",
+    "test_scrape_sitemaps.py",
+    // The scrape pack reads the Open Graph tags of other sites' pages.
+    "def test_open_graph_stands_in_for_what_is_missing() -> None:",
+    // The kernel's canonical addresses, and words that hold the letters.
+    "the canonical address of a URL",
+    "const { organization } = useOrganization();",
+    "git check-ignore --no-index --stdin",
+    "website_name: str",
+    "a SiteHeader",
+  ]) {
+    assert.doesNotMatch(miss, seo, miss);
   }
 });
 
@@ -1581,6 +1620,29 @@ test("this repository's tracked files parse, and the manifest and its test hold 
   for (const rel of ["scripts/lib/packs.mjs", "scripts/lib/pack-markers.mjs", "scripts/tests/packs.test.mjs"]) {
     assert.deepEqual(parseMarkers(readFileSync(path.join(repoRoot, rel), "utf8"), rel), [], rel);
   }
+});
+
+// apps/api and apps/web are linted in every composed copy (test:compose); nothing lints scripts/.
+test("a removal leaves no script with an import that only a removed pack's lines used", () => {
+  const imported = (text) =>
+    [...text.matchAll(/^import\s+(?:(\w+)\s*,?\s*)?(?:\{([^}]*)\}|\*\s+as\s+(\w+))?\s*from\s.*$/gm)].flatMap(([, one, several = "", all]) =>
+      [one, all, ...several.split(",").map((name) => name.trim().split(/\s+as\s+/).at(-1))].filter(Boolean),
+    );
+  const unused = (text) => {
+    const code = text.replace(/^import\s[^\n]*$/gm, "");
+    return imported(text).filter((name) => !new RegExp(`(?<![\\w$])(?<![\\w$)\\]]\\.)${name}(?![\\w$])`).test(code));
+  };
+  const scripts = trackedFiles(repoRoot).filter((rel) => /^scripts\/.*\.mjs$/.test(rel));
+  assert.ok(scripts.length > 20, "found no scripts to check");
+  const left = [];
+  for (const rel of scripts) {
+    const text = readFileSync(path.join(repoRoot, rel), "utf8");
+    const named = [...new Set(linePacks(text, rel).flatMap((packs) => [...packs]))];
+    for (const gone of [...named.map((name) => [name]), named]) {
+      for (const name of unused(stripPacks(text, rel, new Set(gone)))) left.push(`${rel}: ${name}, without ${gone.join(",")}`);
+    }
+  }
+  assert.deepEqual([...new Set(left)], []);
 });
 
 // ---------------------------------------------------------------------------------------------------- removal

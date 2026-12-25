@@ -5,8 +5,10 @@ import test from "node:test";
 
 import { FrontMatterError } from "../lib/frontmatter.mjs";
 import { FEATURE_ID, parseSpec, scanIntake } from "../lib/intake.mjs";
+import { register } from "../lib/repos.mjs";
 import { runCli } from "./helpers/cli.mjs";
 import { gitEnv, makeRepo } from "./helpers/git.mjs";
+import { CHECKOUT_FILES, FIXED } from "./helpers/repo.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
 
 const FILE = "20261221-csv-export.md";
@@ -223,6 +225,24 @@ test("sections are ## headings matched without regard to case; a fence or a deep
   assert.equal(spec.title, "CSV export");
   assert.equal(spec.acceptance.length, 3);
   assert.equal(spec.edgeCases.length, 2);
+});
+
+test("a heading loses a closing run of # after a space, and is read in time that grows with its length", () => {
+  const title = (line) => parseSpec(READY.replace("# CSV export", line), f).spec.title;
+  assert.equal(title("# Export to C#"), "Export to C#");
+  assert.equal(title("# Export   ##  "), "Export");
+  assert.equal(title("# Export # 2 #"), "Export # 2");
+  assert.equal(title("# ##"), "##");
+  const spaces = " ".repeat(100_000);
+  const started = process.cpuUsage();
+  assert.equal(title(`# a${spaces}b`), `a${spaces}b`);
+  // milliseconds of processor time; a pattern that tries every split of the spaces takes minutes
+  assert.ok(process.cpuUsage(started).user < 10_000_000, "the heading was read at once");
+});
+
+test("a heading with nothing but spaces after its hashes is a heading still, and ends the section before it", () => {
+  const { spec } = parseSpec(`${READY}\n##  \nnot part of the last section\n`, f);
+  assert.equal(spec.sections.decisionPolicy, parseSpec(READY, f).spec.sections.decisionPolicy);
 });
 
 test("a section that appears twice is a problem; unknown sections and a --- line in the body are not", () => {
@@ -583,6 +603,14 @@ test("factory intake on a checkout reads the intake folder of its configuration 
   assert.equal(c.code, 0, c.stderr);
   assert.deepEqual(JSON.parse(c.stdout).specs.map((s) => s.id), ["20261221-csv-export"]);
   assert.deepEqual(JSON.parse(c.stdout).ideas, []);
+});
+
+test("factory intake reads the configuration under the name the checkout is registered with, not its folder's", async (t) => {
+  const app = checkout(t, { ...CHECKOUT_FILES, "inbox/20261221-csv-export.md": READY });
+  register({ home: app.env.FACTORY_HOME, checkout: app.root, name: "billing", sets: ['stages.intake="inbox"', 'fence.mode="off"'], now: FIXED, env: app.env });
+  const r = await runCli(["intake", app.root, "--json"], { env: app.env });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).dir, path.join(app.root, "inbox"));
 });
 
 test("factory intake on a checkout without its intake folder says so, and refuses a configured folder outside the checkout", async (t) => {
