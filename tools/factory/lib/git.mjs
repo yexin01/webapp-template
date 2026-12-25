@@ -333,14 +333,15 @@ export function defaultBranch(checkout, { env } = {}) {
   return found;
 }
 
-/** The worktrees of the repository of `clone`, the clone itself first: `{path, head, branch}`, `branch` being a full ref name or null (detached). */
+/** The worktrees of the repository of `clone`, the clone itself first: `{path, head, branch, locked}`, `branch` being a full ref name or null (detached) and `locked` whether git holds it locked. */
 export function worktreeList(clone, { env } = {}) {
   return readOk(["worktree", "list", "--porcelain"], { cwd: clone, env })
     .split("\n\n")
     .filter((block) => block.trim() !== "")
     .map((block) => {
       const field = (name) => block.split("\n").find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? null;
-      return { path: field("worktree"), head: field("HEAD"), branch: field("branch") };
+      const locked = block.split("\n").some((line) => line === "locked" || line.startsWith("locked "));
+      return { path: field("worktree"), head: field("HEAD"), branch: field("branch"), locked };
     });
 }
 
@@ -348,21 +349,26 @@ export function worktreeList(clone, { env } = {}) {
  * A worktree of `clone` at `dir` on `branch`. It reuses the worktree that is at `dir` on that branch (`created` is
  * false); a worktree of another branch there is a FactoryError. Otherwise it checks out `branch` when it exists, and
  * makes it at `base` when it does not. A worktree whose folder was deleted is forgotten first, one that git holds
- * locked (it does while it makes one, so a start that was killed then leaves it so) too. A folder at `dir` that is no
- * worktree of `clone` and is not empty is a FactoryError: what it holds may be work.
+ * locked (it does while it makes one, so a start that was killed then leaves it so) too. One that such a start left
+ * half made (locked, and without the index that git writes last) holds nothing but part of the files, and is made
+ * again. A folder at `dir` that is no worktree of `clone` and is not empty is a FactoryError: what it holds may be work.
  */
 export function addWorktree({ clone, dir, branch, base, env }) {
   const opts = { cwd: clone, env };
   gitOk(["worktree", "prune"], opts);
   const existing = worktreeList(clone, { env }).find((worktree) => sameFolder(worktree.path, dir));
   const there = lstatSync(dir, { throwIfNoEntry: false });
+  const halfMade = () => existing.locked && !existsSync(path.resolve(dir, readOk(["rev-parse", "--git-path", "index"], { cwd: dir, env }).trim()));
   if (existing !== undefined && there === undefined) {
     gitOk(["worktree", "remove", "--force", "--force", "--", dir], opts);
   } else if (existing !== undefined) {
-    if (existing.branch === `refs/heads/${branch}`) return { created: false };
-    throw new FactoryError(`${dir} is a worktree of ${existing.branch ?? "a detached HEAD"}, not of refs/heads/${branch}`, {
-      hint: `the owner looks at it. If its work is the feature's, put it on that branch, in the fence: factory exec ${path.basename(dir)} -- git checkout -B ${branch}. Else delete the folder, and the next start makes it again`,
-    });
+    if (existing.branch !== `refs/heads/${branch}`) {
+      throw new FactoryError(`${dir} is a worktree of ${existing.branch ?? "a detached HEAD"}, not of refs/heads/${branch}`, {
+        hint: `the owner looks at it. If its work is the feature's, put it on that branch, in the fence: factory exec ${path.basename(dir)} -- git checkout -B ${branch}. Else delete the folder, and the next start makes it again`,
+      });
+    }
+    if (!halfMade()) return { created: false };
+    gitOk(["worktree", "remove", "--force", "--force", "--", dir], opts);
   } else if (there !== undefined && !(there.isDirectory() && readdirSync(dir).length === 0)) {
     throw new FactoryError(`${dir} is there and is not a worktree of ${clone}`, { hint: LEFT_BEHIND });
   }

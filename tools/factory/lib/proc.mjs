@@ -158,15 +158,34 @@ export async function superviseGroup({ child, graceMs = KILL_GRACE_MS, timeoutMs
 }
 
 /**
+ * Passes what `child` writes on `from` to `to`, byte for byte and at the pace `to` is read: a reader that is slower
+ * than the command makes the command wait, as in a pipeline, and what it wrote does not pile up here. Once the
+ * command has ended, what is left of it (no more than the pipe held) is read without waiting, so that the supervision
+ * can read it to its end. When `to` fails, as it does once its reader has gone (`head` took what it wanted), `from`
+ * is closed, so that the command's next write fails and it does not write on into nothing. That is a SIGPIPE on
+ * macOS; on Linux, where `from` is one end of a socket pair, the write may say instead that the connection was reset.
+ */
+function passOn(child, from, to) {
+  from.on("data", (chunk) => {
+    // only a `false` says to wait: a stream says "drain" when it can take more
+    if (to.write(chunk) !== false || child.exitCode !== null || child.signalCode !== null) return;
+    from.pause();
+    to.once("drain", () => from.resume());
+  });
+  child.once("exit", () => from.resume());
+  to.once?.("error", () => from.destroy());
+}
+
+/**
  * Runs `argv` (a program and its arguments; no shell) in `cwd` with `env`, its stdout and stderr passed through to
- * `io`'s streams and nothing given on its stdin, supervised (see `superviseGroup`, to which `onSpawn` is passed).
+ * `io`'s streams byte for byte as they are read (see `passOn`), and nothing given on its stdin, supervised (see `superviseGroup`, to which `onSpawn` is passed).
  * Resolves to the exit status the way a shell reports it: the command's, or 128 plus the number of the signal that
  * ended it, or of the one that was passed on. A program that cannot be started is a FactoryError.
  */
 export async function runPassedThrough(argv, { io, cwd, env, onSpawn }) {
   const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-  child.stdout.setEncoding("utf8").on("data", (chunk) => io.stdout.write(chunk));
-  child.stderr.setEncoding("utf8").on("data", (chunk) => io.stderr.write(chunk));
+  passOn(child, child.stdout, io.stdout);
+  passOn(child, child.stderr, io.stderr);
   try {
     const { exitCode, signal, forwarded } = await superviseGroup({ child, onSpawn });
     const ended = forwarded ?? signal;

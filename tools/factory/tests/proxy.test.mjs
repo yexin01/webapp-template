@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer, connect } from "node:net";
+import { networkInterfaces } from "node:os";
 import test from "node:test";
 
 import { hostAllowed, isLocalAddress, lookupElsewhere, startProxy } from "../lib/proxy.mjs";
@@ -68,9 +69,11 @@ test("an allowed host is tunnelled to, on port 443, in both directions", async (
 });
 
 test("an allowed name that leads back to this machine is not followed", async (t) => {
-  for (const address of ["127.0.0.1", "127.9.9.9", "0.0.0.0", "169.254.169.254", "::1", "::", "fe80::1", "::ffff:127.0.0.1"]) assert.equal(isLocalAddress(address), true, address);
-  for (const address of ["104.16.0.1", "10.0.0.7", "192.168.1.2", "2606:4700::1", "::ffff:104.16.0.1"]) assert.equal(isLocalAddress(address), false, address);
-  const look = (found) => new Promise((resolve) => lookupElsewhere((_host, _options, done) => done(null, ...found))("registry.npmjs.org", {}, (error, ...rest) => resolve(error?.message ?? rest)));
+  // a machine with no interfaces of its own: which addresses a real one has is not the test's to choose
+  const none = () => ({});
+  for (const address of ["127.0.0.1", "127.9.9.9", "0.0.0.0", "169.254.169.254", "::1", "::", "fe80::1", "::ffff:127.0.0.1"]) assert.equal(isLocalAddress(address, none), true, address);
+  for (const address of ["104.16.0.1", "10.0.0.7", "192.168.1.2", "2606:4700::1", "::ffff:104.16.0.1"]) assert.equal(isLocalAddress(address, none), false, address);
+  const look = (found) => new Promise((resolve) => lookupElsewhere((_host, _options, done) => done(null, ...found), none)("registry.npmjs.org", {}, (error, ...rest) => resolve(error?.message ?? rest)));
   assert.deepEqual(await look(["104.16.0.1", 4]), ["104.16.0.1", 4]);
   assert.equal(await look(["127.0.0.1", 4]), "registry.npmjs.org leads to this machine");
   const both = [{ address: "104.16.0.1", family: 4 }, { address: "::1", family: 6 }];
@@ -81,6 +84,17 @@ test("an allowed name that leads back to this machine is not followed", async (t
   const { proxy, dialled } = await proxyTo(t, { hosts: ["localhost"], port });
   await client(t, proxy, CONNECT("localhost:443")).until(/HTTP/);
   assert.equal(await new Promise((resolve) => dialled[0].lookup("localhost", { all: true }, (error) => resolve(error?.message))), "localhost leads to this machine");
+});
+
+test("an address of this machine's own on a network is this machine, in every form of it", async () => {
+  const interfaces = () => ({ lo0: [{ address: "127.0.0.1" }], en0: [{ address: "192.0.2.10" }, { address: "2001:db8::10" }] });
+  for (const address of ["192.0.2.10", "::ffff:192.0.2.10", "2001:db8::10"]) assert.equal(isLocalAddress(address, interfaces), true, address);
+  for (const address of ["192.0.2.11", "2001:db8::11"]) assert.equal(isLocalAddress(address, interfaces), false, address);
+  const look = (address) => new Promise((resolve) => lookupElsewhere((_host, _options, done) => done(null, address, 4), interfaces)("laptop.example.com", {}, (error) => resolve(error?.message ?? "followed")));
+  assert.equal(await look("192.0.2.10"), "laptop.example.com leads to this machine");
+  assert.equal(await look("192.0.2.11"), "followed");
+  // and what the proxy asks with no list given: the addresses this machine has now
+  for (const { address } of Object.values(networkInterfaces()).flat()) assert.equal(isLocalAddress(address), true, address);
 });
 
 test("any other host, port or way of asking is refused, and counted by what was asked", async (t) => {

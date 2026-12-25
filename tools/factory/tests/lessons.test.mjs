@@ -10,6 +10,7 @@ import {
   assertValidCandidates,
   formatBrief,
   globalLessonsLocation,
+  lessonSettings,
   lessonsLocation,
   mergeCandidates,
   parseLessons,
@@ -1371,4 +1372,12 @@ test("merges from several processes at once are all kept: a writer waits for the
     assert.deepEqual(store.lessons.map((l) => l.title).sort(), features.map((f) => `${file === storesOf(fx).repo ? "Lesson" : "Global"} of ${f}`).sort());
   }
   assert.deepEqual(readdirSync(homeLayout(fx.home).locks), []);
+});
+
+test("a global configuration that is no object is refused with what is wrong, not an unexpected error", (t) => {
+  const home = tempDir(t);
+  for (const text of ["null", "[]", '"text"']) {
+    writeFileSync(path.join(home, "config.json"), text);
+    assert.throws(() => lessonSettings(home), isFactoryError(/config: must be an object/), text);
+  }
 });

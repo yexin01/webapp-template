@@ -255,6 +255,23 @@ test("addWorktree makes a worktree again that git holds locked, as a start that 
   assert.equal(existsSync(path.join(wt, ".git")), true);
 });
 
+test("addWorktree makes a worktree again that a killed start left half made, and reuses a locked one that is whole", (t) => {
+  const { root, dir } = repoIn(t);
+  const wt = path.join(root, "wt", "F-1");
+  const add = () => addWorktree({ clone: dir, dir: wt, branch: "feat/a", base: "HEAD", env });
+  add();
+  gitOk(["worktree", "lock", "--reason", "initializing", "--", wt], { cwd: dir, env });
+  write(wt, "work.txt", "in progress\n");
+  assert.deepEqual(add(), { created: false }, "it has an index: it was made whole");
+  assert.equal(existsSync(path.join(wt, "work.txt")), true);
+  // what `git worktree add` leaves when it is killed while it writes the files: its lock, some files, and no index
+  rmSync(path.resolve(wt, gitOk(["rev-parse", "--git-path", "index"], { cwd: wt, env })));
+  rmSync(path.join(wt, "a.txt"));
+  assert.deepEqual(add(), { created: true });
+  assert.equal(existsSync(path.join(wt, "a.txt")), true);
+  assert.equal(gitOk(["status", "--porcelain"], { cwd: wt, env }), "");
+});
+
 test("addWorktree refuses a folder that holds something and is no worktree, says what to do, and leaves it", (t) => {
   const { root, dir } = repoIn(t);
   const wt = path.join(root, "wt", "F-1");
