@@ -197,6 +197,46 @@ def test_an_empty_app_env_is_unset_for_maintenance_commands_too(blank: str, monk
         require_development_environment("reset the database")
 
 
+def test_an_empty_variable_hides_what_the_settings_file_says(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the shell says wins over .env, an empty value too. ``MIGRATION_DATABASE_URL= pnpm db:migrate`` goes to
+    ``DATABASE_URL``, and ``pnpm test:supabase`` runs ``migrate`` and ``api-login`` so against its own container:
+    were the empty value passed over, both would reach the database that the developer's .env names. An empty
+    ``APP_ENV`` in the shell is no leave to reset a database either (ENV-05)."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "APP_ENV=local\n"
+        "DATABASE_URL=postgresql://app_login:fake-pw@127.0.0.1:1/developer\n"
+        "MIGRATION_DATABASE_URL=postgresql://owner:fake-pw@127.0.0.1:1/developer\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(DatabaseSettings.model_config, "env_file", env_file)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://postgres:fake-pw@127.0.0.1:2/throwaway")
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", "")
+    monkeypatch.setenv("APP_ENV", "")
+
+    assert load_migration_database_url() == "postgresql://postgres:fake-pw@127.0.0.1:2/throwaway"
+    with pytest.raises(ConfigError, match="APP_ENV is not set"):
+        require_development_environment("reset the database")
+
+
+def test_what_the_shell_leaves_out_is_read_from_the_settings_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "APP_ENV=local\nMIGRATION_DATABASE_URL=postgresql://owner:fake-pw@127.0.0.1:1/developer\nDATABASE_URL=\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(DatabaseSettings.model_config, "env_file", env_file)
+    for name in ("APP_ENV", "DATABASE_URL", "MIGRATION_DATABASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert load_migration_database_url() == "postgresql://owner:fake-pw@127.0.0.1:1/developer"
+    require_development_environment("reset the database")  # APP_ENV=local, from the file
+    with pytest.raises(ConfigError, match="DATABASE_URL is required"):  # "KEY=" in the file is not set
+        load_database_url()
+
+
 @pytest.mark.parametrize("load", [load_database_url, load_migration_database_url])
 def test_an_unknown_app_env_is_named_and_is_no_traceback(
     load: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

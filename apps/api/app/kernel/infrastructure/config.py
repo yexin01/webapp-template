@@ -458,12 +458,12 @@ def core_problems(s: CoreSettings) -> list[str]:
 class DatabaseSettings(BaseSettings):
     """Only what database maintenance commands need."""
 
+    # No ``env_ignore_empty`` here, unlike the API's settings: an empty variable in the environment hides the line in
+    # .env and then means "not set" (``_empty_means_unset``). ``MIGRATION_DATABASE_URL= pnpm db:migrate`` so goes to
+    # DATABASE_URL, as ``pnpm test:supabase`` relies on for its own container; passed over, the empty value would
+    # send the command to the database that .env names.
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE,
-        env_file_encoding="utf-8",
-        extra="ignore",
-        hide_input_in_errors=True,
-        env_ignore_empty=True,
+        env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
 
     database_url: SecretStr | None = None
