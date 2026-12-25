@@ -102,7 +102,7 @@ Send the same `id` again when you do not know whether the message arrived: it is
 
 ### From another module, or a job
 
-The same loop, without HTTP. The assistant publishes no `api.py` yet, and `tests/architecture/test_modules.py` refuses a module that imports anything else of another: before one of yours uses it, add `apps/api/app/modules/assistant/api.py` that re-exports `ConversationService`, `RunService`, `RunCompleted` and `RunFailed`. The caller reads the events to the end:
+The same loop, without HTTP. A module of yours imports `apps/api/app/modules/assistant/api.py` and nothing else of the assistant (`tests/architecture/test_modules.py` holds it to that): `ConversationService`, `RunService`, the `PreparedRun` between them, the events of a run, and the `Conversation` and `StoredMessage` they give. The caller reads the events to the end:
 
 ```python
 import threading
@@ -152,6 +152,7 @@ files:
   apps/api/app/kernel/text.py
   apps/api/app/kernel/web_address.py
   apps/api/app/modules/assistant/__init__.py
+  apps/api/app/modules/assistant/api.py
   apps/api/app/modules/assistant/domain/__init__.py
   apps/api/app/modules/assistant/domain/addresses.py
   apps/api/app/modules/assistant/ports.py
