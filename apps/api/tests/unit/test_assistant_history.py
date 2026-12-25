@@ -7,13 +7,16 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from random import Random
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
 
+from app.kernel.errors import InvalidRequestError, NotConfiguredError
+from app.kernel.tenancy import ContextKind, TenantContext
 from app.kernel.text import visible
 from app.modules.assistant.domain import (
+    MAX_MESSAGE_CHARS,
     MAX_TITLE_CHARS,
     Call,
     MessageRole,
@@ -28,6 +31,7 @@ from app.modules.assistant.domain import (
 )
 from app.modules.assistant.service.history import addresses_from, build_history, shortened
 from app.modules.assistant.service.prompt import HeldResult, as_sent, system_prompt, wrapped
+from app.modules.assistant.service.run import RunLimits, RunService
 from app.modules.llm.api import Message, Role, TextPart, ToolCall, ToolResult
 from tests.cpu_budget import within
 
@@ -452,3 +456,18 @@ def test_the_worst_conversation_there_can_be_is_read_for_addresses_quickly() -> 
     messages.append(user(f"now read {newest}"))
     addresses = within(1.5, lambda: addresses_from(messages, opens_of))
     assert addresses.match(newest) == newest
+
+
+def test_the_run_service_takes_no_longer_a_message_than_the_route_does() -> None:
+    """The route's schema holds a message to ``MAX_MESSAGE_CHARS``; another module calls the service (``api.py``)."""
+
+    class NoModel:
+        available = False
+
+    unused = cast(Any, None)  # both refusals come before anything is read or written
+    runs = RunService(unused, cast(Any, NoModel()), list, unused, unused, RunLimits(1, 1, 1, 1))
+    ctx = TenantContext(uuid4(), "user_1", ContextKind.PERSONAL)
+    with pytest.raises(NotConfiguredError):  # as long as it may be: on to the model
+        runs.prepare(ctx, uuid4(), uuid4(), "x" * MAX_MESSAGE_CHARS)
+    with pytest.raises(InvalidRequestError, match="too long"):
+        runs.prepare(ctx, uuid4(), uuid4(), "x" * (MAX_MESSAGE_CHARS + 1))

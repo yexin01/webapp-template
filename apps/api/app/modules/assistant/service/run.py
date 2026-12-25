@@ -36,6 +36,7 @@ from app.modules.assistant.domain import (
     HISTORY_CHARS,
     HISTORY_MESSAGES,
     MAX_CALLS_PER_STEP,
+    MAX_MESSAGE_CHARS,
     STORED_RESULT_CHARS,
     Call,
     ErrorCode,
@@ -87,6 +88,7 @@ logger = logging.getLogger(__name__)
 FEATURE = "assistant"
 NOT_AVAILABLE = "No language model is configured in this environment."
 NO_TEXT = "The message has no text."
+TOO_LONG = f"The message is too long: {MAX_MESSAGE_CHARS:,} characters at most."
 TOO_MANY_CALLS = "Not run: too many calls were asked for at once. Ask for fewer."
 _FAILURES = {
     ErrorCode.TIME_UP: "The answer took longer than the time allowed.",
@@ -153,6 +155,8 @@ class RunService:
         text = visible(text)
         if not shows_something(text):
             raise InvalidRequestError(NO_TEXT)
+        if len(text) > MAX_MESSAGE_CHARS:  # the route's limit, for a caller of the service (``api.py``)
+            raise InvalidRequestError(TOO_LONG)
         if not self.available:
             raise NotConfiguredError(NOT_AVAILABLE)
         with self.tx.as_tenant(ctx) as t:
