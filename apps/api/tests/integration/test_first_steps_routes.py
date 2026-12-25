@@ -120,6 +120,16 @@ def test_the_same_change_twice_changes_nothing_more(people: Harness, org: str | 
         assert rows(people) == kept
 
 
+@pytest.mark.parametrize("org", [None, ACME], ids=["personal", "organization"])
+def test_the_largest_valid_request_is_taken(people: Harness, org: str | None) -> None:
+    """The body holds one field and ``false`` is its longest value, so no valid request is larger than this one."""
+    headers = {**people.login(ALICE), "Content-Type": "application/json"}
+
+    response = people.client.put(f"{base(org)}/first-steps/dismissal", content=b'{"dismissed": false}', headers=headers)
+
+    assert (response.status_code, response.json()) == (200, {"dismissed": False})
+
+
 @pytest.mark.parametrize(
     ("body", "status"),
     [
