@@ -137,6 +137,19 @@ describe("notification bell", () => {
     expect(api.unreadNotifications).toHaveBeenCalledTimes(1);
   });
 
+  // The page marks all as read while the bell's ask is on its way: the ask was answered from before the mark.
+  it("drops an answer that a newer count overtook", async () => {
+    let answer: (value: ReturnType<typeof count>) => void = () => undefined;
+    api.unreadNotifications.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await show();
+    act(() => publishUnread("user_1", { unread: 0, more_unread: false }));
+    await act(async () => answer(count(3)));
+    expect(bell()).toHaveAccessibleName("Notifications");
+
+    await pass(MINUTE);
+    expect(bell()).toHaveAccessibleName("Notifications, 3 unread");
+  });
+
   it("never shows one user another's count", async () => {
     api.unreadNotifications.mockReturnValue(new Promise(() => undefined));
     act(() => publishUnread("user_1", { unread: 7, more_unread: false }));
