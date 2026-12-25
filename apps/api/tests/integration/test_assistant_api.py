@@ -762,6 +762,29 @@ def test_an_address_of_an_earlier_answers_result_may_be_opened_in_a_later_one(
     assert opened == ["https://docs.example.com/start", "https://docs.example.com/start/two"]
 
 
+def test_an_address_in_its_own_letters_is_shown_short_and_stays_openable_in_a_later_answer(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """AST-05: the text reads two ways; the longer one is stored with the result, though only the shorter is shown."""
+    start_page = "https://docs.example.com/start"
+    pages = {start_page: "See https://docs.example.com/wiki/A\u2014B now"}
+    opened: list[str] = []
+    harness, _ = harness_with(
+        make_harness,
+        calls(call("read_page", {"url": start_page})),
+        says("There is a page."),
+        calls(call("read_page", {"url": "https://docs.example.com/wiki/A\u2014B"})),
+        says("Read."),
+    )
+    add_tool(harness, page_reader(pages, opened))
+    conversation = start(harness)
+    events = events_of(post(harness, conversation, f"read {start_page}"))
+    finished = [event for event in events if event["type"] == "tool_finished"]
+    assert finished[0]["sources"] == ["https://docs.example.com/wiki/A"]
+    events_of(post(harness, conversation, "that one"))
+    assert opened == [start_page, "https://docs.example.com/wiki/A%E2%80%94B"]
+
+
 # ----------------------------------------------------------------------------------- what happens meanwhile
 
 

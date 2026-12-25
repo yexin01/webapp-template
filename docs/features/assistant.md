@@ -242,6 +242,8 @@ A message shows on the thread as soon as it is sent. If sending it fails and the
 
 A tool that declares `opens` gets an address only if the user wrote it in the conversation, or an earlier result of the conversation contained it, and only when the model could not have put it there: an address, a host, a path or a parameter value the model wrote itself is not learned from a result that repeats it. It is passed to the tool in one form (`kernel/web_address.py`) without the fragment. So text from outside cannot make the model send what it has read away in an address of its own making. A user writes `example.com/pricing` and it counts; a result needs the `http(s)://`.
 
+An address ends at a space and at a bracket that closes around it, so the `)` of a Markdown link ends it whatever follows. A script written without spaces goes on at once, after `。` or a closing quotation mark or with the next word: the address ends there. Where that text could also be the address's own letters, both readings may be opened and the shorter one is shown; no other is made of it. Latin letters that follow a bare address at once are part of it.
+
 What this cannot catch:
 
 - Which of the addresses shown the model opens says a little to their owner, at most `ASSISTANT_MAX_STEPS` times a run.
@@ -291,6 +293,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A very long answer | Parsed in time that grows with its length; the view moves only while the reader is at its end | Markdown: "work that grows no faster than the text"; panel: "shows a very long answer whole" |
 | HTML, images, `javascript:`, user names in an address | Stay text | Markdown: "makes no link of"; panel: "keeps a javascript: link of an answer as text" |
 | A link whose text hides where it leads, a long or look-alike host | The real address beside it, the host never cut, in punycode | Markdown: "is never cut inside its origin", "shows a look-alike host"; panel: "shows the whole host" |
+| An address with text right after it: a link before `’s`, another link or Japanese text; a bare address before `。` or the next word of Japanese, Chinese, Korean or Thai | Read as the address. An address in its own letters (`…/wiki/日本`) still opens | addresses: `test_what_follows_a_link_at_once_is_no_part_of_its_address`, `test_what_a_sentence_of_another_script_goes_on_with_is_no_part_of_an_address`, `test_an_address_written_in_its_own_letters_is_still_read_whole`, `test_an_address_in_other_letters_teaches_no_shorter_one_that_nobody_wrote` |
 | A page tells the model to open an address it composed | Not opened | `test_an_address_a_page_tells_the_model_to_compose_is_not_opened` |
 | Text that tries to close its `<tool-data>` block, or characters that show nothing | It cannot; they are removed | history: `test_a_result_that_holds_the_marks_cannot_close_its_block`; `test_nothing_that_does_not_show_is_stored_sent_or_shown` |
 | Titles with line breaks or hidden characters, blank, repeated, too many or too long | Each on one line, cleaned, the first of equal ones; 20 at most, of 200 characters, never cut off from a character's marks | gate: `test_a_result_comes_with_the_titles_of_its_documents_as_they_may_be_shown`, `test_only_so_many_titles_are_kept_and_each_only_so_long`, `test_a_title_is_not_cut_between_a_character_and_what_belongs_to_it` |

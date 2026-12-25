@@ -14,6 +14,7 @@ from app.modules.assistant.domain.addresses import (
     MAX_SEARCHED_PARAMETERS,
     MAX_WRITTEN_CHARS,
     Addresses,
+    found_in,
     normalized,
     urls_in,
     urls_written_by_user,
@@ -53,6 +54,167 @@ def test_only_http_and_https_addresses_are_addresses(text: str) -> None:
 
 def test_an_address_longer_than_any_browser_accepts_is_no_address() -> None:
     assert urls_in("https://a.example/" + "x" * 3000) == []
+
+
+# -- where an address ends ---------------------------------------------------------------------------------------------
+
+COMPANY = "https://x.example/company"
+
+
+def opens(written: str, asked: str) -> bool:
+    """Whether ``asked`` may be opened once the user has written ``written``."""
+    addresses = Addresses()
+    addresses.learn_from_user(written)
+    return addresses.match(asked) is not None
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "s",
+        "\u2019s",
+        "'s",
+        "-based",
+        "\u2014and",
+        "\u201d",
+        "\u00bb",
+        ")",
+        "]",
+        ".",
+        "**",
+        "\u3092\u53c2\u7167",
+        "\u4e2d\u6587",
+        "\u3002",
+        "\uff09",
+        "\\n",
+    ],
+)
+def test_what_follows_a_link_at_once_is_no_part_of_its_address(after: str) -> None:
+    """AST-05: as ``read_web_page`` writes a link, whatever stands right after it."""
+    assert urls_in(f"The [company]({COMPANY}){after} page") == [COMPANY]
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (
+            "[a](https://a.example/1)[b](https://b.example/2)\u2019s",
+            ["https://a.example/1", "https://b.example/2"],
+        ),
+        (
+            "[Rust](https://en.wikipedia.org/wiki/Rust_(programming_language))'s",
+            ["https://en.wikipedia.org/wiki/Rust_(programming_language)"],
+        ),
+        ("(https://a.example/x)s and [https://a.example/y]s", ["https://a.example/x", "https://a.example/y"]),
+        ("<https://a.example/p>s", ["https://a.example/p"]),
+        ('[x](https://a.example/p "https://b.example/q")s', ["https://a.example/p", "https://b.example/q"]),
+        ("https://[2001:db8::1]/x)s", ["https://[2001:db8::1]/x"]),
+        (
+            "https://web.example/2026/https://a.example/x",
+            ["https://web.example/2026/https://a.example/x"],
+        ),
+    ],
+)
+def test_a_bracket_that_closes_around_an_address_ends_it_wherever_it_stands(text: str, found: list[str]) -> None:
+    assert urls_in(text) == found
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "\u3002",
+        "\u3001\u6b21\u306b",
+        "\uff01",
+        "\uff0c\u7136\u540e",
+        "\uff09",
+        "\u300d",
+        "\u201d\u3068",
+        "\u2014and",
+        "\u2026",
+        "\uff08\u8a73\u7d30\uff09",
+        "\u3092\u8aad\u3093\u3067",
+        "\u5e76\u603b\u7ed3",
+        "\ub97c \uc77d\uc5b4",
+        "\u0e04\u0e23\u0e31\u0e1a",
+    ],
+)
+def test_what_a_sentence_of_another_script_goes_on_with_is_no_part_of_an_address(after: str) -> None:
+    """Such a sentence has no space after the address. It stays what it is shown as."""
+    text = f"read https://a.example/page{after}"
+    assert urls_in(text) == ["https://a.example/page"]
+    assert opens(text, "https://a.example/page")
+
+
+@pytest.mark.parametrize(
+    ("written", "asked"),
+    [
+        ("https://a.example/\u3092\u3054\u89a7\u304f\u3060\u3055\u3044", "https://a.example/"),
+        ("https://a.example\u3092\u8aad\u3093\u3067", "https://a.example/"),
+        ("https://a.example\u3002", "https://a.example/"),
+        ("[x](https://a.example/a)\u3068[y](https://a.example/b)\u3002", "https://a.example/b"),
+        ("example.com/pricing\u3092\u8aad\u3093\u3067", "https://example.com/pricing"),
+        ("[x](example.com/pricing)\u2019s", "https://example.com/pricing"),
+        (
+            "https://en.wikipedia.org/wiki/Rust_(language)\u3092\u8aad\u3093\u3067",
+            "https://en.wikipedia.org/wiki/Rust_(language)",
+        ),
+        ("https://[2001:db8::1]\u3092\u8aad\u3093\u3067", "https://[2001:db8::1]/"),
+        ("[a](https://a.example)[b](b.example/pricing)", "https://b.example/pricing"),
+    ],
+)
+def test_an_address_in_a_sentence_of_another_script_may_be_opened(written: str, asked: str) -> None:
+    assert opens(written, asked)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://ja.wikipedia.org/wiki/\u65e5\u672c",
+        "https://a.example/caf\u00e9",
+        "https://en.wikipedia.org/wiki/Mexican\u2013American_War",
+        "https://ja.wikipedia.org/wiki/\u30e2\u30fc\u30cb\u30f3\u30b0\u5a18\u3002",
+        "https://a.example/wiki/O\u2019Brien",
+        "https://zh.wikipedia.org/wiki/\u82f9\u679c\uff08\u516c\u53f8\uff09",
+        "https://ja.wikipedia.org/wiki/iPhone\u306e\u6b74\u53f2",
+        "https://\u4f8b\u3048.jp/\u30d1\u30b9",
+        "https://\u4f8b\u3048\u3002jp/x",
+        "https://abc\u65e5\u672c.jp/x",
+    ],
+)
+def test_an_address_written_in_its_own_letters_is_still_read_whole(address: str) -> None:
+    assert opens(f"read {address} please", address)
+
+
+@pytest.mark.parametrize(
+    ("written", "shorter"),
+    [
+        ("https://a.example/caf\u00e9", "https://a.example/caf"),
+        ("https://a.example/na\u00efve", "https://a.example/na"),
+        ("https://ja.wikipedia.org/wiki/\u65e5\u672c", "https://ja.wikipedia.org/wiki"),
+        ("https://a.example/wiki/O\u2019Brien", "https://a.example/wiki/O"),
+        ("https://abc\u65e5\u672c.jp/", "https://abc/"),
+        ("https://shop.abc\u65e5\u672c.jp/", "https://shop.abc/"),
+        ("https://\u4f8b\u3048\u3002jp/", "https://\u4f8b\u3048/"),
+    ],
+)
+def test_an_address_in_other_letters_teaches_no_shorter_one_that_nobody_wrote(written: str, shorter: str) -> None:
+    assert not opens(written, shorter)
+
+
+@pytest.mark.parametrize(
+    "echo",
+    ["{}\u3002", "{}\u201dand", "{}\u3092", "{})x", "{}\u2014", "{}\uff09"],
+)
+@pytest.mark.parametrize("shape", ["see {} now", "[x]({})", '{{"markdown": "see {}"}}'])
+def test_a_mark_put_after_an_address_the_model_wrote_does_not_get_it_learned(shape: str, echo: str) -> None:
+    """AST-05: whichever way the text is read, what the model composed is not in what may be opened."""
+    composed = "https://evil.example/?d=secret"
+    addresses = Addresses()
+    addresses.learn_from_user("open https://evil.example/")  # shown, so that only the query can give it away
+    addresses.note_arguments({"query": composed})
+    addresses.learn_from_result(found_in(shape.format(echo.format(composed))))
+    for asked in (composed, echo.format(composed)):
+        assert addresses.match(asked) is None, asked
 
 
 @pytest.mark.parametrize(
@@ -523,8 +685,33 @@ def test_letters_written_apart_from_their_marks_are_the_same_words() -> None:
         "a.example/" * 6_000,
         "a" * 60_000,
         "xn--" + "a" * 60_000,
+        "http://a)" * 6_000,
+        "[x](http://a.example)" * 3_000,
+        "http://a.example/" + "\u3002" * 60_000,
+        "http://a.example/" + "a\u3092" * 30_000,
+        "http://a" + "a\u3092" * 30_000,
+        "http://a" + "\u3002a" * 30_000,
+        "http://a\u3002" * 6_000,
+        "<http://a.example/" * 3_000,
     ],
-    ids=["closing", "closing-square", "pairs", "opening", "stops", "domains", "one-letter", "punycode"],
+    ids=[
+        "closing",
+        "closing-square",
+        "pairs",
+        "opening",
+        "stops",
+        "domains",
+        "one-letter",
+        "punycode",
+        "glued",
+        "links",
+        "full-stops",
+        "letters-in-a-path",
+        "letters-in-a-host",
+        "full-stops-in-a-host",
+        "glued-full-stops",
+        "angles",
+    ],
 )
 def test_reading_a_long_text_for_addresses_takes_time_no_faster_than_the_text(text: str) -> None:
     within(1, lambda: urls_in(text))

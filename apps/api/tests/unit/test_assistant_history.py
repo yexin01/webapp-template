@@ -354,6 +354,15 @@ def test_only_the_newest_messages_of_the_user_are_read_for_addresses(monkeypatch
     assert opened_by(addresses, old, new, old[:-1]) == [False, True, False]
 
 
+def test_the_other_readings_of_a_results_text_are_learned_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AST-05: what a run could open, a later one can. Past the bound, what was shown is kept longest."""
+    shown, other = "https://a.example/wiki/A", "https://a.example/wiki/A%E2%80%94B"
+    history = [reply(call("a"), result("a", links=(shown,), also=(other,)))]
+    assert opened_by(addresses_from(history, opens_of), shown, other) == [True, True]
+    monkeypatch.setattr("app.modules.assistant.service.history.MAX_REPLAYED_ADDRESSES", 1)
+    assert opened_by(addresses_from(history, opens_of), shown, other) == [True, False]
+
+
 def repeated(unit: Callable[[int], str], size: int) -> str:
     pieces, length = [], 0
     for number in itertools.count():

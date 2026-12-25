@@ -95,9 +95,9 @@ class Call:
 @dataclass(frozen=True, slots=True)
 class Result:
     """What the call ``call_id`` returned, cut to ``STORED_RESULT_CHARS`` in storage. ``links`` are the addresses the
-    whole result held, so that they stay openable after the cut; ``untrusted`` marks text someone else wrote.
-    ``documents`` are the titles of the documents it came from (``document_titles``): for the user, not for the
-    model."""
+    whole result held, so that they stay openable after the cut, and ``also`` the other readings of the text around
+    them, which may be opened too and are not shown; ``untrusted`` marks text someone else wrote. ``documents`` are the
+    titles of the documents it came from (``document_titles``): for the user, not for the model."""
 
     call_id: str
     name: str
@@ -106,6 +106,7 @@ class Result:
     untrusted: bool = False
     links: tuple[str, ...] = ()
     documents: tuple[str, ...] = ()
+    also: tuple[str, ...] = ()
 
 
 Part = Text | Call | Result

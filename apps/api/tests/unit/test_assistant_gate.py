@@ -204,6 +204,25 @@ def test_a_result_teaches_the_addresses_a_later_call_may_open() -> None:
     ]
 
 
+def test_a_link_of_a_page_that_words_follow_at_once_is_opened_and_shown_as_its_address() -> None:
+    """AST-05: the result is JSON, and its Markdown is as ``read_web_page`` writes it."""
+
+    class Read(BaseModel):
+        markdown: str
+
+    markdown = "[company](https://x.example/company)\u2019s [news](https://x.example/news)\u3092\n"
+    page = Tool(lambda args: Read(markdown=markdown + "https://x.example/a\u3092\u8aad\u3080"))
+    reads = Tool()
+    tools = gate(the_tool("find", page), opener(reads))
+    found = tools.run(asks("find", {"words": "x"}))
+    addresses = ("https://x.example/company", "https://x.example/news", "https://x.example/a")
+    assert found.sources == addresses
+    assert found.result.links == addresses
+    for number, address in enumerate(addresses):
+        assert not tools.run(asks("read_page", {"url": address}, f"c{number}")).result.is_error
+    assert [args.url for args in reads.given] == list(addresses)
+
+
 def test_an_address_the_model_opened_by_another_spelling_keeps_the_links_under_it() -> None:
     """The tool gets the shown spelling, so what the model wrote for that argument reaches nobody and taints nothing."""
     reads = Tool(lambda args: "next: https://docs.example.com/Guide/next")
