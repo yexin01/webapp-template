@@ -22,6 +22,7 @@ Each integration has a mode in `.env`:
 | `SCRAPE_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scrape -->
 | `FILES_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:files -->
 | `OUTGOING_WEBHOOKS_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:outgoing-webhooks -->
+| `RERANK_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:rerank -->
 | `SCHOLAR_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scholar -->
 | `ANALYTICS_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:posthog -->
 | `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:sentry -->
@@ -52,6 +53,7 @@ Status in this repository on 2026-12-22. Nothing has been run against a real pro
 | Web page reading: the API's own fetcher, Firecrawl | `PublicHttp` against HTTP and TLS servers on the loopback address; the converter, `robots.txt` and sitemaps; the Firecrawl adapter's requests, retries and refusals against a stub (`apps/api/tests/unit/test_public_http.py`, `test_scrape_*.py`). A real page and a real Firecrawl read | `mocked` and `local`. Real requests `NOT RUN` | `SCRAPE_MODE=sandbox`, then read a page on `/scrape`; with Firecrawl, `pnpm check:setup` checks the key | <!-- pack:scrape -->
 | File store (S3-compatible) | The adapter's signatures and requests against a loopback stub and AWS's published examples, the local store, the three steps of an upload, deletion, and the check (`apps/api/tests/unit/test_files_s3.py`, `test_files_local.py`, `test_files_probe.py`, `tests/integration/test_files_api.py`); the page (`apps/web/src/features/files/*.test.*`). A real store | `mocked` and `local`. Real store `NOT RUN` | `pnpm check:setup` (writes and deletes a small object, with `FILES_MODE=sandbox`) | <!-- pack:files -->
 | Outgoing webhooks (your customers' servers; no provider) | Signing against the Standard Webhooks test vector; delivery, retries and turning off against HTTPS servers on the loopback address (`apps/api/tests/unit/test_outgoing_webhooks_*.py`, `tests/integration/test_outgoing_webhooks.py`). A real receiver | `mocked` and `local`. A real receiver `NOT RUN` | A delivery to an address of yours that is public, in `sandbox` mode | <!-- pack:outgoing-webhooks -->
+| Reranking (Cohere, Voyage, Jina, a server of your own) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the check of a provider's answer and the privacy of the question and the passages (`apps/api/tests/unit/test_rerank_adapters.py`, `test_rerank_domain.py`, `test_rerank_service.py`, `tests/integration/test_rerank_routes.py`); the page with its tests and axe. A real call | `mocked` and `local`. Real calls `NOT RUN` | `pnpm check:setup` (one call, with `RERANK_MODE=sandbox`) | <!-- pack:rerank -->
 | Scholarly works (OpenAlex, Crossref, Semantic Scholar) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the cleaning of records, DOIs, the four citation formats, and that neither the key, the contact address nor what was asked reaches a log (`apps/api/tests/unit/test_scholar_*.py`, `tests/integration/test_scholar_routes.py`); the page with its tests and axe. A real search and a real lookup | `mocked` and `local`. Real calls `NOT RUN` | `pnpm check:setup` (one lookup, with `SCHOLAR_MODE=sandbox`) | <!-- pack:scholar -->
 | Resend | Settings, message limits, the sandbox recipient rule, the adapter's requests, retries and refusals against a stub transport, the mock, and the check (`apps/api/tests/unit/test_email.py`, `tests/integration/test_email_check.py`). A real domain read and send | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (reads the domain), then `pnpm check:setup --send-test-events` (one email to `delivered@resend.dev`) | <!-- pack:resend -->
 | Vercel | Packaging and routing of the root `vercel.json` with the pinned CLI, no deployment (`pnpm test:vercel-build`) | `local`. The platform: `NOT VERIFIED` | A preview deployment you authorize ([deployment.md](deployment.md#verify-the-first-preview)) |
@@ -64,6 +66,7 @@ The preflight of `pnpm dev`, then the checks behind the Integrations page, run f
 
 - With `FILES_MODE=sandbox` the plain command writes, copies and deletes a small object in the bucket: run it only with the owner's go-ahead then. <!-- pack:files -->
 - With `WEBSEARCH_MODE=sandbox` the plain command spends one search of your provider's plan: run it only with the owner's go-ahead then. <!-- pack:websearch -->
+- With `RERANK_MODE=sandbox` the plain command spends one reranking call of your provider's plan: run it only with the owner's go-ahead then. <!-- pack:rerank -->
 - With `SCHOLAR_MODE=sandbox` the plain command asks the scholarly index for one work by its DOI, which counts against the index's allowance: run it only with the owner's go-ahead then. <!-- pack:scholar -->
 - `--send-test-events` also sends one test event from each of these integrations that is in sandbox mode. Run it only with the owner's go-ahead.
   - PostHog: one event, to the sandbox project <!-- pack:posthog -->
@@ -86,6 +89,7 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | Web search | Searches for the word `example` and shows that the provider accepted the key | One search of your provider's plan, counted against the application's limits | <!-- pack:websearch -->
 | Web pages | With Firecrawl, asks for the account's credits, which fails on a refused key. With the API's own fetcher there is no account to check: Skipped. No page is read | None | <!-- pack:scrape -->
 | File store | Writes, reads, copies and deletes a small object, checks that a copy conditional on an ETag is refused for another object, and reads a small text in the process that reads files | One small object, deleted again; counts against the diagnostics limits | <!-- pack:files -->
+| Reranking | Asks which of two sentences answers a question, and says which the reranker put first | One call of your provider's plan, counted against the application's limits | <!-- pack:rerank -->
 | Scholarly works | Looks one fixed work up by its DOI (`10.7717/peerj.4375`), and fails when the index answers that it has none | One lookup, counted against the index's allowance and against the application's limits as one search | <!-- pack:scholar -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
 | Sentry | Sends a synthetic `IntegrationTestError` and flushes it | One issue in your project | <!-- pack:sentry -->
@@ -561,6 +565,34 @@ Your app's events, sent to addresses your customers register: API `apps/api/app/
 | `OUTGOING_WEBHOOKS_SIGNING_KEY` | api | At least 32 characters. Every endpoint's secret is derived from it; changing it changes them all |
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:rerank:start -->
+## Reranking
+
+Passages in the order of how well each answers a question. API: `apps/api/app/modules/rerank` (the `Reranker` port, one adapter each for Cohere, Voyage, Jina and a server of your own over `httpx`, a mock, and the check); web: `apps/web/src/features/rerank`, the page `/rerank`. The whole feature, with its rules and limits: [features/rerank.md](features/rerank.md). Steps: [setup.md](setup.md#reranking).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `RERANK_MODE` | api | `mock` (the default: an order by shared words, no call), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (every call answers `503 NOT_CONFIGURED`) |
+| `RERANK_PROVIDER` | api | `cohere` (the default), `voyage`, `jina`, or `compatible`: a server of your own |
+| `RERANK_API_KEY` | api | Required with `sandbox` and `live`, except for a server of your own that asks for none. Set a spending limit at the provider |
+| `RERANK_MODEL` | api | Optional: without it, the model the provider's documentation named as current on 2026-12-25 |
+| `RERANK_BASE_URL` | api | Required with `compatible`; with the others, only to reach them through a gateway. `https`; `http` only to this machine, and only in `local` and `test` |
+| `RERANK_TIMEOUT_SECONDS`, `RERANK_MAX_DOCUMENT_CHARACTERS`, `RERANK_CALLS_PER_USER_PER_MINUTE`, `RERANK_CALLS_PER_USER_PER_DAY`, `RERANK_CALLS_GLOBAL_PER_DAY`, `RERANK_MAX_CONCURRENT_CALLS` | api | Limits, in [`.env.example`](../.env.example) |
+| `RERANK_KNOWLEDGE` | api | `true` (the default): with `RERANK_MODE` `sandbox` or `live`, a search of the knowledge base asks the reranker for the order of its first candidates; in `mock` and `disabled` it never does. `false`: it keeps its own | <!-- pack:rag -->
+
+**The provider receives the question and every passage** of each call. What it keeps of them, and for how long, is its terms': read them before real users' texts go there. The API logs neither, and sends them in the body of a request, not in its address.
+With the knowledge base, that is every query searched there and the passages a search found first, each under its document's title and its label. <!-- pack:rag -->
+
+The adapters' facts come from the providers' documentation, read on 2026-12-25, and no provider has been called: each adapter's docstring names its pages, and [limitations](limitations.md) lists what was not observed.
+
+| What you see | Why | What to do |
+|---|---|---|
+| "Reranking is not set up in this deployment" (`503 NOT_CONFIGURED`) | `RERANK_MODE=disabled`, or the provider refused the key, the model or the address | Check `rerank_request_failed` in the logs (`http_status`, `reason`), then the key, `RERANK_MODEL` and `RERANK_BASE_URL` |
+| `BUDGET_EXCEEDED` | The user's calls today (`RERANK_CALLS_PER_USER_PER_DAY`), everyone's (`RERANK_CALLS_GLOBAL_PER_DAY`, `rerank_budget_exhausted` in the log), or the provider's plan | Wait for `Retry-After`, or raise the limit or the plan |
+| `DEPENDENCY_UNAVAILABLE` | The provider did not answer in time, failed, was busy (its own rate limit), or answered something that is no order of the passages | `reason` in the log line says which |
+| A search of the knowledge base answers `"reranked": false` | The reranker was not asked (`RERANK_MODE` is `mock` or `disabled`, or `RERANK_KNOWLEDGE=false`: no log line) or gave no order, and the search answered in its own | `RERANK_MODE` and `RERANK_KNOWLEDGE`, then `reason` of `rerank_search_skipped` in the log: [the reasons](features/rerank.md#the-reasons-a-search-keeps-its-own-order) | <!-- pack:rag -->
+
+<!-- pack:rerank:end -->
 <!-- pack:scholar:start -->
 ## Scholarly works
 

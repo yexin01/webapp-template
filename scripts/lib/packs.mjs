@@ -515,6 +515,28 @@ export const PACKS = [
       /outgoing[_ -]?webhook|webhook_?(?:endpoint|deliver(?:y|ies))|\/webhook-endpoints\b|webhook:manage|\bWEBHOOK_MANAGE\b|public_?events?\b|\bWebhooksPanel\b/i,
   }),
   pack({
+    name: "rerank",
+    aliases: ["reranker", "ranking"],
+    job: "Put passages in the order of their relevance to a question",
+    provider: "Cohere, Voyage, Jina, or a server of your own",
+    keys: "RERANK_PROVIDER, RERANK_API_KEY",
+    // The module, its tests, the page /rerank and the guide. The knowledge base's search in a reranker's order is
+    // marked lines of the rag pack's files, and their test goes with either pack.
+    owns: [
+      "apps/api/app/modules/rerank/",
+      "apps/api/tests/*/test_rerank_*.py",
+      "apps/api/tests/integration/test_rag_rerank.py",
+      "apps/web/src/features/rerank/",
+      "apps/web/src/app/rerank/",
+      "docs/features/rerank.md",
+    ],
+    // Every case runs with RERANK_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["RERANK_MODE"] }],
+    // The pack's own names in any spelling, its requirements and its providers by name. Never "a reranker" or "no
+    // reranker", which is how the knowledge base's guide says what it does without one; nor "coherent".
+    identifiers: /(?<!\b(?:a|no) )rerank|\bRRK-0\d\b|\bcohere\b|\bvoyage(?:ai)?\b|\bjina\b/i,
+  }),
+  pack({
     name: "scholar",
     aliases: ["references", "papers", "citations"],
     job: "Find scholarly works, look one up by its DOI, write citations",

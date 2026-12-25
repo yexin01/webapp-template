@@ -12,6 +12,7 @@
     "SCRAPE_MODE": "mock",
     "SCHOLAR_MODE": "mock",
     "OUTGOING_WEBHOOKS_MODE": "mock",
+    "RERANK_MODE": "mock",
     "ANALYTICS_MODE": "disabled",
     "ERROR_REPORTING_MODE": "disabled"
   },

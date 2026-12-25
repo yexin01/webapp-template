@@ -34,6 +34,7 @@ class IntegrationKey(StrEnum):
     SCHOLAR = "scholar"  # pack:scholar
     ANALYTICS = "analytics"  # pack:posthog
     ERROR_REPORTING = "error_reporting"  # pack:sentry
+    RERANK = "rerank"  # pack:rerank
 
 
 class IntegrationMode(StrEnum):

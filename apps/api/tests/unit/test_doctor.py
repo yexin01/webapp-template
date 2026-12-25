@@ -77,6 +77,7 @@ def test_the_shipped_env_example_is_valid_and_reports_clerk_as_not_configured() 
         "Scholarly works",  # pack:scholar
         "PostHog",  # pack:posthog
         "Sentry",  # pack:sentry
+        "Reranking",  # pack:rerank
     ):
         assert name in out
     assert "Clerk          mock - Not configured" in out
@@ -216,6 +217,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
         IntegrationKey.SCHOLAR: IntegrationMode.SANDBOX,  # pack:scholar
         IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,  # pack:posthog
         IntegrationKey.ERROR_REPORTING: IntegrationMode.SANDBOX,  # pack:sentry
+        IntegrationKey.RERANK: IntegrationMode.SANDBOX,  # pack:rerank
     }
     probes = {key: FakeProbe(key, mode) for key, mode in modes.items()}
     probes[IntegrationKey.IDENTITY] = FakeProbe(
@@ -443,6 +445,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         (IntegrationKey.SCHOLAR, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:scholar
         (IntegrationKey.ANALYTICS, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:sentry
+        (IntegrationKey.RERANK, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:rerank
     )
     steps = steps_for(placeholder, results)
     for expected in (
@@ -454,6 +457,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         "SCHOLAR_MODE=sandbox",  # pack:scholar
         "PostHog (optional)",  # pack:posthog
         "Sentry (optional)",  # pack:sentry
+        "RERANK_MODE=sandbox",  # pack:rerank
         "Fix the FAIL lines",
     ):
         assert expected in steps, expected
@@ -478,6 +482,7 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
         (IntegrationKey.SCHOLAR, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:scholar
         (IntegrationKey.ANALYTICS, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:sentry
+        (IntegrationKey.RERANK, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:rerank
     )
     steps = steps_for(settings, results)
     assert "Organizations enabled" in steps
@@ -486,6 +491,7 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
     assert "Customer Portal" in steps  # pack:stripe
     assert "api/v1/webhooks/stripe" in steps  # pack:stripe
     assert "spending limit" in steps  # pack:llm
+    assert "Reranking: set a usage limit" in steps  # pack:rerank
     # What production refuses to start without is said while the index is still tried out.
     assert "Scholarly works, before production: SCHOLAR_API_KEY is required" in steps  # pack:scholar
     # Each integration that sends a test event (``_TEST_EVENT_KEYS``) offers the command while its event is unsent.

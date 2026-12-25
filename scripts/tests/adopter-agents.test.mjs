@@ -88,6 +88,7 @@ test("both files list the same commands that need the owner's authorization", ()
   known.push("pnpm setup:stripe", "pnpm test:stripe-sandbox"); // pack:stripe
   known.push("FILES_MODE=sandbox"); // pack:files
   known.push("WEBSEARCH_MODE=sandbox"); // pack:websearch
+  known.push("RERANK_MODE=sandbox"); // pack:rerank
   known.push("SCHOLAR_MODE=sandbox"); // pack:scholar
   assert.ok(known.every((command) => commands.includes(command)), `read from AGENTS.md: ${commands.join(" | ")}`);
   assert.deepEqual(authorizedCommands(adopter), commands);

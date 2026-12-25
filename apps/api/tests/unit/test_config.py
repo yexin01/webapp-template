@@ -66,6 +66,7 @@ def test_production_rejects_mock_and_sandbox_modes() -> None:
     refused.append("SCRAPE_MODE")  # pack:scrape
     refused.append("SCHOLAR_MODE")  # pack:scholar
     refused.append("OUTGOING_WEBHOOKS_MODE")  # pack:outgoing-webhooks
+    refused.append("RERANK_MODE")  # pack:rerank
     assert [name for name in refused if f"{name}=mock is not allowed" in message] == refused
     assert message.count("=mock is not allowed") == len(refused)
 
@@ -525,6 +526,7 @@ def test_empty_values_mean_unset() -> None:
         scholar_api_key="",  # pack:scholar
         scholar_contact_email="  ",  # pack:scholar
         sentry_dsn="",  # pack:sentry
+        rerank_api_key="",  # pack:rerank
     )
     assert settings.clerk_jwt_key is None
     assert settings.clerk_webhook_signing_secret is None
@@ -533,6 +535,7 @@ def test_empty_values_mean_unset() -> None:
     assert settings.scholar_api_key is None  # pack:scholar
     assert settings.scholar_contact_email is None  # pack:scholar
     assert settings.sentry_dsn is None  # pack:sentry
+    assert settings.rerank_api_key is None  # pack:rerank
 
 
 @pytest.mark.parametrize(

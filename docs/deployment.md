@@ -175,6 +175,19 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 | `OUTGOING_WEBHOOKS_SIGNING_KEY` | api | secret | With `sandbox`: a key for Preview | With `live`: a key for Production, never the Preview one |
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:rerank:start -->
+**Reranking**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `RERANK_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `RERANK_PROVIDER` | api | config | With `sandbox` | With `live` |
+| `RERANK_API_KEY` | api | secret | With `sandbox`, unless a server of your own asks for none | With `live`, the same |
+| `RERANK_BASE_URL` | api | config | With `RERANK_PROVIDER=compatible`: your server's `https` address | The same |
+| `RERANK_MODEL`, `RERANK_TIMEOUT_SECONDS`, `RERANK_MAX_DOCUMENT_CHARACTERS`, `RERANK_CALLS_PER_USER_PER_MINUTE`, `RERANK_CALLS_PER_USER_PER_DAY`, `RERANK_CALLS_GLOBAL_PER_DAY`, `RERANK_MAX_CONCURRENT_CALLS` | api | config | Optional | Optional |
+| `RERANK_KNOWLEDGE` | api | config | Optional: `false` leaves the knowledge base's searches in their own order | The same | <!-- pack:rag -->
+
+<!-- pack:rerank:end -->
 <!-- pack:scholar:start -->
 **Scholarly works**
 
@@ -428,10 +441,17 @@ A knowledge base also needs an embedding model, or it can neither add nor search
 **[YOU D23]** If the app reads web pages, set `SCRAPE_MODE=live` in the Production scope, and `SCRAPE_USER_AGENT` to your product's name; for pages drawn by JavaScript, also `SCRAPE_PROVIDER=firecrawl` and a Firecrawl key for Production with a spending limit ([settings](features/scrape.md#settings)). Else set `SCRAPE_MODE=disabled`.
 
 <!-- pack:scrape:end -->
+<!-- pack:rerank:start -->
+### Reranking production
+
+**[YOU D24]** If the app reranks, create a key for Production at the provider, with a spending limit where it has one, and set `RERANK_MODE=live`, `RERANK_PROVIDER` and `RERANK_API_KEY` in the Production scope ([settings](features/rerank.md#settings)); a server of your own needs `RERANK_BASE_URL` with an `https` address. Else set `RERANK_MODE=disabled`.
+With a knowledge base, `live` also sends every query searched there and the passages found first to that provider; `RERANK_KNOWLEDGE=false` keeps reranking for the rest of the app only. <!-- pack:rag -->
+
+<!-- pack:rerank:end -->
 <!-- pack:scholar:start -->
 ### Scholarly works production
 
-**[YOU D24]** If the app searches scholarly works, set `SCHOLAR_MODE=live` and `SCHOLAR_PROVIDER` in the Production scope, with what the chosen index asks for: at OpenAlex or Semantic Scholar a key for Production, as `SCHOLAR_API_KEY`; at Crossref an address of yours that it may write to, as `SCHOLAR_CONTACT_EMAIL` (or a Metadata Plus key). Startup refuses `live` without it and names the setting ([settings](features/scholar.md#settings)). Else set `SCHOLAR_MODE=disabled`.
+**[YOU D25]** If the app searches scholarly works, set `SCHOLAR_MODE=live` and `SCHOLAR_PROVIDER` in the Production scope, with what the chosen index asks for: at OpenAlex or Semantic Scholar a key for Production, as `SCHOLAR_API_KEY`; at Crossref an address of yours that it may write to, as `SCHOLAR_CONTACT_EMAIL` (or a Metadata Plus key). Startup refuses `live` without it and names the setting ([settings](features/scholar.md#settings)). Else set `SCHOLAR_MODE=disabled`.
 
 <!-- pack:scholar:end -->
 ### Live verification
@@ -446,6 +466,7 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 - with a knowledge base, one document added on `/knowledge`: no check tries the embedding settings <!-- pack:rag -->
 - the Web search check on `/integrations`, with search on: one search for `example`, which your plan counts <!-- pack:websearch -->
 - the Firecrawl check on `/integrations`, with `SCRAPE_PROVIDER=firecrawl`: it asks for the account's credits and reads no page <!-- pack:scrape -->
+- the Reranking check on `/integrations`, with reranking on: one call about two sentences, which your plan counts <!-- pack:rerank -->
 - the Scholarly works check on `/integrations`, with scholarly works on: one lookup of a fixed DOI, which the index's allowance counts <!-- pack:scholar -->
 - the membership-removal procedure ([integrations.md](integrations.md#checking-an-integration))
 
@@ -466,6 +487,7 @@ Only the owner can give these; an agent never does them on its own initiative.
    `pnpm setup:stripe`, `pnpm test:stripe-sandbox`, <!-- pack:stripe -->
    `pnpm check:setup` with `FILES_MODE=sandbox` (it writes and deletes an object), <!-- pack:files -->
    `pnpm check:setup` with `WEBSEARCH_MODE=sandbox` (it spends a search), <!-- pack:websearch -->
+   `pnpm check:setup` with `RERANK_MODE=sandbox` (it spends a reranking call), <!-- pack:rerank -->
    `pnpm check:setup` with `SCHOLAR_MODE=sandbox` (it asks the index for one work), <!-- pack:scholar -->
    `pnpm verify:sandbox` (it runs the sandbox suites), `pnpm db:migrate --allow-remote`, `pnpm db:api-login --allow-remote`, and the Database migrate workflow.
 4. **[YOU A4]** A production release: deploying or promoting to production, and approving the production migration run.

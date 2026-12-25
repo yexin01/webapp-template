@@ -129,6 +129,11 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/websearch", 200, json=query, headers=a)
     sweep("POST", f"{api}/orgs/{ORG}/websearch", 200, json=query, headers=a)
     # pack:websearch:end
+    # pack:rerank:start
+    documents = {"query": "x", "documents": ["x", "y"]}
+    sweep("POST", f"{api}/rerank", 200, json=documents, headers=a)
+    sweep("POST", f"{api}/orgs/{ORG}/rerank", 200, json=documents, headers=a)
+    # pack:rerank:end
     # pack:scrape:start
     page = {"url": "https://example.com/article"}
     for scrape in (f"{api}/scrape", f"{api}/orgs/{ORG}/scrape"):
@@ -279,6 +284,9 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:scrape:end
     # pack:rag:end
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/websearch", 404, json={"query": "x"}, headers=a)  # pack:websearch
+    # pack:rerank:start
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/rerank", 404, json={"query": "x", "documents": ["x"]}, headers=a)
+    # pack:rerank:end
     # pack:scrape:start
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape/pages", 404, json=page, headers=a)

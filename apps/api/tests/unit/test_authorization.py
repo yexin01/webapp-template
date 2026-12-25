@@ -28,6 +28,7 @@ from app.modules.identity.domain import is_valid_external_org_id, role_from_exte
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.outgoing_webhooks.domain import WEBHOOK_MANAGE  # pack:outgoing-webhooks
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
+from app.modules.rerank.domain import RERANK_RUN  # pack:rerank
 from app.modules.scholar.domain import SCHOLAR_RUN  # pack:scholar
 from app.modules.scrape.domain import SCRAPE_RUN  # pack:scrape
 from app.modules.websearch.domain import WEB_SEARCH_RUN  # pack:websearch
@@ -45,6 +46,7 @@ ALL = (
     SCRAPE_RUN,  # pack:scrape
     SCHOLAR_RUN,  # pack:scholar
     WEBHOOK_MANAGE,  # pack:outgoing-webhooks
+    RERANK_RUN,  # pack:rerank
 )
 
 

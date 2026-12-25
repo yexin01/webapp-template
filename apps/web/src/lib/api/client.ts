@@ -746,6 +746,15 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
             }),
       ),
     // pack:outgoing-webhooks:end
+    // pack:rerank:start
+    /** One reranking call. The question and the passages go to the reranking provider. */
+    rerank: (orgId: string | null, body: Schemas["RerankRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/rerank", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/rerank", { body, ...viaProvider }),
+      ),
+    // pack:rerank:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

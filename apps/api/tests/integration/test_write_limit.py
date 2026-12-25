@@ -173,6 +173,10 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     headers = h.login("user_a")
     assert h.client.post("/api/v1/llm/check", headers=headers).status_code == 200  # pack:llm
     assert h.client.post("/api/v1/websearch", json={"query": "x"}, headers=headers).status_code == 200  # pack:websearch
+    # pack:rerank:start
+    ranked = h.client.post("/api/v1/rerank", json={"query": "x", "documents": ["x", "y"]}, headers=headers)
+    assert ranked.status_code == 200
+    # pack:rerank:end
     # pack:scholar:start
     assert h.client.post("/api/v1/scholar/search", json={"query": "x"}, headers=headers).status_code == 200
     work = {"doi": "10.5555/mock.overview"}
@@ -199,6 +203,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
         "llm",  # pack:llm
         "websearch",  # pack:websearch
         "scrape",  # pack:scrape
+        "rerank",  # pack:rerank
         "scholar",  # pack:scholar
         "billing-sync",  # pack:stripe
         "diagnostics",
@@ -265,6 +270,12 @@ NOT_COUNTED = {
     ("POST", "/api/v1/orgs/{org_id}/rag/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
     # pack:scrape:end
     # pack:rag:end
+    # pack:rerank:start
+    **{
+        ("POST", path): "its own limit: RERANK_CALLS_PER_USER_PER_MINUTE"
+        for path in ("/api/v1/rerank", "/api/v1/orgs/{org_id}/rerank")
+    },
+    # pack:rerank:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

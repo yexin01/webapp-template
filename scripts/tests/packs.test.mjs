@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "scholar"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -84,6 +84,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
+      ["rerank", ["reranker", "ranking"], "Put passages in the order of their relevance to a question", "Cohere, Voyage, Jina, or a server of your own"],
       ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -104,6 +105,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None of its own (the llm pack's)",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
+      "RERANK_PROVIDER, RERANK_API_KEY",
       "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
       "",
     ],
@@ -498,6 +500,44 @@ test("outgoing-webhooks' identifiers match its module, settings and names, and n
     "def receive_clerk_webhook(request: Request) -> None:",
   ]) {
     assert.doesNotMatch(miss, webhooks, miss);
+  }
+});
+
+test("rerank's identifiers match its module, settings, requirements and providers, and never the words for having none", () => {
+  const rerank = PACKS.find((p) => p.name === "rerank").identifiers;
+  for (const hit of [
+    "RERANK_MODE=mock",
+    "from app.modules.rerank.module import RerankModule, build_rerank",
+    "from app.modules.rerank.api import RerankService  # pack:rerank",
+    'import { RerankPanel } from "@/features/rerank";',
+    '{ href: "/rerank", label: "Reranking" }',
+    'Permission("rerank:run", personal=True, org_roles=ALL_ROLES)',
+    "reranked: bool = False",
+    "reranked=results.reranked,",
+    "RERANK_KNOWLEDGE=true",
+    "class MockReranker:",
+    "The reranker's order of a search (RRK-05)",
+    "The reranker puts a search's first 40 candidates in its order.",
+    "RRK-01",
+    "RERANK_PROVIDER=cohere",
+    "https://api.cohere.com/v2/rerank",
+    "Cohere, Voyage, Jina, or a server of your own",
+    "https://api.voyageai.com/v1/rerank",
+    'RERANK_PROVIDER: "jina"',
+    "--selection no-rerank",
+  ]) {
+    assert.match(hit, rerank, hit);
+  }
+  for (const miss of [
+    "- **Another order of results** (a reranker): `domain/ranking.py` is the whole of it;",
+    "- No reranker, no folders or tags, and no permission finer than the workspace.",
+    "- No OCR, no crawling and no reading of a page again, no reranker, no folders or tags",
+    "a coherent order",
+    "the passages are ranked by reciprocal rank fusion",
+    "const ninja = 1;",
+    "RRKX-01",
+  ]) {
+    assert.doesNotMatch(miss, rerank, miss);
   }
 });
 
@@ -962,6 +1002,7 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   assert.match(row("llm"), /^llm\s+-\s+Language models: text, tools, embeddings\s+Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server\s+-\s+LLM_PROVIDER, LLM_API_KEY, LLM_MODEL$/);
   assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
   assert.match(row("websearch"), /^websearch\s+search, web-search\s+Search the web\s+Tavily, Brave or Exa\s+-\s+WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY$/);
+  assert.match(row("rerank"), /^rerank\s+reranker, ranking\s+Put passages in the order of their relevance to a question\s+Cohere, Voyage, Jina, or a server of your own\s+-\s+RERANK_PROVIDER, RERANK_API_KEY$/);
   assert.match(row("assistant"), /\s+needs llm\s+None of its own/);
   assert.equal(lines.at(-1), "Always included: clerk, postgres, supabase, vercel");
   assert.doesNotMatch(catalogue(), /template/i);

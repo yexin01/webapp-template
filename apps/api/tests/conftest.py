@@ -38,6 +38,7 @@ from app.modules.billing.adapters.stripe import StripeWebhookVerifier  # pack:st
 from app.modules.email.adapters import MockEmailSender  # pack:resend
 from app.modules.identity.adapters.fakes import StaticMembershipDirectory
 from app.modules.llm.adapters import MockLLMProvider  # pack:llm
+from app.modules.rerank.adapters import MockReranker  # pack:rerank
 from app.modules.scholar.adapters import MockIndex  # pack:scholar
 from app.modules.websearch.adapters import MockSearch  # pack:websearch
 from app.settings import Settings, load_settings
@@ -87,6 +88,7 @@ _ENV_PREFIXES = (
     "SCHOLAR_",  # pack:scholar
     "RAG_",  # pack:rag
     "OUTGOING_WEBHOOKS_",  # pack:outgoing-webhooks
+    "RERANK_",  # pack:rerank
 )
 
 
@@ -695,6 +697,7 @@ def make_settings(**overrides: Any) -> Settings:
         "outgoing_webhooks_mode": "mock",  # pack:outgoing-webhooks
         "analytics_mode": "disabled",  # pack:posthog
         "error_reporting_mode": "disabled",  # pack:sentry
+        "rerank_mode": "mock",  # pack:rerank
     }
     values.update(overrides)
     return load_settings(**values)
@@ -743,6 +746,7 @@ def make_harness(db: str) -> Iterator[Callable[..., Harness]]:
             "search_engine": MockSearch(),  # pack:websearch
             "scholar_index": MockIndex(),  # pack:scholar
             "email_sender": MockEmailSender(),  # pack:resend
+            "reranker": MockReranker(),  # pack:rerank
         }
         overrides.update(container_overrides)
         container = build_container(settings, **overrides)
