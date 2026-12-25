@@ -23,7 +23,7 @@ ACME = UUID("00000000-0000-4000-8000-0000000a0001")
 
 BOARD = FeatureFlag("projects.new_board", "A flag made for a test.", public=True)
 ENGINE = FeatureFlag("projects.new_engine", "A private flag made for a test.")
-EXPORT = FeatureFlag("billing.export", "A flag made for a test.", default=True, public=True)
+EXPORT = FeatureFlag("reports.export", "A flag made for a test.", default=True, public=True)
 
 
 class Rules:
@@ -125,9 +125,9 @@ def test_a_flag_is_answered_as_it_is_declared_not_as_it_is_passed() -> None:
 
 
 def test_the_public_values_are_those_of_the_public_flags_by_key_in_order() -> None:
-    rules = Rules(on_for_everyone(BOARD.key), on_for_everyone(ENGINE.key), Rule("billing.gone", None, None, True, 100))
+    rules = Rules(on_for_everyone(BOARD.key), on_for_everyone(ENGINE.key), Rule("reports.gone", None, None, True, 100))
     values = service(rules, ENGINE, BOARD, EXPORT).public_values(context())
-    assert list(values.items()) == [("billing.export", True), ("projects.new_board", True)]
+    assert list(values.items()) == [("projects.new_board", True), ("reports.export", True)]
 
 
 def test_with_no_public_flag_the_public_values_read_nothing() -> None:

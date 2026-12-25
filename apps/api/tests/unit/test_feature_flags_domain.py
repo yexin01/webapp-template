@@ -60,7 +60,7 @@ def answer(
         pytest.param([user(BOB, True)], None, OFF_BY_DEFAULT, False, id="another-users-rule"),
         pytest.param([user(BOB, False), everyone(True)], None, OFF_BY_DEFAULT, True, id="another-users-rule-off"),
         pytest.param([everyone(True, key="projects.old")], None, OFF_BY_DEFAULT, False, id="another-keys-rule"),
-        pytest.param([user(ALICE, False, key="billing.gone")], None, ON_BY_DEFAULT, True, id="rule-of-no-flag"),
+        pytest.param([user(ALICE, False, key="reports.gone")], None, ON_BY_DEFAULT, True, id="rule-of-no-flag"),
     ],
 )
 def test_the_most_specific_rule_that_is_the_callers_answers(
@@ -94,7 +94,7 @@ def test_a_share_below_100_leaves_the_others_off_even_where_the_default_is_on() 
         ("feature_flags.example", "00000000-0000-4000-8000-00000000a11c", 823),  # 423ED0F6F6C45D97
         ("feature_flags.example", "00000000-0000-4000-8000-0000000000b0", 6169),  # 7DD2AA67D5823FB9
         ("projects.new_board", "00000000-0000-4000-8000-00000000a11c", 3697),  # ED33EED707F35F01
-        ("billing.annual_plan", "3f1c2a9e-5b7d-4e21-9c4a-0d8e6f2b1a37", 8408),  # 04A1233617997CB8
+        ("reports.annual_view", "3f1c2a9e-5b7d-4e21-9c4a-0d8e6f2b1a37", 7195),  # 557E06EC69B99ACB
         ("projects.new_board", "ffffffff-ffff-4fff-bfff-ffffffffffff", 8187),  # F83FD3F541870FEB
     ],
 )

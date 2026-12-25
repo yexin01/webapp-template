@@ -33,12 +33,12 @@ def test_a_flag_is_off_and_private_unless_it_says_otherwise() -> None:
 def test_a_module_declares_flags_whose_keys_begin_with_its_name() -> None:
     declarations = FlagDeclarations()
     declarations.register("projects", [flag("projects.new_board"), flag("projects.b2")])
-    declarations.register("outgoing_webhooks", [flag("outgoing_webhooks.retry_v2")])
+    declarations.register("data_reports", [flag("data_reports.retry_v2")])
 
     assert declarations.get("projects.new_board") == flag("projects.new_board")
     assert declarations.get("projects.other") is None
     assert [declared.key for declared in declarations.all()] == [
-        "outgoing_webhooks.retry_v2",
+        "data_reports.retry_v2",
         "projects.b2",
         "projects.new_board",
     ]
@@ -47,7 +47,7 @@ def test_a_module_declares_flags_whose_keys_begin_with_its_name() -> None:
 @pytest.mark.parametrize(
     "key",
     [
-        "billing.new_board",  # another module's name
+        "reports.new_board",  # another module's name
         "projects_v2.new_board",  # a name that only begins like the module's
         "new_board",  # no module name
         "projects",  # no flag name
@@ -92,7 +92,7 @@ def test_an_application_declares_at_most_200_flags() -> None:
     assert MAX_FLAGS == 200
     declarations.register("projects", [flag(f"projects.f{n}") for n in range(MAX_FLAGS)])
     with pytest.raises(ValueError, match="200"):
-        declarations.register("billing", [flag("billing.one_more")])
+        declarations.register("reports", [flag("reports.one_more")])
     assert len(declarations.all()) == MAX_FLAGS
 
 

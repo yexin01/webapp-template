@@ -84,6 +84,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `scholar` | `references`, `papers`, `citations` | Find scholarly works, look one up by its DOI, write citations | OpenAlex, Crossref or Semantic Scholar | - | The scholar module (its port, the three adapters and the mock, the citation writers); `/scholar`; a search, a lookup by DOI and citations as BibTeX, RIS, CSL-JSON and APA, from a page or from code; the `search_papers` tool and the check | `SCHOLAR_PROVIDER`, `SCHOLAR_API_KEY` (production, for OpenAlex and Semantic Scholar), `SCHOLAR_CONTACT_EMAIL` (Crossref) |
 | `app-search` | `find`, `command-palette` | Search over the app's own rows, from a box on every page | None: the app's own database | - | The app_search module: `POST /api/v1/search`; the contract by which a module says how its rows are found, and the sources of projects, files, the knowledge base and conversations; the search box of the header and `/search`; `search_app` for the assistant; the source of a module made by `pnpm new:module` ([guide](docs/features/app-search.md)) | None |
 | `nlp` | `text-tools`, `text-operations` | Summarize, classify, extract from, translate and redact a text | The llm pack's model | `llm` | The nlp module: a summary, labels, fields and a translation from the model, each answer checked, and redaction by patterns, which asks no model; `TextService` for your own modules; `/text-tools`; no table | None of its own (the llm pack's) |
+| `feature-flags` | `flags` | Turn a feature on for one user, one organization or a share of users | None: the app's own database | - | The feature_flags module: flags a module declares in code; rules for everyone, a share of users, one organization or one user; `python -m app.cli flags`, each change in the audit log; `requires_flag` for a route; `GET /api/v1/feature-flags`, `useFlag` and `<FlagGate>`; `/feature-flags`; its table ([guide](docs/features/feature-flags.md)) | None |
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -118,6 +119,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm hooks:install` | Scan staged changes for secrets before each commit ([gitleaks](https://github.com/gitleaks/gitleaks), or its pinned container image when Docker runs). Undo with `git config --unset core.hooksPath` |
 | `pnpm perf:server` / `pnpm perf:run` | Local performance server and k6 scenarios ([perf/README.md](perf/README.md)) |
 | `cd apps/api && uv run python -m app.cli job [name]` | List or run the scheduled jobs (`drain-outbox`, `prune-expired`, `reconcile-memberships`, and those of the integrations) |
+| `cd apps/api && uv run python -m app.cli flags list` | List the feature flags and their rules; `flags set` and `flags clear` change them ([guide](docs/features/feature-flags.md)) | <!-- pack:feature-flags -->
 
 **Check**
 

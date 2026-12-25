@@ -94,6 +94,23 @@ def test_list_shows_each_declared_flag_on_a_line_of_its_own(seeded: str, capsys:
     assert audit(seeded) == []
 
 
+@pytest.mark.parametrize("module", ["identity", "diagnostics"])
+def test_every_module_declares_flags_the_ones_the_container_builds_later_too(
+    seeded: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, module: str
+) -> None:
+    """Identity is a field of the container; diagnostics is built from the other modules, when first asked."""
+    build = getattr(bootstrap, f"build_{module}")
+
+    def with_one_more(*args: Any) -> Any:
+        built = build(*args)
+        built.contribution.feature_flags.append(FeatureFlag(f"{module}.one_more", "Another flag."))
+        return built
+
+    monkeypatch.setattr(bootstrap, f"build_{module}", with_one_more)
+
+    assert f"{module}.one_more  flag  default=off  public=no  Another flag.\n" in ran(capsys, "list")
+
+
 def test_set_and_clear_change_one_rule_each_and_record_the_value_before_and_after(
     seeded: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
