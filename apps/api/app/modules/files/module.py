@@ -36,6 +36,7 @@ from app.modules.files.routes import (
     LOCAL_STORE_PATH,
     build_completion_router,
     build_local_router,
+    build_resources,  # pack:mcp
     build_router,
 )
 from app.modules.files.service import FileLimits, FileService
@@ -108,6 +109,7 @@ def build_files(
         notice_kinds=[FILE_FAILED_NOTICE],
         upload_limits=upload_limits,
         model_tools=build_model_tools(service),  # pack:assistant
+        agent_resources=build_resources(service),  # pack:mcp
         # pack:outgoing-webhooks:start
         public_events=[
             PublicEvent("file.ready", "A file was read, and its text can be used.", FileReady, data=("file_id",)),

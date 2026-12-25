@@ -304,6 +304,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_files_s3.py",
       "apps/api/tests/unit/test_files_settings.py",
       "apps/api/tests/integration/test_files_api.py",
+      "apps/api/tests/integration/test_files_mcp.py",
       "apps/api/tests/integration/test_files_model_tools.py",
       // Its notice of a file that cannot be read; the second needs the notifications pack too, and the events a
       // customer may subscribe to need outgoing-webhooks.
@@ -378,11 +379,13 @@ export const PACKS = [
       "apps/api/tests/unit/test_mcp_protocol.py",
       "apps/api/tests/unit/test_mcp_resources.py",
       "apps/api/tests/unit/test_mcp_routes.py",
+      "apps/api/tests/integration/test_files_mcp.py",
       "apps/api/tests/integration/test_mcp.py",
       "apps/api/tests/integration/test_mcp_deleted_user.py",
       "apps/api/tests/integration/test_mcp_read_only.py",
       "apps/api/tests/integration/test_mcp_resources.py",
       "apps/api/tests/integration/test_mcp_tools.py",
+      "apps/api/tests/integration/test_rag_mcp.py",
     ],
     // `mcp` in any name (`McpModule`, `build_mcp`, `MCP_ENABLED`, `/api/v1/mcp`), the agent tools, resources and
     // prompts the modules contribute, the access-token verifier, and the pack's words. Never the MCP that stays in

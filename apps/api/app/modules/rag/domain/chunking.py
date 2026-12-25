@@ -20,8 +20,9 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from app.kernel.text import one_line, shows_something, visible
 
@@ -66,6 +67,26 @@ class Chunk:
     # It begins a run of its own, so that nothing of the passage before it goes on into it: a search that joins the
     # two puts a blank line between them. A cut inside a run of text leaves no such line, with an overlap or without.
     starts_run: bool
+
+
+class Cut(Protocol):
+    """What ``joined`` reads of a passage as it was cut."""
+
+    @property
+    def text(self) -> str: ...
+    @property
+    def overlap(self) -> int: ...
+    @property
+    def starts_run(self) -> bool: ...
+
+
+def joined(passages: Sequence[Cut]) -> str:
+    """The text of passages that follow each other in their document: each without what it repeats of the one before
+    it, with a blank line before one that begins a run of its own. "" for none."""
+    return "".join(
+        passage.text if n == 0 else ("\n\n" if passage.starts_run else "") + passage.text[passage.overlap :]
+        for n, passage in enumerate(passages)
+    )
 
 
 @dataclass(frozen=True, slots=True)
