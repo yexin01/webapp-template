@@ -5,8 +5,9 @@
 -- NULL) or one organization. The API's role reads, adds and revokes the caller's own rows of the transaction's context,
 -- in the form of the module template: CASE on the context, and every app.ctx_*() call in (SELECT ...), so each runs
 -- once per statement (tests/integration/test_policy_plans.py). The worker's role reads a key by its hash, since a
--- request with a key has no context yet, notes when it was used, and deletes a deleted user's keys
--- (tests/integration/test_api_keys_rls.py pins who reaches what).
+-- request with a key has no context yet, notes when it was used, revokes the keys of a user for the operator
+-- (python -m app.cli api-keys revoke), and deletes a deleted user's keys (tests/integration/test_api_keys_rls.py pins
+-- who reaches what).
 --
 -- A deleted user or organization is first only marked (deleted_at); a key of theirs is refused from then on, a deleted
 -- user's rows are deleted by the outbox handler, and every row goes when the user or organization is erased (ON DELETE
@@ -87,9 +88,11 @@ CREATE POLICY api_keys_api_revoke ON app.api_keys FOR UPDATE TO app_api
     END
   );
 
--- System work (app_worker): the sign-in looks a key up by its hash and notes its use, and a deleted user's keys go.
+-- System work (app_worker): the sign-in looks a key up by its hash and notes its use, the operator revokes a user's
+-- keys, and a deleted user's keys go. A revoked key is beyond its update, so nothing it does makes one work again.
 GRANT SELECT, DELETE ON app.api_keys TO app_worker;
-GRANT UPDATE (last_used_at) ON app.api_keys TO app_worker;
+GRANT UPDATE (last_used_at, revoked_at) ON app.api_keys TO app_worker;
 CREATE POLICY api_keys_worker_select ON app.api_keys FOR SELECT TO app_worker USING (true);
-CREATE POLICY api_keys_worker_update ON app.api_keys FOR UPDATE TO app_worker USING (true) WITH CHECK (true);
+CREATE POLICY api_keys_worker_update ON app.api_keys FOR UPDATE TO app_worker
+  USING (revoked_at IS NULL) WITH CHECK (true);
 CREATE POLICY api_keys_worker_delete ON app.api_keys FOR DELETE TO app_worker USING (true);

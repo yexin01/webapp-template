@@ -1,0 +1,131 @@
+"""Whether Clerk still lets the owner of an API key sign in (KEY-05): ``GET /v1/users/{user_id}`` of the Backend API.
+
+From the Backend User object (https://clerk.com/docs/reference/backend/types/backend-user) and the Backend API's
+specification (operation ``GetUser``, https://github.com/clerk/openapi-specs/blob/main/bapi/2026-11-18.yml), both read
+2026-12-25: ``banned`` and ``locked`` are booleans every user has, ``locked`` saying whether the user is locked now, and
+``deprovisioned`` is a boolean of Directory Sync. Any of the three restricts the user from signing in. An unknown user
+is a 404 with Clerk's error document.
+
+The adapter's own HTTP client is used, on an in-process mock transport: nothing leaves the machine.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
+
+from app.kernel.errors import DependencyUnavailableError
+from app.modules.identity.adapters.clerk import ClerkMembershipDirectory
+
+API = "https://api.clerk.invalid"
+SECRET_KEY = "sk_test_only_x"
+
+
+def directory(handler: Callable[[httpx.Request], httpx.Response]) -> ClerkMembershipDirectory:
+    return ClerkMembershipDirectory(
+        secret_key=SECRET_KEY, api_url=API, clock=lambda: 1_000.0, transport=httpx.MockTransport(handler)
+    )
+
+
+def user(user_id: str = "user_1", **flags: Any) -> dict[str, Any]:
+    fields = {"object": "user", "id": user_id, "banned": False, "locked": False, "lockout_expires_in_seconds": None}
+    return {**fields, **flags}
+
+
+class Answer:
+    """Answers every request with one response, and keeps the requests."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self.response = response
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self.response
+
+
+@pytest.mark.parametrize("flags", [{}, {"deprovisioned": False}], ids=["without", "with-deprovisioned"])
+def test_a_user_who_is_not_restricted_may_sign_in(flags: dict[str, Any]) -> None:
+    answer = Answer(httpx.Response(200, json=user(**flags)))
+
+    assert directory(answer).user_may_sign_in("user_1") is True
+
+    [request] = answer.requests
+    assert (request.method, str(request.url)) == ("GET", f"{API}/v1/users/user_1")
+    assert request.headers["authorization"] == f"Bearer {SECRET_KEY}"
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [{"banned": True}, {"locked": True}, {"deprovisioned": True}, {"banned": True, "locked": True}],
+    ids=["banned", "locked", "deprovisioned", "banned-and-locked"],
+)
+def test_a_banned_locked_or_deprovisioned_user_may_not(flags: dict[str, Any]) -> None:
+    assert directory(Answer(httpx.Response(200, json=user(**flags)))).user_may_sign_in("user_1") is False
+
+
+def test_a_user_clerk_no_longer_knows_may_not() -> None:
+    gone = httpx.Response(404, json={"errors": [{"code": "resource_not_found", "message": "not found"}]})
+    assert directory(Answer(gone)).user_may_sign_in("user_1") is False
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(404, text="not found"),  # a wrong address would answer every user with it
+        httpx.Response(401, json={"errors": [{"code": "authentication_invalid"}]}),
+        httpx.Response(403, json={"errors": [{"code": "forbidden"}]}),
+        httpx.Response(429, json={"errors": [{"code": "too_many_requests"}]}),
+        httpx.Response(500, text="oops"),
+        httpx.Response(302, headers={"location": "https://elsewhere.invalid/v1/users/user_1"}),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json=[user()]),
+        httpx.Response(200, json={k: v for k, v in user().items() if k != "banned"}),
+        httpx.Response(200, json={k: v for k, v in user().items() if k != "locked"}),
+        httpx.Response(200, json=user(banned="false")),
+        httpx.Response(200, json=user(locked=None)),
+        httpx.Response(200, json=user(deprovisioned="yes")),
+        httpx.Response(200, json=user("user_2")),  # an answer about somebody else
+        httpx.Response(200, json=user(public_metadata={"big": "x" * (1024 * 1024)})),
+    ],
+    ids=[
+        "404-not-from-clerk",
+        "401",
+        "403",
+        "429",
+        "500",
+        "redirect",
+        "not-json",
+        "a-list",
+        "no-banned",
+        "no-locked",
+        "banned-as-text",
+        "locked-null",
+        "deprovisioned-as-text",
+        "another-user",
+        "too-large",
+    ],
+)
+def test_an_answer_that_does_not_say_is_an_outage_never_a_yes(response: httpx.Response) -> None:
+    with pytest.raises(DependencyUnavailableError):
+        directory(Answer(response)).user_may_sign_in("user_1")
+
+
+def test_a_timeout_is_an_outage_and_the_reads_that_follow_fail_fast() -> None:
+    """The breaker of the membership reads covers these too: a provider that is down costs one timeout, not one each."""
+    calls: list[httpx.Request] = []
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    clerk = directory(slow)
+    for _ in range(3):
+        with pytest.raises(DependencyUnavailableError):
+            clerk.user_may_sign_in("user_1")
+    with pytest.raises(DependencyUnavailableError):
+        clerk.list_user_memberships("user_1")
+    assert len(calls) == 1

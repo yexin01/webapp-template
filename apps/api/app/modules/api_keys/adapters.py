@@ -107,3 +107,19 @@ class PgApiKeyRepository:
 
     def delete_of_user(self, user_id: UUID) -> None:
         self._conn.execute("DELETE FROM app.api_keys WHERE user_id = %s", (user_id,))
+
+    def find_user(self, user: str) -> UUID | None:
+        value: UUID | str
+        try:
+            column, value = "id", UUID(user)
+        except ValueError:
+            column, value = "clerk_user_id", user
+        statement = f"SELECT id FROM app.users WHERE {column} = %s"  # noqa: S608 - one of two constants
+        row = self._conn.execute(statement, (value,)).fetchone()
+        return None if row is None else row[0]
+
+    def revoke_all_of_user(self, user_id: UUID, now: datetime) -> list[tuple[UUID, UUID | None]]:
+        statement = (
+            "UPDATE app.api_keys SET revoked_at = %s WHERE user_id = %s AND revoked_at IS NULL RETURNING id, org_id"
+        )
+        return [(key_id, org_id) for key_id, org_id in self._conn.execute(statement, (now, user_id)).fetchall()]

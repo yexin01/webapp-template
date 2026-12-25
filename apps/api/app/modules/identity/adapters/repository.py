@@ -232,6 +232,28 @@ class PgIdentityRepository:
     def mark_memberships_checked(self, user_id: UUID, at: datetime) -> None:
         self._exec("UPDATE app.users SET memberships_checked_at = %s WHERE id = %s", (at, user_id))
 
+    # pack:api-keys:start
+    # -- Whether the provider lets the user sign in ---------------------------------
+
+    def get_sign_in_state(self, user_id: UUID) -> tuple[bool, datetime] | None:
+        row = self._one("SELECT sign_in_barred, sign_in_checked_at FROM app.users WHERE id = %s", (user_id,))
+        if row is None or row["sign_in_checked_at"] is None:
+            return None
+        return row["sign_in_barred"], row["sign_in_checked_at"]
+
+    def record_sign_in_state(self, user_id: UUID, barred: bool, read_at: datetime) -> None:
+        """What a read that started at ``read_at`` said; an older read that finishes later changes nothing."""
+        self._exec(
+            "UPDATE app.users SET sign_in_barred = %s, sign_in_checked_at = %s "
+            "WHERE id = %s AND (sign_in_checked_at IS NULL OR sign_in_checked_at < %s)",
+            (barred, read_at, user_id, read_at),
+        )
+
+    def forget_sign_in_state(self, external_user_id: str) -> None:
+        self._exec("UPDATE app.users SET sign_in_checked_at = NULL WHERE clerk_user_id = %s", (external_user_id,))
+
+    # pack:api-keys:end
+
     # -- Webhook ledger ----------------------------------------------------------
 
     def claim_identity_event(self, event: IdentityWebhookEvent) -> EventStatus:

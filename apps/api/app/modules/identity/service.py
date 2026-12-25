@@ -90,6 +90,9 @@ _TOO_LARGE_RETRY_AFTER = timedelta(seconds=60)
 _TOO_LARGE_REMEMBERED = 1_024  # users; bounds the memory this takes
 _DIRECTORY_BUSY = "Organization directory is busy. Retry shortly."
 _DIRECTORY_UNAVAILABLE = "Organization directory is unavailable."
+# The key, in place of an organization, of a shared read of whether the user may sign in (no organization ID
+# looks like it).  # pack:api-keys
+_SIGN_IN = "sign-in"  # pack:api-keys
 
 
 @dataclass(slots=True)
@@ -214,6 +217,40 @@ class ContextResolver:
         with self._read_slot():
             self._read_and_apply(user_id, external_user_id)
 
+    # pack:api-keys:start
+    def may_sign_in(self, user_id: UUID, external_user_id: str) -> bool:
+        """Whether the provider still lets the user sign in: False when banned, locked, deprovisioned or unknown to it.
+
+        For what acts for a user without a session, which the provider ends within about a minute. The answer was read
+        from the provider no longer before this call than the staleness bound (DEC-009), and is kept with the user, so
+        requests share one read. Raises ``DependencyUnavailableError`` (503) when nothing that fresh is stored and the
+        provider cannot be read, or this instance has its bound of provider reads in flight.
+        """
+        checked_at = self._clock.now()
+        barred = self._stored_sign_in(user_id, checked_at)
+        if barred is None:
+            self._share((user_id, _SIGN_IN), checked_at, lambda: self._read_sign_in(user_id, external_user_id))
+            barred = self._stored_sign_in(user_id, checked_at)
+            if barred is None:
+                raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
+        return not barred
+
+    def _stored_sign_in(self, user_id: UUID, at: datetime) -> bool | None:
+        """Whether the user was barred when last read, if that is fresh enough for a request checking ``at``."""
+        with self._tx.as_system() as t:
+            state = t.repo.get_sign_in_state(user_id)
+        if state is None or at - state[1] > self._max_staleness:
+            return None
+        return state[0]
+
+    def _read_sign_in(self, user_id: UUID, external_user_id: str) -> None:
+        # Stamped before the provider call, as a membership read is.
+        read_at = self._clock.now()
+        allowed = self._directory.user_may_sign_in(external_user_id)
+        with self._tx.as_system() as t:
+            t.repo.record_sign_in_state(user_id, not allowed, read_at)
+
+    # pack:api-keys:end
     def _read_and_apply(self, user_id: UUID, external_user_id: str) -> None:
         # Stamped before the provider call: a slow answer must never look
         # fresher than it is, or the staleness bound would stretch.
@@ -257,18 +294,27 @@ class ContextResolver:
     ) -> None:
         """Refresh the user's memberships once for the concurrent requests of this instance that need it.
 
-        The first request reads (unless it loses ``claim``); the others wait for
-        that read instead of each calling the provider, and fail closed (503) if
-        it failed or took too long. A request joins only a read that began within
-        the staleness bound of its own check (``checked_at``); otherwise it starts
-        a new one, which later requests join. Every request holds a read slot, and
-        one that may not take one gets 503 at once. Requests for an organization
-        missing from the mirror share only a read started for that organization,
-        so they never rely on a read that began before the organization existed.
+        The reader loses nothing by losing ``claim``: it then reads what other instances wrote. Requests for an
+        organization missing from the mirror share only a read started for that organization, so they never rely on a
+        read that began before the organization existed.
+        """
+
+        def read() -> None:
+            if claim is None or self._claim(claim, _ACTIVE_REFRESH_CLAIMS):
+                self._read_and_apply(personal.user_id, personal.external_user_id)
+
+        self._share((personal.user_id, org), checked_at, read)
+
+    def _share(self, key: tuple[UUID, str | None], checked_at: datetime, read: Callable[[], None]) -> None:
+        """Make the provider read ``read`` once for the concurrent requests of this instance that need it.
+
+        The first request reads; the others wait for that read instead of each calling the provider, and fail closed
+        (503) if it failed or took too long. A request joins only a read that began within the staleness bound of its
+        own check (``checked_at``); otherwise it starts a new one, which later requests join. Every request holds a read
+        slot, and one that may not take one gets 503 at once.
         """
         # Never hold a request transaction open across a provider call, or while waiting for one.
         self._tx.release()
-        key = (personal.user_id, org)
         shared, reader = self._join_shared_read(key, checked_at)
         if not reader:
             try:
@@ -281,8 +327,7 @@ class ContextResolver:
                 raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
             return
         try:
-            if claim is None or self._claim(claim, _ACTIVE_REFRESH_CLAIMS):
-                self._read_and_apply(personal.user_id, personal.external_user_id)
+            read()
             shared.ok = True
         finally:
             with self._shared_reads_lock:
@@ -443,6 +488,17 @@ class IdentitySyncService:
             repo.mark_org_deleted(external_org_id)
             return EventStatus.PROCESSED, None
 
+        # pack:api-keys:start
+        if event.event_type == "user.updated":
+            # A ban or a lock is a change of the user: whether they may sign in is read again at their next request with
+            # a key, not at the end of the staleness bound. Nothing the event says is believed.
+            external_user_id = _str(event.data.get("id"))
+            if external_user_id is None or not is_valid_external_user_id(external_user_id):
+                return EventStatus.IGNORED, None
+            repo.forget_sign_in_state(external_user_id)
+            return EventStatus.PROCESSED, None
+
+        # pack:api-keys:end
         if event.event_type == "user.deleted":
             external_user_id = _str(event.data.get("id"))
             user = repo.find_user(external_user_id) if external_user_id else None

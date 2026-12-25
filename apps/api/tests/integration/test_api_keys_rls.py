@@ -1,6 +1,6 @@
 """Who reaches which API key (DB-06, KEY-06): the API's role reads, adds and revokes the caller's own keys of the
-caller's context; the worker's role reads any of them to sign a request in, notes its use and deletes. And what the
-table refuses to hold.
+caller's context; the worker's role reads any of them to sign a request in, notes its use, revokes them for the
+operator and deletes. And what the table refuses to hold.
 
 No application code runs here, and no statement names a row, so only the policy of its own command applies.
 """
@@ -142,24 +142,33 @@ def test_the_api_role_changes_nothing_but_the_revocation(keyed: str, statement: 
         conn.execute(statement)  # type: ignore[arg-type]
 
 
-def test_the_worker_reads_every_key_notes_its_use_and_deletes(keyed: str) -> None:
+def test_the_worker_reads_every_key_notes_its_use_revokes_and_deletes(keyed: str) -> None:
     with psycopg.connect(keyed) as conn, conn.transaction(force_rollback=True):
         conn.execute("SET LOCAL ROLE app_worker")
         assert len(conn.execute(ALL_ROWS).fetchall()) == len(ROWS) + 1
         assert conn.execute("UPDATE app.api_keys SET last_used_at = now()").rowcount == len(ROWS) + 1
+        assert conn.execute("UPDATE app.api_keys SET revoked_at = now()").rowcount == len(ROWS) + 1
         assert conn.execute("DELETE FROM app.api_keys").rowcount == len(ROWS) + 1
+
+
+def test_the_worker_brings_no_revoked_key_back(keyed: str) -> None:
+    """The operator's command ends keys as the worker; nothing the worker does makes one work again."""
+    superuser_query(keyed, "UPDATE app.api_keys SET revoked_at = now()")
+
+    with psycopg.connect(keyed) as conn, conn.transaction(force_rollback=True):
+        conn.execute("SET LOCAL ROLE app_worker")
+        assert conn.execute("UPDATE app.api_keys SET revoked_at = NULL").rowcount == 0
 
 
 @pytest.mark.parametrize(
     "statement",
     [
-        "UPDATE app.api_keys SET revoked_at = now()",
         "UPDATE app.api_keys SET permissions = '{project:read}'",
         "UPDATE app.api_keys SET key_hash = key_hash",
         f"INSERT INTO app.api_keys (user_id, name, key_hash, hint, permissions, expires_at) "
         f"VALUES ('{ALICE}', 'x', '\\x{'00' * 32}', 'abcd', '{{project:read}}', now() + interval '1 day')",
     ],
-    ids=["revoke", "permissions", "hash", "add"],
+    ids=["permissions", "hash", "add"],
 )
 def test_the_worker_writes_nothing_else(keyed: str, statement: str) -> None:
     with psycopg.connect(keyed) as conn, conn.transaction(force_rollback=True):

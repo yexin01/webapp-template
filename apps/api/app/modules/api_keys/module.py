@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from uuid import UUID
 
 from app.kernel.http.auth import AuthDeps
 from app.kernel.tenancy import TenantContext, VerifiedIdentity
@@ -32,9 +33,11 @@ def build_api_keys(
     *,
     personal: Callable[[VerifiedIdentity], TenantContext],
     organization: Callable[[VerifiedIdentity, str], TenantContext],
+    may_sign_in: Callable[[UUID, str], bool],
     prefix: str,
 ) -> ApiKeysModule:
-    """``personal`` and ``organization`` resolve a key's context as identity resolves a session's."""
+    """``personal`` and ``organization`` resolve a key's context as identity resolves a session's, and ``may_sign_in``
+    says whether the provider still lets its owner sign in (KEY-05)."""
     service = ApiKeyService(
         kernel.transactions(PgApiKeyRepository),
         kernel.clock,
@@ -44,6 +47,7 @@ def build_api_keys(
         enabled=settings.api_keys_enabled,
         personal=personal,
         organization=organization,
+        may_sign_in=may_sign_in,
     )
     contribution = Contribution(
         routers=[build_router(service, auth, kernel.request_transaction, kernel.limit_writes(auth))],

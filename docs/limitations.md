@@ -379,7 +379,12 @@ Nine findings from the architecture review were deferred, with the reason; the l
 **API keys**
 
 - A key works for whoever holds it, until it is revoked or expires. No list of addresses and no second factor binds it to its program.
-- Only a deletion reaches the API: a user whom Clerk bans or locks keeps their keys, and a personal key of a user deleted in Clerk works until Clerk's `user.deleted` arrives (an organization's key stops with the membership, within `MEMBERSHIP_MAX_STALENESS_SECONDS`). A member who is removed and added again has their key back, as their sessions do.
+- A ban, a lock, a deprovisioning or a deletion at Clerk reaches a key when the API next reads the user: at most `MEMBERSHIP_MAX_STALENESS_SECONDS` (300 s) after its last read, or at the next request once Clerk's `user.updated` or `user.deleted` has arrived. Until then the key works. A session ends within about a minute.
+- Past that bound, a Clerk that cannot be read refuses every key (`503`): an outage of Clerk's API longer than the bound stops them.
+- With `user.updated` subscribed, each of its deliveries adds a row to `identity_events`, which nothing prunes.
+- Clerk locks an account after failed sign-ins (by default 10, for one hour), so anyone who knows a user's sign-in identifier can stop that user's keys for the lock's length. Fail closed was chosen.
+- What the API takes from Clerk's user (`banned`, `locked`, `deprovisioned`, and a `404` for a user Clerk no longer knows) is from the documentation of the Backend API's user object and its specification (read 2026-12-25), never observed against a real instance.
+- A key comes back when its owner may sign in again, and when a removed member is added again, until it is revoked or expires: to end a user's keys for good, revoke them (`python -m app.cli api-keys revoke --user <id>`).
 - Revoking a key applies from the next request; one that is under way finishes. Turning `API_KEYS_ENABLED` off revokes nothing: the keys work again once it is on.
 - Each key has its own limit, and no limit by address sits before the lookup: made-up keys with a right checksum cost one indexed read each.
 - Read-only covers the database: PostgreSQL refuses every write of a request that a key made. It does not cover a call to a provider or a file store, so a route that takes keys must make none; the architecture test holds the list of routes that take them.

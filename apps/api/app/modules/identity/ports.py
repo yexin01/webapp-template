@@ -47,6 +47,17 @@ class IdentityRepository(Protocol):
     def list_users_with_stale_memberships(self, older_than: datetime, limit: int) -> list[tuple[UUID, str]]: ...
     def mark_memberships_checked(self, user_id: UUID, at: datetime) -> None: ...
 
+    # pack:api-keys:start
+    def get_sign_in_state(self, user_id: UUID) -> tuple[bool, datetime] | None:
+        """Whether the user was barred from signing in, and when that was read; ``None`` when never read, or when a
+        new read was asked for."""
+        ...
+
+    def record_sign_in_state(self, user_id: UUID, barred: bool, read_at: datetime) -> None: ...
+    def forget_sign_in_state(self, external_user_id: str) -> None: ...
+
+    # pack:api-keys:end
+
     def claim_identity_event(self, event: IdentityWebhookEvent) -> EventStatus: ...
     def finish_identity_event(self, event_id: str, status: EventStatus) -> None: ...
 
@@ -64,6 +75,16 @@ class MembershipDirectory(Protocol):
         than one read may return.
         """
         ...
+
+    # pack:api-keys:start
+    def user_may_sign_in(self, external_user_id: str) -> bool:
+        """False for a user the provider bars (banned, locked, deprovisioned) or does not know.
+
+        Raises ``DependencyUnavailableError`` when the provider cannot be read, or its answer does not say.
+        """
+        ...
+
+    # pack:api-keys:end
 
 
 class MembershipListTooLargeError(DependencyUnavailableError):

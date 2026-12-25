@@ -693,7 +693,14 @@ def test_the_worker_role_cannot_read_a_tenants_projects(seeded: str) -> None:
 # What the worker writes of a user (identity/adapters/repository.py): when a membership read was taken and whether the
 # user then holds a membership (a refresh, a user's deletion), when the reconcile job last tried the user, and when the
 # user was deleted (the mark that refuses the user's remaining tokens, migration 20261216000100).
-WORKER_USER_COLUMNS = ["deleted_at", "has_memberships", "memberships_checked_at", "memberships_verified_at"]
+WORKER_USER_COLUMNS = [
+    "deleted_at",
+    "has_memberships",
+    "memberships_checked_at",
+    "memberships_verified_at",
+    "sign_in_barred",  # pack:api-keys
+    "sign_in_checked_at",  # pack:api-keys
+]
 
 
 def test_the_worker_role_may_change_only_the_users_columns_it_writes(db: str) -> None:

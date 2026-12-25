@@ -2,8 +2,9 @@
 
 A request with a key is refused, one after another, for a route that takes none, a token of the wrong form (both
 without the database), an unknown, expired or revoked key, a key of another context, its own limit (429), and an owner
-who is gone or, for an organization's key, no longer its member: every other refusal is the same ``AuthenticationError``
-as an unknown token. What it may then do is what both its permissions and the owner's role grant at that moment.
+who may not sign in at the provider, is gone or, for an organization's key, is no longer its member: every refusal but
+the limit's is the same ``AuthenticationError`` as an unknown token, and one that the provider cannot answer for is a
+503. What a key may then do is what both its permissions and the owner's role grant at that moment.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from app.kernel.authorization import Permission, authorize, is_allowed, unrecord
 from app.kernel.errors import (
     AuthenticationError,
     ConflictError,
+    DependencyUnavailableError,
     DomainError,
     ForbiddenError,
     NotConfiguredError,
@@ -58,6 +60,7 @@ class ApiKeyService:
         enabled: bool,
         personal: Callable[[VerifiedIdentity], TenantContext],
         organization: Callable[[VerifiedIdentity, str], TenantContext],
+        may_sign_in: Callable[[UUID, str], bool],
     ) -> None:
         self._tx = tx
         self._clock = clock
@@ -68,6 +71,8 @@ class ApiKeyService:
         # The resolution of a session's context: the same one a key's request is checked by.
         self._personal = personal
         self._organization = organization
+        # Whether the provider lets a key's owner sign in, which a session learns when it ends (KEY-05).
+        self._may_sign_in = may_sign_in
         self._grantable: dict[str, Permission] = {}
 
     def offer(self, permissions: Iterable[Permission]) -> None:
@@ -101,6 +106,8 @@ class ApiKeyService:
             self._note_revoked_use(key, required, request_id)
             raise self._refused("revoked", key)
         self._limiter.hit(f"api_keys:requests:{key.id}", self._requests_per_minute, 60)
+        if not self._may_sign_in(key.user_id, key.external_user_id):
+            raise self._refused("owner_barred", key)
         ctx = self._resolve(key)
         self._note_use(key, now)
         logger.info("api_key_request", extra={"key_id": str(key.id)})
@@ -136,9 +143,11 @@ class ApiKeyService:
         except RateLimitedError:
             return
         try:
+            if not self._may_sign_in(key.user_id, key.external_user_id):
+                return
             ctx = self._resolve(key)
-        except AuthenticationError:
-            return  # its owner is gone or out: the key would not have been taken
+        except (AuthenticationError, DependencyUnavailableError):
+            return  # its owner is gone, out or not to be read: the key would not have been taken
         with unrecorded():
             taken = is_allowed(replace(ctx, restricted_to=frozenset(key.permissions)), required)
         if taken:
@@ -211,6 +220,18 @@ class ApiKeyService:
                 raise NotFoundError()
 
         self._audited(ctx, API_KEY_REVOKE, (), key_id, request_id, revoke)
+
+    def revoke_all(self, user: str) -> tuple[UUID, builtins.list[UUID]] | None:
+        """For an operator (``python -m app.cli api-keys revoke``): end every key of one user, in every context, each
+        in the audit log with no user as its actor. Returns the user's ID and the keys ended; None: no such user."""
+        with self._tx.as_system() as t:
+            user_id = t.repo.find_user(user)
+            if user_id is None:
+                return None
+            ended = t.repo.revoke_all_of_user(user_id, self._clock.now())
+            for key_id, org_id in ended:
+                t.audit(AuditEntry(None, org_id, API_KEY_REVOKE.name, _TARGET, str(key_id), "succeeded", None))
+        return user_id, [key_id for key_id, _ in ended]
 
     def forget_user(self, delivered: Delivered[UserDeleted]) -> None:
         """Outbox handler: a deleted user's keys go, in every context. They are refused from the deletion's mark on."""

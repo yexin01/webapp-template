@@ -132,10 +132,12 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 2. Reading is held in two places: the permissions of a key are read permissions, and the request runs in read-only transactions, so a route that is declared wrongly cannot write either. A key that may write is a new decision (and a new confirmation, audit and idempotency story), not a setting.
 3. A key is the person's, never the organization's: each member makes and revokes their own, and an administrator sees none of another member's. Removing a member stops their keys at once or within the membership's bound; adding them back lets the keys work again, as their sessions do, until they are revoked or expire. Alternative: revoke on removal, which needs an event that the identity module does not publish.
 4. Every member may make a key of their own for an organization, since it can read no more than they can. Restricting it to administrators is one line of the permission.
-5. In production `API_KEYS_ENABLED` needs `CLERK_WEBHOOK_SIGNING_SECRET`: a key does not end by itself as a session does, so a deleted user's personal key would otherwise work until it expires.
+5. In production `API_KEYS_ENABLED` needs `CLERK_WEBHOOK_SIGNING_SECRET`: a key does not end by itself as a session does, and `user.deleted` is what marks a deleted user and deletes their keys (without it their keys are only refused, once Clerk is read again).
 6. No `Idempotency-Key` on a creation: the stored answer would hold the key's text for a day, and the key is shown once.
 7. The list shows the keys that are not revoked, and an expired one for 30 days; a revoked key leaves it and stays in the table and the audit log.
 8. The pack's name is `api-keys`; `key` alone is in every provider's variable, so the footprint check reads the plural and the pack's own names.
+9. A key is honoured only while its owner may sign in: before it is, the API reads Clerk's user (banned, locked, deprovisioned, unknown), at most DEC-009's bound old, shared by requests, and refuses with `503` when it cannot read it past that. A ban or a lock ends a session within about a minute, and a key has no session; `user.updated` only shortens the wait. Alternatives: trust the webhooks (a missed delivery would leave a banned user's key working for up to a year), or end a banned user's keys on `user.updated` (the event says too little to rest on, and unbanning would not give them back). Because a lock after failed sign-ins also stops keys, anyone who knows a user's sign-in identifier can stop that user's keys for the lock's length. Reversal: remove the check, one call in the service.
+10. An operator ends every key of one user with `python -m app.cli api-keys revoke --user <id>`, audited with no user as actor, refused on a remote database without `--allow-remote`. An operator page is not built.
 
 ## Open for the owner
 
@@ -150,4 +152,4 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 9. `seo`: nothing but production indexed (G10, item 2)?
 10. `first-steps`: is a list on the dashboard what you mean by onboarding, or do you want a wizard that a new account walks through (G11, item 3)?
 11. `import-export`: may every member export what they can list, or only admins (G12, item 6)?
-11. `api-keys`: which routes should take a key besides the two project lists (G15, item 1), should a key ever write (item 2), and should an organization's administrators see and revoke their members' keys (item 3)?
+12. `api-keys`: which routes should take a key besides the two project lists (G15, item 1), should a key ever write (item 2), and should an organization's administrators see and revoke their members' keys (item 3)?

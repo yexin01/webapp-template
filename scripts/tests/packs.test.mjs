@@ -843,6 +843,10 @@ test("api-keys' identifiers match its module, table, routes, names and key shape
     "(KEY-10)",
     'API_KEY_PREFIX = "saas-template_apikey_"',
     "--selection no-api-keys",
+    "if not self._may_sign_in(key.user_id, key.external_user_id):",
+    "self.directory.user_may_sign_in(external_user_id)",
+    "ALTER TABLE app.users ADD COLUMN sign_in_barred boolean",
+    "repo.forget_sign_in_state(external_user_id)",
   ]) {
     assert.ok(apiKeys.test(own), `not matched: ${own}`);
   }

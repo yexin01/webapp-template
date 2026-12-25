@@ -484,6 +484,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             identity.auth,
             personal=identity.resolver.personal,
             organization=identity.resolver.organization,
+            may_sign_in=identity.resolver.may_sign_in,
             prefix=API_KEY_PREFIX,
         )
     )

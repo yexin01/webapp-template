@@ -232,6 +232,30 @@ def cmd_flags(args: argparse.Namespace) -> int:
 
 
 # pack:feature-flags:end
+# pack:api-keys:start
+def cmd_api_keys(args: argparse.Namespace) -> int:
+    """End every API key of one user, in every context (KEY-06): for an account that is suspect. Each end is written to
+    the audit log (ADM-01). It works whether keys are on or off, and connects as the API does."""
+    from app.bootstrap import bootstrap
+
+    if not migrations.is_local_database(load_database_url()) and not args.allow_remote:
+        raise migrations.UnsafeTargetError(
+            "The database is not local. Re-run with --allow-remote only with explicit owner authorization."
+        )
+    container = bootstrap()
+    try:
+        ended = container.api_keys.service.revoke_all(args.user)
+    finally:
+        container.close()
+    if ended is None:
+        print(f"No user {args.user!r}: give their ID here (GET /api/v1/me) or their Clerk user ID.", file=sys.stderr)
+        return 2
+    user_id, keys = ended
+    print(json.dumps({"user": str(user_id), "revoked": [str(key) for key in keys]}))
+    return 0
+
+
+# pack:api-keys:end
 def cmd_openapi(args: argparse.Namespace) -> int:
     """Export the OpenAPI document without connecting to any service."""
     from app.bootstrap import build_container, create_app
@@ -261,6 +285,7 @@ def cmd_openapi(args: argparse.Namespace) -> int:
 _RUNTIME_COMMANDS = ["job"]
 _RUNTIME_COMMANDS.append("reconcile")  # pack:stripe
 _RUNTIME_COMMANDS.append("flags")  # pack:feature-flags
+_RUNTIME_COMMANDS.append("api-keys")  # pack:api-keys
 
 
 def _database_down(command: str) -> str:
@@ -384,6 +409,16 @@ def main(argv: list[str] | None = None) -> int:
         )
     # pack:feature-flags:end
 
+    # pack:api-keys:start
+    p = sub.add_parser("api-keys", help="End every API key of one user")
+    p.set_defaults(func=cmd_api_keys)
+    keys = p.add_subparsers(dest="api_keys_command", required=True)
+    revoke = keys.add_parser("revoke", help="Revoke every key of a user, in every context")
+    revoke.add_argument(
+        "--user", required=True, help="Their ID here (the user_id of GET /api/v1/me) or their Clerk user ID"
+    )
+    revoke.add_argument("--allow-remote", action="store_true", help="Permit a non-local database (needs authorization)")
+    # pack:api-keys:end
     p = sub.add_parser("openapi", help="Write the OpenAPI document")
     p.add_argument("--output", required=True)
     p.set_defaults(func=cmd_openapi)

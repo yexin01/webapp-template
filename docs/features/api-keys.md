@@ -21,7 +21,9 @@ There is no provider: the keys are rows in your database, stored as hashes.
 | `API_KEYS_ENABLED` | `false` | `true` makes keys and takes them. While it is `false` no token is a key, and a new key is refused with `503 NOT_CONFIGURED`; keys already made can still be listed and revoked |
 | `API_KEYS_REQUESTS_PER_KEY_PER_MINUTE` | `60` | Each key's own limit, from 1 to 6000; past it, `429` with `Retry-After` |
 
-**In production, keys need `CLERK_WEBHOOK_SIGNING_SECRET`.** A key, unlike a session, does not end by itself: Clerk's `user.deleted` event is what tells your API that a user is gone, so the API refuses to start with keys on and no secret.
+**In production, keys need `CLERK_WEBHOOK_SIGNING_SECRET`.** A key, unlike a session, does not end by itself: Clerk's `user.deleted` event is what marks a deleted user and deletes their keys, so the API refuses to start with keys on and no secret. Subscribe `user.updated` too ([integrations](../integrations.md#clerk)): a ban or a lock then reaches a key at its next request, instead of within 300 seconds.
+
+Before it honours a key, the API reads whether its owner may still sign in from Clerk, with `CLERK_SECRET_KEY`, which production requires. Without it (only a local run), Clerk is not asked and nobody counts as banned or locked.
 
 ### Try it
 
@@ -77,17 +79,29 @@ Content-Type: application/json
 | `422` | `VALIDATION_FAILED` | A field is missing, too long or not of its type, or the expiry is out of range |
 | `429` | `RATE_LIMITED` | Your writes a minute, or a key past its own limit; `Retry-After` |
 | `503` | `NOT_CONFIGURED` | A new key while keys are off |
+| `503` | `DEPENDENCY_UNAVAILABLE` | A request with a key whose owner Clerk cannot be asked about, past the bound below |
 
 ### What a key can do
 
 - **Where:** in the context it was made in, and no other: a personal key reads your own projects, an organization's key that organization's. On another context's path it is refused.
 - **What:** the read permissions it was given, and of those only what your role grants at that moment. A role that shrinks narrows the key; a role that grows never widens it. A member who is removed loses the key within [DEC-009's bound](../../dev-docs/engineering-implementation-plan.md) (the membership is read again at least every 300 seconds, sooner when Clerk's webhook arrives), exactly as their session does. A deleted user's keys are refused at once and then deleted; a deleted organization's keys are refused.
+- **Only while its owner may sign in:** a user whom Clerk has banned, locked or deprovisioned, or no longer knows, loses their keys. Before it honours a key, the API reads the user from Clerk, and keeps the answer at most `MEMBERSHIP_MAX_STALENESS_SECONDS` (300 by default and at most, [DEC-009](../../dev-docs/engineering-implementation-plan.md)); requests share that read. When the answer is older than that and Clerk cannot be asked, the key is refused with `503`. Nothing is revoked by it: the keys work again once the user may sign in, until they are revoked or expire. A session ends sooner, within about a minute.
 - **Changes nothing:** the whole request runs in read-only transactions, so PostgreSQL refuses a write even on a route that was declared wrongly.
 - **Only in the header:** `Authorization: Bearer <key>`. A key in a query string, a cookie or another header is not read.
 - **Ends:** when revoked, or on its expiry. Each context holds at most 10 live keys of yours.
 - **Seen:** the list shows when each was last used (written at most once a minute). Making and revoking a key, and the use of a revoked one that would otherwise have worked, are in the audit log.
 
 A key is `<app>_apikey_` (the app's slug, which `pnpm init-template` sets), 43 random characters (256 bits) and a 6-character checksum, so that a mistyped or cut key is refused before anything is looked up, and a secret scanner can find a leaked one (`.gitleaks.toml`). Only its SHA-256 hash is stored.
+
+### End every key of a user
+
+For a leaked key, a compromised account or a person who left, an operator with the database's address ends every key of one user, in every organization and in their personal workspace. From `apps/api/`:
+
+```bash
+uv run python -m app.cli api-keys revoke --user user_2abc   # the Clerk user ID, or the ID that GET /api/v1/me gives
+```
+
+It prints `{"user": "<id>", "revoked": ["<key id>", …]}`, writes each end to the audit log with no user as its actor, works while keys are off, and refuses a database that is not on this machine without `--allow-remote`. A user it does not know ends it with status 2 and changes nothing.
 
 ### In the UI
 
@@ -159,9 +173,10 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `kernel/http/api_keys.py` and the sign-in (`modules/identity/routes.py`, under `apps/api/app/`) | FastAPI, `Requires` of `kernel/http/auth.py`, `read_only_transactions` | A sign-in that, before it looks at a session token, asks whether the token claims to be a key (`service.claims(token)`), and signs it in with `service.authenticate(token, required, external_org_id, request_id)`: `required` is the permission the route declared for keys, or `None`, and `external_org_id` the organization of the path, or `None`. Then everything the request does must run read-only, on every connection |
+| `modules/identity/service.py` (`may_sign_in`), `modules/identity/adapters/clerk.py` (`user_may_sign_in`) and `supabase/migrations/20261225000310_api_keys_owner_sign_in.sql` | The template's Clerk adapter, its single-flight reads and the users table | A function that answers, from the user's ID in your database and at your provider, whether the provider still lets the user sign in, keeping the answer no longer than your staleness bound and raising when it cannot tell. `ApiKeyService` takes it as `may_sign_in` |
 | The read-only transactions | `read_only_transactions` in `kernel/infrastructure/db.py` | `BEGIN READ ONLY` for every transaction of such a request, so that the database, not your code, refuses a write |
 | `modules/api_keys/settings.py` | `CoreSettings` | `api_keys_enabled` (false) and `api_keys_requests_per_key_per_minute` (60); in production, refuse to start with keys on unless a deleted user reaches you |
-| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, prefix="yourapp_apikey_", requests_per_minute=60, enabled=True, personal=personal_context, organization=organization_context)`, the two functions resolving a session's context as your routes do; then `service.offer(permissions)` with the permissions of the routes that take a key, and `service.forget_user(delivered)` when a user is deleted |
+| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, prefix="yourapp_apikey_", requests_per_minute=60, enabled=True, personal=personal_context, organization=organization_context, may_sign_in=may_sign_in)`, the first two resolving a session's context as your routes do; then `service.offer(permissions)` with the permissions of the routes that take a key, and `service.forget_user(delivered)` when a user is deleted |
 | `modules/api_keys/routes.py` | `AuthDeps`, the write limit, `request_transaction`, FastAPI | Your router: `service.list(ctx)`, `capabilities(ctx)`, `grantable(ctx)`, `create(ctx, name, permissions, expires_in_days, request_id)` and `revoke(ctx, key_id, request_id)`, with a session's context only. A request model inherits `StrictInput` |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | `supabase/migrations/20261225000300_api_keys.sql` | The template's users, organizations, roles and `app.ctx_*()` functions | Your table under the same rules: forced row-level security, the caller's own rows of the caller's context, and the worker alone reading by hash |
@@ -175,6 +190,9 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/integration/test_api_keys.py` | The app harness and the database | Every refusal is the same `401`; a key reads its context alone; a write through a route that takes it is refused; a removed member and a deleted user lose their keys; ten live keys, even with two creations at once |
+| `tests/integration/test_api_keys_owner.py` | The app harness, the database and a fake provider | A banned or locked owner's key is refused within the bound, and with `503` when the provider cannot be read past it |
+| `tests/unit/test_api_keys_account.py` | The template's Clerk adapter | Your provider's answer: a banned, locked or unknown user may not sign in, and an answer that does not say is an outage |
+| `tests/integration/test_api_keys_command.py` | The template's command line | Your operator's command ends every key of one user, and no one else's |
 | `tests/unit/test_redaction.py` | Tests all of the template's redaction | A key in a line of text is replaced, whatever the app's slug |
 | `tests/integration/test_api_keys_rls.py` | The template's tables, roles and row-level security | A caller reads and revokes their own rows of their context only, and changes nothing else |
 | `tests/architecture/test_api_keys_routes.py` | The template's routes and their declarations | A list of the routes that take a key, which fails when one is added |
@@ -182,16 +200,17 @@ Tests that stay behind, and what to test in their place:
 
 ## How it works
 
-A request with a key passes these, in this order, and every refusal but the limit's is the same `401`:
+A request with a key passes these, in this order, and every refusal but the limit's, and the `503` of a provider that cannot be read, is the same `401`:
 
 1. The route takes a key (`requires(..., accepts_api_key=True)` on a `GET`). If not, the key is refused before anything is read.
 2. The token is the app's prefix and 49 characters with a right checksum. A token with a `.` is no key: it goes to the session verifier, so a session token is never taken for a key.
 3. Its hash is found.
 4. It has not expired, the path names its context, its owner and organization are not deleted, and it is not revoked (a revoked key that would otherwise have worked is audited, once a minute).
 5. Its own limit is counted (`429` past it).
-6. The owner's membership and role are resolved as for a session, and the key's permissions intersected with them.
+6. Its owner may sign in: as Clerk said, no longer ago than the bound of memberships (`503` when it cannot be read past that).
+7. The owner's membership and role are resolved as for a session, and the key's permissions intersected with them.
 
-Then the request runs in read-only transactions, and whatever it may do is what the route's `requires` and the services' `authorize` allow to that intersection. What the sign-in itself writes (the count of the limit, "last used" once a minute, a refreshed membership, the audit entry of a revoked key) is written before, as for any request.
+Then the request runs in read-only transactions, and whatever it may do is what the route's `requires` and the services' `authorize` allow to that intersection. What the sign-in itself writes (the count of the limit, what Clerk said of the owner, "last used" once a minute, a refreshed membership, the audit entry of a revoked key) is written before, as for any request.
 
 ## Edge cases handled
 
@@ -207,6 +226,12 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | A member removed | Refused within DEC-009's 300 seconds, as their session is; added again, their key works again until revoked or expired | `test_a_removed_member_s_key_stops_within_the_bound_of_their_session` |
 | A user deleted | Refused from the deletion on; the keys then go | `test_a_deleted_user_s_keys_are_refused_at_once_and_then_removed` |
 | An organization deleted | Its keys are refused | `test_a_deleted_organization_s_keys_are_refused` |
+| The owner banned, locked or deprovisioned at Clerk, or unknown to it | Refused within 300 seconds, at once when nothing fresh was stored; works again when they may sign in | `integration/test_api_keys_owner.py`: `test_a_banned_user_s_personal_key_is_refused_within_the_bound`, `test_a_locked_user_s_organization_key_is_refused`, `test_a_user_barred_before_the_key_is_first_used_is_refused_at_once`, `test_a_key_works_again_once_its_owner_may_sign_in_again` |
+| Clerk cannot be read past the bound | `503`, never a key honoured on an old answer | `integration/test_api_keys_owner.py`: `test_clerk_unreachable_past_the_bound_refuses_a_key_with_503` |
+| An answer of Clerk's that does not say (a redirect, another user, too large, not JSON, a missing flag) | `503`, never a yes | `unit/test_api_keys_account.py`: `test_an_answer_that_does_not_say_is_an_outage_never_a_yes` |
+| Requests of one user at once, or within the bound | One read of Clerk | `integration/test_api_keys_owner.py`: `test_concurrent_requests_of_one_user_share_one_read`, `test_requests_share_one_read_until_it_is_stale`, `test_the_key_s_limit_comes_before_the_read` |
+| Clerk's `user.updated` | The next request reads Clerk again, and nothing the event says is believed | `integration/test_api_keys_owner.py`: `test_a_user_updated_webhook_makes_the_next_request_read_again`, `test_what_a_user_updated_webhook_says_is_not_believed` |
+| The operator ends a user's keys | Every one, in every context, each audited; a database elsewhere needs `--allow-remote` | `integration/test_api_keys_command.py`: `test_every_key_of_the_user_ends_and_no_one_elses`, `test_a_database_that_is_not_local_is_refused_without_allow_remote` |
 | A role that grows or shrinks | The key holds what both it and the role grant | `test_a_key_holds_what_both_it_and_the_role_grant_at_that_moment` |
 | A write on a route that takes keys | PostgreSQL refuses it: `500`, nothing written | `test_a_key_cannot_write_through_a_route_that_takes_it` |
 | A route that comes to take keys | The list of routes fails until it is changed with it; a permission other than `…:read` cannot be declared | `architecture/test_api_keys_routes.py` |
@@ -234,19 +259,19 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 
 ## Limits and cost
 
-No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read and the checks of a session; a flood of made-up keys with a right checksum costs one indexed read each, and nothing limits that by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted.
+No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read and the checks of a session, and, at most once in 300 seconds for each user, one read of that user from Clerk; a flood of made-up keys with a right checksum costs one indexed read each, and nothing limits that by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted.
 
 ## What it does not do
 
 It writes nothing, takes no key for a webhook or a job, and reads no key from a query string.
 It is not how an AI agent signs in: the MCP endpoint takes OAuth tokens alone. <!-- pack:mcp -->
- An administrator does not see or revoke their members' keys. A user whom Clerk bans or locks keeps their keys until they are revoked or expire: only a deletion reaches your API. There is no list of allowed addresses for a key, and no scope finer than a permission. See [limitations](../limitations.md).
+ An administrator does not see or revoke their members' keys. A ban or a lock refuses a user's keys but revokes none ([End every key of a user](#end-every-key-of-a-user)). There is no list of allowed addresses for a key, and no scope finer than a permission. See [limitations](../limitations.md).
 
 ## Evidence
 
-`mocked` and `local`: session tokens, the membership directory and Clerk's events are stubs of the tests; the rules, the table, its row-level security and the read-only transactions run against local PostgreSQL; the page runs with its test tools and axe. **No key has been used against a deployed API** (`NOT RUN`).
+`mocked` and `local`: session tokens, the membership directory, what Clerk says of a user, and its events are stubs of the tests; the rules, the table, its row-level security and the read-only transactions run against local PostgreSQL; the page runs with its test tools and axe. **No key has been used against a deployed API** (`NOT RUN`).
 
 ```bash
-cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/integration/test_api_keys.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
+cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_account.py tests/integration/test_api_keys.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
 cd ../.. && pnpm --filter web exec vitest run src/features/api-keys
 ```

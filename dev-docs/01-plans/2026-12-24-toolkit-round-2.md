@@ -295,7 +295,7 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 **Build**
 
 1. **The kernel's part** (the pack's files, and marked lines of the shared ones): the identity of a key and the contract the pack fulfils; `requires(..., accepts_api_key=True)`; the restriction of a context to the key's permissions; the read-only wrapper of the sign-in, and a request transaction that may be joined while it is read-only; the key's shape in the redaction.
-2. **The module** `app/modules/api_keys/`: the key's form, the permissions `api_key:read`, `api_key:create` and `api_key:revoke`, the table `app.api_keys` under forced row-level security, the sign-in, the routes of a person and of an organization, the settings, and the deletion of a deleted user's keys.
+2. **The module** `app/modules/api_keys/`: the key's form, the permissions `api_key:read`, `api_key:create` and `api_key:revoke`, the table `app.api_keys` under forced row-level security, the sign-in (refusing an owner who may no longer sign in, as the identity module reads it from Clerk within DEC-009's bound), the routes of a person and of an organization, the settings, the deletion of a deleted user's keys, and the operator's command that ends a user's keys.
 3. **The routes that take a key:** the two project lists, each a marked line.
 4. **Web:** the feature `src/features/api-keys` and the page `/api-keys`: the list, the form, the key shown once with a copy button, revoke with a confirmation.
 5. Everything the pack touches, and `docs/features/api-keys.md`.
