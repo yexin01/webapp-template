@@ -34,6 +34,7 @@ CLIENTS: dict[str, str] = {
     "app/modules/llm/adapters/check.py": "a provider's host written in the code, or that of the configured base URL",  # pack:llm
     "app/modules/scrape/adapters/firecrawl.py": "api.firecrawl.dev, written in the code",  # pack:scrape
     "app/modules/websearch/adapters/http.py": "api.search.brave.com, api.tavily.com or api.exa.ai, written in the code",  # pack:websearch
+    "app/modules/scholar/adapters/http.py": "api.openalex.org, api.crossref.org or api.semanticscholar.org, written in the code",  # pack:scholar
 }
 # A file that builds a PublicHttp of the product, by its path from ROOT: one each, with its user agent alone.
 PUBLIC_CLIENTS: dict[str, int] = {}
