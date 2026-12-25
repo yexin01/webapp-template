@@ -240,6 +240,7 @@ def test_startup_reads_what_every_route_the_app_serves_declares(harness: Harness
     read = declarations(harness.container.contributions())
     by_routes = Counter(read)
     by_routes -= Counter(item for item in read if item[0].startswith("agent tool "))  # pack:mcp
+    by_routes -= Counter(item for item in read if item[0].startswith(("agent resource ", "agent prompt ")))  # pack:mcp
     by_routes -= Counter(item for item in read if item[0].startswith("model tool "))  # pack:assistant
     by_routes -= Counter(item for item in read if item[0].startswith("search source "))  # pack:app-search
     assert by_routes == served
