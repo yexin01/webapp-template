@@ -1,6 +1,6 @@
 """Rules every row format keeps (CSV-01, CSV-02, CSV-05): an export holds what the caller may list in the context it
-was asked in and nothing else, an import makes each row with the module's create, and the format asks exactly the
-permissions of the module's list and create routes.
+was asked in and nothing else, an import makes each row with the module's create and writes every row or none, and the
+format asks exactly the permissions of the module's list and create routes.
 
 Call them for each format from its module's test (``tests/integration/test_import_export_projects.py`` for the core's;
 a module made by ``pnpm new:module`` gets its own). ``Rows`` says how the test makes rows of that kind.
@@ -9,14 +9,16 @@ a module made by ``pnpm new:module`` gets its own). ``Rows`` says how the test m
 from __future__ import annotations
 
 import csv
+import dataclasses
 import io
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from app.bootstrap import declarations
+from app.kernel.errors import ConflictError
 from app.kernel.row_formats import RowFormat
-from app.kernel.tenancy import Role
+from app.kernel.tenancy import Role, TenantContext
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
 
@@ -133,6 +135,35 @@ def assert_an_import_makes_each_row_with_the_create(harness: Harness, rows: Rows
     assert export(harness, rows.kind, ALICE, GLOBEX) == []
     if rows.event:
         assert events_of(harness, rows.event) - before == 2  # one for each row, as one create records
+
+
+def assert_an_import_that_fails_writes_nothing(harness: Harness, rows: Rows) -> None:
+    """The create writes through the request's transaction, so a row refused while writing undoes the rows before it.
+    A create that commits, or that writes on a connection of its own, leaves them."""
+    people(harness)
+    for name in ("first", "second", "third"):
+        rows.add(harness, BOB, None, name)
+    declared = format_of(harness, rows.kind)
+    made: list[object] = []
+
+    def refuses_the_third(ctx: TenantContext, values: Mapping[str, Any]) -> object:
+        if len(made) == 2:
+            raise ConflictError("The third row is refused here.")
+        assert declared.create is not None
+        made.append(declared.create(ctx, values))
+        return made[-1]
+
+    refusing = dataclasses.replace(declared, kind="refusing", create=refuses_the_third)
+    harness.container.import_export.formats.register([refusing])
+    before = events_of(harness, rows.event) if rows.event else 0
+
+    response = imported(harness, "refusing", BOB, ACME, exported(harness, rows.kind, BOB))
+
+    assert response.status_code == 409, response.text
+    assert len(made) == 2  # two rows were made before the third was refused
+    assert export(harness, rows.kind, BOB, ACME) == []
+    if rows.event:
+        assert events_of(harness, rows.event) == before
 
 
 def assert_an_export_can_be_imported_again(harness: Harness, rows: Rows) -> None:

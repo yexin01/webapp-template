@@ -394,6 +394,11 @@ def test_an_import_makes_each_row_with_the_create(harness: Harness) -> None:
     row_format_rules.assert_an_import_makes_each_row_with_the_create(harness, ROWS)
 
 
+def test_an_import_that_fails_writes_nothing(harness: Harness) -> None:
+    """CSV-05: every row or none, as the create writes through the request's transaction."""
+    row_format_rules.assert_an_import_that_fails_writes_nothing(harness, ROWS)
+
+
 def test_an_export_can_be_imported_again(harness: Harness) -> None:
     """CSV-03, CSV-04: formulas and quotes come back as they were."""
     row_format_rules.assert_an_export_can_be_imported_again(harness, ROWS)

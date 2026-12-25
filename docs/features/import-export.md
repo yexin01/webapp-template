@@ -139,7 +139,7 @@ and one line to the `Contribution` in `module.py`:
         row_formats=[service.row_format()],
 ```
 
-That is the whole of it: the routes, the file, the check, the limits and the pages are the pack's. Three rules make it safe, and each is a test of `tests/row_format_rules.py`:
+That is the whole of it: the routes, the file, the check, the limits and the pages are the pack's. Three rules make it safe; `tests/row_format_rules.py` asks the first two of every format, and the third is yours to keep:
 
 - **`page` is the module's list use case**, with its authorization and its tenant predicates, and `create` its create use case. The pack holds no SQL. So a file holds only what the caller may list, and a row from a file is the row a request would have made, with the same events, audit entries and limits of the create.
 - **`create` writes through the caller's transaction only** (the module's `as_tenant`), so that an import that fails at a later row undoes it. A second connection, or `release()`, is not undone: `release()` is refused while rows are imported.
@@ -162,7 +162,7 @@ def test_an_export_holds_only_what_the_caller_may_list(harness: Harness) -> None
     row_format_rules.assert_an_export_holds_only_what_the_caller_may_list(harness, ROWS)
 ```
 
-and one test for each of the other three: `assert_the_format_asks_what_the_routes_ask`, `assert_an_import_makes_each_row_with_the_create` and `assert_an_export_can_be_imported_again`. `apps/api/tests/integration/test_import_export_projects.py` is the model.
+and one test for each of the other four: `assert_the_format_asks_what_the_routes_ask`, `assert_an_import_makes_each_row_with_the_create`, `assert_an_import_that_fails_writes_nothing` and `assert_an_export_can_be_imported_again`. `apps/api/tests/integration/test_import_export_projects.py` is the model.
 
 The types of a column, as a file writes them and as an import reads them:
 
@@ -311,7 +311,7 @@ An import of 1,000 rows is 1,000 creates in one transaction: a few statements an
 | NUL and characters that hide or reorder text | Removed | `test_hidden_characters_are_removed_and_line_breaks_stay_as_written` |
 | `1,000`, `1e3`, `2026-02-30`, a time without an offset | Errors that say what to write | `test_a_value_of_the_wrong_form_is_named_by_row_and_column` |
 | A name the module refuses | An error at its row, in the check and before any import | `test_the_check_of_a_row_refuses_it_by_row` |
-| A row refused while writing (row 700 of a thousand) | Nothing written, no event; the answer names row 700 with the module's status | `test_a_row_refused_while_it_is_written_undoes_every_row` |
+| A row refused while writing (row 700 of a thousand) | Nothing written, no event; the answer names row 700 with the module's status | `test_a_row_refused_while_it_is_written_undoes_every_row`, `test_an_import_of_projects_that_fails_writes_nothing` |
 | A create that would commit early | Refused: nothing is written | `test_a_create_that_commits_early_fails_the_import_and_writes_nothing` |
 | A caller removed from the organization before or during an import | `404` and nothing written before; a removal during it waits for the whole import | `test_a_caller_removed_after_the_request_resolved_them_imports_nothing`, `test_a_removal_that_arrives_between_two_rows_waits_for_the_whole_import` |
 | A permission lost between the check and the import | `403`, nothing written | `test_a_permission_lost_between_the_check_and_the_import_imports_nothing` |

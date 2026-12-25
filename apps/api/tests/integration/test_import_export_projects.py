@@ -37,5 +37,9 @@ def test_an_import_makes_each_row_with_the_create_of_projects(harness: Harness) 
     rules.assert_an_import_makes_each_row_with_the_create(harness, PROJECTS)
 
 
+def test_an_import_of_projects_that_fails_writes_nothing(harness: Harness) -> None:
+    rules.assert_an_import_that_fails_writes_nothing(harness, PROJECTS)
+
+
 def test_an_export_can_be_imported_again(harness: Harness) -> None:
     rules.assert_an_export_can_be_imported_again(harness, PROJECTS)
