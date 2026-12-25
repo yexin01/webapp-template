@@ -36,6 +36,19 @@ class Reader:
         pass
 
 
+def test_the_mock_shows_the_way_from_a_scan_to_a_passage_with_no_provider(
+    new_harness: Callable[..., Harness],
+) -> None:
+    h = new_harness(settings_overrides={"ocr_mode": "mock"})
+    file_id = upload(h, "user_alice", "letter.pdf", pdf(["", ""]), media_type="application/pdf")
+    added(add_file(h, "user_alice", file_id))
+    answered: Any = search(h, "user_alice", "which provider read this file?")
+    assert answered.status_code == 200, answered.text
+    passages = [each for each in answered.json()["passages"] if "no provider read this file" in each["text"]]
+    assert passages, answered.text
+    assert all("(scan)" in each["label"] for each in passages), answered.text
+
+
 def test_a_scanned_pdf_is_found_in_the_knowledge_base_with_its_page(new_harness: Callable[..., Harness]) -> None:
     h = new_harness(settings_overrides={"ocr_mode": "mock"}, text_recognizer=Reader())
     file_id = upload(h, "user_alice", "rules.pdf", pdf(["", ""]), media_type="application/pdf")

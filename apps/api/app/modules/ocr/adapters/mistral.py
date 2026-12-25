@@ -12,7 +12,8 @@ Read on 2026-12-25 at docs.mistral.ai; no call was made to the API:
   3730); only the pages asked for are billed.
 - ``/resources/troubleshoot/studio-audio-ocr``: 400 with code 3310 for a file it cannot decode; a limit of 0 pages a
   minute (``x-ratelimit-limit-ocr-pages-minute``) is not ended by trying again.
-- ``/resources/error-glossary``: the body of an error, its codes, and 402 for a used-up plan.
+- ``/resources/error-glossary``: the body of an error and its codes: 400 with code 1500 for a model it does not
+  have, 422 for a field it does not take, and 402 for a used-up plan.
 
 How the call is made:
 
@@ -258,8 +259,10 @@ def _refused(status: int, code: str, headers: Mapping[str, str]) -> DomainError:
     if status == 402:  # the plan is used up: tried again later, since the provider does not say when it has room
         return BudgetExceededError(_PLAN_USED_UP_WAIT_SECONDS, PLAN_USED_UP)
     no_allowance = status == 429 and headers.get("x-ratelimit-limit-ocr-pages-minute", "").strip() == "0"
-    if no_allowance or status in (401, 403, 404, 405) or 300 <= status < 400:
-        # The key, the account or the model: an operator has to act.
+    # A model that is not there is a 400 of its own code, and a field the endpoint does not take a 422.
+    ours = status in (401, 403, 404, 405, 422) or (status == 400 and code == "1500")
+    if no_allowance or ours or 300 <= status < 400:
+        # The key, the account, the model or the request's shape: an operator has to act, and no file is at fault.
         return ProviderRejectedError()
     if status in _NOT_ACCEPTED or status == 408:
         return DependencyUnavailableError(UNAVAILABLE)
@@ -284,7 +287,9 @@ def _reading(answer: Any, asked: int) -> Recognition:
         if not (blocks is None or isinstance(blocks, list)):
             raise _UnusableError("unexpected_answer")
         found[index] = (markdown, blocks)
-    if found.keys() == set(range(1, asked + 1)):  # every page asked for, numbered from 1
+    # The reference numbers pages from 0, its own example from 1. Pages 0 to ``asked`` - 1 were asked for, so an answer
+    # with no page 0 and a page ``asked`` can only be numbered from 1.
+    if 0 not in found and asked in found:
         found = {index - 1: page for index, page in found.items()}
     with_blocks = any(blocks for _, blocks in found.values())
     pages = []

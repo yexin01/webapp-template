@@ -132,7 +132,7 @@ REASONS: Mapping[FileCode, str] = MappingProxyType(
         FileCode.UNSAFE_XML: "its XML was refused as unsafe",
         FileCode.OBJECT_MISSING: "its bytes are no longer in the store",
         FileCode.PROCESSING_FAILED: "reading it failed",
-        FileCode.SCAN_LIMIT: "the pages of today for reading scans are used up (upload it again tomorrow)",  # pack:ocr
+        FileCode.SCAN_LIMIT: "too few of today's pages for scans are left (upload it again tomorrow)",  # pack:ocr
     }
 )
 # A name is at most 255 characters and a notice's body 500: cut here, so that the reason is never what is cut.

@@ -657,7 +657,7 @@ The adapter's facts come from Mistral's documentation, read on 2026-12-25, and n
 |---|---|---|
 | A scan stays `processing` | The provider cannot be reached, or answers `429` or `503`, or refuses the key or the model, or its plan is used up | `ocr_request_failed` in the log (`http_status`, `reason`), then the key, `OCR_MODEL` and the plan |
 | A scan is `processing_failed` | A call may have been billed and its answer was lost or could not be used, or the provider refused the file, or it stayed unreachable | `ocr_request_failed` and `files_scan_not_read` |
-| A file is `unsupported` with `scan_limit` | The pages of today are used up: the uploader's, or everyone's (`ocr_budget_exhausted`) | Upload it again tomorrow, or raise `OCR_PAGES_PER_USER_PER_DAY` or `OCR_PAGES_GLOBAL_PER_DAY` |
+| A file is `unsupported` with `scan_limit` | Fewer pages of today are left than it needs: the uploader's, or everyone's (`ocr_budget_exhausted`) | Upload it again tomorrow, or raise `OCR_PAGES_PER_USER_PER_DAY` or `OCR_PAGES_GLOBAL_PER_DAY` |
 | A file is `unsupported` with `no_text` or `unsupported_type` | `OCR_MODE=disabled`, or the recognizer found no words | `OCR_MODE`; a scan of blank pages holds none |
 
 <!-- pack:ocr:end -->

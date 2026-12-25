@@ -71,10 +71,10 @@ What the files API says of a scan afterwards:
 |---|---|---|
 | `ready` | | The recognizer found words: a part for each page that has some |
 | `unsupported` | `no_text` | It found none; or reading is off and the PDF has no text |
-| `unsupported` | `scan_limit` | The pages of today are used up, the uploader's or everyone's: upload it again tomorrow |
+| `unsupported` | `scan_limit` | Fewer pages of today are left than the file needs, the uploader's or everyone's: upload it again tomorrow |
 | `failed` | `damaged` | A picture whose header is not one, or a file the provider cannot decode |
 | `failed` | `too_large` | A scan of more than 1,000 pages or 50 MB (the provider's bounds), or more text than the files pack keeps of a file |
-| `failed` | `processing_failed` | The provider refused the request or the file's content; or a call may have been billed and its answer was lost or could not be used, so it is not sent again; or, after the outbox's last attempt, the provider was still down or busy or refused the key |
+| `failed` | `processing_failed` | The provider refused the request or the file's content; or a call may have been billed and its answer was lost or could not be used, so it is not sent again; or, after the outbox's last attempt, the provider was still down or busy, or refused the key or the model |
 | `processing` | | The provider is down or busy, or its plan is used up: the file is read later |
 
 The uploader is told of a file that could not be read as of any other ([Files](files.md#what-it-does)).
@@ -92,7 +92,7 @@ def words_of_a_picture(ocr: OcrService, ctx: TenantContext, picture: bytes) -> s
 
 In `app/bootstrap.py`, give your module's builder the parameter and pass `ocr.service`; a module made by `pnpm new:module` is built after `ocr`. `recognize` reads a PNG, JPEG, WebP or TIFF picture as one page, and a PDF when you say how many pages it has (`page_count=`, as your PDF library counts them): its first `OCR_MAX_PAGES_PER_FILE`, and `Recognition.cut` says when it has more. The permission, the bounds and the pages are the caller's. What you pass is sent to the provider: pass only what the caller may read. The text that comes back is from outside: keep it as data.
 
-It raises `NotConfiguredError` (reading is off, or the provider refused the key), `UnreadableDocumentError` (bytes that are neither, or that the provider cannot decode), `InvalidRequestError` (a PDF without `page_count`, or a request the provider refused), `DocumentTooLargeError`, `RateLimitedError` (no free place among the calls in flight) and `BudgetExceededError` (the provider's plan), `ScanLimitError` (the pages of today), `DependencyUnavailableError` (the call did not run) and `UnansweredError`, one of those, for a call that may have run and been billed: do not send that one again.
+It raises `NotConfiguredError` (reading is off, or the provider refused the key or the model), `UnreadableDocumentError` (bytes that are neither, or that the provider cannot decode), `InvalidRequestError` (a PDF without `page_count`, or a request the provider refused), `DocumentTooLargeError`, `RateLimitedError` (no free place among the calls in flight) and `BudgetExceededError` (the provider's plan), `ScanLimitError` (the pages of today), `DependencyUnavailableError` (the call did not run) and `UnansweredError`, one of those, for a call that may have run and been billed: do not send that one again.
 
 A call can take minutes, so make it where that may be waited for: an outbox handler (`Subscription(..., slow=True)`) rather than a request. A worker acts for no request: call `ocr.read(data, page_count=…, charged_to=user_id)` there, which counts the pages against that user and waits up to 20 seconds for a place among the calls in flight.
 
@@ -182,15 +182,15 @@ Around the files, do what the index lists under [What the template does around e
 
 1. The upload is the files pack's: declare, send the bytes to the store, complete. The worker that reads every uploaded file runs the reader in its child process, as ever.
 2. Where the reader found no text in a PDF, or the first bytes are a picture's, the worker (not the child, which holds no key) asks `OcrService.read`, with the uploader's id. A PDF with text on any page is not sent: the pictures on its other pages stay unread.
-3. Before the provider is called: a picture must be one as far as its header says; the file must be within the provider's bounds; a place among `OCR_MAX_CONCURRENT_CALLS` is taken, waited for up to 20 seconds; then the pages asked for are counted for the uploader and for everyone, all or none. The log says `ocr_budget_exhausted` once on a day whose pages for everyone are used up.
+3. Before the provider is called: a picture must be one as far as its header says; the file must be within the provider's bounds; a place among `OCR_MAX_CONCURRENT_CALLS` is taken, waited for up to 20 seconds; then the pages asked for are counted for the uploader and for everyone, all or none. The log says `ocr_budget_exhausted` once a day, when a reading first does not fit what is left of everyone's pages.
 4. The adapter makes one request, `POST https://api.mistral.ai/v1/ocr`, with the file as a Base64 data URI and, for a PDF, the numbers of the pages to read. It sends it again, at most twice, only where the provider surely did not run it (the connection failed before the request left, or the answer was `429` or `503`), waiting what a `Retry-After` names when that fits. Never after a read timeout, a lost connection, another `5xx` or a `200` that cannot be used. It follows no redirect, asks for no compression and reads at most 20 MB. `OCR_TIMEOUT_SECONDS` is one deadline for all of it, checked between the pieces of an answer: looking the name up, or a server that takes the request in trickles, can hold a call past it.
 5. The count of the day is corrected: what the provider billed stays counted; a call that surely did not run gives its pages back; one that may have run, or that the provider refused, keeps them.
 6. Each page's text loses the characters that hide or reorder text; a page with nothing to see is left out; the others become parts labelled `Page N (scan)` within the bounds of every reader (a long page is split, a file holds at most 5,000,000 characters).
 
 | What happened | The file | The pages of the day |
 |---|---|---|
-| The call did not reach the provider, or it said `429` or `503` after the retries | Stays `processing`; the outbox reads it again, and after its last attempt it is `processing_failed` | Given back |
-| The key, the account or the model is refused | The same, logged for the operator | Given back |
+| The call did not reach the provider, or it said `429` or `503` after the retries, or `408` | Stays `processing`; the outbox reads it again, and after its last attempt it is `processing_failed` | Given back |
+| The key, the account or the model is refused, or a field of the request (`422`) | The same, logged for the operator | Given back |
 | The provider's plan is used up (`402`) | Stays `processing` and is read in an hour; no attempt is counted | Given back |
 | No answer that can be used (a read timeout, a lost connection, another `5xx`, an unusable `200`) | `processing_failed`, not sent again | Kept |
 | The provider refused the file (`400`, `413`) | `damaged`, `too_large` or `processing_failed` | Kept |
@@ -223,7 +223,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `integration/test
 | `429`, `503` or no connection | Sent again at most twice, then read later; the pages are given back | `test_a_provider_that_is_down_is_tried_again_and_the_pages_are_given_back`; `unit/test_ocr_adapters.py`: `test_a_call_that_was_not_accepted_is_sent_again`, `test_a_connection_that_failed_before_the_call_left_is_tried_again` |
 | The provider stays down | `processing_failed` after the outbox's last attempt | `test_a_provider_that_stays_down_leaves_the_file_failed` |
 | A used-up plan | Waited for an hour at a time, counting no attempt | `test_a_used_up_plan_is_waited_out_without_counting_an_attempt`; `unit/test_ocr_adapters.py`: `test_a_used_up_plan_is_a_budget_that_ends_later` |
-| The pages of today used up | `scan_limit`: upload the file again tomorrow | `test_a_day_whose_pages_are_used_up_says_so_and_the_file_can_be_uploaded_again` |
+| Too few pages of today left | `scan_limit`: upload the file again tomorrow | `test_a_day_whose_pages_are_used_up_says_so_and_the_file_can_be_uploaded_again` |
 | Everyone's pages of today | One count for all; a user refused for it keeps their own pages | `test_everyones_pages_of_the_day_are_one_count`; `unit/test_ocr_service.py`: `test_a_used_up_day_of_everyone_gives_the_user_their_pages_back_and_is_said_once` |
 | Two files at the last page of the day | One is read | `unit/test_ocr_service.py`: `test_two_readings_at_the_last_page_of_the_day_read_one`; `integration/test_ocr_pages.py`: `test_two_readings_at_the_last_page_take_it_once` |
 | A file deleted while it is recognized | Nothing of it is kept | `test_a_file_deleted_while_it_is_recognized_leaves_nothing` |
@@ -244,7 +244,7 @@ The provider bills each page it processes, so set a spending limit there. By def
 
 ## What it does not do
 
-It does not read the pictures of a PDF that has text, of an Office document, an EPUB or an email. It reads only the first `OCR_MAX_PAGES_PER_FILE` pages of a longer scan and the first page of a picture of several (a TIFF), and reads a file once: a change of settings reads nothing again (upload it again). The text is the markdown the provider wrote; its pictures are left out. There is no language hint, no handwriting setting and no other provider than Mistral (Azure Document Intelligence was not built: see [ADR-0010](../../dev-docs/adr/0010-toolkit-round-2.md)). No route takes a file of its own: scans are read where the files pack reads files, or by your code.
+It does not read the pictures of a PDF that has text, of an Office document, an EPUB or an email. It reads only the first `OCR_MAX_PAGES_PER_FILE` pages of a longer scan and the first page of a picture of several (a TIFF), and reads a file once: a change of settings reads nothing again (upload it again). The text is the markdown the provider wrote; its pictures are left out. It takes no HEIC, AVIF, GIF or BMP picture, though the provider reads them. There is no language hint, no handwriting setting and no other provider than Mistral (Azure Document Intelligence was not built: see [ADR-0010](../../dev-docs/adr/0010-toolkit-round-2.md)). No route takes a file of its own: scans are read where the files pack reads files, or by your code.
 
 ## Evidence
 

@@ -227,6 +227,14 @@ def test_a_complete_answer_numbered_from_one_is_read_as_one() -> None:
     assert read(answer("one", "two", "three", start=1)).pages == ("one", "two", "three")
 
 
+def test_an_answer_numbered_from_one_that_left_a_page_out_keeps_its_numbering() -> None:
+    """Pages 0 to 2 were asked for: an answer that holds a page 3 and no page 0 can only be numbered from 1."""
+    body = answer("one", "two", "three", start=1)
+    del body["pages"][1]
+    assert read(body).pages == ("one", "", "three")
+    assert read(answer("one", "two", "three", start=1), 1).pages == ("one",)
+
+
 def test_pages_the_provider_left_out_are_empty() -> None:
     body = answer("one", "two", "three")
     del body["pages"][1]
@@ -327,7 +335,10 @@ def test_a_megabyte_for_one_page_is_passed_on() -> None:
         (refusal(413), DocumentTooLargeError),
         (refusal(400, "1234"), InvalidRequestError),
         (refusal(400), InvalidRequestError),
-        (refusal(422), InvalidRequestError),
+        # A model that is not there (the error glossary: 400 with code 1500), or a field the endpoint does not take
+        # (422): the operator's to set right, never the file's, which is tried again rather than failed at once.
+        (refusal(400, "1500"), ProviderRejectedError),
+        (refusal(422), ProviderRejectedError),
         (refusal(415), InvalidRequestError),
         (refusal(401), ProviderRejectedError),
         (refusal(403), ProviderRejectedError),

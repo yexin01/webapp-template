@@ -12,6 +12,7 @@ Standard library and kernel only.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, InvalidRequestError
@@ -51,10 +52,11 @@ class UnansweredError(DependencyUnavailableError):
 
 
 class ScanLimitError(BudgetExceededError):
-    """This deployment's pages for the day are used up, the caller's own or everyone's (OCR-04). A plan of the provider
-    that is used up is the kernel's plain ``BudgetExceededError``: waiting a while may end it."""
+    """Fewer of this deployment's pages for the day are left than a reading needs, the caller's own or everyone's
+    (OCR-04). A plan of the provider that is used up is the kernel's plain ``BudgetExceededError``: waiting a while may
+    end it."""
 
-    default_message = "Today's pages for reading scans are used up. Upload the file again tomorrow."
+    default_message = "Too few of today's pages for reading scans are left. Upload the file again tomorrow."
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +146,7 @@ def _tiff_directory(data: bytes) -> bool:
     """Whether the header of a TIFF points at a directory of at least one entry that the bytes hold."""
     if len(data) < 8:
         return False
-    order: str = "little" if data[:2] == b"II" else "big"
+    order: Literal["little", "big"] = "little" if data[:2] == b"II" else "big"
     offset = int.from_bytes(data[4:8], order)
     if not 8 <= offset <= len(data) - 2:
         return False
