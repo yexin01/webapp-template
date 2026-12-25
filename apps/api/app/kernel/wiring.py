@@ -19,8 +19,10 @@ from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
+from app.kernel.feature_flags import FeatureFlag, Flags  # pack:feature-flags
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
+from app.kernel.http.feature_flags import requires_flag  # pack:feature-flags
 from app.kernel.http.idempotency import IdempotentCreates
 from app.kernel.http.write_limit import limit_writes
 from app.kernel.infrastructure.db import Database, PgTransactions
@@ -57,11 +59,24 @@ class Kernel:
     request_transaction: Any
     # POST, PUT, PATCH and DELETE requests per user per minute (WRITES_PER_USER_PER_MINUTE).
     writes_per_user_per_minute: int
+    # pack:feature-flags:start
+    # Whether the flags the modules declare are on for a caller (``app.kernel.feature_flags``).
+    flags: Flags
+    # pack:feature-flags:end
 
     def limit_writes(self, auth: AuthDeps) -> Any:
         """The router dependency that counts a user's writes (SEC-09): list it after ``auth.authenticate``
         and ``request_transaction``. A route with a limit of its own does not use it."""
         return limit_writes(auth.authenticate, self.rate_limiter, self.writes_per_user_per_minute)
+
+    # pack:feature-flags:start
+    def requires_flag(self, flag: FeatureFlag, context: Callable[..., Any]) -> Any:
+        """A route dependency that closes a route while ``flag`` is off for the caller (FLAG-06): list it beside
+        ``requires``, with the route's context dependency (``auth.personal`` or ``auth.organization``).
+        See ``app.kernel.http.feature_flags.requires_flag``."""
+        return requires_flag(flag, flags=self.flags, context=context)
+
+    # pack:feature-flags:end
 
     def transactions(self, factory: Callable[[psycopg.Connection], R]) -> PgTransactions[R]:
         """Transactions whose blocks build the given module repository."""
@@ -136,6 +151,10 @@ class Contribution:
     # the app_search module asks each one the caller may read (``app.kernel.search_sources``).
     search_sources: list[SearchSource] = field(default_factory=list)
     # pack:app-search:end
+    # pack:feature-flags:start
+    # The flags the module declares (FLAG-01). Startup checks them: a key begins with the module's name.
+    feature_flags: list[FeatureFlag] = field(default_factory=list)
+    # pack:feature-flags:end
 
 
 class Overrides(Mapping[str, Any]):

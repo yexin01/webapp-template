@@ -16,6 +16,7 @@ from starlette.middleware import Middleware
 
 from app.kernel.http.auth import Requires
 from app.kernel.http.body_limit import BodySizeLimitMiddleware
+from app.kernel.http.feature_flags import OneReadPerRequest  # pack:feature-flags
 from app.kernel.http.middleware import RequestContextMiddleware, UnhandledExceptionMiddleware
 from app.kernel.http.problem import VALIDATION_FAILED, error_codes, install_error_handlers, payload_too_large_response
 from app.kernel.http.schemas import MAX_VALIDATION_ERRORS, ValidationProblem
@@ -234,6 +235,11 @@ def build_fastapi(
     for router in routers:
         app.include_router(router, prefix=API_PREFIX)
 
+    # pack:feature-flags:start
+    # One read of the flags' rules for each request (FLAG-04). Added first, so it is the innermost: what runs after
+    # a response, the outbox's handlers, reads them anew.
+    app.add_middleware(OneReadPerRequest)
+    # pack:feature-flags:end
     for cls, args, kwargs in reversed(inner_middleware):
         app.add_middleware(cls, *args, **kwargs)
     # Inside CORS, so the 413 it sends itself for a declared length carries the CORS headers, as the one the app
