@@ -232,3 +232,34 @@ def test_a_membership_event_provisions_the_user_it_names(make_harness: Callable[
     event = {"public_user_data": {"user_id": "user_new"}, "organization": {"id": "org_n"}, "role": "org:admin"}
     assert clerk_send(h, "organizationMembership.created", event).json()["status"] == "processed"
     assert superuser_query(h.database_url, MEMBERSHIPS) == [("user_new", "org_n", "admin")]
+
+
+# -- A webhook names Clerk identifiers only ----------------------------------------------------
+
+# Longer than the column allows, a path within the Backend API's address, another kind of identifier, a NUL.
+NOT_A_USER = ["user_" + "a" * 300, "../organizations", "org_abc", "user_a\x00b"]
+NOT_AN_ORGANIZATION = ["org_" + "a" * 300, "../organizations", "user_abc", "org_a\x00b"]
+
+
+@pytest.mark.parametrize("external_user_id", NOT_A_USER, ids=["too-long", "path", "other-kind", "nul"])
+def test_a_membership_event_that_names_no_clerk_user_is_ignored(
+    make_harness: Callable[..., Harness], external_user_id: str
+) -> None:
+    """A session token's subject has to be a user ID; an event's user does too, before it is stored or becomes part of
+    an address of the Backend API. One that is not is set aside (200, so the sender does not retry it for ever)."""
+    h: Harness = make_harness(identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
+    event = {"public_user_data": {"user_id": external_user_id}, "organization": {"id": "org_n"}}
+    response = clerk_send(h, "organizationMembership.created", event)
+    assert (response.status_code, response.json().get("status")) == (200, "ignored")
+    assert superuser_query(h.database_url, "SELECT count(*) FROM app.users") == [(0,)]
+    assert h.directory.calls == 0
+
+
+@pytest.mark.parametrize("external_org_id", NOT_AN_ORGANIZATION, ids=["too-long", "path", "other-kind", "nul"])
+def test_an_organization_deletion_that_names_no_clerk_organization_is_ignored(
+    make_harness: Callable[..., Harness], external_org_id: str
+) -> None:
+    h: Harness = make_harness(identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
+    response = clerk_send(h, "organization.deleted", {"id": external_org_id, "deleted": True})
+    assert (response.status_code, response.json().get("status")) == (200, "ignored")
+    assert superuser_query(h.database_url, "SELECT count(*) FROM app.organizations") == [(0,)]

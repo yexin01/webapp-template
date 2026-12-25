@@ -427,7 +427,9 @@ class IdentitySyncService:
         repo = t.repo
         if event.event_type in _MEMBERSHIP_EVENTS:
             external_user_id = _membership_user_id(event.data)
-            if external_user_id is None:
+            # An identifier a session token could carry, or none at all: it is stored, and it becomes part of an
+            # address of the provider's API.
+            if external_user_id is None or not is_valid_external_user_id(external_user_id):
                 return EventStatus.IGNORED, None
             user_id = repo.ensure_user(external_user_id)
             if user_id is None:  # a deleted user: a late event gives them nothing, and costs no provider read
@@ -436,7 +438,7 @@ class IdentitySyncService:
 
         if event.event_type == "organization.deleted":
             external_org_id = _str(event.data.get("id"))
-            if external_org_id is None:
+            if external_org_id is None or not is_valid_external_org_id(external_org_id):
                 return EventStatus.IGNORED, None
             repo.mark_org_deleted(external_org_id)
             return EventStatus.PROCESSED, None
