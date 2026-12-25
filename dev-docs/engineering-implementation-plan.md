@@ -770,7 +770,7 @@ Since ADR-0003, the API layers below apply **inside every feature module** (`app
 - **REPO-07** A template initialization script:
   - replaces project-specific identifiers (name, package names, display strings);
   - generates a local `.env` from `.env.example` without copying any credential;
-  - changes nothing when a folder it would delete holds a file git does not track or a change that is not staged, and names them;
+  - changes nothing when a folder it would delete holds a file git neither tracks nor ignores, or a change that is not committed, and names them;
   - is idempotent.
 
   CI runs it in a temporary copy and asserts that no original identifiers remain.

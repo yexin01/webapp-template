@@ -40,7 +40,8 @@
  * turns links to the removed files into plain text. A copy that has finished
  * initializing is not touched again, so the adopter's later edits stay. A run
  * that would delete a folder holding what git could not give back (a file it
- * does not track, a change that is not staged) stops before it changes anything.
+ * neither tracks nor ignores, a change not committed) stops before it changes
+ * anything. A file git ignores goes with its folder.
  *
  * The optional integrations are the packs of scripts/lib/packs.mjs. They are
  * picked on the first run only (REPO-13): --with keeps the named ones, and what
@@ -478,7 +479,7 @@ if (!dryRun) {
   if (unsaved.length) {
     const more = unsaved.length > 10 ? `\n  and ${unsaved.length - 10} more` : "";
     console.error(
-      `init-template: the folders the run deletes hold what git could not give back, so nothing was changed:\n  ${unsaved.slice(0, 10).join("\n  ")}${more}\nCommit or stage them (git add), or move them out of the way, then run the same command again.`,
+      `init-template: the folders the run deletes hold what git could not give back, so nothing was changed:\n  ${unsaved.slice(0, 10).join("\n  ")}${more}\nCommit them, or move them out of the way, then run the same command again.`,
     );
     process.exit(2);
   }
@@ -645,8 +646,9 @@ function ownCheckout() {
 }
 
 /**
- * What stands in a folder the run deletes and git could not give back: a file it does not track, and a change that is
- * not staged. Nothing is said where git cannot tell the adopter's files from the template's: without a checkout of the
+ * What stands in a folder the run deletes and git could not give back: a file it neither tracks nor ignores, and a
+ * change that is not committed (where there is no commit yet: not staged). An ignored file (a cache, mostly) goes with
+ * its folder. Nothing is said where git cannot tell the adopter's files from the template's: without a checkout of the
  * project's own, or with one that tracks nothing yet.
  */
 function unsavedInRemovals() {
@@ -654,8 +656,10 @@ function unsavedInRemovals() {
   const listed = (...args) => git(...args).split("\0").filter(Boolean);
   const untracked = listed("ls-files", "-z", "--others", "--exclude-standard");
   const changed = listed("diff", "-z", "--name-only", "--no-renames", "--diff-filter=d");
+  // Staged and not committed: once the run's deletion is staged too, the file is in no tree git keeps.
+  const staged = git("rev-parse", "--verify", "--quiet", "HEAD") ? listed("diff", "--cached", "-z", "--name-only", "--no-renames", "--diff-filter=d", "HEAD") : [];
   // `._name` is what a Mac writes beside a file on a volume without extended attributes: nobody's work.
-  return [...new Set([...untracked, ...changed])].filter((rel) => removing(rel) && !path.basename(rel).startsWith("._")).sort();
+  return [...new Set([...untracked, ...changed, ...staged])].filter((rel) => removing(rel) && !path.basename(rel).startsWith("._")).sort();
 }
 
 /**

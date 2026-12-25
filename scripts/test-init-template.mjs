@@ -823,21 +823,26 @@ try {
     const own = [`proofs/my-notes [1].md`, `${packFolder}my_own file.py`];
     const edited = unsavedGit("ls-files", "-z", "--", packFolder).split("\0").find((rel) => rel.endsWith(".py"));
     // The second is what a Mac writes beside a file on some volumes: nobody's work.
-    for (const rel of [...own, "proofs/._notes.md"]) writeFileSync(path.join(unsaved, rel), "mine\n");
+    // And a file git ignores, as a cache beside the code is: it goes with its folder and stops nothing.
+    for (const rel of [...own, "proofs/._notes.md", "proofs/run.log"]) writeFileSync(path.join(unsaved, rel), "mine\n");
     writeFileSync(path.join(unsaved, edited), `${readFileSync(path.join(unsaved, edited), "utf8")}# mine\n`);
     const state = () => JSON.stringify(Object.entries(snapshot(unsaved)).filter(([rel]) => !rel.startsWith(".git/")));
     const untouched = state();
     const identity = ["--name", NAME, "--slug", SLUG, ...CONTACTS, "--with", "none", "--no-install"];
     const stopped = init(unsaved, identity);
     check(
-      stopped.status === 2 && [...own, edited].every((rel) => stopped.stderr.includes(rel)) && !stopped.stderr.includes("._") && /nothing was changed/.test(stopped.stderr),
+      stopped.status === 2 && [...own, edited].every((rel) => stopped.stderr.includes(rel)) && !stopped.stderr.includes("._") && !stopped.stderr.includes("run.log") && /nothing was changed/.test(stopped.stderr),
       `files git could not give back were not named and kept (exit ${stopped.status}): ${stopped.stderr.trim()}`,
     );
     check(state() === untouched, "a run stopped for uncommitted files changed files");
-    // Committed, they can be had again, and the run goes on; so does one whose files are only staged.
+    // Staged is not kept yet: once the deletion is staged too, no tree holds them.
     unsavedGit("add", "-A");
+    const added = init(unsaved, identity);
+    check(added.status === 2 && [...own, edited].every((rel) => added.stderr.includes(rel)), `staged, uncommitted files were not kept (exit ${added.status}): ${added.stderr.trim()}`);
+    // Committed, they can be had again, and the run goes on.
+    unsavedGit("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "mine");
     const accepted = init(unsaved, identity);
-    check(accepted.status === 0, `init failed once the files were staged: ${accepted.stderr.trim()}`);
+    check(accepted.status === 0 && !existsSync(path.join(unsaved, "proofs")), `init failed once the files were committed: ${accepted.stderr.trim()}`);
   }
 
   // 11. Integrations (REPO-07, REPO-13). `--list` needs no other option; `--with` picks them on the first run only.
