@@ -763,12 +763,12 @@ function askQuestions({ layout, result, id, now }) {
   writeTextAtomic(layout.questionsMd, questionsText({ id, questions, answers: readAnswers(layout.answers) }));
 }
 
-/** Appends the result's decisions to the feature's events as `{type: "decision", runId, ...decision}`; a result recorded before (a retry) adds none. */
+/** Appends the result's decisions to the feature's events as `{type: "decision", runId, ...decision}`; a result recorded again (a retry) appends those that are not there yet, which an attempt that failed between two left out. */
 function logDecisions({ layout, result, now }) {
   const decisions = result.decisions ?? [];
   if (decisions.length === 0) return;
-  if (readEvents(layout.events).events.some((event) => event.type === "decision" && event.runId === result.runId)) return;
-  for (const decision of decisions) appendEvent(layout.events, { type: "decision", runId: result.runId, ...decision }, now);
+  const written = readEvents(layout.events).events.filter((event) => event.type === "decision" && event.runId === result.runId).length;
+  for (const decision of decisions.slice(written)) appendEvent(layout.events, { type: "decision", runId: result.runId, ...decision }, now);
 }
 
 /**
