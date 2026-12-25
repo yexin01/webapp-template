@@ -9,7 +9,8 @@ A text reaches the model as data (TXT-03, ``domain.prompts``), under a boundary 
 the original.
 
 Every answer is checked (TXT-04, ``domain.checking``). One that fails is sent back once with what was wrong, and when
-the second fails too it is ``UnusableAnswerError``. A refusal is ``RefusedError`` at once. One deadline holds for all
+the second fails too it is ``UnusableAnswerError``. A translation that did not end is not sent back: asked again, a
+model would shorten it. A refusal is ``RefusedError`` at once. One deadline holds for all
 the calls of a request. Whatever fails, the request fails with it: nothing of the parts that were done is returned,
 and the tokens they used stay counted (LLM-15).
 
@@ -51,6 +52,7 @@ from app.modules.nlp.domain import (
     TEXT,
     TRANSLATION_NOW,
     TRANSLATION_PART_CHARACTERS,
+    UNFINISHED,
     UNUSABLE,
     VALUES_NOW,
     Classification,
@@ -113,7 +115,7 @@ _MINUTE = 60
 _PARTS_BEFORE_A_FORECAST = 2  # one slow call is no pace
 
 type Removed = Mapping[RedactionKind, int] | None
-type Check[T] = Callable[[str, bool], T]  # of an answer's text, and whether it was cut at the limit of its tokens
+type Check[T] = Callable[[str, StopReason], T]  # of an answer's text, and why the model stopped writing it
 
 
 class TextService:
@@ -196,7 +198,7 @@ class TextService:
                 messages=(Message.user(message(LABELS_NOW, run.wrapped(text), labels_block(offered, run.boundary))),),
                 output_schema=labels_schema(offered, multiple),
             )
-            chosen = run.ask(request, lambda answer, cut: checked_labels(answer, offered, multiple, cut=cut))
+            chosen = run.ask(request, lambda answer, stop: checked_labels(answer, offered, multiple, cut=_cut(stop)))
             return Classification(chosen, run.spent, removed)
 
     def extract(self, ctx: TenantContext, text: str, fields: Sequence[Field], *, redact: bool = False) -> Extraction:
@@ -212,7 +214,7 @@ class TextService:
                 messages=(Message.user(message(VALUES_NOW, run.wrapped(text), fields_block(asked, run.boundary))),),
                 output_schema=fields_schema(asked),
             )
-            values = run.ask(request, lambda answer, cut: checked_values(answer, asked, cut=cut))
+            values = run.ask(request, lambda answer, stop: checked_values(answer, asked, cut=_cut(stop)))
             return Extraction(values, run.spent, removed)
 
     def extract_as[T: BaseModel](self, ctx: TenantContext, text: str, schema: type[T], *, redact: bool = False) -> T:
@@ -228,7 +230,7 @@ class TextService:
                 messages=(Message.user(message(VALUES_NOW, run.wrapped(text))),),
                 output_schema=schema.model_json_schema(),
             )
-            return run.ask(request, lambda answer, cut: _validated(schema, answer, cut))
+            return run.ask(request, lambda answer, stop: _validated(schema, answer, _cut(stop)))
 
     def translate(
         self, ctx: TenantContext, text: str, target: str, *, source: str | None = None, redact: bool = False
@@ -256,7 +258,8 @@ class TextService:
                         system=instructions,
                         messages=(Message.user(message(TRANSLATION_NOW, run.wrapped(part))),),
                     ),
-                    lambda answer, was_cut: checked_text(answer, cut=was_cut),
+                    _checked_prose,
+                    again_when_stopped=False,
                 ),
             )
             return Translation(cut.joined(translated), into, origin, False, len(cut.parts), run.spent, removed)
@@ -330,7 +333,7 @@ class _Run:
             max_output_tokens=output_tokens_for(words),
         )
         most = most_characters_for(words)
-        return self.ask(request, lambda answer, cut: checked_text(answer, cut=cut, most=most))
+        return self.ask(request, lambda answer, stop: _checked_prose(answer, stop, most=most))
 
     def summaries(self, parts: Sequence[str], words: int) -> list[str]:
         """The summary of each part, in their order, for a summary of ``words`` words of the whole."""
@@ -362,31 +365,38 @@ class _Run:
                 raise DependencyUnavailableError(OUT_OF_TIME)
         return answers
 
-    def ask[T](self, request: ChatRequest, check: Check[T]) -> T:
+    def ask[T](self, request: ChatRequest, check: Check[T], *, again_when_stopped: bool = True) -> T:
         """What ``check`` makes of the model's answer to ``request``. An answer that fails the check is sent back
-        once, with what was wrong with it."""
+        once, with what was wrong with it; without ``again_when_stopped`` not one that stopped before its end."""
         first = self._answer(request)
         try:
-            return check(first.text, first.stop_reason is StopReason.MAX_TOKENS)
+            return check(first.text, first.stop_reason)
         except Unusable as unusable:
+            if not again_when_stopped and first.stop_reason is not StopReason.END:
+                self._log_unusable(first, unusable)
+                raise UnusableAnswerError(UNFINISHED) from None
             problems = unusable.problems
         # The answer is shown back only where a provider takes it: an empty turn says nothing.
         shown = (first.message,) if first.message.parts and not first.tool_calls else ()
         again = replace(request, messages=(*request.messages, *shown, Message.user(asked_again(problems))))
         second = self._answer(again)
         try:
-            return check(second.text, second.stop_reason is StopReason.MAX_TOKENS)
+            return check(second.text, second.stop_reason)
         except Unusable as unusable:
-            _log.warning(
-                "nlp_answer_unusable",
-                extra={
-                    "feature": self._caller.feature,
-                    "provider": second.provider,
-                    "model": second.model,
-                    "problems": len(unusable.problems),
-                },
-            )
+            self._log_unusable(second, unusable)
             raise UnusableAnswerError(UNUSABLE) from None
+
+    def _log_unusable(self, answered: ChatResult, unusable: Unusable) -> None:
+        """Who answered what could not be used, and how much was wrong with it: never a word of it (TXT-06)."""
+        _log.warning(
+            "nlp_answer_unusable",
+            extra={
+                "feature": self._caller.feature,
+                "provider": answered.provider,
+                "model": answered.model,
+                "problems": len(unusable.problems),
+            },
+        )
 
     def _answer(self, request: ChatRequest) -> ChatResult:
         """One call, with the time the run has left as its own."""
@@ -416,6 +426,16 @@ def _prepared(text: str, taking_out: bool) -> tuple[str, Removed]:
         return text, None
     redacted = redact(text)
     return redacted.text, redacted.counts
+
+
+def _cut(stop: StopReason) -> bool:
+    return stop is StopReason.MAX_TOKENS
+
+
+def _checked_prose(answer: str, stop: StopReason, *, most: int | None = None) -> str:
+    """A summary or a translation, which is whole only where the model ended it itself (TXT-04): an answer of JSON that
+    stopped early does not parse, and a text that stopped early reads as a whole one."""
+    return checked_text(answer, cut=_cut(stop), stopped=stop is not StopReason.END, most=most)
 
 
 def _validated[T: BaseModel](schema: type[T], answer: str, cut: bool) -> T:

@@ -46,6 +46,7 @@ from app.modules.nlp.domain import (
     REFUSED,
     SUMMARY_NOW,
     TRANSLATION_NOW,
+    UNFINISHED,
     UNUSABLE,
     VALUES_NOW,
     Classification,
@@ -573,7 +574,9 @@ UNUSABLE_ANSWERS: list[tuple[str, ChatResult, str]] = [
     ("summarize", says("Revenue grew and", StopReason.MAX_TOKENS), "The answer stopped before its end"),
     ("classify", says('{"label": "inv', StopReason.MAX_TOKENS), "The answer stopped before its end"),
     ("extract", says(VALUES, StopReason.MAX_TOKENS), "The answer stopped before its end"),
-    ("translate", says("Der Umsatz", StopReason.MAX_TOKENS), "The answer stopped before its end"),
+    # An answer of prose that stopped for another reason than that the model was done reads as a whole one.
+    ("summarize", says("The report says that revenue", StopReason.OTHER), "The answer stopped before its end. Write"),
+    ("summarize", says("Revenue grew", StopReason.TOOL_USE), "The answer stopped before its end. Write it again"),
     ("summarize", says("word " * 700), "The answer is much longer than was asked for."),
 ]
 unusable_answers = pytest.mark.parametrize(
@@ -613,6 +616,25 @@ def test_a_second_answer_that_fails_the_check_is_an_error_and_both_tries_are_cou
     assert failed.value.__cause__ is None  # the answer travels in no traceback either
     assert len(b.sent) == 2
     assert b.counts.features == [f"nlp.{name}"] * 2
+
+
+@pytest.mark.parametrize("stop", [StopReason.MAX_TOKENS, StopReason.OTHER, StopReason.TOOL_USE])
+def test_a_translation_that_stopped_before_its_end_is_not_asked_for_again(stop: StopReason) -> None:
+    """TXT-04: asked again, a model writes it shorter, and a translation with a chapter left out reads as a whole one.
+    The request fails at once, and no second try is billed."""
+    b = bench(says("Der Umsatz", stop), says("Kurz."))
+    with pytest.raises(UnusableAnswerError) as failed:
+        b.texts.translate(CTX, REPORT, "de")
+    assert (failed.value.public_message, failed.value.status) == (UNFINISHED, 503)
+    assert failed.value.__cause__ is None
+    assert (len(b.sent), b.counts.features) == (1, ["nlp.translate"])
+
+
+def test_a_part_of_a_translation_that_stopped_before_its_end_fails_the_request_there() -> None:
+    b = bench(says("Eins."), says("Zw", StopReason.MAX_TOKENS), says("Zwei."), says("Drei."))
+    with pytest.raises(UnusableAnswerError):
+        b.texts.translate(CTX, paragraphs(3, 3_500), "de")
+    assert len(b.sent) == 2
 
 
 @with_each_operation

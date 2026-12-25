@@ -78,6 +78,9 @@ def test_an_empty_text_answer_is_unusable(answer: str) -> None:
 
 def test_a_text_answer_that_was_cut_is_unusable() -> None:
     assert problems(checked_text, "A summary that sto", cut=True)[0].startswith("The answer stopped before its end")
+    assert problems(checked_text, "A summary that sto", cut=False, stopped=True) == (
+        "The answer stopped before its end. Write it again, whole.",
+    )
 
 
 def test_a_text_answer_much_longer_than_asked_is_unusable() -> None:

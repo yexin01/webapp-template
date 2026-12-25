@@ -174,8 +174,9 @@ class Translation:
 
 
 class UnusableAnswerError(DependencyUnavailableError):
-    """The model answered, and its answer failed the check twice (TXT-04). A 503, as for any failure of the model:
-    asking again can work, since a model does not answer the same way twice. The tokens of both tries are counted."""
+    """The model answered, and its answer failed the check (TXT-04): twice, or once where a second try is not made (a
+    translation that did not end). A 503, as for any failure of the model: asking again can work, since a model does
+    not answer the same way twice. The tokens of every try are counted."""
 
 
 class RefusedError(InvalidRequestError):
@@ -185,6 +186,10 @@ class RefusedError(InvalidRequestError):
 UNUSABLE = (
     "The model's answer could not be used, and neither could its second try. Nothing is returned, and the tokens "
     "of both tries are counted. Try again."
+)
+UNFINISHED = (
+    "The model's translation stopped before its end, so it is not given. Nothing is returned, and the tokens used "
+    "are counted. Try again, or with a shorter text."
 )
 REFUSED = "The model declined to work on this text. Sending it again would be declined again."
 OUT_OF_TIME = (

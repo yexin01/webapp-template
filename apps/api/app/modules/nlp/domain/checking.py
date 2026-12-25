@@ -2,7 +2,7 @@
 
 Each schema is built from the request, and the answer is checked against the request here, whatever the provider did
 with the schema: only labels that were offered, exactly the fields that were asked for and each of its type, a text
-that is there and was not cut. An answer that fails is ``Unusable``, with what is wrong in words the model can act
+that is there and whole. An answer that fails is ``Unusable``, with what is wrong in words the model can act
 on: the caller asks once more with them, and then gives up.
 
 Those words are this module's. They name a field as the request named it and never repeat what the model wrote, so
@@ -25,6 +25,7 @@ MAX_PROBLEMS = 10  # of one answer that the model is told
 _NOT_AN_OBJECT = "The answer is not one JSON object. Write one JSON object and nothing before or after it."
 _EMPTY = "The answer is empty."
 _CUT = "The answer stopped before its end, at the limit of its length. Write it again, whole, and shorter if it can be."
+_STOPPED = "The answer stopped before its end. Write it again, whole."
 _DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
 
 
@@ -40,14 +41,17 @@ class Unusable(Exception):  # noqa: N818 - an answer, not an error of the applic
 # -- Text ------------------------------------------------------------------------------------------------------------
 
 
-def checked_text(answer: str, *, cut: bool, most: int | None = None) -> str:
+def checked_text(answer: str, *, cut: bool, stopped: bool = False, most: int | None = None) -> str:
     """A summary or a translation: without the characters that show nothing, not empty, not ``cut`` at the limit of
-    its tokens, and no longer than ``most`` characters when a length was asked for."""
+    its tokens nor ``stopped`` for another reason than that the model was done, and no longer than ``most`` characters
+    when a length was asked for."""
     text = shown(answer)
     if not text:
         raise Unusable(_EMPTY)
     if cut:
         raise Unusable(_CUT)
+    if stopped:
+        raise Unusable(_STOPPED)
     if most is not None and len(text) > most:
         raise Unusable("The answer is much longer than was asked for. Write it again, as short as was asked.")
     return text
