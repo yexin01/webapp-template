@@ -20,7 +20,8 @@ const robots = (index: boolean) => ({ index, follow: index });
 /**
  * The root layout's metadata: nothing is indexed unless a page asks (pageMetadata), and a page without a card of its
  * own shows the site's. The card is named here with the site's origin: for the image file of app/opengraph-image.tsx
- * alone, Next.js would put a Vercel preview deployment's own address before it.
+ * alone, Next.js would put a Vercel preview deployment's own address before it. The 404 page merges it too
+ * (app/not-found.tsx): Next.js reads its metadata as a level of its own over that file.
  */
 export function rootMetadata(): Metadata {
   return {
