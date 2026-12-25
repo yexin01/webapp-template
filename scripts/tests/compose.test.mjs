@@ -9,6 +9,7 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { runIn } from "../lib/copy-run.mjs";
 import { PACKS, SELECTIONS, dependentsOf, linePacks, requirements, resolveSelection, selections } from "../lib/packs.mjs";
 import { FAIL, NOT_RUN, PASS, SKIPPED } from "../lib/steps.mjs";
 import { GATE_IDS, footprintArguments, gates, offlineProblem, parseArguments, passedCount, setupSteps, UsageError, verdict } from "../test-compose.mjs";
@@ -195,6 +196,10 @@ test("an offline lock that the cache cannot serve FAILS, naming the cause and --
   // A package no cache holds: pnpm's offline lock cannot resolve it.
   const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "compose-offline-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Run as under `pnpm -s`, which passes its silence on: the tool must still hear what pnpm has to say.
+  const before = process.env.npm_config_reporter;
+  process.env.npm_config_reporter = "silent";
+  t.after(() => (before === undefined ? delete process.env.npm_config_reporter : (process.env.npm_config_reporter = before)));
   writeFileSync(path.join(dir, "package.json"), `${JSON.stringify({ name: "offline-probe", private: true, dependencies: { "zz-compose-never-published": "1.0.0" } })}\n`);
   const failures = [];
   const lock = setupSteps({ spec: "clerk", install: false }, { dir }, () => {}).find((step) => step.id === "lock");
@@ -202,6 +207,13 @@ test("an offline lock that the cache cannot serve FAILS, naming the cause and --
   assert.equal(failures[0], "pnpm install --offline --lockfile-only: the local cache lacks the package metadata this offline lock needs: run again with --install, which locks with the network");
   assert.match(failures[1], /^pnpm install --offline --lockfile-only failed:\n[\s\S]*ERR_PNPM_NO_OFFLINE_META/, "the output follows");
   assert.equal(failures.length, 2, "uv does not run after pnpm failed");
+});
+
+test("a step whose program says nothing, or is killed, still says how it ended", () => {
+  const failures = [];
+  runIn(tmpdir(), ".", process.execPath, ["-e", "process.exit(3)"], "silent", failures);
+  runIn(tmpdir(), ".", process.execPath, ["-e", "process.kill(process.pid, 'SIGKILL')"], "killed", failures);
+  assert.deepEqual(failures, ["silent failed:\nno output, exit status 3", "killed failed:\nkilled by SIGKILL"]);
 });
 
 test("an offline lock or install that the cache cannot serve names the cause and --install as the remedy", () => {
