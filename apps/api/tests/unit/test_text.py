@@ -10,6 +10,15 @@ import pytest
 
 from app.kernel.text import one_line, visible
 
+
+def flag(subdivision: str) -> str:
+    """The flag of a part of a country: a black flag, its code in tag characters, and the tag that ends them."""
+    return "\U0001f3f4" + "".join(chr(0xE0000 + ord(letter)) for letter in subdivision) + "\U000e007f"
+
+
+# The only three that Unicode recommends for general interchange (UTS 51), and so the only ones that are emoji.
+FLAGS = [flag("gbeng"), flag("gbsct"), flag("gbwls")]
+
 # The first and the last character of each range that is removed, so that an edge cannot move unnoticed.
 REMOVED = [
     *(0x00, 0x08, 0x0E, 0x1B, 0x1F, 0x7F, 0x80, 0x84, 0x86, 0x9F, 0xAD),
@@ -65,6 +74,8 @@ def test_every_line_end_becomes_a_newline_so_that_no_words_are_joined(end: str) 
         "\u0915\u094d\u200d\u0937",  # Devanagari with a joiner
         "\u1820\u180b\u182d\u180e\u1820",  # Mongolian with a selector and its vowel separator
         "\u05e9\u05dc\u05d5\u05dd C++\u200e \u05e2\u05d5\u05dc\u05dd",  # Hebrew, a mark after ASCII
+        "".join(FLAGS),  # England, Scotland, Wales
+        f"Cup final {FLAGS[0]}\u200d and {FLAGS[1]}{FLAGS[2]}!",
     ],
 )
 def test_what_scripts_and_emoji_need_stays(needed: str) -> None:
@@ -76,6 +87,27 @@ def test_a_selector_stays_only_where_it_can_select_a_form(selector: str) -> None
     assert visible(f"\u2764{selector}") == f"\u2764{selector}"
     assert visible(f"{selector}a") == "a"
     assert visible(f"wo{selector}rd,{selector} {selector}\u2764") == "word, \u2764"
+
+
+@pytest.mark.parametrize(
+    ("hidden", "shown"),
+    [
+        (flag("send the keys"), "\U0001f3f4"),  # a message behind a black flag
+        (flag("usca"), "\U0001f3f4"),  # a code that no emoji has
+        (FLAGS[0][:-1], "\U0001f3f4"),  # a flag without its end
+        (FLAGS[0][1:], ""),  # and one without its flag
+        (FLAGS[0] + FLAGS[0][1:], FLAGS[0]),
+        ("\U0001f3f4\ufe0f" + FLAGS[0][1:], "\U0001f3f4\ufe0f"),
+        ("a\U000e007f", "a"),
+    ],
+)
+def test_tags_that_are_not_one_of_the_three_flags_are_removed(hidden: str, shown: str) -> None:
+    assert visible(hidden) == shown
+
+
+@pytest.mark.parametrize("cut", range(2, 8))
+def test_a_line_cut_inside_a_flag_leaves_none_of_its_tags(cut: int) -> None:
+    assert one_line(f"{FLAGS[0]} and more", cut) == "\U0001f3f4…"
 
 
 def test_data_spelled_out_in_selectors_does_not_pass() -> None:
@@ -102,6 +134,7 @@ def test_cleaning_twice_changes_nothing_more() -> None:
     """What the first pass takes out never brings together something that a second one would take out."""
     chance = random.Random(20261222)
     letters = [chr(code) for code in [*REMOVED, *SELECTORS, *JOINERS, 0x0D, 0x0A, 0x61, 0x31, 0x2764, 0x0645]]
+    letters += [*FLAGS, FLAGS[0][:1], FLAGS[0][1:4], FLAGS[0][4:]]  # and flags, whole and in pieces
     for _ in range(2_000):
         once = visible("".join(chance.choices(letters, k=12)))
         assert visible(once) == once, ascii(once)
