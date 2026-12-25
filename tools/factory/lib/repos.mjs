@@ -95,6 +95,17 @@ function repoFolderOf(home, dir) {
 }
 
 /**
+ * The name under which the data directory keeps what belongs to the folder `top`, the top of a working tree: that of
+ * the stored repository whose checkout it is, or whose data folder holds it, else the name its folder gives. No git
+ * is run, so a `.git` that leads nowhere is named too, and left to whoever reads it to refuse.
+ */
+export function repoNameAt(home, top) {
+  const folder = repoFolderOf(home, top);
+  if (folder !== null && readRepoInfo(repoLayout(home, folder).repoJson) !== null) return folder;
+  return storedRepos(home).find((info) => sameFolder(info.checkout, top))?.name ?? safeName(path.basename(top));
+}
+
+/**
  * The repository `name`, when it is given; else the one that the folder `cwd` belongs to: its checkout or a folder in
  * it, or its data folder (the clone, a worktree, a feature's folder). Any stored entry counts, registered or not.
  * A checkout the factory has no entry for comes back as `{registered: false, name, checkout}` (the name made from
