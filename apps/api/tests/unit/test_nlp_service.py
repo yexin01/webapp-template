@@ -343,7 +343,9 @@ def test_the_permission_comes_first(monkeypatch: pytest.MonkeyPatch, run: Operat
         (lambda t: t.redact(CTX, ""), "The text is empty."),
         (lambda t: t.redact(CTX, "x" * 200_001), "The text is longer than 200,000 characters."),
     ],
-    ids=str,
+    # Not ``str``: a lambda's text has its address in memory, which differs between the processes of a parallel run,
+    # and their collections would then differ.
+    ids=lambda value: value if isinstance(value, str) else None,
 )
 def test_what_is_outside_the_bounds_is_refused_before_anything_counts(run: Operation, said: str) -> None:
     """TXT-02: no place is taken, nothing of the caller's minute is used, and no model is asked."""
