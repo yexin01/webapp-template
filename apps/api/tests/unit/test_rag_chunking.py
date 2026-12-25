@@ -146,6 +146,29 @@ def test_a_heading_longer_than_a_label_still_begins_its_section() -> None:
     assert chunks[-1].label == one_line(long.removeprefix("## "), 100)  # cut, with an ellipsis
 
 
+@pytest.mark.parametrize(
+    ("opening", "inner", "closing"),
+    [("```bash", "~~~", "```"), ("~~~~", "```", "~~~~~"), ("   ````", "```", "````")],
+    ids=["backticks", "tildes", "longer-and-indented"],
+)
+def test_a_comment_in_a_code_block_is_not_a_heading(opening: str, inner: str, closing: str) -> None:
+    """Web pages and Markdown files show commands in fenced blocks: "# start the database" there names no section."""
+    code = "\n".join([opening, "# start the database", inner, "", "# run the migrations", closing])
+    text = "\n\n".join(["## Setup", sentences(20), code, sentences(60, "after")])
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+    assert {chunk.label for chunk in chunks} == {"Setup"}
+
+
+def test_a_fence_that_holds_a_whole_text_hides_no_heading() -> None:
+    """The web reader shows a plain text or Markdown file as one block of code (SCR-07): its headings still count."""
+    inside = "\n\n".join(["## Shipping", sentences(90, "ship"), "```sh\n# a comment\n```", "## Refunds", sentences(90)])
+    chunks = checked(cut(f"````\n{inside}\n````"))
+    assert {chunk.label for chunk in chunks[1:]} == {"Shipping", "Refunds"}
+    # A block that names its language is nobody's wrapper.
+    assert [chunk.label for chunk in cut("```bash\n# start the database\npnpm db:up\n```")] == [""]
+
+
 def test_the_label_of_a_part_wins_over_a_heading_in_it() -> None:
     assert cut("## Terms\n\nBe kind.", "Page 9") == [Chunk("Page 9", "## Terms\n\nBe kind.", 0, starts_run=True)]
 
@@ -204,6 +227,8 @@ _WORST = [
     "。",
     "# ",
     "## Title\n",
+    "```\n",
+    "~~~ sh\n",
     "\u0301",
     "\u200d",
     "ก",

@@ -43,6 +43,11 @@ _BLANK_LINES = re.compile(r"\n(?:[^\S\n]*+\n)++")
 # A longer run of spaces says nothing that one does not.
 _LONG_GAP = re.compile(r"(?<![^\S\n])[^\S\n]{200,}+")
 _HEADING = re.compile(r"#{1,6}[ \t]+[^\n]+")
+# A line that opens a fenced block of code, as CommonMark has it but with any indentation (a block in a list): three or
+# more backticks with no other backtick on the line, or three or more tildes. It ends at a fence of the same mark, at
+# least as long, with nothing after it.
+_FENCE_OPENING = re.compile(r"[ \t]*+(`{3,}+(?=[^`]*+\Z)|~{3,}+)")
+_FENCE_CLOSING = re.compile(r"[ \t]*+(`{3,}+|~{3,}+)[ \t]*+")
 # Where a sentence ends: a Latin stop with the quotes and brackets after it, before a space; the Chinese or Japanese
 # full stop, exclamation or question mark (U+3002, U+FF01, U+FF1F) with what closes after it; a newline.
 _SENTENCE_END = re.compile(
@@ -172,28 +177,59 @@ def _kept(text: str) -> str:
     return _LONG_GAP.sub(" ", _BLANK_LINES.sub("\n\n", visible(text))).strip()
 
 
+class _Code:
+    """Whether the lines read so far leave the text inside a fenced block of code, where a "#" line is a comment."""
+
+    def __init__(self) -> None:
+        self.fence = ""  # what opened the block that is open
+        self.wrapper = ""  # the fence a whole part stands in, which opens nothing
+
+    def holds(self, line: str) -> bool:
+        """Whether ``line`` is code, or a fence of it. Every line is given here, in order."""
+        if self.fence:
+            closing = _FENCE_CLOSING.fullmatch(line)
+            if closing and closing[1].startswith(self.fence):
+                self.fence = ""
+            return True
+        opening = _FENCE_OPENING.match(line)
+        if opening and opening[1] != self.wrapper:
+            self.fence = opening[1]
+        return opening is not None
+
+
+def _wrapper(text: str) -> str:
+    """The fence that ``text`` as a whole stands in, or "". The web reader shows a text file as one block of code
+    (SCR-07), in a bare fence that nothing in the file repeats: the headings of such a text are still its headings."""
+    opening = _FENCE_OPENING.fullmatch(text.partition("\n")[0])
+    if opening is None:
+        return ""
+    fence = opening[1]
+    return fence if text.endswith(f"\n{fence}") and text.count(fence) == 2 else ""
+
+
 def _units(parts: Iterable[tuple[str, str]]) -> Iterator[_Unit]:
-    heading = ""
+    heading, code = "", _Code()
     for raw_label, raw_text in parts:
         label, text = one_line(raw_label, _MAX_LABEL), _kept(raw_text)
         if not text:
             continue
         short = len(text) < SHORT_PART_CHARACTERS
+        code.wrapper = _wrapper(text)
         for block in text.split("\n\n"):
-            for segment, joiner, is_heading in _segments(block):
+            for segment, joiner, is_heading in _segments(block, code):
                 if is_heading:
                     heading = one_line(segment.lstrip("#"), _MAX_HEADING)
                 for position, piece in enumerate(_pieces(segment)):
                     yield _Unit(joiner if position == 0 else "", piece, label, short, heading, is_heading)
 
 
-def _segments(block: str) -> Iterator[tuple[str, str, bool]]:
+def _segments(block: str, code: _Code) -> Iterator[tuple[str, str, bool]]:
     """A block as its headings and what stands between them, each with what precedes it and whether it is one."""
     lines: list[str] = []
     before = "\n\n"
     for line in block.split("\n"):
         # A heading is one piece: a line too long to be one is text.
-        if len(line) <= _PIECE and _HEADING.fullmatch(line):
+        if not code.holds(line) and len(line) <= _PIECE and _HEADING.fullmatch(line):
             if lines:
                 yield "\n".join(lines), before, False
                 lines, before = [], "\n"
