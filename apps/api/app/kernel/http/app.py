@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.middleware import Middleware
 
+from app.kernel.http.api_keys import document_api_keys  # pack:api-keys
 from app.kernel.http.auth import Requires
 from app.kernel.http.body_limit import BodySizeLimitMiddleware
 from app.kernel.http.feature_flags import OneReadPerRequest  # pack:feature-flags
@@ -81,6 +82,7 @@ class _Application(FastAPI):
             document = _document_validation_problems(super().openapi())
             document = _document_error_codes(_document_problem_media_types(_document_event_streams(document)))
             self.openapi_schema = _document_security(document, self.routes)
+            document_api_keys(self.openapi_schema, self.routes)  # pack:api-keys
         return self.openapi_schema
 
 

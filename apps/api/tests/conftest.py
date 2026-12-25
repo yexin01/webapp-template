@@ -90,6 +90,7 @@ _ENV_PREFIXES = (
     "OUTGOING_WEBHOOKS_",  # pack:outgoing-webhooks
     "RERANK_",  # pack:rerank
     "NLP_",  # pack:nlp
+    "API_KEYS_",  # pack:api-keys
 )
 
 

@@ -138,7 +138,21 @@ def build_router(
     Idempotent = Annotated[IdempotentCreate, Depends(idempotent_creates.dependency)]
 
     # Each handler's name is its operation ID in the OpenAPI document, and its docstring the operation's description.
-    @router.get("/projects", response_model=ProjectPage, responses=PAGE_ERRORS, dependencies=[requires(PROJECT_READ)])
+    # A key of the app's API reads this list and the organization's (KEY-02).  # pack:api-keys
+    @router.get(
+        "/projects",
+        response_model=ProjectPage,
+        responses={
+            **PAGE_ERRORS,
+            **errors(429),  # pack:api-keys
+        },
+        dependencies=[
+            requires(
+                PROJECT_READ,
+                accepts_api_key=True,  # pack:api-keys
+            )
+        ],
+    )
     def list_projects(ctx: Personal, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> ProjectPage:
         """List the caller's personal projects, newest first, one page at a time."""
         return page(projects, ctx, limit, cursor)
@@ -165,8 +179,17 @@ def build_router(
     @router.get(
         "/orgs/{org_id}/projects",
         response_model=ProjectPage,
-        responses={**PAGE_ERRORS, **NOT_A_MEMBER},
-        dependencies=[requires(PROJECT_READ)],
+        responses={
+            **PAGE_ERRORS,
+            **NOT_A_MEMBER,
+            **errors(429),  # pack:api-keys
+        },
+        dependencies=[
+            requires(
+                PROJECT_READ,
+                accepts_api_key=True,  # pack:api-keys
+            )
+        ],
     )
     def list_org_projects(ctx: Organization, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> ProjectPage:
         """List the organization's projects, newest first, one page at a time."""

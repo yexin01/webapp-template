@@ -23,6 +23,7 @@ from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.kernel.infrastructure.posthog import PostHogSettings, posthog_problems  # pack:posthog
 from app.kernel.infrastructure.reservations import Reservation
 from app.kernel.infrastructure.sentry import SentrySettings, sentry_problems  # pack:sentry
+from app.modules.api_keys.settings import ApiKeysSettings, api_keys_problems  # pack:api-keys
 from app.modules.app_search.settings import AppSearchSettings  # pack:app-search
 from app.modules.assistant.settings import AssistantSettings, assistant_reservations  # pack:assistant
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations  # pack:stripe
@@ -76,6 +77,7 @@ class Settings(
     OutgoingWebhooksSettings,  # pack:outgoing-webhooks
     RerankSettings,  # pack:rerank
     AppSearchSettings,  # pack:app-search
+    ApiKeysSettings,  # pack:api-keys
 ):
     @model_validator(mode="after")
     def _validate(self) -> Self:
@@ -95,6 +97,9 @@ class Settings(
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *outgoing_webhooks_problems(self, self),  # pack:outgoing-webhooks
             *rerank_problems(self, self),  # pack:rerank
+            # pack:api-keys:start
+            *api_keys_problems(self, self, clerk_webhook_signing_secret=self.clerk_webhook_signing_secret),
+            # pack:api-keys:end
             *thread_budget_problems(self),
         ]
         if problems:

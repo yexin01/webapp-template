@@ -5,6 +5,7 @@ the Clerk webhook."""
 # dependency aliases defined inside the router factories at definition time.
 
 import logging
+from collections.abc import Callable
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from fastapi import APIRouter, Depends, Path, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from app.kernel.api_keys import ApiKeysOutlet, KeyIdentity  # pack:api-keys
 from app.kernel.authorization import Access
 from app.kernel.errors import (
     AuthenticationError,
@@ -19,6 +21,7 @@ from app.kernel.errors import (
     NotFoundError,  # pack:mcp
 )
 from app.kernel.http.agent_tools import AgentAuth, AgentIdentity, AgentTokenVerifier  # pack:mcp
+from app.kernel.http.api_keys import key_identity, reading_only  # pack:api-keys
 from app.kernel.http.app import bearer_token
 from app.kernel.http.auth import AuthDeps, recording_request, requires
 from app.kernel.http.schemas import WebhookAck, errors
@@ -41,7 +44,11 @@ def _bound(ctx: TenantContext) -> TenantContext:
 
 
 def build_auth(
-    verifier: IdentityVerifier, resolver: ContextResolver, *, allow_actor_sessions: bool = False
+    verifier: IdentityVerifier,
+    resolver: ContextResolver,
+    *,
+    allow_actor_sessions: bool = False,
+    keys: ApiKeysOutlet | None = None,  # pack:api-keys
 ) -> AuthDeps:
     def authenticate(request: Request, _recording: Annotated[None, Depends(recording_request)]) -> VerifiedIdentity:
         """Verify the bearer token. Cookies are deliberately not accepted (API-04).
@@ -56,6 +63,12 @@ def build_auth(
         token = bearer_token(request.headers.get("authorization", ""))
         if token is None:
             raise AuthenticationError()
+        # pack:api-keys:start
+        # A key of this app signs the request in here (KEY-02): the session verifier never sees it, and no session
+        # token, which always holds a ".", is taken for one.
+        if keys is not None and keys.claims(token):
+            return key_identity(keys, request, token)
+        # pack:api-keys:end
         identity = verifier.verify(token)
         if identity.actor_external_id is not None:
             if not allow_actor_sessions:
@@ -65,18 +78,28 @@ def build_auth(
             logger.info("actor_session", extra={"actor_external_id": identity.actor_external_id})
         return identity
 
-    Identity = Annotated[VerifiedIdentity, Depends(authenticate)]
+    signed_in: Callable[..., Any] = authenticate
+    signed_in = reading_only(authenticate)  # pack:api-keys
+    Identity = Annotated[VerifiedIdentity, Depends(signed_in)]
 
     def personal(identity: Identity) -> TenantContext:
+        # pack:api-keys:start
+        if isinstance(identity, KeyIdentity):
+            return _bound(identity.context_for(None))
+        # pack:api-keys:end
         return _bound(resolver.personal(identity))
 
     def organization(
         identity: Identity,
         org_id: Annotated[str, Path(min_length=1, max_length=80, description="Clerk organization ID")],
     ) -> TenantContext:
+        # pack:api-keys:start
+        if isinstance(identity, KeyIdentity):
+            return _bound(identity.context_for(org_id))
+        # pack:api-keys:end
         return _bound(resolver.organization(identity, org_id))
 
-    return AuthDeps(authenticate=authenticate, personal=personal, organization=organization)
+    return AuthDeps(authenticate=signed_in, personal=personal, organization=organization)
 
 
 # pack:mcp:start

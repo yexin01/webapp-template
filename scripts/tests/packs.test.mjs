@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "api-keys"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -91,6 +91,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["seo", ["sitemap", "robots", "open-graph"], "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data", "None: the app itself"],
       ["feature-flags", ["flags", "toggles"], "Turn a feature on for one user, one organization or a share of users", "None: the app's own database"],
       ["first-steps", ["onboarding", "getting-started", "checklist"], "A short list of first steps for a new user, taken from the modules", "None: the app's own database"],
+      ["api-keys", ["api-tokens", "personal-access-tokens"], "Keys that let a program read the app's API", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -115,6 +116,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "None of its own (the llm pack's)",
       "None (APP_BASE_URL)",
+      "None",
       "None",
       "None",
       "",
@@ -821,6 +823,39 @@ test("first-steps' identifiers match its module, contract, routes, page and name
     "steps_of_the_first_run",
   ]) {
     assert.doesNotMatch(miss, firstSteps, miss);
+  }
+});
+
+test("api-keys' identifiers match its module, table, routes, names and key shape, and no provider's API key", () => {
+  const apiKeys = PACKS.find((p) => p.name === "api-keys").identifiers;
+  for (const own of [
+    "from app.modules.api_keys.module import build_api_keys",
+    "INSERT INTO app.api_keys (id)",
+    'client.get("/api/v1/orgs/{org_id}/api-keys")',
+    'import { ApiKeysPanel } from "@/features/api-keys";',
+    "kernel = Kernel(api_keys=ApiKeysOutlet())",
+    "requires(PROJECT_READ, accepts_api_key=True)",
+    '{"apiKeyAuth": []}',
+    "isinstance(identity, KeyIdentity)",
+    'Permission("api_key:create", personal=True)',
+    "API_KEYS_ENABLED=",
+    "(KEY-05)",
+    "(KEY-10)",
+    'API_KEY_PREFIX = "saas-template_apikey_"',
+    "--selection no-api-keys",
+  ]) {
+    assert.ok(apiKeys.test(own), `not matched: ${own}`);
+  }
+  for (const other of [
+    "const apiKey = process.env.RESEND_API_KEY;",
+    "RERANK_API_KEY=",
+    "Create an API key for this environment",
+    "[Resend: API keys](https://resend.com/docs/dashboard/api-keys/introduction)",
+    "https://docs.stripe.com/api-reference/api-keys",
+    "KEY-11",
+    "sk_live_and_a_key",
+  ]) {
+    assert.ok(!apiKeys.test(other), `matched: ${other}`);
   }
 });
 

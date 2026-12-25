@@ -133,6 +133,10 @@ class ReadOnlyTransactionError(RuntimeError):
     """
 
 
+def _refused_write(work: str) -> ReadOnlyTransactionError:
+    return ReadOnlyTransactionError(f"{work} tried to write to the database, but its transactions are read-only.")
+
+
 @contextmanager
 def read_only_transactions(work: str) -> Iterator[None]:
     """Run the body with every transaction it opens read-only, on either pool: for work that must never write.
@@ -141,7 +145,8 @@ def read_only_transactions(work: str) -> Iterator[None]:
     pooler is not affected and no extra round trip is made. PostgreSQL then refuses every write (a table, a sequence,
     a row lock) and any attempt to make the transaction writable again. A write raises ``ReadOnlyTransactionError``,
     which names ``work``. Transactions opened before or after, such as those that count a request or update the
-    identity mirror, are not affected. A block cannot join a request transaction meanwhile (``Database.transaction``).
+    identity mirror, are not affected. A block cannot join a request transaction that was begun outside it
+    (``Database.transaction``).
 
     The block is a context variable, so it covers the thread that entered it and work handed to another thread with
     its context (starlette's ``run_in_threadpool``, ``asyncio.to_thread``, ``contextvars.copy_context().run``), but
@@ -515,6 +520,17 @@ class Database:
         query, params = self.setup_statement(role, context, read_only=read_only_work is not None)
         scope = self._scope.get()
         if scope is not None and role == API_ROLE and not scope.ended:
+            # pack:api-keys:start
+            if scope.read_only_work is not None:
+                # Begun inside ``read_only_transactions`` (a request an API key made): every block of the request is
+                # read-only, so a block joins it, and a write is refused as one outside the scope is.
+                try:
+                    with scope.block(query, params) as conn:
+                        yield conn
+                except psycopg.errors.ReadOnlySqlTransaction as exc:
+                    raise _refused_write(scope.read_only_work) from exc
+                return
+            # pack:api-keys:end
             if read_only_work is not None:
                 # Joined, it would leave the rest of the request's transaction read-only; run apart, it would hold a
                 # second request connection. No route runs read-only work in a request transaction: refuse it.
@@ -532,9 +548,7 @@ class Database:
         except psycopg.errors.ReadOnlySqlTransaction as exc:
             if read_only_work is None:  # a server that is itself read-only (a standby): as before, not ours to name
                 raise
-            raise ReadOnlyTransactionError(
-                f"{read_only_work} tried to write to the database, but its transactions are read-only."
-            ) from exc
+            raise _refused_write(read_only_work) from exc
 
     def _begin_outside_scope(
         self, stack: ExitStack, role: str, query: sql.Composed, params: list[str], give_up: float | None
@@ -694,6 +708,10 @@ class RequestScope:
         self.rolled_back = False
         self.released = False  # committed early, and the place handed back: the next block reopens
         self.ended = False  # the request has ended (``Database.end_request_scope``)
+        # pack:api-keys:start
+        # The work ``read_only_transactions`` named when the request began, or None.
+        self.read_only_work = _READ_ONLY_WORK.get()
+        # pack:api-keys:end
 
     @property
     def is_open(self) -> bool:

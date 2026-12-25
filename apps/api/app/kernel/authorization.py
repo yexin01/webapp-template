@@ -178,6 +178,20 @@ def recording_evaluations() -> Iterator[EvaluationRecord]:
         _record.reset(token)
 
 
+# pack:api-keys:start
+@contextmanager
+def unrecorded() -> Iterator[None]:
+    """Run the body outside the request's record. The sign-in of an API key resolves a context and asks what it may
+    do before the route asks for anything: what it notes then must not count as the route's own doing, so the context
+    is noted when the route asks for it (``KeyIdentity.context_for``)."""
+    token = _record.set(None)
+    try:
+        yield
+    finally:
+        _record.reset(token)
+
+
+# pack:api-keys:end
 def note_context(ctx: TenantContext) -> None:
     """Note that the context resolver resolved ``ctx`` for this request: a declaration is met only in a context
     resolved for the request (``Access.ANY_MEMBER``, and a ``Permission`` in the context of the path)."""
@@ -205,6 +219,11 @@ def is_allowed(ctx: TenantContext, permission: Permission) -> bool:
         granted = permission.personal
     else:
         granted = ctx.role is not None and ctx.role in permission.org_roles
+    # pack:api-keys:start
+    # A request an API key made may use only what its key holds (KEY-05).
+    if ctx.restricted_to is not None and permission.name not in ctx.restricted_to:
+        granted = False
+    # pack:api-keys:end
     record = _record.get()
     if record is not None:
         record.add(permission.name)

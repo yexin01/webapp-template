@@ -71,6 +71,11 @@ class Requires:
     """
 
     requirement: Permission | Access
+    # pack:api-keys:start
+    # Whether an API key may sign a request to the route in (``app.kernel.api_keys``). False: the route refuses a key
+    # as it refuses an unknown token.
+    accepts_api_key: bool = False
+    # pack:api-keys:end
 
     async def __call__(self, request: Request) -> AsyncIterator[None]:
         with recording_evaluations() as record:
@@ -80,7 +85,13 @@ class Requires:
             raise RuntimeError(problem)
 
 
-def requires(requirement: Permission | Access) -> Any:
+def requires(
+    requirement: Permission | Access,
+    # pack:api-keys:start
+    *,
+    accepts_api_key: bool = False,
+    # pack:api-keys:end
+) -> Any:
     """Declare what authorizes a route (TEN-02): ``dependencies=[requires(PROJECT_READ)]``.
 
     Every protected route declares exactly one, on the route itself. The use case still
@@ -109,7 +120,18 @@ def requires(requirement: Permission | Access) -> Any:
     A ``Permission`` must be one a module registers, defined in its ``domain.py``: startup refuses
     a route that declares another (``app.bootstrap.registered_permissions``).
     """
-    return Depends(Requires(requirement), scope="function")
+    # pack:api-keys:start
+    # A key reads and writes nothing else, and a route says so itself: only a read can take one (KEY-02).
+    if accepts_api_key and not (isinstance(requirement, Permission) and requirement.name.endswith(":read")):
+        raise ValueError("Only a route that declares a read permission (<noun>:read) can take an API key.")
+    # pack:api-keys:end
+    return Depends(
+        Requires(
+            requirement,
+            accepts_api_key=accepts_api_key,  # pack:api-keys
+        ),
+        scope="function",
+    )
 
 
 def route_requirements(

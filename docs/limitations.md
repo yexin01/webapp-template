@@ -375,6 +375,20 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - Not run: a browser signed in against Clerk, and a deployment. The page and the gate were checked with component tests in jsdom, with axe on the page's states.
 
 <!-- pack:feature-flags:end -->
+<!-- pack:api-keys:start -->
+**API keys**
+
+- A key works for whoever holds it, until it is revoked or expires. No list of addresses and no second factor binds it to its program.
+- Only a deletion reaches the API: a user whom Clerk bans or locks keeps their keys, and a personal key of a user deleted in Clerk works until Clerk's `user.deleted` arrives (an organization's key stops with the membership, within `MEMBERSHIP_MAX_STALENESS_SECONDS`). A member who is removed and added again has their key back, as their sessions do.
+- Revoking a key applies from the next request; one that is under way finishes. Turning `API_KEYS_ENABLED` off revokes nothing: the keys work again once it is on.
+- Each key has its own limit, and no limit by address sits before the lookup: made-up keys with a right checksum cost one indexed read each.
+- Read-only covers the database: PostgreSQL refuses every write of a request that a key made. It does not cover a call to a provider or a file store, so a route that takes keys must make none; the architecture test holds the list of routes that take them.
+- A route that takes keys and counts a limit of its own, or writes anything while it reads, answers a key with `500`.
+- An organization's administrators neither see nor revoke their members' keys.
+- Revoked and expired keys stay in the table until their user is deleted; nothing prunes them.
+- Not run: a deployed API, and a browser signed in against Clerk. The page was checked with component tests in jsdom, with axe on its states.
+
+<!-- pack:api-keys:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).

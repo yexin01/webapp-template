@@ -126,6 +126,17 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 8. An import only creates. Updating the rows that are already there needs a key to match them by and a rule for a row that changed meanwhile, which is each module's own decision.
 9. The pack's name is `import-export`: `csv` is a format the `files` pack reads, and is in its files (G1, item 3). `csv`, `import` and `export` are aliases.
 
+## G15 — `api-keys`
+
+1. A key only reads, and only the routes that say so take one: the two project lists. Alternative: every read route takes a key; not taken, since each route is then a second door that nobody decided to open, and some reads cost money at a provider. A route is added by one argument and one line of the test that holds the list. There is no route that reads one project, and the pack adds none.
+2. Reading is held in two places: the permissions of a key are read permissions, and the request runs in read-only transactions, so a route that is declared wrongly cannot write either. A key that may write is a new decision (and a new confirmation, audit and idempotency story), not a setting.
+3. A key is the person's, never the organization's: each member makes and revokes their own, and an administrator sees none of another member's. Removing a member stops their keys at once or within the membership's bound; adding them back lets the keys work again, as their sessions do, until they are revoked or expire. Alternative: revoke on removal, which needs an event that the identity module does not publish.
+4. Every member may make a key of their own for an organization, since it can read no more than they can. Restricting it to administrators is one line of the permission.
+5. In production `API_KEYS_ENABLED` needs `CLERK_WEBHOOK_SIGNING_SECRET`: a key does not end by itself as a session does, so a deleted user's personal key would otherwise work until it expires.
+6. No `Idempotency-Key` on a creation: the stored answer would hold the key's text for a day, and the key is shown once.
+7. The list shows the keys that are not revoked, and an expired one for 30 days; a revoked key leaves it and stays in the table and the audit log.
+8. The pack's name is `api-keys`; `key` alone is in every provider's variable, so the footprint check reads the plural and the pack's own names.
+
 ## Open for the owner
 
 1. Are the packs of the three waves the right ones, and is the first wave first (G1)?
@@ -139,3 +150,4 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 9. `seo`: nothing but production indexed (G10, item 2)?
 10. `first-steps`: is a list on the dashboard what you mean by onboarding, or do you want a wizard that a new account walks through (G11, item 3)?
 11. `import-export`: may every member export what they can list, or only admins (G12, item 6)?
+11. `api-keys`: which routes should take a key besides the two project lists (G15, item 1), should a key ever write (item 2), and should an organization's administrators see and revoke their members' keys (item 3)?

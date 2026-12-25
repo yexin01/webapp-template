@@ -48,6 +48,7 @@ OTHER_ORG = "org_other"
 UNKNOWN = "00000000-0000-4000-8000-000000000000"
 # One user writes through every module: each module `pnpm new:module` generated adds four counted writes.
 SETTINGS = {"diagnostics_operator_ids": "user_a", "writes_per_user_per_minute": 600}
+SETTINGS["api_keys_enabled"] = True  # pack:api-keys
 
 
 class Sweep:
@@ -261,6 +262,16 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("GET", f"{base}/first-steps", 200, headers=a)
         sweep("PUT", f"{base}/first-steps/dismissal", 200, json={"dismissed": True}, headers=a)
     # pack:first-steps:end
+    # pack:api-keys:start
+    wanted_key = {"name": "sweep", "permissions": ["project:read"]}
+    unreadable_key = {**a, "Content-Type": "application/json"}
+    for base in (api, f"{api}/orgs/{ORG}"):
+        made = sweep("POST", f"{base}/api-keys", 201, json=wanted_key, headers=a).json()["id"]
+        sweep("GET", f"{base}/api-keys", 200, headers=a)
+        sweep("DELETE", f"{base}/api-keys/{made}", 204, headers=a)
+        sweep("DELETE", f"{base}/api-keys/{made}", 404, headers=a)  # revoked already
+        sweep("POST", f"{base}/api-keys", 400, content=b'{"name": "\xff"}', headers=unreadable_key)
+    # pack:api-keys:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -336,6 +347,11 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     ):
         sweep("POST", f"{api}/orgs/{OTHER_ORG}/scholar/{operation}", 404, json=body, headers=a)
     # pack:scholar:end
+    # pack:api-keys:start
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/api-keys", 404, headers=a)
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/api-keys", 404, json=wanted_key, headers=a)
+    sweep("DELETE", f"{api}/orgs/{OTHER_ORG}/api-keys/{UNKNOWN}", 404, headers=a)
+    # pack:api-keys:end
     sweep("GET", f"{api}/diagnostics/integrations", 404, headers=b)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 404, headers=b)
     sweep("GET", f"{api}/projects?cursor=!!!", 400, headers=a)
@@ -544,3 +560,25 @@ def test_every_counted_write_answers_429_past_the_users_write_limit(make_harness
     for operation in counted:
         response = limited(operation.method, _path(operation), 429, **_body(operation), headers=a)
         assert response.json()["code"] == "RATE_LIMITED"
+
+
+# pack:api-keys:start
+def test_every_operation_that_takes_a_key_answers_429_past_the_keys_limit(make_harness: Any) -> None:
+    """A read is not counted against the writes of a user; a key's requests are counted against the key (KEY-08)."""
+    h: Harness = make_harness({**SETTINGS, "api_keys_requests_per_key_per_minute": 1})
+    h.directory.set("user_a", [ExternalMembership(ORG, Role.ADMIN)])
+    limited = Sweep(h)
+    a = h.login("user_a")
+    keyed = [op for op in CONTRACT.operations if {"apiKeyAuth": []} in op.spec.get("security", [])]
+    assert keyed
+    for operation in keyed:
+        keys = f"/api/v1/orgs/{ORG}/api-keys" if "{org_id}" in operation.template else "/api/v1/api-keys"
+        grantable = h.client.get(keys, headers=a).json()["permissions"]
+        key = h.client.post(keys, json={"name": "sweep", "permissions": grantable}, headers=a).json()["key"]
+        bearer = {"Authorization": f"Bearer {key}"}
+        assert h.client.request(operation.method, _path(operation), headers=bearer).status_code == 200  # spends it
+        response = limited(operation.method, _path(operation), 429, headers=bearer)
+        assert response.json()["code"] == "RATE_LIMITED"
+
+
+# pack:api-keys:end

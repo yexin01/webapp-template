@@ -687,6 +687,28 @@ export const PACKS = [
     identifiers: /first[_-]?steps|firststep|\bfirst steps\b|(?:\.|def )first_step\(/i,
   }),
   pack({
+    name: "api-keys",
+    aliases: ["api-tokens", "personal-access-tokens"],
+    job: "Keys that let a program read the app's API",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (its table, settings and routes), the kernel's contract by which sign-in asks whether a token is a
+    // key and its HTTP side, the migration, the tests and the guide; the web feature and its page.
+    owns: [
+      "apps/api/app/modules/api_keys/",
+      "apps/api/app/kernel/api_keys.py",
+      "apps/api/app/kernel/http/api_keys.py",
+      "apps/api/tests/*/test_api_keys*.py",
+      "supabase/migrations/20261225000300_api_keys.sql",
+      "docs/features/api-keys.md",
+    ],
+    // The pack's own names: its module, table and page, what code names it by, its permissions, the route
+    // declaration, the key's prefix and the requirement IDs. Never "API key" with a space, nor "apiKey" alone, which
+    // are every provider's credential, nor a provider's dashboard page of keys (Resend's address ends in /api-keys).
+    identifiers:
+      /api_keys|(?<!\/(?:dashboard|api-reference)\/)\bapi-keys\b|\bApiKeys?(?:Outlet|Identity|Service|Repository|Module|Settings|Created|Capabilities|List|Create|Record|Panel)\b|\baccepts_api_key\b|\bapiKeyAuth\b|\bKeyIdentity\b|\bapi_key:(?:read|create|revoke|use_revoked)\b|\bKEY-(?:0\d|10)\b|_apikey_/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",
@@ -784,7 +806,7 @@ export const ALLOW = [
   { path: "tools/factory/", packs: ["mcp", "stripe"], reason: "the template's own factory, which init-template removes from an app: billing is one of its classes of risky change, whatever the app holds, and its prose and examples name an agent's fence and features of apps it builds" },
   { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
-  { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog", "stripe"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
+  { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog", "stripe", "api-keys"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
   { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend", "posthog", "stripe"], reason: "the test of the secret rules' self-test, which every app keeps" },
   { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry", "stripe"], reason: "it tests eslint.guards.mjs, whose posthog-js guard, stripe and @stripe/* ban, and src/sentry.*.ts server files every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },

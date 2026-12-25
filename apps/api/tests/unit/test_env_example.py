@@ -52,6 +52,7 @@ PACKS = (
     "rerank",  # pack:rerank
     "app-search",  # pack:app-search
     "nlp",  # pack:nlp
+    "api-keys",  # pack:api-keys
 )
 PLATFORM_LEAD = "# Set by the platform"
 # Names Vercel sets on a deployment that the API reads. Read, never written: the header lists them, the file has no line.

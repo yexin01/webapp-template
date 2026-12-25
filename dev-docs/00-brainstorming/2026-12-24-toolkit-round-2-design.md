@@ -42,7 +42,8 @@ Three waves. A wave is designed when it starts: this document holds the first, a
 | 2 | `feature-flags` | `flags`, `toggles` | Turn a feature on for everyone, a share of users, one organization or one user, without a deploy | None: the app's own database | | section 10 |
 | 2 | `first-steps` | `onboarding`, `getting-started`, `checklist` | What a new user or organization does first, as a list that knows what is done | None: the app's own rows | | section 12 |
 | 2 | `import-export` | `csv`, `import`, `export` | Rows out as a CSV file and rows in from one, for every module that says what its columns are | None | | section 13 |
-| 2 | keys for the app's API, the audit log's page, an operator's console, billing by use, live updates | | | to be designed | | later |
+| 2 | `api-keys` | `api-tokens`, `personal-access-tokens` | A person's key with which a program reads the app's API | None: the app's own database | | section 16 |
+| 2 | the audit log's page, an operator's console, billing by use, live updates | | | to be designed | | later |
 | 3 | `seo` | `sitemap`, `robots`, `open-graph` | What a public page needs to be found and shared | None | | section 11 |
 | 3 | several languages, the rest of a marketing site, a consent banner, MCP resources and prompts | | | to be designed | | later |
 
@@ -191,3 +192,38 @@ Rows out as a CSV file and rows in from one, for every module that says what its
 - **UI:** "Export" and "Import" on the projects panel, shown from what the caller may do; the import dialog: choose a file, the check's report (the rows that are ready, or the errors by row), then "Import N rows"; the page `/import-export` with every format the caller may use, its columns, and an empty file with the header row to start from.
 - No provider, no mode. No tool for the assistant: an import changes something (DEC-017, question 3), and an export is a file, not an answer.
 - **Edge cases:** an empty file; a header row alone; a byte order mark; CRLF, LF and CR; a semicolon and a tab as the delimiter, and a comma inside a quoted cell of a semicolon file; a quote that never closes; a line break inside a cell, and the row numbers after it; a header twice, an unknown header, a required one missing; a row too long and a row too short; 1,001 rows; a cell of a megabyte; NUL and characters that hide; a formula in a cell, in and out; an apostrophe before a formula that was there before the export; `1,000` and `1e3` for a number; `2026-02-30`; a time without an offset; a name the module refuses, by its row; a row refused while writing (nothing written, the row named); the same key sent twice; a caller who lost the permission between the check and the import; a member removed during it; two imports at once; an export of no rows (the header row), of 10,001 rows (cut, with the next file named), of a row deleted meanwhile; another tenant's rows in no file; a kind nobody declared (`404`); the file's name.
+
+## 16. `api-keys`
+
+A second way into the API: a person makes a key, and a program that sends it reads the app's API with that person's rights, in one context, and can change nothing. It is the largest new risk of this round, so every choice is the narrow one.
+
+- **Off by default:** `API_KEYS_ENABLED=false`. Off, or with the pack removed, no token is a key: a key-shaped token is refused as any unknown token, and the app behaves as before.
+- **A route says that it takes a key:** `requires(PERMISSION, accepts_api_key=True)`. Only a permission named `…:read` can be declared so, only a `GET` takes a key, and every other route answers it with the same `401`, before any database read. Two routes take a key: `GET /api/v1/projects` and `GET /api/v1/orgs/{org_id}/projects`; there is no route that reads one project, and the pack adds none. An architecture test holds the list: each route on it is a database-only one behind the request transaction.
+- **The key:** `saas-template_apikey_` (the app's slug, which `pnpm init-template` renames), 43 base62 characters drawn with `secrets` (256 bits) and 6 of a CRC-32 checksum of both. A token is a key when it has that prefix and no `.`, which every JWT has, so a session token is never taken for one. Stored: the SHA-256 of the whole key, and the first 4 characters of its random part as a hint. It is shown once, in the answer that creates it.
+- **Signing in with a key,** in this order: the route takes a key; the form and the checksum (both without the database); the hash is looked up; not expired; the path names the key's context; not revoked; the key's own limit (`API_KEYS_REQUESTS_PER_KEY_PER_MINUTE`, 60, then `429`); the user, and for an organization's key the membership and role, resolved as a session's are. Every refusal is one `401`.
+- **Whose rights:** the key holds read permissions that its owner had when it was made; a request may use those of them that the owner's role grants at that moment. Anything else is refused, whatever the role grants, and a role that grows never widens a key. The request then runs in read-only transactions (`read_only_transactions`): PostgreSQL refuses a write even if a route is declared wrongly. What the sign-in itself writes (the count of the limit, "last used" at most once a minute and never failing the request, a refreshed mirror, the audit entry of a revoked key) is written before, as for any request.
+- **Made and ended only from a session:** `GET` and `POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{key_id}`, and their twins for an organization, with `api_key:read`, `api_key:create` and `api_key:revoke`, held by every member for their own keys only. A session that someone else started (an impersonation) makes no key. At most 10 keys that are neither revoked nor expired for a user and a context, counted under a lock; 90 days unless asked, at most 365. A creation, a revocation, and a revoked key used where it would otherwise have worked (once a minute for each key) are audit entries. Creating takes no `Idempotency-Key`: a stored answer would keep the key's text for a day.
+- **Storage:** `app.api_keys`, forced row-level security: a caller reads, adds and revokes their own rows in their context; the worker reads them to sign in and to note their use, and deletes a deleted user's.
+- **Where a key may be sent, and seen:** the `Authorization: Bearer` header only, never a query or a cookie. The key's shape is redacted from logs and error reports, in the API and the web app, and known to the secret scanner. The OpenAPI document offers `apiKeyAuth` beside `bearerAuth` on the two routes only.
+- **In production** `API_KEYS_ENABLED` needs `CLERK_WEBHOOK_SIGNING_SECRET`: nothing but `user.deleted` tells the API that a user was deleted, and a key, unlike a session, does not end by itself.
+- **Not for** MCP (its own OAuth), webhooks, or writing.
+
+**Threats** (rows T-38 to T-41 of the specification, §13.2), each with a test:
+
+| Threat | Answer |
+|---|---|
+| A key in a URL, a log line, an error body, a trace or analytics | Only the header is read; a log line names a route's template and a key's ID; the shape is redacted; no answer echoes a token; the web page shows a key once and sends it nowhere else |
+| Telling "no such key" from "revoked", "expired" or "not for this route" | One `401`; what differs in time needs the key itself |
+| Guessing | 256 bits; a wrong form or checksum reads nothing; a flood of well-formed ones costs one indexed read each |
+| A key of a user removed from the organization, or deleted | Checked on each request, within DEC-009's 300 s; `user.deleted` deletes the user's keys |
+| A role that grows or shrinks | The intersection at use |
+| A key on another organization's path, or a personal one on an organization's | The same `401` |
+| A route that does not take keys; a write on a route that does | The same `401` without a lookup; PostgreSQL refuses the write |
+| Two creations at once at the limit | One lock for each user and context |
+| A revocation while a request is under way | That request ends as it began, read-only; the next is refused |
+| A browser on another origin | CORS unchanged |
+| A session token taken for a key, or the reverse | The prefix and no `.`; the session path is unchanged |
+| An impersonator making a key that outlives the impersonation | Refused (`403`) and audited |
+| The pack removed | No trace of the second door (the removal checks) |
+
+**Edge cases:** off; a key of the wrong form, one character short, or with a changed checksum; an expired one; a revoked one; one of another organization of the same user; a member removed and added again (the key works again, as their sessions do, until it is revoked or expires); a deleted organization; a role reduced below a permission the key holds; ten keys and an eleventh, two at once; a name with characters that hide or reorder; an expiry of 0 or 366 days; a permission the caller lacks, or that no route takes; a key on `POST`, `DELETE`, `/me`, the MCP endpoint and a job; a key in the query, a cookie or another header; the list after a revocation; an impersonated session.
