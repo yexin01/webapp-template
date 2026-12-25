@@ -172,8 +172,8 @@ class Refusal:
 
     def code(self, *path: str) -> str:
         """The provider's error code at ``path`` of the body, or "". Only a code is read, never free text, which can
-        quote the query or a document."""
-        value = self.body
+        quote the query or a document. Without a ``path`` there is none to read: a body that is one string is not one."""
+        value = self.body if path else None
         for name in path:
             value = value.get(name) if isinstance(value, dict) else None
         return value if isinstance(value, str) and _CODE.fullmatch(value) else ""
