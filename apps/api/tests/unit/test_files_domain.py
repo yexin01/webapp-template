@@ -12,8 +12,14 @@ from app.kernel.errors import InvalidRequestError
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.files.domain import (
     DOCX,
+    EMAIL,
+    EPUB,
     MAX_NAME_LENGTH,
+    ODP,
+    ODS,
+    ODT,
     PPTX,
+    RTF,
     XLSX,
     Extraction,
     FileCode,
@@ -113,6 +119,13 @@ def test_a_name_that_could_mislead_or_escape_is_refused(name: str, why: str) -> 
         ("text/html", "text/html"),
         ("application/json", "application/json"),
         ("application/octet-stream", "application/octet-stream"),  # the browser did not know
+        (EPUB, EPUB),
+        (ODT, ODT),
+        (ODS, ODS),
+        (ODP, ODP),
+        (RTF, RTF),
+        ("text/rtf", "text/rtf"),  # what some systems call a .rtf file
+        (EMAIL, EMAIL),
     ],
 )
 def test_the_declared_types_text_can_be_read_from_are_accepted(declared: str, stored: str) -> None:
@@ -133,6 +146,9 @@ def test_the_declared_types_text_can_be_read_from_are_accepted(declared: str, st
         "image/svg+xml",
         "text/javascript",
         "application/xhtml+xml",
+        "application/vnd.oasis.opendocument.text-flat-xml",
+        "application/vnd.oasis.opendocument.graphics",
+        "application/vnd.ms-outlook",  # an Outlook message is not an .eml file
         "text",
         "text/plain\r\nx-injected: 1",
     ],
@@ -247,7 +263,7 @@ def test_the_characters_of_an_extraction_are_those_of_its_parts() -> None:
     ids=["a name", "a long name", "hidden characters and two lines"],
 )
 def test_the_body_of_a_notice_is_the_name_on_one_line_and_the_reason(name: str, shown: str) -> None:
-    assert why_unreadable(name, FileCode.ENCRYPTED) == f"{shown}: it is protected by a password."
+    assert why_unreadable(name, FileCode.ENCRYPTED) == f"{shown}: it is encrypted or protected."
 
 
 def test_a_code_without_words_is_told_as_a_failure() -> None:

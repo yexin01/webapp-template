@@ -25,6 +25,7 @@ from app.modules.rag.domain import (
 from app.modules.rag.routes import (
     build_model_router,
     build_page_router,  # pack:scrape
+    build_resources,  # pack:mcp
     build_router,
 )
 from app.modules.rag.service import DocumentNotices, Ingestion, KnowledgeLimits, KnowledgeService
@@ -104,6 +105,7 @@ def build_rag(
             Subscription(DocumentFailed, "rag.tell_failed", notices.tell_failed),
         ],
         notice_kinds=[DOCUMENT_READY_NOTICE, DOCUMENT_FAILED_NOTICE],
+        agent_resources=build_resources(service),  # pack:mcp
         model_tools=build_model_tools(service) if service.available else [],  # pack:assistant
         # pack:outgoing-webhooks:start
         public_events=[

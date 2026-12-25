@@ -76,6 +76,20 @@ type Stage = "declare" | "send" | "complete";
 /** Two files are one file here when their name, size and time of change agree: a browser says no more. */
 const identityOf = (file: File) => JSON.stringify([file.name, file.size, file.lastModified]);
 
+/**
+ * The type a file is declared as. A browser names none for what it does not know, and the API reads the real one from
+ * the bytes. Two names say what the bytes cannot: an email (`.eml`) has no magic bytes, and is one only when it is
+ * declared as one; and where Office is installed, Windows calls an `.rtf` file a Word document, which is refused.
+ */
+function declaredType(file: File): string {
+  const name = file.name.toLowerCase();
+  if (name.endsWith(".eml") && ["", "text/plain", "application/octet-stream"].includes(file.type)) {
+    return "message/rfc822";
+  }
+  if (name.endsWith(".rtf") && file.type === "application/msword") return "application/rtf";
+  return file.type || "application/octet-stream";
+}
+
 /** A 400 or a 422 is about the request itself, and a file's name, type and size stay what they are. */
 const refusedForGood = (error: unknown) => error instanceof ApiError && [400, 422].includes(error.status);
 
@@ -293,8 +307,7 @@ export class UploadQueue {
   private async declare(entry: Entry): Promise<Schemas["CreatedFile"]> {
     const { file } = entry;
     const created = await this.port.declare(
-      // A browser names no type for what it does not know; the API reads the real one from the bytes.
-      { name: file.name, media_type: file.type || "application/octet-stream", size_bytes: file.size },
+      { name: file.name, media_type: declaredType(file), size_bytes: file.size },
       entry.idempotencyKey,
     );
     entry.created = created;

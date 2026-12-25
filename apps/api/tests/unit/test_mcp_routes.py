@@ -401,8 +401,9 @@ def modern(
     params = params or {}
     body = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": {**params, "_meta": META}}
     headers = {"MCP-Protocol-Version": MODERN, "Mcp-Method": method}
-    if method == "tools/call":
-        headers["Mcp-Name"] = params["name"]
+    named = {"tools/call": "name", "resources/read": "uri", "prompts/get": "name"}.get(method)
+    if named is not None and isinstance(params.get(named), str):
+        headers["Mcp-Name"] = params[named]
     return body, headers
 
 
@@ -1153,7 +1154,7 @@ def test_mcp_name_may_be_sent_in_base64(mcp: Endpoint) -> None:
     assert result_of(mcp.post(body, {**headers, "Mcp-Name": f"=?base64?{encoded}?="}))["isError"] is False
 
 
-@pytest.mark.parametrize("method", ["resources/list", "ping", "initialize/extra"])
+@pytest.mark.parametrize("method", ["resources/subscribe", "ping", "initialize/extra"])
 def test_a_method_this_version_does_not_have_is_404(mcp: Endpoint, method: str) -> None:
     response = mcp.call(method)
     assert response.status_code == 404
@@ -1168,7 +1169,7 @@ def test_discover_names_every_version_served(mcp: Endpoint) -> None:
     assert result_of(mcp.call("server/discover")) == {
         "resultType": "complete",
         "supportedVersions": ["2026-07-28", "2025-11-25", "2025-06-18"],
-        "capabilities": {"tools": {}},
+        "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
         "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "Test API", "version": "0.1.0"}},
         "ttlMs": 300_000,
         "cacheScope": "public",
@@ -1207,7 +1208,11 @@ def test_a_legacy_client_opens_with_initialize_and_no_session_is_opened(mcp: End
     assert response.json() == {
         "jsonrpc": "2.0",
         "id": 0,
-        "result": {"protocolVersion": served, "capabilities": {"tools": {}}, "serverInfo": SERVER.as_json()},
+        "result": {
+            "protocolVersion": served,
+            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+            "serverInfo": SERVER.as_json(),
+        },
     }
     assert "mcp-session-id" not in response.headers
 
@@ -1228,7 +1233,8 @@ def test_a_legacy_request_is_served_on_its_own_and_a_session_id_is_ignored(mcp: 
 
 
 def test_a_legacy_error_about_the_method_is_answered_in_a_200(mcp: Endpoint) -> None:
-    response = mcp.post({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, {"MCP-Protocol-Version": "2025-11-25"})
+    body = {"jsonrpc": "2.0", "id": 3, "method": "resources/subscribe"}
+    response = mcp.post(body, {"MCP-Protocol-Version": "2025-11-25"})
     assert response.status_code == 200
     assert response.json()["error"]["code"] == METHOD_NOT_FOUND
 
@@ -1625,7 +1631,7 @@ def test_each_answered_request_is_one_mcp_request_line(mcp: Endpoint, caplog: py
     mcp.tool("failing", {"failure": "not_found"})
     mcp.tool("oversized")
     mcp.tool("forgetful")
-    mcp.call("resources/list")
+    mcp.call("resources/subscribe")
     mcp.post({"jsonrpc": "2.0", "method": "notifications/initialized"})
     mcp.post({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
     mcp.post(b"{")

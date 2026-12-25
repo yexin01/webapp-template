@@ -132,6 +132,22 @@ describe("the upload queue (FILE-02, FILE-03)", () => {
     expect(port.done).toHaveBeenCalledWith(expect.objectContaining({ id: "file-1" }));
   });
 
+  it.each([
+    ["letter.eml", "", "message/rfc822"],
+    ["LETTER.EML", "application/octet-stream", "message/rfc822"],
+    ["letter.eml", "text/plain", "message/rfc822"],
+    ["letter.eml", "message/rfc822", "message/rfc822"],
+    ["letter.rtf", "application/msword", "application/rtf"],
+    ["letter.rtf", "text/rtf", "text/rtf"],
+    ["letter.doc", "application/msword", "application/msword"],
+    ["letter.txt", "text/plain", "text/plain"],
+  ])("declares %s, which the browser calls %j, as %s (FILE-12, FILE-13)", async (name, type, declaredAs) => {
+    const { queue, declared } = setUp();
+    queue.add([file(name, "hello", 1, type)]);
+    await settle();
+    expect(declared[0]?.body.media_type).toBe(declaredAs);
+  });
+
   it("does not add the same file twice, and adds it again once it has failed or is done", async () => {
     const { queue, sends } = setUp();
     expect(queue.add([file("a"), file("a")])).toEqual({ duplicates: ["a"], empty: [] });

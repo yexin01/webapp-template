@@ -4,7 +4,7 @@
 - **Date:** 2026-12-24
 - **Decided by:** The owner asked for the round and named its subjects. Agents chose the packs and their details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
 - **Relates to:**
-  - specification DEC-018 (§3), §10.10 to §10.17 (the requirements SCH, RRK, TXT, FIND, FLAG, SEO, STEP and CSV), the threats T-28, T-32, T-33 and T-35 to T-37 (§13.2), §15.3, REPO-14 and §21;
+  - specification DEC-018 (§3), §10.10 to §10.17 (the requirements SCH, RRK, TXT, FIND, FLAG, SEO, STEP and CSV), §7.5 (AGT-09, AGT-10), the threats T-28, T-32, T-33 and T-35 to T-37 (§13.2) with T-13, T-24 and T-25 amended, §15.3, REPO-14 and §21;
   - the design, [`00-brainstorming/2026-12-24-toolkit-round-2-design.md`](../00-brainstorming/2026-12-24-toolkit-round-2-design.md), and its plan, [`01-plans/2026-12-24-toolkit-round-2.md`](../01-plans/2026-12-24-toolkit-round-2.md);
   - [ADR-0009](0009-toolkit-features.md), whose rules these packs follow, and [ADR-0007](0007-composable-integrations.md), whose packs they are.
 - **Amends:** nothing. ADR-0009's F1 to F14 hold; where a pack of this round adds lines to a pack of the first, [G3](#g3--a-pack-that-makes-another-better) says how.
@@ -126,6 +126,33 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 8. An import only creates. Updating the rows that are already there needs a key to match them by and a rule for a row that changed meanwhile, which is each module's own decision.
 9. The pack's name is `import-export`: `csv` is a format the `files` pack reads, and is in its files (G1, item 3). `csv`, `import` and `export` are aliases.
 
+## G13 — Resources and prompts of the MCP endpoint (`mcp`)
+
+The owner's words name MCP ("mcp, etc."). The `mcp` pack served tools only; it now also serves resources and prompts (AGT-09, AGT-10), as part of that pack and not as one of its own.
+
+1. Both are read-only, with the caller's rights, under the rules of the tools: the same token, scopes, consented organizations, authorization and limits, in read-only transactions, logged by kind and name only. Nothing that changes data, no subscription or change notification, and no argument completion. DEC-016's answer to question 4 ("no new tools") is about tools and stands.
+2. A module declares them as it declares tools, on lines marked for the pack (`agent_resources`, `agent_prompts`), and the contract is the pack's own file beside the tools' (`app/kernel/http/agent_resources.py`), so the kernel's core does not grow and removing the pack removes it. A module names a kind and an ID; the pack writes and reads the URIs.
+3. What is offered: a project, with its summary prompt; a knowledge base document's text (`rag`); a file's text (`files`). Alternative: more kinds (the assistant's conversations, notifications) and more prompts; an adopter adds them as the how-to says.
+4. The URI is `app://{kind}/{id}`, or `app://orgs/{org_id}/{kind}/{id}`. Alternative: the app's address (`https://…/projects/{id}`), which promises a page that does not exist. Cost of reversal: the pattern of one module, and clients that stored a URI.
+5. A record that is not there for the caller, whatever the reason, is answered alike, and the URI is not repeated (the protocol's example of the error carries the URI in `data`; a URI of another user's record is theirs to name, not ours to repeat).
+6. Documents' and files' texts are a new way out of the app. Their scopes, `knowledge:read` and `file:read`, are not asked for up front and no client holds them until an adopter creates them in Clerk; `project:read` covers a project's resource as it covers `list_projects`. Alternative: ask for them up front (`basic`), so that a first consent covers them. Cost of reversal: one flag each.
+7. A list reads at most 12 pages of the modules' lists a request, 20 entries at most, with a cursor that the server checks but does not sign: a cursor can move a list only within what the token may already read. Alternative: a signed cursor, which needs a key.
+8. A result is at most 64 KiB, as a tool's: a text is cut and says so, and no request reads further; a document gives its first 100 passages and a file its first 200 parts. Alternative: pages of one resource (`?part=`), which the protocol has no field for; an adopter who needs them adds a tool.
+
+## G14 — More formats in `files`
+
+1. In `files`, not a pack of their own: leaving "EPUB" alone out of an app is no adopter's wish, and a format is a few dozen to a few hundred lines. Alternative: a pack per family. Cost of reversal: manifest entries, markers and a check of each.
+2. No older Office (`.doc`, `.xls`, `.ppt`) and no Outlook `.msg`: binary formats that need parsers of their own. Declared as what they are, `POST /files` refuses them (400); sent as `application/octet-stream` (or as `application/vnd.ms-excel`, as Windows calls a `.xls`), they end `unsupported` with `unsupported_type`. Alternative: a converter (LibreOffice) or a library, which is a service or a dependency.
+3. No dependency: the standard library only. Alternative: `ebooklib`, `odfpy`, `striprtf` and the like. Cost of reversal: replace a reader.
+4. Attachments are named and never read: an attachment is a file of its own. Alternative: read each within the message's bounds, with every reader recursing into every other.
+5. An email is read as one only when it is declared `message/rfc822`; the page declares that for `.eml`. Alternative: guess it from header lines, which would take any text that begins with "Subject:" for mail. Cost of reversal: one condition.
+6. An EPUB chapter is labelled by its first heading, else by its number; the table of contents (`nav`, NCX) is not read. Alternative: read them, two more formats to parse; LibreOffice's export, which writes titles as paragraphs, gets numbers until then.
+7. An ODF manifest's document type without declarations is taken off before it is parsed: TextEdit and OpenOffice.org write one, and nothing it names is loaded. This narrows FILE-06's "XML with a document type is refused" for that one file. Alternative: refuse such files (`unsafe_xml`), which fails TextEdit's ODT files. Cost of reversal: three lines.
+8. Text a document hides is read, as a Word file's is (hidden runs); text it deletes (RTF's `\deleted`, ODF's tracked deletions) is not. Alternative: leave hidden text out in every reader.
+9. The bounds are fixed numbers in the readers, not settings: 2,000 chapters, sheets and slides; a chain of fallbacks of 32; a package name of 1,000 characters and a manifest of 10,000 items; RTF groups 500 deep; an email of 500 parts, 30 deep, 2,000,000 lines, messages within messages 5 deep, headers of 20,000 characters and 100 different charsets. Alternative: settings, each passed to the child process.
+10. A ZIP that holds `vbaProject.bin` is `macros` whatever its `mimetype` entry says, and whether or not it holds Office parts: the entry is the file's own claim, and an added one would let a `.docm` in. Alternative: check Office documents only. Cost of reversal: one condition.
+11. A charset that decodes no charset (`unicode_escape`, `raw_unicode_escape`, `punycode`, `idna`) is never used, whether a header or an HTML file's markup names it: it would turn written text into other text. HTML and text files used them before this change. Alternative: keep them for markup. Cost of reversal: one call.
+
 ## G15 — `api-keys`
 
 1. A key only reads, and only the routes that say so take one: the two project lists. Alternative: every read route takes a key; not taken, since each route is then a second door that nobody decided to open, and some reads cost money at a provider. A route is added by one argument and one line of the test that holds the list. There is no route that reads one project, and the pack adds none.
@@ -152,4 +179,5 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 9. `seo`: nothing but production indexed (G10, item 2)?
 10. `first-steps`: is a list on the dashboard what you mean by onboarding, or do you want a wizard that a new account walks through (G11, item 3)?
 11. `import-export`: may every member export what they can list, or only admins (G12, item 6)?
-12. `api-keys`: which routes should take a key besides the two project lists (G15, item 1), should a key ever write (item 2), and should an organization's administrators see and revoke their members' keys (item 3)?
+12. `mcp`: should an agent be able to read documents' and files' texts at all, and should their scopes be asked for at the first consent (G13, items 3 and 6)?
+13. `api-keys`: which routes should take a key besides the two project lists (G15, item 1), should a key ever write (item 2), and should an organization's administrators see and revoke their members' keys (item 3)?

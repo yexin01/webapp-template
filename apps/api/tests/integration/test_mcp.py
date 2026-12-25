@@ -18,6 +18,7 @@ import logging
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
+from urllib.parse import urlsplit  # pack:files
 
 import anyio
 import httpx
@@ -27,6 +28,7 @@ from psycopg import sql
 
 from app.bootstrap import API_TITLE
 from app.kernel.authorization import Access, Permission
+from app.kernel.http.agent_resources import AgentPrompt, AgentResource
 from app.kernel.http.agent_tools import AgentTool
 from app.kernel.http.app import API_VERSION
 from app.kernel.infrastructure.observability import JsonFormatter
@@ -57,6 +59,7 @@ from tests.mcp_client import (
     structured,
     tool_error,
 )
+from tests.rag_helpers import add_text, added  # pack:rag
 
 pytestmark = pytest.mark.db
 
@@ -471,4 +474,119 @@ def test_no_contributed_tool_writes_whatever_it_declares(
         if tool.takes_organization:
             served = structured(call_tool(h.client, token, tool.name, {**arguments, "org_id": ACME}))
             assert isinstance(served, dict), tool.name
+    assert tool_tables(h.database_url) == before
+
+
+# -- Resources and prompts (AGT-09, AGT-10) ----------------------------------------------------------------------------
+
+
+def contributed_resources(h: Harness) -> list[AgentResource]:
+    return [found for contribution in h.container.module_contributions() for found in contribution.agent_resources]
+
+
+def contributed_prompts(h: Harness) -> list[AgentPrompt]:
+    return [found for contribution in h.container.module_contributions() for found in contribution.agent_prompts]
+
+
+def seeded_project(h: Harness, user: str, org: str | None) -> str:
+    path = "/api/v1/projects" if org is None else f"/api/v1/orgs/{org}/projects"
+    response = h.client.post(path, json={"name": "left as it is"}, headers=h.login(user))
+    assert response.status_code == 201, response.text
+    return str(response.json()["id"])
+
+
+# For each kind of resource, what puts one record of the user's own (no org) or of an organization in place and returns
+# its ID; and for each prompt, its arguments from those IDs. The test below fails for a kind or a prompt that has none,
+# so that a module which offers one adds its own.
+SEEDERS: dict[str, Callable[[Harness, str, str | None], str]] = {"projects": seeded_project}
+PROMPT_ARGUMENTS: dict[str, Callable[[dict[str, str]], dict[str, str]]] = {
+    "summarize_project": lambda ids: {"project_id": ids["projects"]},
+}
+# pack:rag:start
+
+
+def seeded_document(h: Harness, user: str, org: str | None) -> str:
+    return added(add_text(h, user, "A seeded document", "Its only words.", org=org))
+
+
+SEEDERS["knowledge"] = seeded_document
+# pack:rag:end
+# pack:files:start
+
+
+def seeded_file(h: Harness, user: str, org: str | None) -> str:
+    base = "/api/v1/files" if org is None else f"/api/v1/orgs/{org}/files"
+    headers = h.login(user)
+    body = {"name": "seeded.txt", "media_type": "text/plain", "size_bytes": 5}
+    created = h.client.post(base, json=body, headers=headers).json()
+    address = urlsplit(created["upload"]["url"])
+    target = f"{address.path}?{address.query}"
+    assert h.client.put(target, content=b"words", headers=created["upload"]["headers"]).status_code == 200
+    file_id: str = created["file"]["id"]
+    assert h.client.post(f"{base}/{file_id}/complete", headers=headers).status_code == 200
+    return file_id
+
+
+SEEDERS["files"] = seeded_file
+# pack:files:end
+
+
+def listed_uris(h: Harness, token: str) -> list[str]:
+    uris: list[str] = []
+    params: dict[str, Any] = {}
+    while True:
+        result = result_of(call(h.client, token, "resources/list", params))
+        uris += [entry["uri"] for entry in result["resources"]]
+        if "nextCursor" not in result:
+            return uris
+        params = {"cursor": result["nextCursor"]}
+
+
+def test_every_contributed_resource_and_prompt_needs_its_scopes_serves_its_caller_and_writes_nothing(
+    make_mcp: Callable[..., Harness], agents: AgentTokenTable
+) -> None:
+    """Each resource and prompt a module contributes, those a module adds later included, is read as an agent reads it,
+    for the user alone and in an organization: its scopes are asked for when the token lacks them, with them it is
+    listed and answers, and no table but those serving a request changes (AGT-05)."""
+    h = make_mcp()
+    h.directory.set(ALICE, [ExternalMembership(ACME, Role.ADMIN)])
+    resources, prompts = contributed_resources(h), contributed_prompts(h)
+    kinds = {resource.kind for resource in resources}
+    assert "projects" in kinds
+    assert kinds <= set(SEEDERS), "a new kind of resource needs a seeder here"
+    names = {prompt.name for prompt in prompts}
+    assert "summarize_project" in names
+    assert names <= set(PROMPT_ARGUMENTS), "a new prompt needs its arguments here"
+    owners = (None, ACME)
+    ids = {org: {kind: SEEDERS[kind](h, ALICE, org) for kind in kinds} for org in owners}
+    h.clock.advance(hours=2)
+    h.container.kernel.outbox.drain()  # nothing of the seeding is left to run while the calls are made
+    before = tool_tables(h.database_url)
+
+    def uri_of(kind: str, org: str | None) -> str:
+        return f"app://{'' if org is None else f'orgs/{org}/'}{kind}/{ids[org][kind]}"
+
+    for resource in resources:
+        for org in owners:
+            uri, organization = uri_of(resource.kind, org), set() if org is None else {ORGS_SCOPE}
+            without = agents.issue(ALICE, scopes=(), orgs=(ACME,))
+            refused = call(h.client, without, "resources/read", {"uri": uri})
+            assert challenged_scopes(refused) == " ".join(sorted({*resource.scopes, *organization})), uri
+            token = agents.issue(ALICE, scopes=(*resource.scopes, ORGS_SCOPE), orgs=(ACME,))
+            [content] = result_of(call(h.client, token, "resources/read", {"uri": uri}))["contents"]
+            assert (content["uri"], content["mimeType"]) == (uri, resource.mime_type), uri
+            assert uri in listed_uris(h, token), uri
+    for prompt in prompts:
+        attached = [scope for resource in resources if resource.kind in prompt.attaches for scope in resource.scopes]
+        scopes = {*prompt.scopes, *attached}
+        for org in owners if prompt.takes_organization else (None,):
+            arguments = PROMPT_ARGUMENTS[prompt.name](ids[org]) | ({} if org is None else {"org_id": org})
+            params = {"name": prompt.name, "arguments": arguments}
+            without = agents.issue(ALICE, scopes=(), orgs=(ACME,))
+            needed = scopes | (set() if org is None else {ORGS_SCOPE})
+            assert challenged_scopes(call(h.client, without, "prompts/get", params)) == " ".join(sorted(needed))
+            token = agents.issue(ALICE, scopes=(*scopes, ORGS_SCOPE), orgs=(ACME,))
+            messages = result_of(call(h.client, token, "prompts/get", params))["messages"]
+            embedded = [m["content"]["resource"]["uri"] for m in messages if m["content"]["type"] == "resource"]
+            assert embedded == [uri_of(kind, org) for kind in prompt.attaches], prompt.name
     assert tool_tables(h.database_url) == before

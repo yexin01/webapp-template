@@ -16,7 +16,20 @@ from pypdf import PdfWriter
 
 from app.modules.files.adapters.extraction import common, extract, office
 from app.modules.files.adapters.extraction.common import Parts, UnreadableError, feed, xml_parser
-from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus, names_no_place
+from app.modules.files.domain import (
+    DOCX,
+    EMAIL,
+    EPUB,
+    ODS,
+    ODT,
+    PPTX,
+    RTF,
+    XLSX,
+    Extraction,
+    FileCode,
+    FileStatus,
+    names_no_place,
+)
 from tests.cpu_budget import within
 from tests.files_documents import (
     R,
@@ -25,16 +38,25 @@ from tests.files_documents import (
     cell_styles,
     docx,
     drawing_paragraph,
+    epub,
+    message,
     number_cell,
+    odf_cell,
+    odf_row,
+    ods,
+    odt,
     paragraph,
     pdf,
     pptx,
     raw_pdf,
+    rtf,
     shared_cell,
     styled_cell,
     table,
     text_box,
+    text_p,
     word_xml,
+    xhtml,
     xlsx,
 )
 
@@ -827,6 +849,23 @@ LARGEST: list[tuple[str, Callable[[], bytes], str, FileCode | None]] = [
         FileCode.NO_TEXT,
     ),
     ("text, combining marks and no letter", lambda: (ACUTE * 4_999_999).encode(), "text/plain", FileCode.NO_TEXT),
+    ("epub, one character", lambda: epub([("c.xhtml", xhtml("<p>" + "a" * 4_900_000 + "</p>"))]), EPUB, None),
+    ("epub, combining marks", lambda: epub([("c.xhtml", xhtml("<p>a" + ACUTE * 4_900_000 + "</p>"))]), EPUB, None),
+    ("opendocument text, one character", lambda: odt(text_p("a" * 4_900_000)), ODT, None),
+    ("opendocument text, combining marks", lambda: odt(text_p("a" + ACUTE * 4_900_000)), ODT, None),
+    ("opendocument spreadsheet, one character", lambda: ods([("S", odf_row(odf_cell("a" * 4_900_000)))]), ODS, None),
+    ("rtf, one character", lambda: rtf("a" * 4_900_000), RTF, None),
+    ("rtf, control words and no text", lambda: rtf("\\a " * 500_000), RTF, FileCode.NO_TEXT),
+    ("rtf, empty groups", lambda: rtf("{}" * 500_000), RTF, FileCode.NO_TEXT),
+    ("rtf, characters by number", lambda: rtf("\\u769?" * 500_000), RTF, FileCode.NO_TEXT),
+    ("email, one character", lambda: message([], "a" * 4_900_000), EMAIL, None),
+    ("email, combining marks", lambda: message([], "a" + ACUTE * 2_000_000), EMAIL, None),
+    (
+        "email, a header of words that never end",
+        lambda: message([("Subject", "=?utf-8?q?" * 2_000)], "a" * 200_000),
+        EMAIL,
+        None,
+    ),
 ]
 
 

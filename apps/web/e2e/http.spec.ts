@@ -34,6 +34,7 @@ for (const path of [
   "/search", // pack:app-search
   "/feature-flags", // pack:feature-flags
   "/first-steps", // pack:first-steps
+  "/import-export", // pack:import-export
   "/api-keys", // pack:api-keys
   "/integrations",
   "/files", // pack:files

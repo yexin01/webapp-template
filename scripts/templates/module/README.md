@@ -11,6 +11,7 @@
 | `__Entity__` | `TimeEntry`: entity and schema name |
 | `__label__` | `time entries`: human-readable plural |
 | `__Label__` | `Time entries`: the label of the module's group in a search | <!-- pack:app-search -->
+| `__Title__` | `Time entries`: the label of the module's rows in a CSV export and import | <!-- pack:import-export -->
 
 The templates follow the projects module, which is the reference
 implementation. When you change a pattern there, change it here too;

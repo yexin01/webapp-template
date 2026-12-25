@@ -194,6 +194,23 @@ def statement_timeout(milliseconds: int) -> Iterator[None]:
 
 
 # pack:app-search:end
+# pack:import-export:start
+# Whether this context must not commit the request transaction early: inside ``keeping_the_request_transaction``.
+_KEPT: contextvars.ContextVar[bool] = contextvars.ContextVar("request_transaction_kept", default=False)
+
+
+@contextmanager
+def keeping_the_request_transaction() -> Iterator[None]:
+    """Run the body with ``release()`` refused (``RuntimeError``): for work that the request transaction must commit all
+    of or none of, such as the rows of an import (CSV-05). A release would commit what was written so far."""
+    token = _KEPT.set(True)
+    try:
+        yield
+    finally:
+        _KEPT.reset(token)
+
+
+# pack:import-export:end
 # How long a thread of the pass after a response waits for a connection, in all: for one of the places the pass may
 # use (``Database.keeping_a_worker_connection_free``) and then in the pool. It is no request thread, so it can wait far
 # longer than the connect timeout: the outcome of a handler that has run is then recorded, and it does not run again.
@@ -811,6 +828,10 @@ class RequestScope:
             raise RuntimeError("release() cannot be called inside a database block.")
         if self.rolled_back:
             raise RuntimeError("The request transaction was rolled back by an earlier error.")
+        # pack:import-export:start
+        if _KEPT.get():
+            raise RuntimeError("release() would commit part of what must be committed as one.")
+        # pack:import-export:end
         try:
             self.commit()
         finally:

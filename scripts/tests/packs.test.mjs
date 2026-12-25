@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "api-keys"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "import-export", "api-keys"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -77,7 +77,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["resend", ["email"], "Transactional email", "Resend"],
       ["llm", [], "Language models: text, tools, embeddings", "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server"],
       ["scrape", ["scraping", "web-scraping"], "Read a web page as Markdown", "The API's own fetcher, or Firecrawl"],
-      ["files", ["uploads", "documents"], "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)", "Any S3-compatible store"],
+      ["files", ["uploads", "documents"], "Upload files straight to storage, read their text (PDF, Office, OpenDocument, EPUB, RTF, email, HTML, text, CSV)", "Any S3-compatible store"],
       ["rag", ["knowledge", "knowledge-base"], "A knowledge base: documents in, passages and cited answers out", "PostgreSQL with pgvector, and the llm pack's models"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
@@ -91,6 +91,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["seo", ["sitemap", "robots", "open-graph"], "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data", "None: the app itself"],
       ["feature-flags", ["flags", "toggles"], "Turn a feature on for one user, one organization or a share of users", "None: the app's own database"],
       ["first-steps", ["onboarding", "getting-started", "checklist"], "A short list of first steps for a new user, taken from the modules", "None: the app's own database"],
+      ["import-export", ["csv", "import", "export"], "Export a module's rows as a CSV file, and import one through the module's own create", "None: the app's own database"],
       ["api-keys", ["api-tokens", "personal-access-tokens"], "Keys that let a program read the app's API", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -116,6 +117,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "None of its own (the llm pack's)",
       "None (APP_BASE_URL)",
+      "None",
       "None",
       "None",
       "None",
@@ -823,6 +825,47 @@ test("first-steps' identifiers match its module, contract, routes, page and name
     "steps_of_the_first_run",
   ]) {
     assert.doesNotMatch(miss, firstSteps, miss);
+  }
+});
+
+test("import-export's identifiers match its module, contract, permissions, routes, page and names, and never an import of code", () => {
+  const importExport = PACKS.find((p) => p.name === "import-export").identifiers;
+  for (const hit of [
+    "from app.modules.import_export.module import ImportExportModule, build_import_export",
+    "IMPORT_EXPORT_MAX_IMPORT_ROWS=1000",
+    "from app.kernel.row_formats import Column, Row, RowFormat",
+    "row_formats=[service.row_format()],",
+    "tests/row_format_rules.py",
+    'ROWS_IMPORT = Permission("rows:import", personal=True, org_roles=ALL_ROLES)',
+    'assert refused == ("403", "rows:export")',
+    '("GET", "/api/v1/row-formats"),',
+    "await api.rowFormats(orgId, { signal });",
+    "await api.exportRows(null, kind, cursor);",
+    "api.importRows.mockReturnValue(never());",
+    "await api.checkImport(orgId, format.kind, chosen.text);",
+    'import { csvBody, rowFile } from "./row-files";',
+    'import { stubModalDialog } from "@/ui/modal-dialog.testing";',
+    '{ href: "/import-export", label: "Import and export" },',
+    "--selection no-import-export",
+    "[the guide](docs/features/import-export.md)",
+  ]) {
+    assert.match(hit, importExport, hit);
+  }
+  for (const miss of [
+    // What every file of code does.
+    'import { render } from "@testing-library/react";',
+    "export default function Page() {",
+    "const exported = await import(path);",
+    "import importlib",
+    "path.resolve(import.meta.dirname)",
+    // Words the other packs and the kernel use.
+    "a CSV file, read as text by the files pack",
+    "the rows of a file of the knowledge base",
+    "row-level security",
+    "a narrow_filter and narrow_files",
+    "exportedRows(null)",
+  ]) {
+    assert.doesNotMatch(miss, importExport, miss);
   }
 });
 

@@ -48,6 +48,21 @@ class PgProjectRepository:
             )
             return [_project(r) for r in cur.fetchall()]
 
+    # pack:mcp:start
+    def get(self, ctx: TenantContext, project_id: UUID) -> Project | None:
+        tenant_sql, params = tenant_filter(ctx)
+        with self._conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"""
+                SELECT {_COLUMNS} FROM app.projects
+                WHERE id = %s AND {tenant_sql}
+                """,  # noqa: S608 - fragments are constants; values are bound parameters
+                [project_id, *params],
+            )
+            row = cur.fetchone()
+        return _project(row) if row else None
+
+    # pack:mcp:end
     # pack:app-search:start
     def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
         """The context's projects whose name holds every word of ``query``: the tenant filter of ``list``, with the

@@ -4,6 +4,7 @@ import { publicEnv } from "../env"; // pack:stripe
 import { eventStream, readAnswer, type AnswerEnd, type AssistantEvent } from "./assistant-stream"; // pack:assistant
 import { PROVIDER_TIMEOUT_MS, REQUEST_TIMEOUT_MS } from "./deadlines";
 import { ApiError } from "./errors";
+import { csvBody, rowFile } from "./row-files"; // pack:import-export
 import type { components, paths } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -846,6 +847,67 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.PUT("/api/v1/first-steps/dismissal", { body: { dismissed } }),
       ),
     // pack:first-steps:end
+    // pack:import-export:start
+    /** The kinds of rows the caller may export or import in this context, with their columns (CSV-01). */
+    rowFormats: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/row-formats", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/row-formats", readInit(readOptions)),
+      ),
+    /** One CSV file of a kind's rows: from the start, or after the file before it, by its cursor (CSV-03). */
+    exportRows: async (
+      orgId: string | null,
+      kind: string,
+      cursor: string | null,
+      readOptions?: ReadOptions,
+    ) => {
+      const query = { cursor: cursor ?? undefined };
+      const request = {
+        ...readInit(readOptions),
+        parseAs: "blob" as const,
+        headers: { Accept: "text/csv" },
+        fetch: transport(timeoutMs, getToken, csvBody),
+      };
+      const settled = await (orgId
+        ? client.GET("/api/v1/orgs/{org_id}/exports/{kind}", {
+            params: { path: { org_id: orgId, kind }, query },
+            ...request,
+          })
+        : client.GET("/api/v1/exports/{kind}", { params: { path: { kind }, query }, ...request }));
+      return rowFile(await send(Promise.resolve(settled)), settled.response.headers, kind);
+    },
+    /** What an import of `text` would do, writing nothing (CSV-05). */
+    checkImport: (orgId: string | null, kind: string, text: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/imports/{kind}/check", {
+              params: { path: { org_id: orgId, kind } },
+              body: { text },
+            })
+          : client.POST("/api/v1/imports/{kind}/check", { params: { path: { kind } }, body: { text } }),
+      ),
+    /**
+     * Imports `text`, every row or none, once for `idempotencyKey` (API-05). A thousand rows take a while: the longer
+     * deadline.
+     */
+    importRows: (orgId: string | null, kind: string, text: string, idempotencyKey: string) => {
+      const header = { "Idempotency-Key": idempotencyKey };
+      return send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/imports/{kind}", {
+              params: { path: { org_id: orgId, kind }, header },
+              body: { text },
+              ...viaProvider,
+            })
+          : client.POST("/api/v1/imports/{kind}", {
+              params: { path: { kind }, header },
+              body: { text },
+              ...viaProvider,
+            }),
+      );
+    },
+    // pack:import-export:end
     // pack:api-keys:start
     /** The caller's keys of the app's API in this context, what may be done with them and what a new one may hold. */
     listApiKeys: (orgId: string | null, readOptions?: ReadOptions) =>

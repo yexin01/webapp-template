@@ -1,6 +1,6 @@
 # Files
 
-Upload files from a page or from your own code, straight to an S3-compatible store (AWS S3, Cloudflare R2, Supabase Storage or another), with a folder on your machine as the mock. The text of a file is read in the background and kept for other modules. Pack `files` (aliases `uploads`, `documents`), requirements FILE-01 to FILE-09 (§10.5 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+Upload files from a page or from your own code, straight to an S3-compatible store (AWS S3, Cloudflare R2, Supabase Storage or another), with a folder on your machine as the mock. The text of a file is read in the background and kept for other modules. Pack `files` (aliases `uploads`, `documents`), requirements FILE-01 to FILE-13 (§10.5 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 **Whoever holds a signed address can use it until it expires** (10 minutes by default). Do not log or share one.
 
@@ -8,7 +8,8 @@ Upload files from a page or from your own code, straight to an S3-compatible sto
 
 - A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry, retry all), see every file with its size and state, read its text, download it, delete it. With `FILES_MODE=disabled` the page says what to set in place of the upload area, offers no download, and keeps what is stored listed.
 - An upload in three steps (declare, send the bytes to the store, complete) under `POST /api/v1/files`, and the same under `/api/v1/orgs/{org_id}/files` in an organization.
-- Text from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files, in labelled parts (pages, sheets, slides, sections).
+- Text from PDF, Word, PowerPoint, Excel, OpenDocument (text, spreadsheet, presentation), EPUB, RTF, email (`.eml`), HTML, text, CSV and JSON files, in labelled parts (pages, sheets, slides, sections, chapters; an email's headers, body and attachments' names).
+- An EPUB gives a part for each chapter, in the order of the book, without the chapters' `<title>`s and the readings written over words (ruby); an OpenDocument file gives what the Word, Excel or PowerPoint reader would (sections; a part for each sheet; `Slide 1`, `Slide 2`, …); an RTF file its text, footnotes and endnotes. An email gives its subject, sender, recipients and date as they are written, its body (the plain text if there is any, else the HTML as text), the messages inside it and the names of its attachments, which are never read.
 - A spreadsheet's cells read as their sheet shows them: a decimal to the 15 digits Excel keeps (`19.99`, not `19.989999999999998`; a formula's total `1072.11`, not `1072.1100000000001`), and a date, a time or a percentage by the cell's style (`2026-12-31`, `14:30`, `2.5%`), in either of Excel's calendars.
 - `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted` for your own modules.
 - A file that cannot be read (`unsupported` or `failed`) tells the person who uploaded it: a notice of the kind `files.file_failed`, "A file could not be read", with the name and the reason in the page's words, that links to `/files`. A file that is read tells nobody: it takes seconds, and its page shows it. The notice goes through the kernel's `Notifier` port (`app/kernel/notices.py`), so an app that stores no notices tells nobody.
@@ -111,7 +112,7 @@ Idempotency-Key: <a new UUID for each file>
 {"name": "notes.txt", "media_type": "text/plain", "size_bytes": 17}
 ```
 
-`name` has at most 255 characters and no path, control or invisible character. `media_type` is one of the types text can be read from, or `application/octet-stream` when the browser does not know it. `size_bytes` is exactly how many bytes will be sent. The answer (`201`):
+`name` has at most 255 characters and no path, control or invisible character. `media_type` is one of the types text can be read from, or `application/octet-stream` when the browser does not know it. An email has no bytes that say it is one: declare `message/rfc822`, or it is read as the plain text it is (the page does this for a `.eml` file). `size_bytes` is exactly how many bytes will be sent. The answer (`201`):
 
 ```json
 {
@@ -224,8 +225,12 @@ files:
   apps/api/app/modules/files/adapters/disabled.py
   apps/api/app/modules/files/adapters/extraction/__init__.py
   apps/api/app/modules/files/adapters/extraction/common.py
+  apps/api/app/modules/files/adapters/extraction/eml.py
+  apps/api/app/modules/files/adapters/extraction/epub.py
   apps/api/app/modules/files/adapters/extraction/office.py
+  apps/api/app/modules/files/adapters/extraction/opendocument.py
   apps/api/app/modules/files/adapters/extraction/pdf.py
+  apps/api/app/modules/files/adapters/extraction/rtf.py
   apps/api/app/modules/files/adapters/extraction/text.py
   apps/api/app/modules/files/adapters/extractor.py
   apps/api/app/modules/files/adapters/local.py
@@ -248,6 +253,7 @@ tests:
   apps/api/tests/unit/test_files_domain.py
   apps/api/tests/unit/test_files_extraction.py
   apps/api/tests/unit/test_files_extractor.py
+  apps/api/tests/unit/test_files_formats.py
   apps/api/tests/unit/test_files_local.py
   apps/api/tests/unit/test_files_probe.py
   apps/api/tests/unit/test_files_s3.py
@@ -317,7 +323,7 @@ Around the files, do what the index lists under [What the template does around e
 1. `POST /files` checks the name, the declared type and size, the user's rate (a minute and a day), the number of uploads under way and the owner's quota, stores a `pending` row and signs an address for a **staging** key, fixed to that size and type.
 2. The browser sends the bytes to the store. They never pass through the API: the platform limits a request body to 4.5 MB.
 3. `POST /files/{id}/complete` compares what arrived with what was declared and copies exactly that object, conditional on its ETag, to a new final key that no signed address can write, as `application/octet-stream` with `Content-Disposition: attachment` (the declared type stays in the row). An address still valid cannot change the file, and two completions make one file.
-4. The completion records `files.uploaded`; its handler reads the file in a child process (no settings or secrets in its environment, killed after `FILES_EXTRACT_SECONDS`, memory-limited where the system can) and stores the text in parts. The type comes from the bytes. Where no child can be started the file is retried and ends as `processing_failed`: it stays stored and can be downloaded.
+4. The completion records `files.uploaded`; its handler reads the file in a child process (no settings or secrets in its environment, killed after `FILES_EXTRACT_SECONDS`, memory-limited where the system can) and stores the text in parts. The type comes from the bytes, but for an email, which is text that its declared type names. Where no child can be started the file is retried and ends as `processing_failed`: it stays stored and can be downloaded.
 5. A file that ends as `unsupported` or `failed`, by the reader or because the sweep found its processing dead, records `files.file_failed` in the same transaction, so that a crash loses neither the state nor the telling of it. That handler reads the row again and tells the uploader, with the event's ID in the notice's key. A file deleted by then, or whose uploader's account is deleted, tells nobody.
 6. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it after the response, on a place for slow events; reading an upload clears a few deletions that are due; and the daily job `sweep-files` deletes what is left, batch after batch, with the uploads nobody completed.
 
@@ -367,6 +373,19 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | The object replaced between the check and the copy | Not taken | `integration/test_files_api.py`: `test_an_object_replaced_between_the_check_and_the_copy_is_not_taken` |
 | Completing twice | One completion | `integration/test_files_api.py`: `test_completing_twice_is_one_completion` |
 | A hostile document: a bomb, entity expansion, a macro | `unsupported` or `failed` with a code, within the bounds | `unit/test_files_extraction.py`: `test_a_zip_bomb_stops_at_the_decompression_bound`, `test_xml_with_a_document_type_or_entities_is_refused`, `test_a_macro_document_is_unsupported` |
+| A ZIP that says it is an EPUB or OpenDocument file and also holds Word parts | The `mimetype` entry decides; a `vbaProject.bin` anywhere in a ZIP makes it `macros`, whatever the entry says | `unit/test_files_formats.py`: `test_a_zip_with_an_epub_mimetype_and_office_parts_is_an_epub`, `test_a_zip_of_another_mimetype_is_read_as_the_office_document_it_holds`, `test_a_package_with_office_macros_is_refused_whatever_its_mimetype_says` |
+| An EPUB chapter's `<title>`, CDATA sections, prefixed names and ruby | The title is no words of the book (a page of pictures has none); CDATA reads as its text, a prefixed name as its local name; the readings over words are left out | `unit/test_files_formats.py`: `test_the_title_of_a_document_of_a_book_is_no_part_of_its_words`, `test_a_chapter_is_read_as_the_xhtml_it_is`, `test_a_heading_of_a_book_is_read_without_the_readings_over_it` |
+| An EPUB that encrypts anything but its fonts (DRM) | `unsupported` with `encrypted`; obfuscated fonts are no obstacle | `unit/test_files_formats.py`: `test_a_book_that_encrypts_anything_but_its_fonts_is_encrypted`, `test_encrypted_data_that_names_no_file_is_encrypted` |
+| An EPUB whose spine names a file that is not there or leads out of the book, or one file twice | `failed` with `damaged`; a file is read once | `unit/test_files_formats.py`: `test_a_spine_that_names_a_file_the_book_does_not_hold_is_damaged`, `test_the_same_document_named_twice_is_read_once` |
+| An EPUB of more than 2,000 chapters, a manifest longer than any archive holds, a chain of stand-ins that goes on or round | `too_large`; a chain is followed 32 items | `unit/test_files_formats.py`: `test_a_book_of_more_chapters_than_any_has_is_too_large`, `test_a_manifest_that_lists_more_than_an_archive_can_hold_is_too_large`, `test_a_long_chain_of_fallbacks_is_followed_only_so_far`, `test_a_fallback_chain_that_goes_round_ends` |
+| An OpenDocument file with a password or with macros, and one written as a single XML file (`.fodt`) | `encrypted`, `macros`; a single XML file declared as itself is refused at `POST /files`, and sent as `application/octet-stream` it is `unsupported_type` | `unit/test_files_formats.py`: `test_an_opendocument_file_with_a_password_is_encrypted`, `test_an_opendocument_file_with_macros_is_unsupported`, `test_a_flat_opendocument_file_is_unsupported`, `test_what_is_not_read_is_refused_under_its_own_type_and_unsupported_under_none` |
+| A sheet with rows or cells repeated by the million | Read as often as they are shown, and counted before they are made | `unit/test_files_formats.py`: `test_repeated_cells_and_rows_are_read_as_often_as_they_are_shown`, `test_repeats_past_the_character_bound_stop_early` |
+| RTF with binary data, a code page Python does not have, a group that never closes, a megabyte of braces | The data is passed over; read as Windows-1252; `damaged` | `unit/test_files_formats.py`: `test_binary_data_is_passed_over_as_it_is_written`, `test_bytes_are_read_in_the_code_page_of_the_document`, `test_a_group_that_never_closes_is_damaged` |
+| An email with no body, only HTML, a charset that is wrong, headers folded over a thousand lines | Its headers; the HTML as text; read as UTF-8 or Windows-1252; on one line | `unit/test_files_formats.py`: `test_an_email_without_a_body_is_its_headers`, `test_the_body_is_the_plain_text_if_there_is_any_else_the_html`, `test_a_body_is_read_in_the_charset_that_is_named_when_it_can_be`, `test_a_header_folded_over_a_thousand_lines_is_read_in_one_line`, `test_the_title_of_an_html_body_is_no_part_of_it` |
+| A charset, named in a header or in markup, that is none (`unicode_escape`, `punycode`), a parameter written in both forms of RFC 2231, a transfer encoding with white space after it | The charset is not used; the parameter is passed over, and the rest is read; the body is decoded | `unit/test_files_formats.py`: `test_a_charset_named_in_markup_is_one_that_reads_text`, `test_a_parameter_written_in_both_forms_of_rfc_2231_is_passed_over`, `test_a_header_value_is_kept_without_the_white_space_around_it` |
+| An email with attachments, one of them an email | Named, never read; an email within an email is read, to 5 deep | `unit/test_files_formats.py`: `test_attachments_are_named_and_never_read`, `test_an_email_that_is_attached_is_named_and_not_read`, `test_messages_inside_messages_are_read_to_a_bound` |
+| An encrypted email (PGP/MIME, S/MIME), a clear-signed one (`multipart/signed`), and one signed opaquely (`application/pkcs7-mime`, `smime-type=signed-data`) | `encrypted`; read; its headers and the name of the signed part, since the words are inside the signature | `unit/test_files_formats.py`: `test_an_encrypted_email_is_encrypted_and_a_signed_one_is_read`, `test_a_message_signed_with_its_words_inside_the_signature_is_named_and_not_read` |
+| A file made to take work out of proportion to its size | Read in time that grows with it. In HTML (files, EPUB chapters, email bodies), tags and comments that never end take time that grows with the square on older 3.12 releases (3.12.7 measured; 3.12.13 is linear), up to the time bound (`too_slow`) | `unit/test_files_formats.py`: `test_an_encryption_file_nested_on_itself_is_looked_at_once`, `test_a_body_under_many_alternatives_is_looked_at_once`, `test_a_file_has_only_so_many_charsets_looked_up`, `test_a_number_that_names_no_code_page_is_not_looked_up` |
 | A PDF whose character map is built to take memory | `too_large`. pypdf counts a map's entries before it splits a line (7.2) or cuts the map at every `<` (7.3.1) | `unit/test_files_extraction.py`: `test_a_line_of_millions_in_a_character_map_is_not_split_whole`, `test_a_character_map_is_counted_before_it_is_cut` |
 | A PDF over 75 MB with a broken cross-reference table | `failed`: pypdf repairs a table only up to 75 MB, so the file is damaged or too large, by how its table is broken. Only `FILES_MAX_BYTES` above 75,000,000 lets such a file in | `unit/test_files_extraction.py`: `test_a_pdf_without_its_table_is_repaired_only_up_to_75_mb` |
 | Memory that runs out while a file is read, also where a library catches it and goes on | `too_large`, never read with a part missing. On Linux so is a reading that came within 4 MiB of its memory limit, whether or not anything said so | `unit/test_files_extractor.py`: `test_memory_that_runs_out_and_is_caught_is_still_too_large`; on Linux `test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large` and `test_a_reading_that_came_to_the_memory_limit_is_too_large_though_nothing_was_raised` |
@@ -386,7 +405,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 ## Extend it
 
 - **Another store:** any S3-compatible one needs no code. A different kind: a class with the methods of `FileStore` (`ports.py`), a mode or a provider setting in `settings.py`, and a branch in `_store` in `module.py`, where `describe` and the closing at shutdown know the S3 store alone. The browser sends to it with a `PUT` and the headers `upload_url` gives (`UploadTarget` in `routes.py`); name its origin in `NEXT_PUBLIC_FILES_ORIGIN`.
-- **Another file type:** its declared type in `DECLARED_TYPES` (`domain.py`), a reader in `adapters/extraction/` and its branch in `extract` (that folder's `__init__.py`), which chooses by the file's bytes, not by the declared type, with hostile-file tests.
+- **Another file type:** its declared type in `DECLARED_TYPES` (`domain.py`), a reader in `adapters/extraction/` and its branch in `extract` (that folder's `__init__.py`), which chooses by the file's bytes, not by the declared type (an email, which has none that say what it is, is the exception), with hostile-file tests. A browser names some files by another type than the API knows: `declaredType` in the web's `features/files/upload-queue.ts`.
 - **Another limit:** a setting in `settings.py` with its line in `.env.example`, passed to `FileLimits` in `module.py`, and the check in `service.py` before the address is signed.
 - **Using files elsewhere:** subscribe to `FileReady` and read with `FileService.read_text` in your handler.
 
@@ -402,10 +421,12 @@ The defaults bound one file to 20 MB, one owner to 1 GB, and one user to 50 uplo
 - A `POST /files` answered again from the idempotency store does not sign a new address: it can have expired, and the client then asks for a new upload, as the page does.
 - Deleting an account in Clerk only marks the user deleted, as for projects (DEC-004): their files, texts and objects stay until an operator erases the row.
 - It does not preview files (no images, no PDF viewer) and does not read the text of scans.
+- It does not read the older binary formats (`.doc`, `.xls`, `.ppt`), OpenDocument drawings, templates and single XML files (`.fodt`), or Outlook's `.msg`: declared as itself, such a file is refused at `POST /files` (400); sent as `application/octet-stream` (or as `application/vnd.ms-excel`, as Windows calls a `.xls`), it ends `unsupported` with `unsupported_type`. It does not read an email's attachments (upload each as a file of its own), the pictures and drawings of an EPUB, or the headers, footers and comments of a document.
+- A chapter of an EPUB is labelled by its first heading (`h1` to `h6`), else `Chapter N`: the book's table of contents is not read, so a book whose titles are styled paragraphs (LibreOffice's export is one) gets numbers.
 - It does not resume an upload after the page is closed, and does not split a large file into parts.
 - The page warns before leaving during an upload, but not before the browser's Back button or a switch of organization.
 - The API does not tell the page the size limit, so a file that is too large is refused when it is declared, not when it is chosen.
 
 ## Evidence
 
-On 2026-12-22, on one machine: the API's tests and the web app's tests of the feature (`local`; the S3 adapter `mocked`, against a loopback stub that checks its signatures and AWS's published examples). The notice of a file that cannot be read: `local`, with the port stood in for in `test_files_notices.py`. The page was exercised in a browser against the mock store (`local`). **No store was called** (a live check is `NOT RUN`): AWS, R2, Supabase Storage and MinIO are **NOT VERIFIED**, their CORS rules included.
+On 2026-12-22, on one machine: the API's tests and the web app's tests of the feature (`local`; the S3 adapter `mocked`, against a loopback stub that checks its signatures and AWS's published examples). The notice of a file that cannot be read: `local`, with the port stood in for in `test_files_notices.py`. The page was exercised in a browser against the mock store (`local`). On 2026-12-25 the readers of EPUB, OpenDocument, RTF and email were tested with documents the tests make (`local`), and tried once on files written on one machine by LibreOffice 26.8 (ODT, ODS, ODP, RTF, EPUB), by macOS's `textutil` (ODT, RTF) and by Python's `email` package (`.eml`); no file from Microsoft Office, an e-book shop or a mail program was read (`NOT RUN`). **No store was called** (a live check is `NOT RUN`): AWS, R2, Supabase Storage and MinIO are **NOT VERIFIED**, their CORS rules included.

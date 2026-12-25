@@ -374,6 +374,74 @@ describe("api client", () => {
     expect(await change.text()).toBe(JSON.stringify({ dismissed: true }));
   });
   // pack:first-steps:end
+  // pack:import-export:start
+  it.each([
+    ["the caller's own", null, "/api/v1"],
+    ["an organization's", "org_1", "/api/v1/orgs/org_1"],
+  ])("sends %s import with its file as text, and the import with its key", async (_whose, orgId, base) => {
+    const fetchMock = mockFetch(200, { created: 1 });
+    const client = createApiClient(async () => "t");
+
+    await client.rowFormats(orgId);
+    await client.checkImport(orgId, "projects", "name\r\nApollo\r\n");
+    await client.importRows(orgId, "projects", "name\r\nApollo\r\n", "key-12345678");
+
+    expect(requestedUrls).toEqual([
+      `${base}/row-formats`,
+      `${base}/imports/projects/check`,
+      `${base}/imports/projects`,
+    ]);
+    const sent = requestedUrls.map((_url, index) => sentRequest(fetchMock, index));
+    expect(sent.map((request) => request.method).join(" ")).toBe("GET POST POST");
+    expect(await sent[1]!.text()).toBe(JSON.stringify({ text: "name\r\nApollo\r\n" }));
+    expect(sent[1]!.headers.get("Idempotency-Key")).toBeNull();
+    expect(sent[2]!.headers.get("Idempotency-Key")).toBe("key-12345678");
+    expect(await sent[2]!.text()).toBe(JSON.stringify({ text: "name\r\nApollo\r\n" }));
+  });
+
+  it("reads an export as a file, with its name and the next file's cursor", async () => {
+    const fetchMock = vi.fn<(request: Request) => Promise<Response>>().mockImplementation(
+      async () =>
+        new Response("\uFEFFname\r\n", {
+          status: 200,
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": 'attachment; filename="projects-2026-06-01.csv"',
+            link: '</api/v1/orgs/org_1/exports/projects?cursor=c2>; rel="next"',
+          },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const file = await createApiClient(async () => "t").exportRows("org_1", "projects", "c1");
+
+    expect(requestedUrls).toEqual(["/api/v1/orgs/org_1/exports/projects?cursor=c1"]);
+    expect(sentRequest(fetchMock).headers.get("accept")).toBe("text/csv");
+    expect(file.name).toBe("projects-2026-06-01.csv");
+    expect(file.nextCursor).toBe("c2");
+    // Saved as it came: its bytes, the byte order mark of UTF-8 first.
+    expect([...new Uint8Array(await file.content.arrayBuffer())]).toEqual([
+      0xef, 0xbb, 0xbf, 0x6e, 0x61, 0x6d, 0x65, 0x0d, 0x0a,
+    ]);
+  });
+
+  it("takes an export's refusal as the API's error, and a page that is no CSV as no file", async () => {
+    mockFetch(429, { status: 429, code: "RATE_LIMITED", detail: "Too many requests." });
+    await expect(createApiClient(async () => "t").exportRows(null, "projects", null)).rejects.toMatchObject({
+      status: 429,
+      code: "RATE_LIMITED",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response("<p>proxy</p>", { status: 200, headers: { "content-type": "text/html" } }),
+      ),
+    );
+    await expect(createApiClient(async () => "t").exportRows(null, "projects", null)).rejects.toMatchObject({
+      status: 200,
+    });
+  });
+  // pack:import-export:end
 
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
@@ -1191,6 +1259,10 @@ describe("api client", () => {
         (api, readOptions) => api.appSearch("org_1", { query: "ab", limit: 5 }, readOptions),
       ],
       // pack:app-search:end
+      // pack:import-export:start
+      ["rowFormats", (api, readOptions) => api.rowFormats(null, readOptions)],
+      ["rowFormats of an organization", (api, readOptions) => api.rowFormats("org_1", readOptions)],
+      // pack:import-export:end
     ];
     const api = () => createApiClient(async () => "t", { timeoutMs: 5_000 });
     /**
@@ -1213,6 +1285,24 @@ describe("api client", () => {
       expectAbort(await pending);
     });
 
+    // pack:import-export:start
+    // An export answers with a file, not JSON, so it has no row in the list above.
+    it.each([
+      ["exportRows", null],
+      ["exportRows of an organization", "org_1"],
+    ])("%s stops when the caller aborts it, and rejects as an abort", async (_name, orgId) => {
+      const fetchMock = fetchAnswering("never");
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      const pending = api()
+        .exportRows(orgId, "projects", "c2", { signal: controller.signal })
+        .catch((e: unknown) => e);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      controller.abort();
+      expectAbort(await pending);
+    });
+
+    // pack:import-export:end
     it("rejects with the reason the caller gave, never as a network failure", async () => {
       vi.stubGlobal("fetch", fetchAnswering("never"));
       for (const reason of [new Error("Superseded by a newer read."), "navigated away"]) {
@@ -1501,6 +1591,16 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"setNotificationPreference">>().toEqualTypeOf<Schemas["NotificationPreference"]>();
     // pack:notifications:end
     expectTypeOf<Result<"appSearch">>().toEqualTypeOf<Schemas["AppSearchResponse"]>(); // pack:app-search
+    // pack:import-export:start
+    expectTypeOf<Result<"rowFormats">>().toEqualTypeOf<Schemas["RowFormatList"]>();
+    expectTypeOf<Result<"exportRows">>().toEqualTypeOf<{
+      content: Blob;
+      name: string;
+      nextCursor: string | null;
+    }>();
+    expectTypeOf<Result<"checkImport">>().toEqualTypeOf<Schemas["ImportCheck"]>();
+    expectTypeOf<Result<"importRows">>().toEqualTypeOf<Schemas["ImportResult"]>();
+    // pack:import-export:end
     // pack:api-keys:start
     expectTypeOf<Result<"listApiKeys">>().toEqualTypeOf<Schemas["ApiKeyList"]>();
     expectTypeOf<Result<"createApiKey">>().toEqualTypeOf<Schemas["ApiKeyCreated"]>();
@@ -1548,6 +1648,12 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
       [orgId: string | null, body: Schemas["AppSearchRequest"], readOptions?: ReadOptions]
     >();
     // pack:app-search:end
+    // pack:import-export:start
+    expectTypeOf<Args<"rowFormats">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"exportRows">>().toEqualTypeOf<
+      [orgId: string | null, kind: string, cursor: string | null, readOptions?: ReadOptions]
+    >();
+    // pack:import-export:end
     expectTypeOf<Args<"textLanguages">>().toEqualTypeOf<[readOptions?: ReadOptions]>(); // pack:nlp
     expectTypeOf<Args<"listApiKeys">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>(); // pack:api-keys
     expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();

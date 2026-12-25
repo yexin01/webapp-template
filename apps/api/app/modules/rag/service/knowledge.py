@@ -72,6 +72,7 @@ from app.modules.rag.domain import (
     content_hash,
     embedded_text,  # pack:rerank
     fused,
+    joined,  # pack:mcp
     keep_citations,
     may_delete,
     may_delete_any,
@@ -93,6 +94,10 @@ _NOTHING_READ = (  # of a page that was cut before its text was reached: whether
     "None of this page's text could be read, so it cannot be added. It is too large, or reading it took too long."
 )
 _EMPTY_ANSWER = "The model gave no answer. Try again."
+# pack:mcp:start
+# The most passages of a document that its agent resource reads (AGT-09): more than a result holds.
+_PASSAGES_READ = 100
+# pack:mcp:end
 _NO_TIME = "The search took so long that no time was left to write an answer. Try again."
 _TOO_SLOW = "The answer took too long to write. A narrower question may fit."
 
@@ -186,6 +191,18 @@ class KnowledgeService:
             document = self._found(t, ctx, document_id)
         return self._presented(ctx, document)
 
+    # pack:mcp:start
+    def text(self, ctx: TenantContext, document_id: UUID) -> tuple[Document, str, bool]:
+        """A document as ``get`` returns it, the text of its first passages as it was cut, and whether more follow
+        (AGT-09). Only a ready document has a text: the search reads no other."""
+        document = self.get(ctx, document_id)
+        if document.status is not DocumentStatus.READY:
+            return document, "", False
+        with self._tx.as_tenant(ctx) as t:
+            passages = t.repo.first_passages(ctx, document_id, _PASSAGES_READ + 1)
+        return document, joined(passages[:_PASSAGES_READ]), len(passages) > _PASSAGES_READ
+
+    # pack:mcp:end
     def add_text(self, ctx: TenantContext, title: str, text: str) -> tuple[Document, bool]:
         """Add a typed text. Returns the document, and whether the knowledge base held it already (RAG-02)."""
         authorize(ctx, KNOWLEDGE_ADD)

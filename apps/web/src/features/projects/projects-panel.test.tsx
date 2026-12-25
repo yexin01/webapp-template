@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { CLERK_LOAD_BACKSTOP_MS } from "@/lib/use-resource";
+import { stubModalDialog } from "@/ui/modal-dialog.testing"; // pack:import-export
 
 import { ProjectsPanel } from "./projects-panel";
 
@@ -11,6 +12,11 @@ const api = vi.hoisted(() => ({
   listProjects: vi.fn(),
   createProject: vi.fn(),
   deleteProject: vi.fn(),
+  // pack:import-export:start
+  rowFormats: vi.fn(),
+  checkImport: vi.fn(),
+  importRows: vi.fn(),
+  // pack:import-export:end
 }));
 // What Clerk says. The panel takes the tenant from it and nothing else: the role is there to be ignored.
 const clerk = vi.hoisted(() => ({
@@ -58,6 +64,7 @@ beforeEach(() => {
   api.listProjects.mockReset().mockResolvedValue(listing([project("p1", "Alpha")], "c2"));
   api.createProject.mockReset();
   api.deleteProject.mockReset();
+  api.rowFormats.mockReset().mockResolvedValue({ formats: [] }); // pack:import-export
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 
@@ -806,3 +813,42 @@ describe("words written right to left (Hebrew, Arabic)", () => {
     expect(screen.getByLabelText("New project name")).toHaveAttribute("dir", "auto");
   });
 });
+// pack:import-export:start
+
+describe("projects panel import and export (CSV-05)", () => {
+  it("offers both as the API says, and reads its list again after an import", async () => {
+    stubModalDialog();
+    api.rowFormats.mockResolvedValue({
+      formats: [
+        {
+          kind: "projects",
+          label: "Projects",
+          columns: [{ name: "name", type: "string", required: true, exported_only: false }],
+          can: { export: true, import: true },
+        },
+      ],
+      max_import_rows: 1_000,
+      max_export_rows: 10_000,
+    });
+    api.checkImport.mockResolvedValue({
+      rows: 1,
+      delimiter: ",",
+      columns_ignored: [],
+      error_count: 0,
+      errors: [],
+    });
+    api.importRows.mockResolvedValue({ kind: "projects", created: 1 });
+    await renderPanel();
+    expect(await screen.findByRole("button", { name: "Export CSV: Projects" })).toBeEnabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Import CSV: Projects" }));
+    await userEvent.upload(screen.getByLabelText("CSV file"), new File(["name\r\nBeta\r\n"], "p.csv"));
+    api.listProjects.mockResolvedValue(listing([project("p2", "Beta")]));
+    await userEvent.click(await screen.findByRole("button", { name: "Import 1 row" }));
+
+    expect(await screen.findByText("Beta")).toBeInTheDocument();
+    expect(screen.getByText("Imported 1 row.")).toBeInTheDocument();
+    expect(api.listProjects).toHaveBeenLastCalledWith(null, null, aSignal);
+  });
+});
+// pack:import-export:end
