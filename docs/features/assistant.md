@@ -43,7 +43,7 @@ The personal paths start with `/api/v1/assistant`, an organization's with `/api/
 |---|---|
 | `GET …/conversations?limit=&cursor=` | `{items, next_cursor, can: {use}, available}`, newest first |
 | `POST …/conversations` (`Idempotency-Key` optional) | `201` and the conversation; no body |
-| `GET …/conversations/{id}` | `{id, title, created_at, updated_at}`; the title is the first line of the first message |
+| `GET …/conversations/{id}` | `{id, title, created_at, updated_at}`; the title is the first line of the first message in which something can be seen, cut at 100 characters |
 | `DELETE …/conversations/{id}` | `204`; its messages go with it |
 | `GET …/conversations/{id}/messages?limit=&cursor=` | `{items, next_cursor, can: {use}}`, newest first |
 | `POST …/conversations/{id}/messages` | `{"id": <UUID you choose>, "text": <1 to 20,000 characters>}`; the answer as `text/event-stream` |
@@ -102,15 +102,14 @@ Send the same `id` again when you do not know whether the message arrived: it is
 
 ### From another module, or a job
 
-The same loop, without HTTP. The caller reads the events to the end:
+The same loop, without HTTP. The assistant publishes no `api.py` yet, and `tests/architecture/test_modules.py` refuses a module that imports anything else of another: before one of yours uses it, add `apps/api/app/modules/assistant/api.py` that re-exports `ConversationService`, `RunService`, `RunCompleted` and `RunFailed`. The caller reads the events to the end:
 
 ```python
 import threading
 from uuid import uuid4
 
 from app.kernel.tenancy import TenantContext
-from app.modules.assistant.domain import RunCompleted, RunFailed
-from app.modules.assistant.service import ConversationService, RunService
+from app.modules.assistant.api import ConversationService, RunCompleted, RunFailed, RunService
 
 
 def ask(conversations: ConversationService, runs: RunService, ctx: TenantContext, question: str) -> str:
@@ -194,10 +193,10 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/assistant/routes.py` | `AuthDeps`, `requires`, `errors`, the idempotency dependencies, the page cursors, FastAPI with `starlette` and `anyio` | Your router: `run = runs.prepare(ctx, conversation_id, message_id, text)`, then `runs.events(run, stop)` read on a thread of its own into a queue that the response sends as server-sent events, with pings and a deadline. `stop` is a `threading.Event`: set it when the client goes, and for every run at shutdown. If the thread never starts, call `runs.abandon(run)`, or its place stays taken and its two messages stay |
+| `modules/assistant/routes.py` | `AuthDeps`, `requires`, `errors`, the idempotency dependencies, the page cursors, FastAPI with `starlette` and `anyio` | Your router: `run = runs.prepare(ctx, conversation_id, message_id, text)`, then `runs.events(run, stop)` read on a thread of its own into a queue that the response sends as server-sent events, with pings and a deadline. `stop` is a `threading.Event`: set it when the client goes, and for every run at shutdown. If the thread never starts, call `runs.abandon(run)`, or its place stays taken and its two messages stay. The other routes call `ConversationService` (`list`, `create`, `get`, `delete`, `messages`); both lists answer `can.use`, and the list of conversations `available` (`runs.available`), which the page of this pack offers by |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | `modules/assistant/module.py` | `Kernel`, `Contribution`, `AuthDeps` | `ConversationService(tx, clock, run_seconds)` and `RunService(tx, language_model, lambda: [*your_tools], limiter, clock, RunLimits(max_steps=…, run_seconds=…, runs_per_minute=…, max_concurrent=…, instructions=…))`, where `language_model` is the `LanguageModelService` of the `llm` list, [with its meter and limits](llm.md#take-it-elsewhere): one built from a model alone lets the assistant spend with no budget of a day |
-| `modules/assistant/adapters.py` with `supabase/migrations/20261222000300_assistant.sql` | psycopg, `keyset_filter` of `kernel/infrastructure/tenant_sql.py`, the template's roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` giving an object with `repo` (the methods of `ConversationRepository` in `ports.py`), `lock_my_role(org_id)` and `audit(entry)`. Each row's owner is checked in every query and by row-level security |
+| `modules/assistant/adapters.py` with `supabase/migrations/20261222000300_assistant.sql` | psycopg, `keyset_filter` of `kernel/infrastructure/tenant_sql.py`, the template's roles, `app.ctx_*()` functions and the tables `app.users`, `app.organizations` and `app.organization_memberships` | `tx.as_tenant(ctx)` giving an object with `repo` (the methods of `ConversationRepository` in `ports.py`), `lock_my_role(org_id)` and `audit(entry)`. Each row's owner is checked in every query and by row-level security |
 | `modules/assistant/settings.py` | `CoreSettings`, `Reservation` | Your configuration with the same `assistant_*` fields |
 | `modules/assistant/tools.py` (the tool that tells the time) | `StrictInput` through `kernel/http/schemas.py` | Copy it, and import `StrictInput` from `app.kernel.strict_input` |
 | `modules/*/tools.py`, of the other modules | Each is over the service of its own module | Nothing, unless you take that module: its guide says what to give. `modules/projects/tools.py` is an example over the template's projects |
@@ -311,7 +310,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 
 - **Another tool:** in your module's `tools.py`, a function that returns `ModelTool`s, as `apps/api/app/modules/projects/tools.py` does, and `model_tools=build_model_tools(service)` in the module's `Contribution`. `pnpm new:module` writes both. The rules, and `opens` for a tool that requests an address: [Adding a tool for the assistant](../architecture.md#adding-a-tool-for-the-assistant). A tool only reads, never repeats an argument in its result (test it with `assert_never_repeats_arguments`, `tests/model_tool_rules.py`), and leaves `untrusted` true (the default) unless nothing in its result is anyone's writing. One whose result comes from documents names them with `documents=`, a function of what `run` returned that gives their titles, best first (`documents=lambda found: [passage.title for passage in found.passages]`), and the chat shows them with the answer.
 - **Change what the model is told:** `ASSISTANT_INSTRUCTIONS` adds to the built-in rules; those are `_INSTRUCTIONS` in `service/prompt.py`. Keep the sentences about tools and their data: they are part of the defence against text that carries instructions.
-- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `RunService.prepare` before the message is stored.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, a field of `RunLimits` that `module.py` fills from it, and the check in `RunService.prepare` before the message is stored.
 - **A tool that changes something** needs the user's confirmation first, which the assistant does not have: build that before adding such a tool.
 
 ## Limits and cost
