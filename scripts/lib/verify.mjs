@@ -41,6 +41,10 @@ error, a failed preflight check, or every selected step skipped: that is NOTHING
 fails when its runner reports no passed test, even with exit status 0.
 Where GITHUB_STEP_SUMMARY names a file (GitHub Actions does), the table is also appended to it as Markdown.
 
+Run one gate at a time on a machine. A run starts up to 4 pytest workers (PYTEST_XDIST_AUTO_NUM_WORKERS lowers
+that), vitest's own workers, the type checkers and a build, and the API tests of every checkout share one database
+server: several runs at once can exhaust memory and fail timing tests that pass alone.
+
   --job <name>   run one CI job: api, web, secrets, or supabase (repeatable; default: api, web, secrets)
   --quick        only lint, format, types and the API and web tests (pnpm verify:quick)
   --no-db        allow the database tests not to run (without it, an unreachable PostgreSQL is an error)
