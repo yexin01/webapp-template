@@ -10,12 +10,23 @@ apart. The read's deadline holds here too.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
 from app.kernel.text import one_line, visible
 from app.kernel.web_address import web_address
-from app.modules.scrape.adapters.page_tree import BLOCKS, HEADINGS, SPACE, Clock, Node, Tree, measure, names, walk
+from app.modules.scrape.adapters.page_tree import (
+    BLOCKS,
+    HEADINGS,
+    LISTS,
+    SPACE,
+    Clock,
+    Node,
+    Tree,
+    measure,
+    names,
+    walk,
+)
 from app.modules.scrape.domain import (
     MAX_LINKS,
     MAX_MARKDOWN,
@@ -56,7 +67,6 @@ _CODE_EDGE = "\x01"
 _BACKTICKS = re.compile("`+")
 # A list that Markdown lets stand right under a line of text: a bullet, or a number that is 1.
 _LIST_UNDER_TEXT = re.compile(r"(?:- |1\. )")
-_LISTS = ("ul", "ol", "menu")
 # One thing a list is made of: the mark it stands under, "" where none is written, and the blocks under that mark.
 _Entry = tuple[str, list[str]]
 
@@ -345,7 +355,7 @@ class _Writer:
         if tag in HEADINGS:
             heading = _tidy(self._children_inline(node)).replace("\n", " ")
             return [f"{'#' * int(tag[1])} {heading}"] if heading else []
-        if tag in _LISTS:
+        if tag in LISTS:
             written = _as_list(self._entries(node, marks, within_content))
             return [written] if written else []
         if tag == "blockquote":
@@ -369,7 +379,7 @@ class _Writer:
         number = int(start) if len(start) <= 7 and start.isascii() and start.isdigit() else 1
         entries: list[_Entry] = []
         own = False  # whether the last entry is an item of this list: no stray text, nor taken over from a list in it
-        for child in node.children:
+        for child in self._in_list(node, within_content):
             if self._full():
                 break
             if isinstance(child, str):
@@ -379,7 +389,7 @@ class _Writer:
                 continue
             if self._skips(child, within_content):
                 continue
-            if child.tag in _LISTS:
+            if child.tag in LISTS:
                 # A list directly in a list stands under the item before it, as if that item held it. With no item
                 # before it there is nothing to stand under, and what it is made of is this list's own.
                 inner = self._entries(child, marks + 1, within_content)
@@ -399,6 +409,24 @@ class _Writer:
             entries.append((mark if marks < MAX_MARKS else "", [content]))
             own = True
         return entries
+
+    def _in_list(self, node: Node, within_content: bool) -> Iterator[Node | str]:
+        """The children of a list, with those of an element that only stands around its items in that element's place:
+        a browser draws the items as the list's own."""
+        waiting = node.children[::-1]
+        while waiting:
+            child = waiting.pop()
+            wraps = (
+                not isinstance(child, str)
+                and child.holds_item
+                and child.tag != "li"
+                and child.tag not in LISTS
+                and (child.tag != "a" or self._target(child)[1])
+            )
+            if not wraps:
+                yield child
+            elif not self._skips(child, within_content):
+                waiting.extend(child.children[::-1])
 
     def _code_block(self, node: Node) -> list[str]:
         parts: list[str] = []

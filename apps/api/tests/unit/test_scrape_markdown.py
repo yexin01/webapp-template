@@ -257,6 +257,24 @@ def test_past_the_levels_of_marks_written_blocks_are_kept_apart_too() -> None:
     assert "deep\n\n" + "  " * 6 + "***" in markdown(body)
 
 
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        ("<ul><x-wrap><li>a</li><li>b</li></x-wrap></ul>", "- a\n- b"),
+        ("<ul><span><span><li>a</li><li>b</li></span></span></ul>", "- a\n- b"),
+        ("<ul><div><li>a</li><li>b</li></div></ul>", "- a\n- b"),
+        ("<ul><a name='x'><li>a</li><li>b</li></a></ul>", "- a\n- b"),
+        ("<ul><x-wrap><li>a</li><ul><li>b</li></ul></x-wrap></ul>", "- a\n  - b"),
+        ("<ol><li>a</li><x-wrap><li>b</li><li>c</li></x-wrap><li>d</li></ol>", "1. a\n2. b\n3. c\n4. d"),
+        ("<ul><a href='/x'><li>a</li></a></ul>", "- [a](https://site.test/x)"),
+        ("<ul><x-wrap hidden><li>a</li></x-wrap><li>b</li></ul>", "- b"),
+    ],
+)
+def test_the_items_a_wrapper_holds_are_items_of_the_list_around_it(body: str, written: str) -> None:
+    """A browser draws a bullet for each, whatever element of a site stands between the list and its items."""
+    assert markdown(body) == written
+
+
 def test_unclosed_list_items_and_paragraphs_do_not_nest() -> None:
     assert markdown("<ul><li>a<li>b<li>c</ul><p>x<p>y") == "- a\n- b\n- c\n\nx\n\ny"
 

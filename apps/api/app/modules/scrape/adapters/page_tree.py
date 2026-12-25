@@ -33,6 +33,7 @@ _OPAQUE = names("iframe math noscript script select style svg template textarea"
 # Built, and left out: what a browser shows only as a control, or not at all.
 _UNREAD = names("audio button canvas datalist head object video")
 HEADINGS = names("h1 h2 h3 h4 h5 h6")
+LISTS = names("menu ol ul")
 BLOCKS = HEADINGS | names(
     "address article aside blockquote body caption center dd details dialog dir div dl dt fieldset figcaption figure "
     "footer form header hgroup hr html li main menu nav ol p pre section summary table tbody td tfoot th thead tr ul"
@@ -70,6 +71,7 @@ class Node:
         "hidden",
         "holds_block",
         "holds_content",
+        "holds_item",
         "holds_table",
         "linked",
         "size",
@@ -86,7 +88,8 @@ class Node:
         self.size = 0  # characters of text, spaces not counted
         self.linked = 0  # of those, the ones in a link
         self.weight = 0  # of the others, those in paragraphs and code: where the text of a page is dense
-        self.holds_block = self.holds_content = self.holds_table = False  # content: a "main" or an "article"
+        # What it holds, at any depth: a block, a "main" or "article", a table, an item of the list around it.
+        self.holds_block = self.holds_content = self.holds_table = self.holds_item = False
 
     def elements(self) -> Iterator[Node]:
         """The element children that can be seen."""
@@ -279,6 +282,8 @@ def measure(root: Node, clock: Clock) -> None:
                 node.weight += child.weight
                 node.holds_block |= child.holds_block or child.tag in BLOCKS
                 node.holds_table |= child.holds_table or child.tag == "table"
+                # The items of a list in it are that list's own.
+                node.holds_item |= child.tag == "li" or (child.holds_item and child.tag not in LISTS)
                 node.holds_content |= child.holds_content or child.tag in ("main", "article")
         if node.tag == "img":
             node.size = _length(node.attrs.get("alt", ""))
