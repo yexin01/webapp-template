@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.errors import DomainError, NotConfiguredError, ProviderRejectedError
+from app.kernel.http.agent_resources import AgentPrompt, AgentResource, validate_agent_resources
 from app.kernel.http.agent_tools import AgentAuth, AgentTool, validate_agent_tools
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.infrastructure.db import read_only_transactions
@@ -39,16 +40,20 @@ def build_mcp(
     tools: Sequence[AgentTool],
     authorization_server: str | None,
     server: ServerInfo,
+    resources: Sequence[AgentResource] = (),
+    prompts: Sequence[AgentPrompt] = (),
 ) -> McpModule:
-    """The MCP module over the tools the other modules contribute.
+    """The MCP module over the tools, resources and prompts the other modules contribute.
 
-    The tools are checked even while MCP is off, so a module whose tool breaks a rule (``agent_tool_problems``)
-    fails every test run, not the first deployment that turns MCP on. While it is off, the contribution is
+    They are checked even while MCP is off, so a module whose tool, resource or prompt breaks a rule
+    (``agent_tool_problems``, ``agent_resource_problems``, ``agent_prompt_problems``) fails every test run, not the
+    first deployment that turns MCP on. While it is off, the contribution is
     empty: no route, and ``agent_auth`` is not called, so no access-token verifier or key set is built.
     ``agent_auth(resource, max_lifetime_seconds)`` gives the identity module's authentication for tokens issued
     for that resource, refusing one that lives longer (``MCP_ACCESS_TOKEN_MAX_LIFETIME_SECONDS``).
     """
     validate_agent_tools([*tools, LIST_ORGANIZATIONS])
+    validate_agent_resources(resources, prompts)
     if not settings.mcp_enabled:
         return McpModule(Contribution(), resource=None)
     resource = mcp_resource(core)
@@ -57,6 +62,8 @@ def build_mcp(
         resource=resource,
         auth=auth,
         tools=tools,
+        resources=resources,
+        prompts=prompts,
         rate_limiter=rate_limiter,
         requests_per_minute=settings.mcp_requests_per_user_per_minute,
         # As many at once as the request transactions admit, waiting as long for a place (request_scope.py).
@@ -65,17 +72,18 @@ def build_mcp(
         server=server,
         authorization_server=authorization_server,
         on_server_error=report_tool_server_error,
-        # Each tool runs with its transactions read-only, so one whose use case writes fails (decided by the owner on
-        # 2026-12-12, DEC-016).
+        # Each tool, resource and prompt runs with its transactions read-only, so one whose use case writes fails
+        # (decided by the owner on 2026-12-12, DEC-016).
         read_only=read_only_transactions,
     )
     return McpModule(Contribution(routers=[router]), resource=resource, auth=auth)
 
 
 def report_tool_server_error(exc: DomainError) -> None:
-    """A 5xx error that a tool met, logged and reported as the API's error handler does one (``problem.py``).
+    """A 5xx error that a tool, a resource or a prompt met, logged and reported as the API's error handler does one
+    (``problem.py``).
 
-    The MCP client gets it as a tool error, a result, so that handler never sees it: without this, a failing
+    The MCP client gets it as a tool error or a JSON-RPC error, so that handler never sees it: without this, a failing
     dependency behind a tool would leave no trace.
     """
     cause = type(exc.__cause__).__name__ if exc.__cause__ is not None else None

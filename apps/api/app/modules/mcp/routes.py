@@ -10,28 +10,31 @@ the metadata and names the basic scopes. The body, one JSON-RPC message of at mo
 read before the request waits for an admission place, as a route's declared body is read before its
 dependencies, so a body that is slow to arrive holds no place. The request then waits for an admission place
 (``_Admission``; 503 if none frees in time), and only then counts against the user's own limit (429). Then
-the message is answered. A tool runs as its module's route would: in the
-context the identity module resolves, inside a recording of the permissions evaluated, so a tool whose
-declared permission nothing evaluated fails closed (500). Its use case runs with every transaction it opens
-read-only, in its thread or one given its context (``read_only_transactions``), so a tool that writes fails
+the message is answered. A tool, a resource (AGT-09) and a prompt (AGT-10) run as the module's route
+would: in the context the identity module resolves, inside a recording of the permissions evaluated, so one
+whose declared permission nothing evaluated fails closed (500). The use case runs with every transaction it opens
+read-only, in its thread or one given its context (``read_only_transactions``), so one that writes fails
 closed too (500); counting the request and resolving the context, which
 write the request counters and the identity mirror, happen before, in transactions of their own. The token's
 scopes and the organizations the user consented to only narrow what a call may reach, and the dispatcher checks
 both itself, before any context is resolved: a scope the call lacks is a 403 that asks for it, an organization
-outside the grant a NOT_FOUND.
+outside the grant a NOT_FOUND. A resource that is not the caller's to read, for whatever reason, is answered as
+one that does not exist.
 
-One ``mcp_request`` log line per answered request names the method, the tool, the outcome, the protocol
-version and the OAuth client; never an argument, a result or a token.
+One ``mcp_request`` log line per answered request names the method, the tool, the resource's kind or the prompt,
+the outcome, the protocol version and the OAuth client; never a URI, a cursor, an argument, a result or a token.
 """
 
 # No ``from __future__ import annotations`` here: FastAPI must evaluate the annotations of the dependencies
 # and the endpoint that ``build_router`` defines.
 
 import logging
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Any
+from uuid import UUID
 
 import anyio
 from anyio.lowlevel import RunVar
@@ -42,13 +45,20 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.kernel.application.rate_limit import RateLimiter
-from app.kernel.authorization import Access, recording_evaluations
+from app.kernel.authorization import Access, EvaluationRecord, Permission, authorize, recording_evaluations
 from app.kernel.errors import (
     AuthenticationError,
     DependencyUnavailableError,
     DomainError,
     ForbiddenError,
     NotFoundError,
+)
+from app.kernel.http.agent_resources import (
+    AgentPrompt,
+    AgentResource,
+    PromptText,
+    basic_resource_scopes,
+    validate_agent_resources,
 )
 from app.kernel.http.agent_tools import (
     ORG_ID_ARGUMENT,
@@ -62,16 +72,19 @@ from app.kernel.http.auth import requires
 from app.kernel.http.body_limit import PayloadTooLargeError
 from app.kernel.http.problem import problem
 from app.kernel.http.schemas import StrictInput
+from app.kernel.pagination import PageCursor
 from app.kernel.request_context import bind_tenant
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.mcp import domain, service
-from app.modules.mcp.service import ServerInfo
+from app.modules.mcp.service import ResourceKind, ServerInfo
 
 logger = logging.getLogger(__name__)
 
 MCP_PATH = "/mcp"
 METADATA_PATH = "/mcp/oauth-protected-resource"
 WINDOW_SECONDS = 60
+NOT_FOUND = "Resource not found."
+NOTHING_FOUND_FOR_A_PROMPT = "Invalid params: what the prompt's arguments name was not found."
 
 
 class NoArguments(StrictInput):
@@ -121,18 +134,23 @@ def build_router(
     authorization_server: str | None,
     on_server_error: Callable[[DomainError], None],
     read_only: Callable[[str], AbstractContextManager[None]],
+    resources: Sequence[AgentResource] = (),
+    prompts: Sequence[AgentPrompt] = (),
 ) -> APIRouter:
     """The MCP routes for ``resource``, the canonical URL of ``POST /api/v1/mcp``, over ``tools`` and the built-in
-    ``list_organizations``. A tool that ``agent_tool_problems`` reports stops the router being built.
+    ``list_organizations``, and over ``resources`` and ``prompts``. One that breaks its contract
+    (``agent_tool_problems``, ``agent_resource_problems``, ``agent_prompt_problems``) stops the router being built.
 
     At most ``admitted_requests`` POSTs are served at once; the others wait up to ``admission_wait_seconds`` for a
-    place (``_Admission``). ``on_server_error`` is told of each 5xx ``DomainError`` a tool meets, which the client gets
-    as a tool error and the API's error handler therefore never sees (``module.py`` logs and reports it as that
-    handler would). ``read_only(work)`` is entered around each tool's ``run``: every transaction opened inside it is
-    read-only, and a write raises an error that names ``work`` (``module.py`` gives the database's own)."""
+    place (``_Admission``). ``on_server_error`` is told of each 5xx ``DomainError`` a tool, a resource or a prompt
+    meets, which the client gets as a tool error or a JSON-RPC error and the API's error handler therefore never sees
+    (``module.py`` logs and reports it as that handler would). ``read_only(work)`` is entered around each tool's
+    ``run`` and each resource's list and read: every transaction opened inside it is read-only, and a write raises an
+    error that names ``work`` (``module.py`` gives the database's own)."""
     offered = [*tools, LIST_ORGANIZATIONS]
     validate_agent_tools(offered)
-    scopes = basic_scopes(offered)
+    validate_agent_resources(resources, prompts)
+    scopes = tuple(sorted({*basic_scopes(offered), *basic_resource_scopes(resources)}))
     metadata_url = f"{resource}/oauth-protected-resource"
     challenge = f'Bearer resource_metadata="{metadata_url}"' + (f', scope="{" ".join(scopes)}"' if scopes else "")
     metadata: dict[str, Any] = {"resource": resource}
@@ -140,7 +158,7 @@ def build_router(
         metadata["authorization_servers"] = [authorization_server]
     # The basic scopes only: the rest are asked for by the 403 of the call that needs one.
     metadata |= {"scopes_supported": list(scopes), "bearer_methods_supported": ["header"], "resource_name": server.name}
-    dispatcher = _Dispatcher(auth, offered, server, metadata_url, on_server_error, read_only)
+    dispatcher = _Dispatcher(auth, offered, resources, prompts, server, metadata_url, on_server_error, read_only)
     admission = _Admission(admitted_requests, admission_wait_seconds)
 
     async def refuse_browsers(request: Request) -> None:
@@ -262,10 +280,12 @@ class _Trace:
     client_id: str
     method: str | None = None
     tool: str | None = None
+    resource: str | None = None  # the kind of resource read, one that is offered
+    prompt: str | None = None  # the name of the prompt asked for, one that is offered
     version: str | None = None
     outcome: str = "error"
     error_code: int | None = None  # a JSON-RPC error's code
-    tool_error: str | None = None  # the code of the DomainError a tool met (NOT_FOUND, DEPENDENCY_UNAVAILABLE, ...)
+    tool_error: str | None = None  # the code of the DomainError a tool, a read or a prompt met
 
     def log(self, status: int) -> None:
         logger.info(
@@ -273,6 +293,8 @@ class _Trace:
             extra={
                 "mcp_method": self.method,
                 "mcp_tool": self.tool,
+                "mcp_resource": self.resource,
+                "mcp_prompt": self.prompt,
                 "mcp_outcome": self.outcome,
                 "mcp_error_code": self.error_code,
                 "mcp_tool_error": self.tool_error,
@@ -288,6 +310,8 @@ class _Dispatcher:
         self,
         auth: AgentAuth,
         tools: Sequence[AgentTool],
+        resources: Sequence[AgentResource],
+        prompts: Sequence[AgentPrompt],
         server: ServerInfo,
         metadata_url: str,
         on_server_error: Callable[[DomainError], None],
@@ -300,6 +324,10 @@ class _Dispatcher:
         # a subclass's own fields, which the outputSchema does not describe, are left out.
         self._outputs: dict[str, TypeAdapter[Any]] = {tool.name: TypeAdapter(tool.output) for tool in tools}
         self._descriptors = [_descriptor(tool) for tool in sorted(tools, key=lambda tool: tool.name)]
+        self._resources = {resource.kind: resource for resource in resources}
+        self._kinds = [ResourceKind(r.kind, r.name, r.title, r.description, r.mime_type) for r in resources]
+        self._prompts = {prompt.name: prompt for prompt in prompts}
+        self._prompt_descriptors = [_prompt_descriptor(p) for p in sorted(prompts, key=lambda p: p.name)]
         self._server = server
         self._metadata_url = metadata_url
         self._on_server_error = on_server_error
@@ -349,8 +377,15 @@ class _Dispatcher:
                 domain.check_modern_request(message, version, headers)
             if message.method not in domain.methods(version):
                 raise domain.ProtocolError(domain.METHOD_NOT_FOUND, "Method not found.", request_id=message.id)
-            if message.method == "tools/call":
-                return await self._call(message, version, agent, trace)
+            match message.method:
+                case "tools/call":
+                    return await self._call(message, version, agent, trace)
+                case "resources/list":
+                    return await self._list_resources(message, version, agent, trace)
+                case "resources/read":
+                    return await self._read_resource(message, version, agent, trace)
+                case "prompts/get":
+                    return await self._get_prompt(message, version, agent, trace)
             result = self._answer(message, version)
         except domain.ProtocolError as error:
             return _error(error, era, trace)
@@ -364,10 +399,14 @@ class _Dispatcher:
             return service.initialize(version, self._server)
         if message.method == "ping":
             return {}
+        if message.method == "resources/templates/list":
+            return service.templates_list(self._kinds, message.params, version, self._server, message.id)
+        if message.method == "prompts/list":
+            return service.prompts_list(self._prompt_descriptors, message.params, version, self._server, message.id)
         return service.tools_list(self._descriptors, message.params, version, self._server, message.id)
 
     async def _call(self, message: domain.Message, version: str, agent: AgentIdentity, trace: _Trace) -> Response:
-        tool = self._tools.get(domain.tool_name(message))
+        tool = self._tools.get(domain.request_name(message))
         if tool is None:
             raise domain.ProtocolError(domain.INVALID_PARAMS, "Unknown tool.", request_id=message.id)
         trace.tool = tool.name
@@ -452,6 +491,236 @@ class _Dispatcher:
         found = service.list_organizations(agent.granted_org_ids, lambda org: self._auth.organization(agent, org))
         return Organizations.model_validate({"organizations": found})
 
+    # -- Resources (AGT-09) --------------------------------------------------------------------------------------
+
+    async def _list_resources(
+        self, message: domain.Message, version: str, agent: AgentIdentity, trace: _Trace
+    ) -> Response:
+        cursor = message.params.get("cursor")
+        position = domain.decode_position(cursor) if isinstance(cursor, str) else None
+        if cursor is not None and position is None:
+            raise domain.ProtocolError(
+                domain.INVALID_PARAMS, "Invalid params: the cursor is not this server's.", request_id=message.id
+            )
+        # Only what the token may read is listed; organizations only with the scope that lets a call name one.
+        readable = [kind for kind in self._kinds if set(self._resources[kind.kind].scopes) <= agent.scopes]
+        organizations = sorted(agent.granted_org_ids) if domain.ORGANIZATIONS_SCOPE in agent.scopes else []
+        return await run_in_threadpool(
+            self._run_list, readable, organizations, position, message, version, agent, trace
+        )
+
+    def _run_list(
+        self,
+        kinds: Sequence[ResourceKind],
+        organizations: Sequence[str],
+        position: domain.ListPosition | None,
+        message: domain.Message,
+        version: str,
+        agent: AgentIdentity,
+        trace: _Trace,
+    ) -> Response:
+        with recording_evaluations() as evaluated:
+            try:
+                personal = self._auth.personal(agent)
+
+                def resolve(org: str | None) -> TenantContext | None:
+                    if org is None:
+                        return personal
+                    try:
+                        return self._auth.organization(agent, org)
+                    except NotFoundError:  # left since the grant, or never joined
+                        return None
+
+                def entries(
+                    ctx: TenantContext, kind: str, limit: int, after: PageCursor | None
+                ) -> list[tuple[UUID, str, datetime]]:
+                    resource = self._resources[kind]
+                    try:
+                        with self._read_only(f"Agent resource {kind!r}"):
+                            found = resource.entries(ctx, limit, after)
+                    except ForbiddenError:  # a role that may not read this kind sees none of it
+                        return []
+                    self._met(f"Agent resource {kind!r}", evaluated, resource.requirement, ctx.external_org_id)
+                    return [(entry.record_id, entry.name, entry.created_at) for entry in found]
+
+                try:
+                    listed, cursor = service.list_resources(
+                        kinds, organizations, position, resolve=resolve, entries=entries, request_id=message.id
+                    )
+                finally:
+                    # The call acts for the user alone, whichever organizations were read (OBS-04).
+                    bind_tenant(personal.user_id, None)
+            except AuthenticationError:
+                raise
+            except DomainError as exc:
+                return self._failed(exc, message, version, trace)
+        trace.outcome = "ok"
+        return _result(message, service.resources_list_result(listed, cursor, version, self._server))
+
+    async def _read_resource(
+        self, message: domain.Message, version: str, agent: AgentIdentity, trace: _Trace
+    ) -> Response:
+        ref = domain.parse_resource_uri(domain.request_name(message))
+        resource = None if ref is None else self._resources.get(ref.kind)
+        if ref is None or resource is None:
+            return self._not_found(message, version, trace)
+        trace.resource = resource.kind
+        needed = _needed(resource.scopes, names_organization=ref.org_id is not None)
+        if not needed <= agent.scopes:
+            trace.outcome = "insufficient_scope"
+            return self._insufficient_scope(needed)
+        return await run_in_threadpool(self._run_read, resource, ref, message, version, agent, trace)
+
+    def _run_read(
+        self,
+        resource: AgentResource,
+        ref: domain.ResourceRef,
+        message: domain.Message,
+        version: str,
+        agent: AgentIdentity,
+        trace: _Trace,
+    ) -> Response:
+        with recording_evaluations() as evaluated:
+            try:
+                found = self._read_record(resource, ref, self._context(agent, ref.org_id), evaluated)
+            except (NotFoundError, ForbiddenError):
+                return self._not_found(message, version, trace)
+            except AuthenticationError:
+                raise
+            except DomainError as exc:
+                return self._failed(exc, message, version, trace)
+        result = service.read_result(found, version, self._server)
+        if result is None:
+            return self._too_large(message, version, trace)
+        trace.outcome = "ok"
+        return _result(message, result)
+
+    def _context(self, agent: AgentIdentity, org_id: str | None) -> TenantContext:
+        """The context a read acts in, resolved by the identity module; NotFoundError for an organization the user
+        did not let this client act in, or is not in (TEN-05)."""
+        if org_id is None:
+            return self._auth.personal(agent)
+        if org_id not in agent.granted_org_ids:
+            raise NotFoundError()
+        return self._auth.organization(agent, org_id)
+
+    def _read_record(
+        self, resource: AgentResource, ref: domain.ResourceRef, ctx: TenantContext, evaluated: EvaluationRecord
+    ) -> service.Found:
+        """One record, read by its module's use case in read-only transactions (AGT-05)."""
+        where = f"Agent resource {resource.kind!r}"
+        with self._read_only(where):
+            content = resource.read(ctx, ref.record_id)
+        self._met(where, evaluated, resource.requirement, ref.org_id)
+        return service.Found(domain.resource_uri(ref), resource.mime_type, content.value, content.truncated)
+
+    # -- Prompts (AGT-10) ----------------------------------------------------------------------------------------
+
+    async def _get_prompt(self, message: domain.Message, version: str, agent: AgentIdentity, trace: _Trace) -> Response:
+        prompt = self._prompts.get(domain.request_name(message))
+        if prompt is None:
+            raise domain.ProtocolError(domain.INVALID_PARAMS, "Unknown prompt.", request_id=message.id)
+        trace.prompt = prompt.name
+        arguments = message.params.get("arguments", {})
+        if not isinstance(arguments, dict) or not all(isinstance(value, str) for value in arguments.values()):
+            raise domain.ProtocolError(
+                domain.INVALID_PARAMS, "Invalid params: arguments is an object of strings.", request_id=message.id
+            )
+        # The prompt's scopes and those of the records it may attach, before its arguments are read.
+        scopes = {*prompt.scopes, *(s for kind in prompt.attaches for s in self._resources[kind].scopes)}
+        named = prompt.takes_organization and ORG_ID_ARGUMENT in arguments
+        if not (needed := _needed(scopes, names_organization=named)) <= agent.scopes:
+            trace.outcome = "insufficient_scope"
+            return self._insufficient_scope(needed)
+        try:
+            args = prompt.input.model_validate(arguments)
+        except ValidationError as exc:
+            return self._invalid_arguments(prompt, exc, message, version, trace)
+        # As for a tool: the organization acted in is the validated one.
+        org_id = getattr(args, ORG_ID_ARGUMENT, None) if prompt.takes_organization else None
+        if not (needed := _needed(scopes, names_organization=org_id is not None)) <= agent.scopes:
+            trace.outcome = "insufficient_scope"
+            return self._insufficient_scope(needed)
+        return await run_in_threadpool(self._run_prompt, prompt, args, org_id, message, version, agent, trace)
+
+    def _run_prompt(
+        self,
+        prompt: AgentPrompt,
+        args: StrictInput,
+        org_id: str | None,
+        message: domain.Message,
+        version: str,
+        agent: AgentIdentity,
+        trace: _Trace,
+    ) -> Response:
+        where = f"Agent prompt {prompt.name!r}"
+        with recording_evaluations() as evaluated:
+            try:
+                ctx = self._context(agent, org_id)
+                said: PromptText = prompt.render(args)
+                attached = []
+                for record in said.attached:
+                    if record.kind not in prompt.attaches:
+                        raise RuntimeError(f"{where} attaches {record.kind!r}, which it does not declare")
+                    ref = domain.ResourceRef(record.kind, record.record_id, org_id)
+                    attached.append(self._read_record(self._resources[record.kind], ref, ctx, evaluated))
+                # After the reads, so that each read is held to its own evaluation and not to this one.
+                authorize(ctx, prompt.requirement)
+            except (NotFoundError, ForbiddenError):
+                error = domain.ProtocolError(domain.INVALID_PARAMS, NOTHING_FOUND_FOR_A_PROMPT, request_id=message.id)
+                return _error(error, domain.era_of(version), trace, outcome="not_found")
+            except AuthenticationError:
+                raise
+            except DomainError as exc:
+                return self._failed(exc, message, version, trace)
+        self._met(where, evaluated, prompt.requirement, org_id)
+        result = service.prompt_result(prompt.description, said.text, attached, version, self._server)
+        if result is None:
+            return self._too_large(message, version, trace)
+        trace.outcome = "ok"
+        return _result(message, result)
+
+    def _invalid_arguments(
+        self, prompt: AgentPrompt, exc: ValidationError, message: domain.Message, version: str, trace: _Trace
+    ) -> Response:
+        """-32602 naming the prompt's own arguments and the kind of error: never a value, or a key the client made."""
+        fields = prompt.input.model_fields
+        found = [
+            (error["loc"] if not error["loc"] or error["loc"][0] in fields else ("(unknown argument)",), error["type"])
+            for error in exc.errors(include_url=False, include_input=False, include_context=False)
+        ]
+        text = service.invalid_arguments_text(found, see="the prompt's arguments")
+        error = domain.ProtocolError(domain.INVALID_PARAMS, text, request_id=message.id)
+        return _error(error, domain.era_of(version), trace, outcome="invalid_arguments")
+
+    # -- Answers -------------------------------------------------------------------------------------------------
+
+    def _met(self, where: str, evaluated: EvaluationRecord, requirement: Permission, org_id: str | None) -> None:
+        """The rule a route's declaration is held to (TEN-02), for a resource's list or read and a prompt: its
+        permission granted in the context resolved for ``org_id`` (None: the personal one), else a 500."""
+        if (unmet := evaluated.unmet(requirement, org_id)) is not None:
+            raise RuntimeError(f"{where}: {unmet}")
+
+    def _not_found(self, message: domain.Message, version: str, trace: _Trace) -> JSONResponse:
+        """Every resource the caller may not read is answered as one that does not exist, its URI not repeated."""
+        era = domain.era_of(version)
+        code = domain.RESOURCE_NOT_FOUND if era is domain.Era.LEGACY else domain.INVALID_PARAMS
+        return _error(domain.ProtocolError(code, NOT_FOUND, request_id=message.id), era, trace, outcome="not_found")
+
+    def _too_large(self, message: domain.Message, version: str, trace: _Trace) -> JSONResponse:
+        text = "The resource is larger than this server returns."
+        error = domain.ProtocolError(domain.INTERNAL_ERROR, text, request_id=message.id)
+        return _error(error, domain.era_of(version), trace, outcome="result_too_large")
+
+    def _failed(self, exc: DomainError, message: domain.Message, version: str, trace: _Trace) -> JSONResponse:
+        """A use case's error for a resource or a prompt: -32603 with the code and public message the HTTP API gives
+        for it (a tool gives them as its result)."""
+        if exc.status >= 500:
+            self._on_server_error(exc)
+        trace.tool_error = exc.code
+        error = domain.ProtocolError(domain.INTERNAL_ERROR, f"{exc.code}: {exc.public_message}", request_id=message.id)
+        return _error(error, domain.era_of(version), trace, outcome="error")
+
     def _insufficient_scope(self, needed: frozenset[str]) -> JSONResponse:
         """403 with the scopes this call needs, so the client can ask the user for them (step-up, RFC 6750 §3.1)."""
         challenge = (
@@ -461,14 +730,18 @@ class _Dispatcher:
         return problem(
             403,
             ForbiddenError.code,
-            "The access token lacks a scope this tool needs.",
+            "The access token lacks a scope this request needs.",
             headers={"WWW-Authenticate": challenge},
         )
 
 
 def _needed_scopes(tool: AgentTool, *, names_organization: bool) -> frozenset[str]:
-    """The tool's scopes, and the organizations scope when the call names an organization."""
-    needed = set(tool.scopes)
+    return _needed(tool.scopes, names_organization=names_organization)
+
+
+def _needed(scopes: Iterable[str], *, names_organization: bool) -> frozenset[str]:
+    """``scopes``, and the organizations scope when the call names an organization."""
+    needed = set(scopes)
     if names_organization:
         needed.add(domain.ORGANIZATIONS_SCOPE)
     return frozenset(needed)
@@ -477,6 +750,16 @@ def _needed_scopes(tool: AgentTool, *, names_organization: bool) -> frozenset[st
 def _names_organization(tool: AgentTool, arguments: Mapping[str, Any]) -> bool:
     """Whether arguments not yet validated seem to name an organization: a hint for a challenge, never a decision."""
     return tool.takes_organization and arguments.get(ORG_ID_ARGUMENT) is not None
+
+
+def _prompt_descriptor(prompt: AgentPrompt) -> dict[str, Any]:
+    arguments = [
+        {"name": name}
+        | ({"description": field.description} if field.description else {})
+        | {"required": field.is_required()}
+        for name, field in prompt.input.model_fields.items()
+    ]
+    return {"name": prompt.name, "title": prompt.title, "description": prompt.description, "arguments": arguments}
 
 
 def _descriptor(tool: AgentTool) -> dict[str, Any]:
@@ -508,6 +791,8 @@ def _result(message: domain.Message, result: dict[str, Any]) -> JSONResponse:
     return JSONResponse(domain.result_response(message.id, result))
 
 
-def _error(error: domain.ProtocolError, era: domain.Era | None, trace: _Trace) -> JSONResponse:
-    trace.outcome, trace.error_code = "rpc_error", error.code
+def _error(
+    error: domain.ProtocolError, era: domain.Era | None, trace: _Trace, *, outcome: str = "rpc_error"
+) -> JSONResponse:
+    trace.outcome, trace.error_code = outcome, error.code
     return JSONResponse(domain.error_response(error), status_code=domain.http_status(error.code, era))

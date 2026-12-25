@@ -376,6 +376,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_agent_tools.py",
       "apps/api/tests/unit/test_clerk_access_tokens.py",
       "apps/api/tests/unit/test_mcp_protocol.py",
+      "apps/api/tests/unit/test_mcp_resources.py",
       "apps/api/tests/unit/test_mcp_routes.py",
       "apps/api/tests/integration/test_mcp.py",
       "apps/api/tests/integration/test_mcp_deleted_user.py",
