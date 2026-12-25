@@ -2,6 +2,9 @@
 same kernel error for the same kind of failure. Of an answer, as many records are read as the index was asked for,
 since no deadline is checked while works are made of them.
 
+A lookup is tried again after any failure that may pass. A search can be billed (OpenAlex), so it is sent again only
+after a failure that shows the index did not take it: a connection that was not made, a 429 or a 503.
+
 The deadline is not a watchdog: each wait to connect and for the answer's headers is bounded by the time left when
 the attempt starts, not their sum, so an index that sends them in trickles can hold a call past it. The body is
 checked against it between its pieces.
@@ -41,8 +44,11 @@ logger = logging.getLogger(__name__)
 # objects), so this bound is about 200 MB for each call in flight.
 MAX_RESPONSE_BYTES = 8_000_000
 _MAX_RETRIES = 2
-# A search and a lookup only read, so trying one again costs at most a second request.
+# What may pass: of a lookup, which only reads and costs nothing, all of it is tried again.
 _RETRYABLE = frozenset({429, 500, 502, 503, 504})
+# Of a search, only what shows that the index did not take it (the module's docstring).
+_NOT_TAKEN = frozenset({429, 503})
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 # A longer wait that an index asks for is not made: the caller hears of the failure instead.
 _MAX_WAIT_SECONDS = 5.0
 _BACKOFF_SECONDS = 0.5
@@ -118,10 +124,12 @@ class _UnreadableError(Exception):
 
 @dataclass(frozen=True)
 class _NoAnswer:
-    """An attempt that brought no answer: why, in a word that can be logged, and whether another may help."""
+    """An attempt that brought no answer: why, in a word that can be logged, whether another may help, and whether
+    the request surely never reached the index."""
 
     reason: str
     again: bool = False
+    unsent: bool = False
 
 
 class HttpScholarIndex:
@@ -174,11 +182,12 @@ class HttpScholarIndex:
         connecting, and waiting for the answer's headers.
         """
         deadline = time.monotonic() + self._timeout
+        retryable = _RETRYABLE if lookup else _NOT_TAKEN
         attempt = 0
         while True:
             answer = self._attempt(path, params, deadline)
             if isinstance(answer, _NoAnswer):
-                if answer.again and self._pause(attempt, None, deadline):
+                if answer.again and (lookup or answer.unsent) and self._pause(attempt, None, deadline):
                     attempt += 1
                     continue
                 self._failed(reason=answer.reason)
@@ -193,7 +202,7 @@ class HttpScholarIndex:
                 return None
             refusal = Refusal(status, _parsed(content), headers, lookup)
             error = self.final_error(refusal)
-            if error is None and status in _RETRYABLE and self._pause(attempt, self.wait_hint(refusal), deadline):
+            if error is None and status in retryable and self._pause(attempt, self.wait_hint(refusal), deadline):
                 attempt += 1
                 continue
             self._failed(reason=refusal.word("reason", self.reasons), status=status)
@@ -213,7 +222,7 @@ class HttpScholarIndex:
         except httpx.InvalidURL:  # no transport error: an address that httpx would not write
             return _NoAnswer("InvalidURL")
         except httpx.HTTPError as exc:
-            return _NoAnswer(type(exc).__name__, again=True)
+            return _NoAnswer(type(exc).__name__, again=True, unsent=isinstance(exc, _NOT_SENT))
 
     def _send(self, path: str, params: Mapping[str, str], deadline: float) -> tuple[int, Mapping[str, str], bytes]:
         left = max(deadline - time.monotonic(), 0.001)

@@ -398,9 +398,9 @@ class TestOpenAlex:
                 DependencyUnavailableError,
                 3,
             ),  # every answer has it
-            (500, {}, {}, DependencyUnavailableError, 3),
+            (500, {}, {}, DependencyUnavailableError, 1),  # the search may have been taken, and billed
             (503, {}, {"retry-after": "1"}, DependencyUnavailableError, 3),
-            (504, {"reason": "api_slow"}, {}, DependencyUnavailableError, 3),
+            (504, {"reason": "api_slow"}, {}, DependencyUnavailableError, 1),
             (504, {"reason": "query_timeout"}, {}, InvalidRequestError, 1),
             (302, {}, {"location": "https://elsewhere.invalid/"}, ProviderRejectedError, 1),
             (418, {}, {}, DependencyUnavailableError, 1),
@@ -693,7 +693,7 @@ class TestCrossref:
             (404, ProviderRejectedError, 1),
             (301, ProviderRejectedError, 1),  # of a search: an index that moved
             (429, DependencyUnavailableError, 3),
-            (500, DependencyUnavailableError, 3),
+            (500, DependencyUnavailableError, 1),
             (503, DependencyUnavailableError, 3),
             (418, DependencyUnavailableError, 1),
         ],
@@ -1076,7 +1076,7 @@ class TestSemanticScholar:
             (403, ProviderRejectedError, 1),
             (404, ProviderRejectedError, 1),  # of a search: the path is the adapter's
             (429, DependencyUnavailableError, 3),
-            (500, DependencyUnavailableError, 3),
+            (500, DependencyUnavailableError, 1),
             (302, ProviderRejectedError, 1),
         ],
     )
@@ -1264,12 +1264,35 @@ class TestCalls:
             answering("crossref", lambda _r: httpx.Response(200, stream=Trickle())).search(WorkSearch(query="x"))
         assert read <= 12
 
-    @pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError])
+    @pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
     @pytest.mark.parametrize("call", CALLS)
-    def test_a_network_failure_is_tried_again_and_then_an_outage(
-        self, call: str, error: type[httpx.TransportError]
+    @pytest.mark.parametrize("provider", INDEXES)
+    def test_a_search_is_sent_again_only_where_the_index_did_not_take_it(
+        self, provider: str, call: str, status: int
     ) -> None:
-        """SCH-06: an index that is down affects only what searches."""
+        """SCH-03: OpenAlex bills a search, so one that may have been taken is not sent again. A lookup costs nothing."""
+        _, made = fails(provider, lambda: httpx.Response(status, json={}), call)
+        assert made == (3 if call == "lookup" or status in (429, 503) else 1)
+
+    @pytest.mark.parametrize(
+        ("error", "sent"),
+        [
+            (httpx.ConnectError, False),
+            (httpx.ConnectTimeout, False),
+            (httpx.PoolTimeout, False),
+            (httpx.ReadTimeout, True),
+            (httpx.ReadError, True),
+            (httpx.WriteError, True),
+            (httpx.WriteTimeout, True),
+            (httpx.RemoteProtocolError, True),
+        ],
+    )
+    @pytest.mark.parametrize("call", CALLS)
+    def test_a_network_failure_is_tried_again_where_that_costs_nothing_and_is_then_an_outage(
+        self, call: str, error: type[httpx.TransportError], sent: bool
+    ) -> None:
+        """SCH-03, SCH-06: a search whose request may have reached the index is not sent again. An index that is down
+        affects only what searches."""
         calls = 0
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -1279,7 +1302,7 @@ class TestCalls:
 
         with pytest.raises(DependencyUnavailableError):
             run(answering("openalex", handler), call)
-        assert calls == 3
+        assert calls == (1 if call == "search" and sent else 3)
 
     @pytest.mark.parametrize("provider", INDEXES)
     def test_a_redirect_is_not_followed(self, provider: str) -> None:
