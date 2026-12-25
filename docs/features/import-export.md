@@ -166,16 +166,16 @@ and one test for each of the other four: `assert_the_format_asks_what_the_routes
 
 The types of a column, as a file writes them and as an import reads them:
 
-| Type | Written as | Read from |
-|---|---|---|
-| `string` | Text in quotes; an empty text as `""` | The text as it is, without characters that hide or reorder it |
-| `integer` | `42` | A whole number without separators, as `42` or `-5` |
-| `number` | `3.5`, never in scientific notation | A number with a point, without separators: `1,000` and `1e3` are errors |
-| `boolean` | `true`, `false` | `true`, `false`, `yes`, `no`, `1`, `0`, in any letter case |
-| `date` | `2026-12-31` | `2026-12-31`; a day that does not exist is an error |
-| `datetime` | `2026-12-31T13:45:00+00:00`, in UTC | An ISO 8601 time with its offset (`Z` or `+01:00`) |
+| Type | `page` gives, `check` and `create` take | Written as | Read from |
+|---|---|---|---|
+| `string` | `str` | Text in quotes; an empty text as `""` | The text as it is, without characters that hide or reorder it |
+| `integer` | `int` | `42` | A whole number without separators, as `42` or `-5` |
+| `number` | `page`: `int`, `float` or `Decimal`; the others: `Decimal` | `3.5`, never in scientific notation | A number with a point, without separators: `1,000` and `1e3` are errors |
+| `boolean` | `bool` | `true`, `false` | `true`, `false`, `yes`, `no`, `1`, `0`, in any letter case |
+| `date` | `date` | `2026-12-31` | `2026-12-31`; a day that does not exist is an error |
+| `datetime` | `datetime` with a time zone (in UTC from a file) | `2026-12-31T13:45:00+00:00`, in UTC | An ISO 8601 time with its offset (`Z` or `+01:00`) |
 
-No value is an empty cell, and reads back as no value. The startup refuses a declaration that breaks a rule: a kind that is not a lower-case word of at most 40 characters or that is declared twice, a label that is not one line of 1 to 40 characters, more than 50 columns or a name twice, a name that is not a lower-case word, an exported-only column that is required, an importable format without a column an import reads, and `create`, `check` and `create_permission` not given together.
+`check` and `create` get None where a cell is empty; a required column always has a value. A number comes as large as the file wrote it (a whole number within 64 bits, a `Decimal` of up to 10,000 characters): `check` refuses what your table cannot hold, or the database's refusal is a `500`. No value is an empty cell, and reads back as no value. The startup refuses a declaration that breaks a rule: a kind that is not a lower-case word of at most 40 characters or that is declared twice, a label that is not one line of 1 to 40 characters, more than 50 columns or a name twice, a name that is not a lower-case word, an exported-only column that is required, an importable format without a column an import reads, and `create`, `check` and `create_permission` not given together.
 
 ### In the UI
 
