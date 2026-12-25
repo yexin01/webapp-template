@@ -3,7 +3,7 @@
  * allowlist holds for posthog-js called directly, not only through track().
  * One scenario per file: it needs a fresh SDK instance and storage.
  */
-import { installPostHogTransport, transmitted, type SentEvent } from "./posthog-transport.testing";
+import { installPostHogTransport, transmittedOnce, type SentEvent } from "./posthog-transport.testing";
 
 vi.mock("./env", () => ({
   publicEnv: { analytics: { enabled: true, key: "phc_test", host: "https://eu.i.posthog.com" } },
@@ -21,20 +21,6 @@ const EXPECTED = [
   "paywall_viewed", // pack:stripe
   "upgrade_clicked", // pack:stripe
 ];
-
-/** What was transmitted once the SDK has sent everything it will, however slowly a loaded machine runs it. */
-async function transmittedEventually() {
-  let result = await transmitted(sent);
-  for (
-    let attempt = 0;
-    attempt < 50 && !EXPECTED.every((name) => named(result.events, name).length);
-    attempt++
-  ) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    result = await transmitted(sent);
-  }
-  return result;
-}
 
 describe("posthog-js used directly", () => {
   it("sends only allowlisted events and SDK events, with only allowlisted properties and no personal data", async () => {
@@ -67,7 +53,10 @@ describe("posthog-js used directly", () => {
     posthog.group("company", "acme", { email: EMAIL });
     posthog.alias(EMAIL);
 
-    const { text, events } = await transmittedEventually();
+    // Once the SDK has sent everything it will, however slowly a loaded machine runs it.
+    const { text, events } = await transmittedOnce(sent, (seen) =>
+      EXPECTED.every((name) => named(seen, name).length > 0),
+    );
     expect(text).not.toContain(EMAIL);
     expect(text).not.toContain("Secret plan");
     const names = new Set(events.map((e) => e.event));

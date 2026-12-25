@@ -68,6 +68,23 @@ export async function transmitted(requests: SentRequest[]): Promise<{ text: stri
   return { text: texts.join("\n"), events };
 }
 
+/**
+ * What was transmitted once `done` holds, however slowly a loaded machine loads and runs the SDK: a sleep of a fixed
+ * length before one look measures the machine. When it never holds, what there is comes back and the caller's
+ * assertion says what is missing, unless the test's time limit ends it first.
+ */
+export async function transmittedOnce(
+  requests: SentRequest[],
+  done: (events: SentEvent[]) => boolean,
+): Promise<{ text: string; events: SentEvent[] }> {
+  let result = await transmitted(requests);
+  for (let attempt = 0; attempt < 50 && !done(result.events); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    result = await transmitted(requests);
+  }
+  return result;
+}
+
 /** PostHog storage as user A's earlier, identified visit left it in this browser. */
 export function storeEarlierIdentifiedUser(key: string) {
   localStorage.setItem(
