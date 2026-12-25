@@ -61,6 +61,13 @@ class TestQuery:
         with pytest.raises(InvalidRequestError):
             WebSearch(query=query)
 
+    @pytest.mark.parametrize("query", ["\u200d", "\u200c \u200f", "\u0301", "\u00a0\ufe0f", "\u2800"], ids=ascii)
+    def test_one_of_which_nothing_can_be_seen_is_empty_and_refused(self, query: str) -> None:
+        """WEB-02: a query of characters that show nothing would spend a search on nothing."""
+        assert normalize_query(query) == ""
+        with pytest.raises(InvalidRequestError):
+            WebSearch(query=query)
+
     def test_its_length_is_counted_after_normalization(self) -> None:
         """WEB-02: 1 to 400 characters after normalization."""
         assert len(WebSearch(query="a" * MAX_QUERY_LENGTH).query) == MAX_QUERY_LENGTH

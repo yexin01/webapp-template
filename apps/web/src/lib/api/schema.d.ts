@@ -2608,7 +2608,7 @@ export interface components {
             include_domains?: string[];
             /**
              * Query
-             * @description 1 to 400 characters once control characters are removed and each run of whitespace is one space. The search provider receives it. Brave is sent the first 75 words only.
+             * @description 1 to 400 characters once control characters are removed and each run of whitespace is one space; at least one of them must be visible. The search provider receives it. Brave is sent the first 75 words only.
              */
             query: string;
         };

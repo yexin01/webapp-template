@@ -47,7 +47,7 @@ Content-Type: application/json
 {"query": "passkeys", "count": 2, "exclude_domains": ["example.net"]}
 ```
 
-`query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
+`query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space, and at least one of them can be seen. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
 
 A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here. Tavily is also asked to leave out pages that have no date, continuously updated ones (prices, weather) among them; with the other providers a result can still come without one (the mock ignores `freshness`). Brave takes at most 75 words and 600 characters, so it is sent the first 75 of a longer query, and in the room that is left your domains as its search operators (`site:`, `OR`, `NOT`): the wanted ones all together or not at all, the unwanted ones as many as fit. Before an operator, a `NOT` or `OR` at the end of your words and a quotation mark you never close are left out, so that the operator is read as one.
 
@@ -222,7 +222,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 
 | Case | What happens | Test |
 |---|---|---|
-| A query of spaces or control characters | Refused; nothing counts | `unit/test_websearch_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused` |
+| A query of spaces or control characters, or of which nothing can be seen (a lone joiner or accent) | Refused; nothing counts | `unit/test_websearch_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused`, `test_one_of_which_nothing_can_be_seen_is_empty_and_refused` |
 | A query too long only before it is normalized | Counted after normalization | `test_its_length_is_counted_after_normalization` |
 | Markup, entities, scripts and comments in a title or snippet | Plain text | `test_markup_is_removed_and_entities_are_read`, `test_scripts_styles_and_comments_go_and_what_never_ends_is_text` |
 | Invisible or reordering characters, written plainly or as entities | Removed from text (a single joiner or direction mark stays, for the scripts that need it); escaped in an address | `test_nothing_invisible_is_left_in_a_result_and_in_an_address_it_is_escaped`, `test_a_run_of_joiners_is_one_however_it_is_written` |

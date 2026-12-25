@@ -52,8 +52,9 @@ class Freshness(StrEnum):
 
 def normalize_query(text: str) -> str:
     """``text`` as it is searched: without the characters that hide or reorder text (``kernel.text.visible``),
-    composed (NFC), each run of whitespace one space."""
-    return " ".join(unicodedata.normalize("NFC", visible(text)).split())
+    composed (NFC), each run of whitespace one space. "" when nothing of it can be seen."""
+    query = " ".join(unicodedata.normalize("NFC", visible(text)).split())
+    return query if _shows_something(query) else ""
 
 
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
