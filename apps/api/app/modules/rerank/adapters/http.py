@@ -14,7 +14,8 @@ of failure. An adapter only says how its provider words a request, an answer and
 - **The answer** (RRK-04) is read up to ``MAX_RESPONSE_BYTES``, never unpacked, and must be an order of the documents
   that were sent (``domain.checked``): otherwise it is the provider's failure.
 - **The address** is ``https``, or ``http`` to this machine: the key, the query and the documents are never sent in
-  the clear over a network. No redirect is followed: it would carry them to another host.
+  the clear over a network. Which host is this machine is decided here and not by the interpreter (``may_be_sent``).
+  No redirect is followed: it would carry them to another host.
 
 Nothing here logs an address, a body or a header: they hold the key, the query and the documents (RRK-05). A log line
 names the provider, the status and the provider's short error code. An error says nothing of the provider's words.
@@ -63,6 +64,9 @@ REFUSED = "The reranker refused the request. Try a shorter query or shorter docu
 PLAN_USED_UP = "The reranker's plan is used up. Try again later."
 UNAVAILABLE = "The reranker is temporarily unavailable. Try again shortly."
 _PLAN_USED_UP_WAIT_SECONDS = 3_600
+# This machine, as an address: every address of 127.0.0.0/8, and ::1 alone.
+_LOOPBACK_V4 = ipaddress.IPv4Network("127.0.0.0/8")
+_LOOPBACK_V6 = ipaddress.IPv6Address("::1")
 
 
 def equal_jitter(delay: float) -> float:
@@ -92,15 +96,58 @@ def asked_wait(headers: Mapping[str, str]) -> float | None:
         return None
 
 
+def may_be_sent(url: str) -> bool:
+    """Whether a key and a caller's text may be sent to ``url``: ``https`` anywhere, ``http`` only to this machine.
+
+    The settings hold the same rule of their own (``settings.py``): they may import nothing of this package
+    (docs/architecture.md, Module anatomy). A test holds the two to the same answers.
+    """
+    found = _scheme_and_host(url)
+    if found is None:
+        return False
+    scheme, host = found
+    return scheme == "https" or (scheme == "http" and _is_this_machine(host))
+
+
+def _scheme_and_host(url: str) -> tuple[str, str] | None:
+    """The scheme and the host of ``url``, in lower case, when its authority is nothing but a host and an optional
+    port; ``None`` for any other address.
+
+    The authority is compared with the host and the port that were read from it, so that the answer does not depend on
+    what an interpreter makes of a malformed one: ``http://[::1].example.com`` has the host ``::1`` to Python 3.12.7
+    and is no address at all to 3.12.13. Here it is none on both. Credentials, a port that is no plain number and an
+    empty port are refused the same way.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port  # reading it refuses a port out of range
+    except ValueError:
+        return None
+    host = parts.hostname or ""
+    written = f"[{host}]" if ":" in host else host
+    if not host or parts.netloc.lower() != (written if port is None else f"{written}:{port}"):
+        return None
+    return parts.scheme, host
+
+
 def _is_this_machine(host: str) -> bool:
-    """The only one a key or a caller's text may be sent to without TLS. The settings hold the same rule of their own:
-    they may import nothing of this package (docs/architecture.md, Module anatomy)."""
+    """Whether ``host``, in lower case and without the brackets of an IPv6 address, is this machine.
+
+    Decided here, not by the interpreter: the name ``localhost``, an IPv4 address of ``127.0.0.0/8``, or ``::1``.
+    Nothing else: not a name that resolves to this machine, not ``localhost.`` or ``127.0.0.1.`` with a trailing dot,
+    not ``::1`` with a zone, and not an IPv4 address written as an IPv6 one (``::ffff:127.0.0.1``). Of that last form
+    ``is_loopback`` says False before Python 3.12.4 and True since, and one setting must not be taken by one
+    interpreter and refused by another.
+    """
     if host == "localhost":
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:  # a name: what it resolves to is not asked
         return False
+    if isinstance(address, ipaddress.IPv6Address):
+        return address == _LOOPBACK_V6
+    return address in _LOOPBACK_V4
 
 
 @dataclass(frozen=True)
@@ -167,7 +214,7 @@ class HttpReranker:
         jitter: Callable[[float], float] = equal_jitter,
     ) -> None:
         # The settings refuse this too. An application that has settings of its own is held to it here.
-        if (address := urlsplit(base_url)).scheme == "http" and not _is_this_machine(address.hostname or ""):
+        if not may_be_sent(base_url):
             raise ValueError("A reranker's address is https; http is accepted only to this machine.")
         self.model = model
         self._timeout = timeout_seconds

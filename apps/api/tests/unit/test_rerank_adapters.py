@@ -308,26 +308,99 @@ def test_nothing_to_rank_is_no_call(provider: str) -> None:
     assert calls == 0
 
 
+# What may be sent where (RRK-01), for the adapters and for the settings alike (tests/unit/test_rerank_settings.py).
+# The rule decides each case itself. Two kinds are answered differently by the interpreters this runs on: of an IPv4
+# address written as an IPv6 one, ``is_loopback`` says False before Python 3.12.4 and True since; and an address with
+# a bracket outside its place has the host ``::1`` to ``urlsplit`` up to 3.12.7 at least and is an error to 3.12.13.
+TAKEN_ADDRESSES = [
+    "https://rerank.internal.example",
+    "https://rerank.internal.example:8443/v1",
+    "HTTPS://Rerank.Internal.Example/v1",
+    "https://10.0.0.5",
+    "http://127.0.0.1:7997",
+    "http://127.255.255.254:7997",  # all of 127.0.0.0/8
+    "http://localhost:7997/v1",
+    "HTTP://LOCALHOST:7997",  # a scheme and a host have no case
+    "http://LocalHost",
+    "http://[::1]:7997",
+    "http://[0:0:0:0:0:0:0:1]:7997",  # ::1 written in full
+]
+REFUSED_ADDRESSES = {
+    "another machine by its address": "http://10.0.0.5:7997",
+    "another machine of a home network": "http://192.168.1.20",
+    "another machine by its name": "http://rerank.internal.example",
+    "a public name": "http://example.com/v1",
+    "every address of this machine": "http://0.0.0.0:7997",
+    "localhost with a trailing dot": "http://localhost.:7997",
+    "an address with a trailing dot": "http://127.0.0.1.:7997",
+    "a name that only starts like localhost": "http://localhost.example.com",
+    "an IPv4 address written as an IPv6 one": "http://[::ffff:127.0.0.1]:7997",
+    "the same in hexadecimal": "http://[::ffff:7f00:1]:7997",
+    "the loopback with a zone": "http://[::1%25lo0]:7997",
+    "a bracket before a name": "http://[::1].example.com:7997",
+    "a bracket after a name": "http://prefix[::1]:7997",
+    "a bracket before a name over https": "https://[::1].example.com",
+    "a user name": "http://someone@127.0.0.1:7997",
+    "a user name over https": "https://someone@rerank.internal.example",
+    "an address after a user name that looks like one": "http://127.0.0.1@10.0.0.5:7997",
+    "a port that is no number": "http://127.0.0.1:port",
+    "a port written with a zero before it": "http://127.0.0.1:07997",
+    "an empty port": "http://127.0.0.1:",
+    "a port out of range": "http://127.0.0.1:70000",
+    "no host": "http://:7997",
+    "another scheme": "ftp://127.0.0.1",
+    "no scheme": "127.0.0.1:7997",
+    "a name and a port without a scheme": "localhost:7997",
+    "nothing": "",
+}
+
+
 class TestTheAddress:
     """RRK-01: ``https``, except to this machine. The settings refuse the same; an application with settings of its
-    own is held to it here."""
+    own is held to it here. Which host is this machine is the rule's to say, so that one address is not taken by one
+    Python release and refused by another."""
 
-    @pytest.mark.parametrize(
-        "url",
-        ["http://10.0.0.5:7997", "http://192.168.1.20", "http://rerank.internal.example", "http://example.com/v1"],
-    )
-    @pytest.mark.parametrize("provider", RERANKERS)
-    def test_http_to_another_machine_is_refused(self, provider: str, url: str) -> None:
+    @pytest.mark.parametrize("url", REFUSED_ADDRESSES.values(), ids=REFUSED_ADDRESSES)
+    def test_an_address_that_is_not_https_or_this_machine_is_refused(self, url: str) -> None:
+        assert adapter_http.may_be_sent(url) is False
         with pytest.raises(ValueError, match="https") as refused:
-            reranker(provider, url)
-        assert url not in str(refused.value)
+            reranker("compatible", url)
+        assert not url or url not in str(refused.value)
+
+    @pytest.mark.parametrize("provider", HOSTED)
+    def test_a_hosted_providers_adapter_is_held_to_it_too(self, provider: str) -> None:
+        with pytest.raises(ValueError, match="https"):
+            reranker(provider, "http://rerank.internal.example")
+
+    @pytest.mark.parametrize("url", TAKEN_ADDRESSES)
+    def test_https_anywhere_and_http_to_this_machine_are_taken(self, url: str) -> None:
+        assert adapter_http.may_be_sent(url) is True
+        reranker("compatible", url).close()
 
     @pytest.mark.parametrize(
-        "url",
-        ["http://127.0.0.1:7997", "http://localhost:7997/v1", "http://[::1]:7997", "https://rerank.internal.example"],
+        ("host", "this_machine"),
+        [
+            ("localhost", True),
+            ("127.0.0.1", True),
+            ("127.8.9.10", True),
+            ("::1", True),
+            ("localhost.", False),
+            ("::ffff:127.0.0.1", False),
+            ("::ffff:7f00:1", False),
+            ("::1%lo0", False),
+            ("::127.0.0.1", False),
+            ("126.255.255.255", False),
+            ("128.0.0.1", False),
+            ("10.0.0.5", False),
+            ("127.1", False),
+            ("0177.0.0.1", False),
+            ("localhost.localdomain", False),
+            ("", False),
+        ],
     )
-    def test_http_to_this_machine_and_https_anywhere_are_taken(self, url: str) -> None:
-        reranker("compatible", url).close()
+    def test_which_host_is_this_machine(self, host: str, this_machine: bool) -> None:
+        """Decided by the rule: the name ``localhost``, 127.0.0.0/8, and ``::1`` alone."""
+        assert adapter_http._is_this_machine(host) is this_machine
 
 
 # -- Refusals (RRK-03) ----------------------------------------------------------------------------------------------
