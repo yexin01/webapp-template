@@ -471,6 +471,7 @@ def test_coheres_own_statuses(status: int, error: type[DomainError]) -> None:
     ("status", "code", "error", "calls"),
     [
         (400, "INPUT_TOKEN_LIMIT_EXCEEDED", InvalidRequestError, 1),
+        (400, "INPUT_MODEL_NOT_FOUND", ProviderRejectedError, 1),  # RERANK_MODEL, under a 400: the operator's to mend
         (401, "AUTH_INVALID_API_KEY", ProviderRejectedError, 1),
         (402, "AUTHZ_CREDIT_LIMIT_REACHED", BudgetExceededError, 1),
         (402, "AUTHZ_INSUFFICIENT_BALANCE", BudgetExceededError, 1),
@@ -484,7 +485,8 @@ def test_coheres_own_statuses(status: int, error: type[DomainError]) -> None:
     ],
 )
 def test_what_each_of_jinas_codes_means(status: int, code: str, error: type[DomainError], calls: int) -> None:
-    """RRK-03: Jina names each refusal with a code, and a plan's limit also comes as a 403."""
+    """RRK-03: Jina names each refusal with a code. A plan's limit also comes as a 403, and a model it does not know
+    as a 400: neither is what the status alone would say."""
     body = {"detail": QUERY, "code": code, "request_id": "r-1", "errors": []}
     raised, made = fails("jina", lambda: httpx.Response(status, json=body))
     assert (type(raised), made) == (error, calls)
