@@ -116,7 +116,7 @@ def test_every_shipped_step_is_taken_on_a_page_of_the_web_app() -> None:
     container = build_container(make_settings())
     try:
         for declared in container.first_steps.steps.all():
-            page = WEB_PAGES / declared.path.strip("/") / "page.tsx"
+            page = WEB_PAGES / declared.path.split("?")[0].split("#")[0].strip("/") / "page.tsx"
             assert page.is_file(), f"{declared.key}: no page at {declared.path}"
     finally:
         container.close()

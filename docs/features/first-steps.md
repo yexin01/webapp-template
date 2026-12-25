@@ -155,7 +155,7 @@ The rules of a declaration, which stop startup when they are broken:
 |---|---|
 | `key` | `<module>.<name>` in lower case, at most 80 characters, beginning with the declaring module's own name (its field in the composition root's `Container`), declared once in the application |
 | `title`, `description` | Plain text on one line, 1 to 80 and 1 to 200 characters, without characters that hide or reorder text |
-| `path` | A path of this application, never another address: visible ASCII beginning with one `/`, at most 500 characters, with no empty, `.` or `..` step |
+| `path` | A path of this application, never another address: visible ASCII beginning with one `/`, at most 500 characters, with no empty, `.` or `..` step. Startup does not check that the page exists; `test_every_shipped_step_is_taken_on_a_page_of_the_web_app` does |
 | `permission` | A `Permission` that a module registers |
 | `done(ctx)` | A function of the caller's `TenantContext` |
 | The application | At most twelve steps: each is one more read for every request of the list |
@@ -243,6 +243,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_first_steps_steps.py`, `tests/integration/test_first_steps_routes.py` | The app harness, the database under forced row-level security, and the modules whose steps are asked | For each step: open with nothing there, done with one, open again after it is deleted; not done by another user's row, nor by another organization's, nor by one of an organization the caller left; a caller without the permission is not told of it |
 | `tests/integration/test_first_steps_rls.py` | PostgreSQL and the template's roles | A user reads and changes their own rows of the workspace they are in, and nobody else's |
 | `tests/unit/test_first_steps_composition.py` | The composition root of the template | A broken declaration stops your startup |
+| `tests/unit/test_first_steps_admission.py` | The composition root and the FastAPI routes | As many reads of the list at once as your database takes, and one past them refused in time |
 | `features/first-steps/first-steps-card.test.tsx`, `features/first-steps/first-steps-panel.test.tsx`, `features/first-steps/signal.test.tsx` | The template's web kit and test setup | Every row of [In the UI](#in-the-ui), and that the card shows nothing while loading or after a failure |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The pack calls no provider and holds no secret: what applies is the row about owners and row-level security, the one about request bodies and the one about rate limits.
