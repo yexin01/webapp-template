@@ -177,6 +177,19 @@ def _write(directory: Path, name: str, sql: str) -> None:
     (directory / name).write_text(sql, encoding="utf-8")
 
 
+def test_a_long_migration_is_not_cut_short_by_the_database_s_statement_timeout(
+    scratch_url: str, tmp_path: Path
+) -> None:
+    """A host may give every session a statement timeout (Supabase caps its migration role at two minutes), and an
+    index build or a backfill on a large table may run past it: the runner lifts it for its own transactions."""
+    name = urlparse(scratch_url).path.removeprefix("/")
+    superuser_query(scratch_url, f"ALTER DATABASE \"{name}\" SET statement_timeout = '1s'")
+    _write(tmp_path, "1_slow.sql", "SELECT pg_sleep(1.5); CREATE TABLE public.probe (id int);")
+    assert migrations.migrate(scratch_url, tmp_path) == ["1_slow.sql"]
+    with psycopg.connect(scratch_url) as conn:  # and only for them: the database keeps its setting
+        assert conn.execute("SHOW statement_timeout").fetchone() == ("1s",)
+
+
 def test_a_migration_waiting_for_a_table_lock_gives_up(
     scratch_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

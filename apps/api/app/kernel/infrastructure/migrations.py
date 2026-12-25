@@ -79,6 +79,10 @@ END $$;
 """
 _LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('app_schema_migrations', 0))"
 _LOCK_TIMEOUT = "5s"
+# No statement timeout for the runner's transactions, whatever the database or the role sets (Supabase caps its
+# migration role at two minutes): an index build or a backfill on a large table may run that long, and the wait for a
+# concurrent run is bounded by that run. Waits for table locks stay bounded by _LOCK_TIMEOUT.
+_NO_STATEMENT_TIMEOUT = "SET LOCAL statement_timeout = 0"
 _CONNECT_TIMEOUT_SECONDS = 10
 
 # The ledger of the Supabase CLI (``supabase db push``), which supabase/README.md forbids. Only its ``version``
@@ -492,6 +496,7 @@ def migrate(url: str, directory: Path | None = None) -> list[str]:
     applied_now: list[str] = []
     with _connect(url, autocommit=True) as conn:
         with conn.transaction():
+            conn.execute(_NO_STATEMENT_TIMEOUT)
             conn.execute(_LOCK)
             conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
             conn.execute(_LEDGER_DDL)
@@ -504,6 +509,7 @@ def migrate(url: str, directory: Path | None = None) -> list[str]:
         for migration in files:
             with conn.transaction():
                 # Serializes concurrent runs; the ledger is re-read under the lock.
+                conn.execute(_NO_STATEMENT_TIMEOUT)
                 conn.execute(_LOCK)
                 if _is_applied(migration, _read_ledger(conn)):
                     continue
