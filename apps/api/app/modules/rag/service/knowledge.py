@@ -28,7 +28,16 @@ from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.kernel.text import one_line, visible
 from app.modules.files.api import FileService, FileStatus
-from app.modules.llm.api import Caller, ChatRequest, EmbeddingService, LanguageModelService, Message, StopReason
+from app.modules.llm.api import (
+    Caller,
+    ChatRequest,
+    ChatResult,
+    ContextTooLongError,
+    EmbeddingService,
+    LanguageModelService,
+    Message,
+    StopReason,
+)
 from app.modules.rag.domain import (
     ANSWER_SECONDS,
     CANDIDATES,
@@ -37,6 +46,7 @@ from app.modules.rag.domain import (
     KNOWLEDGE_ADD,
     KNOWLEDGE_DELETE,
     KNOWLEDGE_READ,
+    MAX_PASSAGE_CHARACTERS,
     MAX_PASSAGES,
     MAX_TEXT_CHARACTERS,
     MAX_TITLE_LENGTH,
@@ -51,6 +61,7 @@ from app.modules.rag.domain import (
     DocumentCode,
     DocumentSource,
     DocumentStatus,
+    Passage,
     SearchResults,
     answer_instructions,
     asked,
@@ -290,23 +301,13 @@ class KnowledgeService:
         if not near:
             return Answer(NOTHING_FOUND, (), cut=False, found=False, waiting_for_reindex=found.waiting_for_reindex)
         given = within(near)
-        boundary = secrets.token_hex(8)  # the passages cannot know it, so they cannot close their marks
-        left = self._seconds_left(started)
-        if left <= 0:
-            raise DependencyUnavailableError(_NO_TIME)
-        # No limit of its own on the answer's tokens: a model that thinks counts its thinking against it, so the
-        # configured one applies (LLM_MAX_OUTPUT_TOKENS), and the instructions ask for a brief answer.
-        request = ChatRequest(
-            system=answer_instructions(boundary),
-            messages=(Message.user(asked(question, given, boundary)),),
-            timeout_seconds=left,
-        )
         try:
-            result = self._model.generate(Caller.of(ctx, FEATURE), request)  # no transaction is open
-        except DependencyUnavailableError as error:
-            if self._seconds_left(started) >= 1:  # it failed with time to spare, so its own words are true
-                raise
-            raise DependencyUnavailableError(_TOO_SLOW) from error
+            result = self._ask_model(ctx, question, given, started)
+        except ContextTooLongError:
+            # A model that reads less at once than the passages make (a small one, or a low LLM_MAX_INPUT_CHARACTERS):
+            # the question is short, so there is nothing for its asker to shorten. Once more, with fewer.
+            given = within(near, MAX_PASSAGE_CHARACTERS // 4)
+            result = self._ask_model(ctx, question, given, started)
         if result.stop_reason is StopReason.REFUSAL:
             return Answer(DECLINED, (), cut=False, found=True, waiting_for_reindex=found.waiting_for_reindex)
         text, cited = keep_citations(visible(result.text), len(given))
@@ -318,6 +319,26 @@ class KnowledgeService:
             found=True,
             waiting_for_reindex=found.waiting_for_reindex,
         )
+
+    def _ask_model(self, ctx: TenantContext, question: str, passages: list[Passage], started: datetime) -> ChatResult:
+        """The model's answer from ``passages``, in the time left of the request that began at ``started``."""
+        boundary = secrets.token_hex(8)  # the passages cannot know it, so they cannot close their marks
+        left = self._seconds_left(started)
+        if left <= 0:
+            raise DependencyUnavailableError(_NO_TIME)
+        # No limit of its own on the answer's tokens: a model that thinks counts its thinking against it, so the
+        # configured one applies (LLM_MAX_OUTPUT_TOKENS), and the instructions ask for a brief answer.
+        request = ChatRequest(
+            system=answer_instructions(boundary),
+            messages=(Message.user(asked(question, passages, boundary)),),
+            timeout_seconds=left,
+        )
+        try:
+            return self._model.generate(Caller.of(ctx, FEATURE), request)  # no transaction is open
+        except DependencyUnavailableError as error:
+            if self._seconds_left(started) >= 1:  # it failed with time to spare, so its own words are true
+                raise
+            raise DependencyUnavailableError(_TOO_SLOW) from error
 
     def _seconds_left(self, started: datetime) -> float:
         """Of the time one answer has, the search included."""

@@ -17,6 +17,7 @@ from app.modules.llm.domain import (
     EMBEDDING_DIMENSIONS,
     ChatRequest,
     ChatResult,
+    ContextTooLongError,
     StopReason,
     UnansweredError,
 )
@@ -503,6 +504,41 @@ def test_a_model_that_declines_is_cut_or_says_nothing(
 
     assert r.status_code == 200, r.text
     assert (r.json()["text"], r.json()["cut"]) == (text, cut)
+
+
+def test_a_model_that_reads_less_at_once_is_asked_again_with_fewer_passages(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """A small model, or a low LLM_MAX_INPUT_CHARACTERS: the question is short, so there is nothing for its asker to
+    shorten."""
+
+    def small(request: ChatRequest) -> ChatResult:
+        if len(request.messages[0].text) > 10_000:
+            raise ContextTooLongError()
+        return says("Refunds are paid [1].")
+
+    model = ScriptedChatModel(small, small)
+    h = make_harness({"rag_answer_min_similarity": -1.0}, chat_model=model)
+    for n in range(8):
+        added(add_text(h, "user_alice", f"Rule {n}", f"Refunds of kind {n}. " + "refund rules " * 130))
+
+    r = ask(h, "user_alice", "refunds")
+
+    assert r.status_code == 200, r.text
+    assert [c["number"] for c in r.json()["citations"]] == [1]
+    long, short = (len(request.messages[0].text) for request in model.requests)
+    assert long > 10_000 >= short
+
+
+def test_a_model_too_small_for_one_passage_refuses_the_question(make_harness: Callable[..., Harness]) -> None:
+    model = ScriptedChatModel(ContextTooLongError(), ContextTooLongError())
+    h = make_harness(chat_model=model)
+    added(add_text(h, "user_alice", "Money", REFUNDS))
+
+    r = ask(h, "user_alice", "when are refunds paid?")
+
+    assert (r.status_code, r.json()["code"]) == (400, "CONTEXT_TOO_LONG")
+    assert len(model.requests) == 2  # once more, never a third time
 
 
 def test_an_answer_asks_for_no_token_limit_of_its_own(make_harness: Callable[..., Harness]) -> None:
