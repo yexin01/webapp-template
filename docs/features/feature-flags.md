@@ -28,7 +28,7 @@ A flag has a key, a default, and at most one rule for each subject: everyone, an
 
 An organization's rule acts in that organization only: never in a person's own context, nor in another organization.
 
-A share is of users, by their ID in the app, not of organizations: at 10 percent some members of an organization have the feature and others do not. Each user has one place from 0 to 9,999 for each flag (SHA-256 of the key and the user's ID), and a share of N percent admits the places below N × 100. So a user who is in at 10 percent is still in at 50, and two flags do not start with the same users.
+A share is of users, by their ID in the app, not of organizations: at 10 percent the members of one organization can differ, some with the feature and some without. Each user has one place from 0 to 9,999 for each flag (SHA-256 of the key and the user's ID), and a share of N percent admits the places below N × 100. So a user who is in at 10 percent is still in at 50, and two flags do not start with the same users.
 
 ### 1. Declare a flag
 
@@ -254,7 +254,7 @@ The web part is under `apps/web/src/`, and uses the template's web kit:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/feature-flags/flags.tsx` | React; Clerk's `useAuth`, `useActiveTenant`, `useApi` | The same store with your session, your organization and your request for `GET /api/v1/feature-flags` |
+| `features/feature-flags/flags.tsx` | React; Clerk's `useAuth`; the template's `useActiveTenant` and `useApi` | The same store with your session, your organization and your request for `GET /api/v1/feature-flags` |
 | `features/feature-flags/feature-flags-panel.tsx`, `features/feature-flags/index.ts`, `app/feature-flags/page.tsx` | `TenantScope`, `PanelBoundary`, the state views, the Next.js App Router | A page of yours, or none |
 | `featureFlags` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `GET` of your route |
 | The `Feature flags` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
@@ -328,7 +328,7 @@ A request that asks for a flag makes one more `SELECT`, of everyone's rules and 
 
 ## What it does not do
 
-It has no page that changes a rule, no variants, no share of organizations, no rule by role, plan or attribute, no schedule, no count of who saw a feature, and it pushes nothing to a page that is open: the page shows a change after it is loaded again. It keeps no history of its own; the audit log has each change.
+It has no page that changes a rule, no variants, no share of organizations, no rule by role, plan or attribute, no schedule, no count of who saw a feature, and it pushes nothing to a page that is open: the page shows a change after it is loaded again, or after the organization changes. It keeps no history of its own; the audit log has each change.
 
 ## Evidence
 
