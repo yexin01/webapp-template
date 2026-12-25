@@ -30,6 +30,7 @@ for (const path of [
   "/scholar", // pack:scholar
   "/webhooks", // pack:outgoing-webhooks
   "/rerank", // pack:rerank
+  "/search", // pack:app-search
   "/integrations",
   "/files", // pack:files
 ]) {

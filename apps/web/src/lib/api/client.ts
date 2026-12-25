@@ -755,6 +755,22 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.POST("/api/v1/rerank", { body, ...viaProvider }),
       ),
     // pack:rerank:end
+    // pack:app-search:start
+    /**
+     * One search over the app's own rows: the caller's own, or one organization's. A POST, so that the words are
+     * in no address (FIND-03), and a read all the same: the search box aborts the one it replaces (`{ signal }`).
+     */
+    appSearch: (orgId: string | null, body: Schemas["AppSearchRequest"], readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/search", {
+              params: org(orgId),
+              body,
+              ...readInit(readOptions),
+            })
+          : client.POST("/api/v1/search", { body, ...readInit(readOptions) }),
+      ),
+    // pack:app-search:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

@@ -26,6 +26,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | Your app's events sent to your customers' servers, signed as Standard Webhooks describes | pack `outgoing-webhooks` | `/webhooks` | `Contribution.public_events` | [Outgoing webhooks](outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
 | Passages in the order of how well each answers a question, with Cohere, Voyage, Jina or a server of your own | pack `rerank` | `/rerank`, `POST /api/v1/rerank` | `RerankService.rerank(ctx, query, documents)` | [Reranking](rerank.md) | <!-- pack:rerank -->
 | Scholarly works, with OpenAlex, Crossref or Semantic Scholar: a search, a lookup by DOI, and citations as BibTeX, RIS, CSL-JSON or APA | pack `scholar` | `/scholar`, `POST /api/v1/scholar/search` | `ScholarService.search(ctx, WorkSearch(query=...))`, `citations(works, style)` | [Scholarly works](scholar.md) | <!-- pack:scholar -->
+| Search over the app's own rows: one box on every signed-in page finds what the person may list, in every module | pack `app-search` | the header's Search button and its key (⌘K, Ctrl+K), `/search`, `POST /api/v1/search` | a `SearchSource` in the module's `Contribution` | [Search over the app's rows](app-search.md) | <!-- pack:app-search -->
 
 A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
 

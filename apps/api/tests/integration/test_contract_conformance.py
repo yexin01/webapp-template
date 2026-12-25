@@ -234,6 +234,10 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", f"{base}/{conversation}/messages", 404, json=question, headers=headers)
 
     # pack:assistant:end
+    # pack:app-search:start
+    for search in (f"{api}/search", f"{api}/orgs/{ORG}/search"):
+        sweep("POST", search, 200, json={"query": "one"}, headers=a)
+    # pack:app-search:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -287,6 +291,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:rerank:start
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/rerank", 404, json={"query": "x", "documents": ["x"]}, headers=a)
     # pack:rerank:end
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/search", 404, json={"query": "one"}, headers=a)  # pack:app-search
     # pack:scrape:start
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape/pages", 404, json=page, headers=a)

@@ -18,6 +18,7 @@ from psycopg.rows import dict_row
 
 from app.kernel.infrastructure.tenant_sql import KEYSET_ORDER, keyset_filter, owner_columns, tenant_filter
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found, title_match  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.projects.domain import Project
 
@@ -47,6 +48,25 @@ class PgProjectRepository:
             )
             return [_project(r) for r in cur.fetchall()]
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The context's projects whose name holds every word of ``query``: the tenant filter of ``list``, with the
+        kernel's one way to match a title and to order the hits (FIND-02, FIND-04)."""
+        tenant_sql, params = tenant_filter(ctx)
+        match = title_match(query, "name", newest="created_at")
+        with self._conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT id, name, created_at FROM app.projects
+                WHERE {tenant_sql} AND {match.where}
+                ORDER BY {match.order_by}
+                LIMIT %s
+                """,  # noqa: S608 - fragments are constants; values are bound parameters
+                [*params, *match.where_params, *match.order_params, limit],
+            )
+            return tuple(Found(id=row[0], title=row[1], updated_at=row[2]) for row in cur.fetchall())
+
+    # pack:app-search:end
     def create(self, ctx: TenantContext, name: str) -> Project:
         org_id, owner_user_id = owner_columns(ctx)
         with self._conn.cursor(row_factory=dict_row) as cur:

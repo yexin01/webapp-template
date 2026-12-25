@@ -26,6 +26,7 @@ from app.modules.__module__.domain import (
     clean_name,
 )
 from app.modules.identity.domain import ExternalMembership
+from tests import search_source_rules  # pack:app-search
 from tests.conftest import Harness, superuser_query
 from tests.database_roles import api_role, api_role_rolled_back, api_role_with_update_grant, one_id
 from tests.idempotency import key_in_flight, key_scope
@@ -287,6 +288,77 @@ def test_a_webhook_endpoint_receives_the_created_event(harness: Harness, people:
 
 
 # pack:outgoing-webhooks:end
+# pack:app-search:start
+def add_found(harness: Harness, user: str, org: str | None, title: str) -> str:
+    path = PERSONAL if org is None else f"/api/v1/orgs/{org}/__path__"
+    created = harness.client.post(path, json={"name": title}, headers=harness.login(user))
+    assert created.status_code == 201, created.text
+    return str(created.json()["id"])
+
+
+def remove_found(harness: Harness, user: str, org: str | None, item_id: str) -> None:
+    # In an organization only an admin deletes, and Bob is the admin among the people of the rules.
+    path = PERSONAL if org is None else f"/api/v1/orgs/{org}/__path__"
+    deleter = user if org is None else search_source_rules.BOB
+    assert harness.client.delete(f"{path}/{item_id}", headers=harness.login(deleter)).status_code == 204
+
+
+# What the module's search source (service.search_source) says of its rows, and how the rules every source keeps
+# (tests/search_source_rules.py) make them. Change ``page`` with the page of the source.
+FOUND = search_source_rules.Rows(
+    kind="__module__",
+    page="/dashboard",
+    listed="GET /api/v1/__path__",
+    table="app.__module__",
+    add=add_found,
+    remove=remove_found,
+    repository=Pg__Module__Repository,
+)
+
+
+def test_a_search_finds_a_row_only_in_the_context_it_belongs_to(harness: Harness) -> None:
+    """FIND-02, T-32: not another user's, and not another organization's of the same user."""
+    search_source_rules.assert_found_only_in_its_context(harness, FOUND)
+
+
+def test_a_search_reads_with_the_permission_of_the_list(harness: Harness) -> None:
+    """FIND-01, FIND-02: a caller who may not list these rows has no group of them."""
+    search_source_rules.assert_read_with_the_permission_of_the_list(harness, FOUND)
+
+
+def test_a_search_finds_no_row_of_an_organization_the_user_left(harness: Harness) -> None:
+    """FIND-02, TEN-05: also for a request that still holds the context of the membership that ended."""
+    search_source_rules.assert_not_found_after_leaving(harness, FOUND)
+
+
+def test_a_search_finds_no_deleted_row(harness: Harness) -> None:
+    """FIND-02: a row deleted between the search and the click."""
+    search_source_rules.assert_a_deleted_row_is_not_found(harness, FOUND)
+
+
+def test_the_search_keeps_its_tenant_predicate_and_the_policy_holds_without_it(harness: Harness) -> None:
+    """FIND-02, DB-06: two guards, each proven without the other."""
+    search_source_rules.assert_each_guard_holds_alone(harness, FOUND)
+
+
+def test_a_search_matches_names_the_kernels_one_way(harness: Harness) -> None:
+    """FIND-04: every word, in any letter case, and the wildcards of LIKE are text."""
+    search_source_rules.assert_matches_titles_the_one_way(harness, FOUND)
+
+
+def test_a_search_puts_names_that_begin_with_the_query_first_then_the_newest(harness: Harness) -> None:
+    """FIND-04."""
+    search_source_rules.assert_the_best_hits_come_first(harness, FOUND)
+
+
+def test_a_search_reads_as_the_caller_read_only_and_ends_within_two_seconds(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FIND-02, FIND-05: one transaction as ``app_api`` with the caller's context."""
+    search_source_rules.assert_reads_as_the_caller_read_only_within_two_seconds(harness, FOUND, monkeypatch)
+
+
+# pack:app-search:end
 def test_name_is_validated(harness: Harness, people: dict[str, Any]) -> None:
     for name in ("", "   ", "x" * 121):
         r = harness.client.post(PERSONAL, json={"name": name}, headers=people["admin"])

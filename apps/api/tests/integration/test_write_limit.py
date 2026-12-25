@@ -276,6 +276,12 @@ NOT_COUNTED = {
         for path in ("/api/v1/rerank", "/api/v1/orgs/{org_id}/rerank")
     },
     # pack:rerank:end
+    # pack:app-search:start
+    **{
+        ("POST", path): "its own limit: APP_SEARCH_SEARCHES_PER_USER_PER_MINUTE"
+        for path in ("/api/v1/search", "/api/v1/orgs/{org_id}/search")
+    },
+    # pack:app-search:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

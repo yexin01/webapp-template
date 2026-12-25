@@ -328,6 +328,25 @@ describe("api client", () => {
   });
   // pack:outgoing-webhooks:end
 
+  // pack:app-search:start
+  it.each([
+    ["the caller's own", null, "/api/v1/search"],
+    ["an organization's", "org_1", "/api/v1/orgs/org_1/search"],
+  ])(
+    "sends a search over %s rows as a POST, with the words in its body only",
+    async (_whose, orgId, address) => {
+      const fetchMock = mockFetch(200, { groups: [] });
+      const client = createApiClient(async () => "t");
+      await expect(client.appSearch(orgId, { query: "road map", limit: 5 })).resolves.toEqual({ groups: [] });
+      // FIND-03: what a person looks for is in no address, so it reaches no access log.
+      expect(requestedUrls).toEqual([address]);
+      const request = sentRequest(fetchMock);
+      expect(request.method).toBe("POST");
+      expect(await request.text()).toBe(JSON.stringify({ query: "road map", limit: 5 }));
+    },
+  );
+  // pack:app-search:end
+
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });
@@ -1042,6 +1061,14 @@ describe("api client", () => {
       ["unreadNotifications", (api, readOptions) => api.unreadNotifications(readOptions)],
       ["notificationPreferences", (api, readOptions) => api.notificationPreferences(readOptions)],
       // pack:notifications:end
+      // pack:app-search:start
+      // A POST that only reads: the search box aborts the search it replaces.
+      ["appSearch", (api, readOptions) => api.appSearch(null, { query: "ab", limit: 5 }, readOptions)],
+      [
+        "appSearch of an organization",
+        (api, readOptions) => api.appSearch("org_1", { query: "ab", limit: 5 }, readOptions),
+      ],
+      // pack:app-search:end
     ];
     const api = () => createApiClient(async () => "t", { timeoutMs: 5_000 });
     /**
@@ -1329,6 +1356,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"notificationPreferences">>().toEqualTypeOf<Schemas["NotificationPreferences"]>();
     expectTypeOf<Result<"setNotificationPreference">>().toEqualTypeOf<Schemas["NotificationPreference"]>();
     // pack:notifications:end
+    expectTypeOf<Result<"appSearch">>().toEqualTypeOf<Schemas["AppSearchResponse"]>(); // pack:app-search
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();
@@ -1366,6 +1394,11 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Args<"unreadNotifications">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"notificationPreferences">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     // pack:notifications:end
+    // pack:app-search:start
+    expectTypeOf<Args<"appSearch">>().toEqualTypeOf<
+      [orgId: string | null, body: Schemas["AppSearchRequest"], readOptions?: ReadOptions]
+    >();
+    // pack:app-search:end
     expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
   });
 

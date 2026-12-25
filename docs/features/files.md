@@ -13,6 +13,7 @@ Upload files from a page or from your own code, straight to an S3-compatible sto
 - `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted` for your own modules.
 - A file that cannot be read (`unsupported` or `failed`) tells the person who uploaded it: a notice of the kind `files.file_failed`, "A file could not be read", with the name and the reason in the page's words, that links to `/files`. A file that is read tells nobody: it takes seconds, and its page shows it. The notice goes through the kernel's `Notifier` port (`app/kernel/notices.py`), so an app that stores no notices tells nobody.
 - The tools `list_files` and `read_file` for the assistant's model. Under each file read the chat names the file (AST-10). <!-- pack:assistant -->
+- The search over the app's rows finds a file by its name, for whoever may list it: `FileService.search_source` ([Search over the app's rows](app-search.md)). <!-- pack:app-search -->
 - A check on `/integrations` and in `pnpm check:setup`.
 
 A file belongs to a user or to an organization, and the database enforces it (row-level security, forced). In an organization every member may list, read and upload; an administrator may delete any file, a member only what they uploaded.
@@ -210,6 +211,7 @@ files:
   apps/api/app/kernel/notices.py
   apps/api/app/kernel/pagination.py
   apps/api/app/kernel/ports.py
+  apps/api/app/kernel/search_sources.py <!-- pack:app-search -->
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
   apps/api/app/kernel/text.py

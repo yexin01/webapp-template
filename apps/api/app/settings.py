@@ -23,6 +23,7 @@ from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.kernel.infrastructure.posthog import PostHogSettings, posthog_problems  # pack:posthog
 from app.kernel.infrastructure.reservations import Reservation
 from app.kernel.infrastructure.sentry import SentrySettings, sentry_problems  # pack:sentry
+from app.modules.app_search.settings import AppSearchSettings  # pack:app-search
 from app.modules.assistant.settings import AssistantSettings, assistant_reservations  # pack:assistant
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations  # pack:stripe
 from app.modules.diagnostics.settings import DiagnosticsSettings
@@ -72,6 +73,7 @@ class Settings(
     McpSettings,  # pack:mcp
     OutgoingWebhooksSettings,  # pack:outgoing-webhooks
     RerankSettings,  # pack:rerank
+    AppSearchSettings,  # pack:app-search
 ):
     @model_validator(mode="after")
     def _validate(self) -> Self:

@@ -20,4 +20,5 @@ export const PACKS: readonly string[] = [
   "outgoing-webhooks", // pack:outgoing-webhooks
   "rerank", // pack:rerank
   "scholar", // pack:scholar
+  "app-search", // pack:app-search
 ];
