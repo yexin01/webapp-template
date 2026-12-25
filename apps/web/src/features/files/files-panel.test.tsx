@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   downloadFile: vi.fn(),
   fileText: vi.fn(),
   deleteFile: vi.fn(),
+  getOcr: vi.fn(), // pack:ocr
 }));
 const clerk = vi.hoisted(() => ({
   userId: "user_1",
@@ -105,6 +106,7 @@ beforeEach(() => {
   api.downloadFile.mockReset();
   api.fileText.mockReset();
   api.deleteFile.mockReset().mockResolvedValue(undefined);
+  api.getOcr.mockReset().mockResolvedValue({ enabled: false }); // pack:ocr
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 afterEach(() => {
@@ -991,6 +993,33 @@ describe("words written right to left (Hebrew, Arabic)", () => {
     expect(said?.querySelector("bdi")).toHaveTextContent("חדש.txt");
   });
 });
+
+// pack:ocr:start
+describe("scans on the files page (OCR-04)", () => {
+  const status = (left: number): Schemas["OcrStatus"] => ({
+    enabled: true,
+    mode: "sandbox",
+    pages_used_today: 100 - left,
+    pages_per_day: 100,
+    pages_left_today: left,
+    max_pages_per_file: 50,
+  });
+
+  it("says how many pages of today are left, and asks again once a file was read", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.getOcr.mockResolvedValueOnce(status(40)).mockResolvedValue(status(38));
+    api.listFiles.mockResolvedValue(
+      listing([fileOut("f1", "scan.pdf", { status: "processing", characters: null })]),
+    );
+    api.getFile.mockResolvedValue(fileOut("f1", "scan.pdf"));
+    await renderPanel();
+    expect(await screen.findByText(/up to 40 more pages today/)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_LOOK_MS));
+    expect(await screen.findByText(/up to 38 more pages today/)).toBeInTheDocument();
+    expect(api.getOcr).toHaveBeenCalledTimes(2);
+  });
+});
+// pack:ocr:end
 
 it.each([
   [999, "999 B"],

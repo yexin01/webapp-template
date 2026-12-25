@@ -908,6 +908,15 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       );
     },
     // pack:import-export:end
+    // pack:ocr:start
+    /** Whether scans are read, and how many pages of today are left to the caller. */
+    getOcr: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/ocr", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/ocr", readInit(readOptions)),
+      ),
+    // pack:ocr:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

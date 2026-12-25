@@ -132,6 +132,7 @@ const api = vi.hoisted(() => ({
   firstSteps: vi.fn(),
   setFirstStepsDismissed: vi.fn(),
   // pack:first-steps:end
+  getOcr: vi.fn(), // pack:ocr
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -648,6 +649,17 @@ const stepsToTake: Schemas["FirstStepsChecklist"] = {
 };
 
 // pack:first-steps:end
+// pack:ocr:start
+const scanStatus = (pagesLeft: number): Schemas["OcrStatus"] => ({
+  enabled: true,
+  mode: "mock",
+  pages_used_today: 100 - pagesLeft,
+  pages_per_day: 100,
+  pages_left_today: pagesLeft,
+  max_pages_per_file: 50,
+});
+
+// pack:ocr:end
 
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
@@ -794,6 +806,7 @@ beforeEach(() => {
     .mockImplementation(async (_orgId: string | null, dismissed: boolean) => ({ dismissed }));
   // pack:first-steps:end
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
+  api.getOcr.mockReset().mockResolvedValue(scanStatus(40)); // pack:ocr
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 afterEach(() => {
@@ -1890,6 +1903,26 @@ describe("files panel", () => {
         return container;
       },
     ],
+    // pack:ocr:start
+    [
+      "no pages left for scans",
+      async () => {
+        api.getOcr.mockResolvedValue(scanStatus(0));
+        const container = await shows();
+        await screen.findByText(/No pages are left today/);
+        return container;
+      },
+    ],
+    [
+      "the scan status failed to load",
+      async () => {
+        api.getOcr.mockRejectedValue(unavailable);
+        const container = await shows();
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    // pack:ocr:end
   ]);
 });
 
