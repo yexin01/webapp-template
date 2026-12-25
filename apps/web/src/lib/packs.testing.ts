@@ -19,4 +19,5 @@ export const PACKS: readonly string[] = [
   "notifications", // pack:notifications
   "outgoing-webhooks", // pack:outgoing-webhooks
   "rerank", // pack:rerank
+  "scholar", // pack:scholar
 ];

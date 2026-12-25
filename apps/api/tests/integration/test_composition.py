@@ -66,6 +66,7 @@ def test_a_probe_contributed_by_any_module_is_listed(
         "files",  # pack:files
         "web_search",  # pack:websearch
         "scrape",  # pack:scrape
+        "scholar",  # pack:scholar
         "analytics",  # pack:posthog
         "error_reporting",  # pack:sentry
         "rerank",  # pack:rerank

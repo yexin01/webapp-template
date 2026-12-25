@@ -1,0 +1,103 @@
+/* Only the scholarly works page uses these: the design system's own classes are in app/globals.css. */
+
+/* A query, a title, a name or a citation without spaces wraps instead of widening the page (WCAG 1.4.10). */
+.heading,
+.work {
+  overflow-wrap: anywhere;
+}
+
+.work h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.work p,
+.work details {
+  margin: 0.25rem 0 0;
+}
+
+.work summary {
+  cursor: pointer;
+}
+
+.details {
+  font-size: 0.9rem;
+}
+
+.retracted {
+  border-color: var(--danger-text);
+  color: var(--danger-text);
+}
+
+.work .actions {
+  align-items: center;
+  margin-top: 0.5rem;
+}
+
+/* A citation keeps its own line breaks, and a long line of it wraps: it is there to be selected. */
+.citation {
+  margin: 0.5rem 0 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+}
+
+/* What narrows a search stands in one row under the search box, and wraps on a narrow screen. */
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  align-items: flex-end;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A year has four digits: its box is as wide as that, not as wide as the search box. */
+.options .year {
+  flex: 0 0 auto;
+  width: 6rem;
+}
+
+.options .choice {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  min-height: 2.5rem;
+  margin: 0;
+  font-weight: 400;
+}
+
+.options .choice input {
+  flex: none;
+  min-height: 0;
+  padding: 0;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+}
+
+.select {
+  min-height: 2.5rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+/* A forced colour scheme replaces the colour that marks a retraction: the word itself says it. */
+@media (forced-colors: active) {
+  .retracted {
+    border-color: CanvasText;
+  }
+}

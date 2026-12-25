@@ -177,6 +177,11 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     ranked = h.client.post("/api/v1/rerank", json={"query": "x", "documents": ["x", "y"]}, headers=headers)
     assert ranked.status_code == 200
     # pack:rerank:end
+    # pack:scholar:start
+    assert h.client.post("/api/v1/scholar/search", json={"query": "x"}, headers=headers).status_code == 200
+    work = {"doi": "10.5555/mock.overview"}
+    assert h.client.post("/api/v1/scholar/lookup", json=work, headers=headers).status_code == 200
+    # pack:scholar:end
     # pack:scrape:start
     page = {"url": "https://example.com/article"}
     assert h.client.post("/api/v1/scrape", json=page, headers=headers).status_code == 200
@@ -199,6 +204,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
         "websearch",  # pack:websearch
         "scrape",  # pack:scrape
         "rerank",  # pack:rerank
+        "scholar",  # pack:scholar
         "billing-sync",  # pack:stripe
         "diagnostics",
         "writes",
@@ -226,6 +232,18 @@ NOT_COUNTED = {
         for path in ("/api/v1/websearch", "/api/v1/orgs/{org_id}/websearch")
     },
     # pack:websearch:end
+    # pack:scholar:start
+    # A search and a lookup. Citations call no index and are counted as every write is.
+    **{
+        ("POST", path): "its own limit: SCHOLAR_SEARCHES_PER_USER_PER_MINUTE"
+        for path in (
+            "/api/v1/scholar/search",
+            "/api/v1/scholar/lookup",
+            "/api/v1/orgs/{org_id}/scholar/search",
+            "/api/v1/orgs/{org_id}/scholar/lookup",
+        )
+    },
+    # pack:scholar:end
     # pack:scrape:start
     ("POST", "/api/v1/scrape"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/scrape/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",

@@ -80,6 +80,7 @@ from app.modules.outgoing_webhooks.module import (  # pack:outgoing-webhooks
 from app.modules.projects.module import ProjectsModule, build_projects
 from app.modules.rag.module import RagModule, build_rag  # pack:rag
 from app.modules.rerank.module import RerankModule, build_rerank  # pack:rerank
+from app.modules.scholar.module import ScholarModule, build_scholar  # pack:scholar
 from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
 from app.modules.websearch.module import WebSearchModule, build_websearch  # pack:websearch
 
@@ -108,6 +109,7 @@ class Container:
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
     rerank: RerankModule  # pack:rerank
+    scholar: ScholarModule  # pack:scholar
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     closers: list[Callable[[], None]] = field(default_factory=list)
@@ -392,6 +394,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     rerank = built.add(build_rerank(settings, kernel, identity.auth, overrides))  # pack:rerank
+    scholar = built.add(build_scholar(settings, kernel, identity.auth, overrides))  # pack:scholar
     # new:module:build
     # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
@@ -442,6 +445,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
         rerank=rerank,  # pack:rerank
+        scholar=scholar,  # pack:scholar
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         closers=closers,

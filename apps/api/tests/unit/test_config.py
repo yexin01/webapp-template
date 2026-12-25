@@ -64,6 +64,7 @@ def test_production_rejects_mock_and_sandbox_modes() -> None:
     refused.append("LLM_MODE")  # pack:llm
     refused.append("WEBSEARCH_MODE")  # pack:websearch
     refused.append("SCRAPE_MODE")  # pack:scrape
+    refused.append("SCHOLAR_MODE")  # pack:scholar
     refused.append("OUTGOING_WEBHOOKS_MODE")  # pack:outgoing-webhooks
     refused.append("RERANK_MODE")  # pack:rerank
     assert [name for name in refused if f"{name}=mock is not allowed" in message] == refused
@@ -522,6 +523,8 @@ def test_empty_values_mean_unset() -> None:
         clerk_webhook_signing_secret="  ",
         llm_api_key="",  # pack:llm
         websearch_api_key="",  # pack:websearch
+        scholar_api_key="",  # pack:scholar
+        scholar_contact_email="  ",  # pack:scholar
         sentry_dsn="",  # pack:sentry
         rerank_api_key="",  # pack:rerank
     )
@@ -529,6 +532,8 @@ def test_empty_values_mean_unset() -> None:
     assert settings.clerk_webhook_signing_secret is None
     assert settings.llm_api_key is None  # pack:llm
     assert settings.websearch_api_key is None  # pack:websearch
+    assert settings.scholar_api_key is None  # pack:scholar
+    assert settings.scholar_contact_email is None  # pack:scholar
     assert settings.sentry_dsn is None  # pack:sentry
     assert settings.rerank_api_key is None  # pack:rerank
 

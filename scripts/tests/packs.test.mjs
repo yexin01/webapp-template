@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -85,6 +85,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["rerank", ["reranker", "ranking"], "Put passages in the order of their relevance to a question", "Cohere, Voyage, Jina, or a server of your own"],
+      ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -105,6 +106,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "RERANK_PROVIDER, RERANK_API_KEY",
+      "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
       "",
     ],
   );
@@ -536,6 +538,52 @@ test("rerank's identifiers match its module, settings, requirements and provider
     "RRKX-01",
   ]) {
     assert.doesNotMatch(miss, rerank, miss);
+  }
+});
+
+test("scholar's identifiers match its module, settings, tool, indexes and a DOI, and never another feature's citations or works", () => {
+  const scholar = PACKS.find((p) => p.name === "scholar").identifiers;
+  for (const hit of [
+    "SCHOLAR_MODE=mock",
+    "SCHOLAR_CONTACT_EMAIL=",
+    "from app.modules.scholar.module import ScholarModule, build_scholar",
+    'import { ScholarPanel } from "@/features/scholar";',
+    '{ href: "/scholar", label: "Scholarly works" }',
+    "scholarSearch: (orgId: string | null, body: ScholarSearchRequest) =>",
+    '"scholar_index": MockIndex(),',
+    "IntegrationKey.SCHOLAR",
+    '"search_papers"',
+    "class SearchPapers(StrictInput):",
+    "SCHOLAR_PROVIDER=openalex",
+    "class OpenAlexIndex(HttpScholarIndex):",
+    "https://api.openalex.org/works",
+    "SCHOLAR_PROVIDER=crossref",
+    "https://api.crossref.org/works",
+    "SCHOLAR_PROVIDER=semantic_scholar",
+    "Semantic Scholar",
+    "https://api.semanticscholar.org/graph/v1/paper/search",
+    "OpenAlex, Crossref or Semantic Scholar",
+    "look a work up by its DOI",
+    '("lookup", {"doi": "10.5555/mock.overview"}),',
+    "two works with the same DOIs",
+    "--selection no-scholar",
+  ]) {
+    assert.match(hit, scholar, hit);
+  }
+  for (const miss of [
+    "passages and cited answers out",
+    "an answer that cites its sources, with a citation for each passage",
+    "citations: list[Citation]",
+    "the works of a project",
+    "it works on a copy",
+    "const papers = [];",
+    "search the documents",
+    "a school of thought",
+    "if (todo.includes(name)) continue;",
+    "the Dublin Core (dc:identifier) of a page",
+    "avoid a doing word",
+  ]) {
+    assert.doesNotMatch(miss, scholar, miss);
   }
 });
 

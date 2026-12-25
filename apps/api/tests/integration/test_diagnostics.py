@@ -48,6 +48,8 @@ SECRETS = {
     "files_s3_access_key_id": "AKIA" + "f" * 16,  # pack:files
     "files_s3_secret_access_key": "s3-" + "f" * 37,  # pack:files
     "websearch_api_key": "search-" + "k" * 30,  # pack:websearch
+    "scholar_api_key": "scholar-" + "k" * 30,  # pack:scholar
+    "scholar_contact_email": "canary.operator@example.com",  # pack:scholar
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
     "rerank_api_key": "rerank-" + "k" * 30,  # pack:rerank
@@ -67,6 +69,7 @@ SANDBOX = {
     "files_s3_bucket": "test-bucket",  # pack:files
     "websearch_mode": "sandbox",  # pack:websearch
     "scrape_mode": "sandbox",  # pack:scrape
+    "scholar_mode": "sandbox",  # pack:scholar
     "analytics_mode": "sandbox",  # pack:posthog
     "posthog_project_api_key": "phc_test_only",  # pack:posthog
     "error_reporting_mode": "sandbox",  # pack:sentry
@@ -183,6 +186,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "files": "sandbox",  # pack:files
         "web_search": "sandbox",  # pack:websearch
         "scrape": "sandbox",  # pack:scrape
+        "scholar": "sandbox",  # pack:scholar
         "analytics": "sandbox",  # pack:posthog
         "error_reporting": "sandbox",  # pack:sentry
         "rerank": "sandbox",  # pack:rerank
@@ -216,6 +220,7 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
     skipped.append("llm")  # pack:llm
     skipped.append("web_search")  # pack:websearch
     skipped.append("scrape")  # pack:scrape
+    skipped.append("scholar")  # pack:scholar
     skipped.append("analytics")  # pack:posthog
     skipped.append("error_reporting")  # pack:sentry
     skipped.append("rerank")  # pack:rerank

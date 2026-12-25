@@ -188,6 +188,17 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 | `RERANK_KNOWLEDGE` | api | config | Optional: `false` leaves the knowledge base's searches in their own order | The same | <!-- pack:rag -->
 
 <!-- pack:rerank:end -->
+<!-- pack:scholar:start -->
+**Scholarly works**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `SCHOLAR_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `SCHOLAR_PROVIDER` | api | config | Optional: `openalex` (the default), `crossref` or `semantic_scholar` | The same |
+| `SCHOLAR_API_KEY` | api | secret | Optional with `sandbox` | With `live` and `openalex` or `semantic_scholar` |
+| `SCHOLAR_CONTACT_EMAIL` | api | secret | Optional with `sandbox`: Crossref alone is sent it | With `live` and `crossref`, unless a key is set |
+
+<!-- pack:scholar:end -->
 **Analytics, errors**
 
 | Variable | Read by | Kind | Preview | Production |
@@ -437,6 +448,12 @@ A knowledge base also needs an embedding model, or it can neither add nor search
 With a knowledge base, `live` also sends every query searched there and the passages found first to that provider; `RERANK_KNOWLEDGE=false` keeps reranking for the rest of the app only. <!-- pack:rag -->
 
 <!-- pack:rerank:end -->
+<!-- pack:scholar:start -->
+### Scholarly works production
+
+**[YOU D25]** If the app searches scholarly works, set `SCHOLAR_MODE=live` and `SCHOLAR_PROVIDER` in the Production scope, with what the chosen index asks for: at OpenAlex or Semantic Scholar a key for Production, as `SCHOLAR_API_KEY`; at Crossref an address of yours that it may write to, as `SCHOLAR_CONTACT_EMAIL` (or a Metadata Plus key). Startup refuses `live` without it and names the setting ([settings](features/scholar.md#settings)). Else set `SCHOLAR_MODE=disabled`.
+
+<!-- pack:scholar:end -->
 ### Live verification
 
 After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=true` temporarily, run these, turn diagnostics off again, and record the result as `live` evidence:
@@ -450,6 +467,7 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 - the Web search check on `/integrations`, with search on: one search for `example`, which your plan counts <!-- pack:websearch -->
 - the Firecrawl check on `/integrations`, with `SCRAPE_PROVIDER=firecrawl`: it asks for the account's credits and reads no page <!-- pack:scrape -->
 - the Reranking check on `/integrations`, with reranking on: one call about two sentences, which your plan counts <!-- pack:rerank -->
+- the Scholarly works check on `/integrations`, with scholarly works on: one lookup of a fixed DOI, which the index's allowance counts <!-- pack:scholar -->
 - the membership-removal procedure ([integrations.md](integrations.md#checking-an-integration))
 
 ## Rollback
@@ -470,6 +488,7 @@ Only the owner can give these; an agent never does them on its own initiative.
    `pnpm check:setup` with `FILES_MODE=sandbox` (it writes and deletes an object), <!-- pack:files -->
    `pnpm check:setup` with `WEBSEARCH_MODE=sandbox` (it spends a search), <!-- pack:websearch -->
    `pnpm check:setup` with `RERANK_MODE=sandbox` (it spends a reranking call), <!-- pack:rerank -->
+   `pnpm check:setup` with `SCHOLAR_MODE=sandbox` (it asks the index for one work), <!-- pack:scholar -->
    `pnpm verify:sandbox` (it runs the sandbox suites), `pnpm db:migrate --allow-remote`, `pnpm db:api-login --allow-remote`, and the Database migrate workflow.
 4. **[YOU A4]** A production release: deploying or promoting to production, and approving the production migration run.
 5. **[YOU A5]** Live verification in production ([above](#live-verification)).

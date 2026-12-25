@@ -44,6 +44,7 @@ PREVIEW: dict[str, Any] = {
     "llm_mode": "mock",  # pack:llm
     "websearch_mode": "mock",  # pack:websearch
     "scrape_mode": "mock",  # pack:scrape
+    "scholar_mode": "mock",  # pack:scholar
     "analytics_mode": "disabled",  # pack:posthog
     "error_reporting_mode": "disabled",  # pack:sentry
     "outgoing_webhooks_mode": "mock",  # pack:outgoing-webhooks
@@ -86,6 +87,10 @@ PRODUCTION: dict[str, Any] = {
     "websearch_api_key": "search-" + "k" * 30,
     # pack:websearch:end
     "scrape_mode": "live",  # pack:scrape
+    # pack:scholar:start
+    "scholar_mode": "live",
+    "scholar_api_key": "scholar-" + "k" * 30,
+    # pack:scholar:end
     # pack:outgoing-webhooks:start
     "outgoing_webhooks_mode": "live",
     "outgoing_webhooks_signing_key": "k" * 32,
@@ -286,6 +291,7 @@ MODES.append("files_mode")  # pack:files
 MODES.append("llm_mode")  # pack:llm
 MODES.append("websearch_mode")  # pack:websearch
 MODES.append("scrape_mode")  # pack:scrape
+MODES.append("scholar_mode")  # pack:scholar
 MODES.append("analytics_mode")  # pack:posthog
 MODES.append("error_reporting_mode")  # pack:sentry
 MODES.append("outgoing_webhooks_mode")  # pack:outgoing-webhooks
@@ -315,6 +321,7 @@ def test_local_development_falls_back_to_default_modes() -> None:
         llm_mode=...,  # pack:llm
         websearch_mode=...,  # pack:websearch
         scrape_mode=...,  # pack:scrape
+        scholar_mode=...,  # pack:scholar
         analytics_mode=...,  # pack:posthog
         error_reporting_mode=...,  # pack:sentry
         outgoing_webhooks_mode=...,  # pack:outgoing-webhooks
