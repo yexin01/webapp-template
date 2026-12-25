@@ -6,8 +6,8 @@ from __future__ import annotations
 import gzip
 import json
 import socket
-import time
-from collections.abc import Iterable, Iterator
+import threading
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -19,14 +19,19 @@ from app.kernel.errors import (
     InvalidRequestError,
     ProviderRejectedError,
 )
+from app.modules.scrape.adapters import firecrawl as firecrawl_adapter
 from app.modules.scrape.adapters.firecrawl import MAX_ANSWER_BYTES, FirecrawlReader
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.api import ProviderUnavailableError
 from app.modules.scrape.domain import MAX_LINKS, NoPageError, SiteFailedError
+from tests.deadlines import AMPLE_SECONDS, StandingClock, socket_waits
 from tests.public_web import Names, Site, client, drip, reply, web_server
 from tests.stub_server import Stub, stub_server
+from tests.waiting import wait_until
 
 KEY = "fc-test-key-not-real"
+# How long an answer that is to come too late is held back at most: longer than any stall of a machine.
+LATE_SECONDS = 30.0
 NAMES = {
     "site.test": ["127.0.0.1"],
     "other.test": ["127.0.0.1"],
@@ -63,19 +68,25 @@ def firecrawl(
     answers: list[tuple[int, Any]] | tuple[int, Any] | None = None,
     *,
     robots: str = "",
-    timeout: float = 5.0,
-    delay: float = 0.0,
+    timeout: float = AMPLE_SECONDS,
+    rules_asked: Callable[[], object] = lambda: None,
+    held: float = 0.0,
 ) -> Iterator[tuple[FirecrawlReader, Stub, list[float]]]:
-    """A reader whose Firecrawl is a stub that answers from ``answers``, the last one again and again."""
+    """A reader whose Firecrawl is a stub that answers from ``answers``, the last one again and again, each after
+    ``held`` seconds or when the block ends. ``rules_asked`` is called as the site gives its rules."""
     answers = (200, scraped()) if answers is None else answers
     remaining = list(answers) if isinstance(answers, list) else [answers]
+    over = threading.Event()
 
     def respond(_request) -> tuple[int, Any]:
-        time.sleep(delay)
+        over.wait(held)
         return remaining.pop(0) if len(remaining) > 1 else remaining[0]
 
+    def rules(_seen: object) -> bytes:
+        rules_asked()
+        return reply(body=robots.encode(), content_type="text/plain")
+
     slept: list[float] = []
-    rules = lambda _seen: reply(body=robots.encode(), content_type="text/plain")  # noqa: E731
     with stub_server(respond) as stub, web_server(rules) as site:
         http = client(Names(dict(NAMES)), http=site)
         reader = FirecrawlReader(
@@ -89,6 +100,7 @@ def firecrawl(
         try:
             yield reader, stub, slept
         finally:
+            over.set()
             reader.close()
 
 
@@ -104,7 +116,7 @@ def test_the_page_is_asked_for_fresh_and_not_kept() -> None:
     assert (sent.method, sent.path) == ("POST", "/v2/scrape")
     assert sent.headers["authorization"] == f"Bearer {KEY}"
     body = sent.json()
-    assert 1_000 <= body.pop("timeout") <= 5_000
+    assert 1_000 <= body.pop("timeout") <= AMPLE_SECONDS * 1_000
     assert body == {
         "url": "http://site.test/page",
         "formats": ["html", "links"],  # never Firecrawl's Markdown: the pack writes its own
@@ -374,7 +386,7 @@ def test_an_answer_larger_than_the_limit_is_not_read_into_memory() -> None:
 
 
 @contextmanager
-def answering(raw: bytes | Iterable[bytes], *, timeout: float = 5) -> Iterator[FirecrawlReader]:
+def answering(raw: bytes | Iterable[bytes], *, timeout: float = AMPLE_SECONDS) -> Iterator[FirecrawlReader]:
     """A reader whose Firecrawl sends exactly ``raw``, headers and all."""
     rules = reply(404)
     with web_server(lambda _seen: raw) as api, web_server(lambda _seen: rules) as site:
@@ -415,38 +427,59 @@ def test_the_account_check_reads_a_bounded_answer_and_unpacks_none() -> None:
             reader.remaining_credits()
 
 
-def test_one_deadline_covers_the_checks_and_the_call() -> None:
-    started = time.perf_counter()
+def test_one_deadline_covers_the_checks_and_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reader's clock moves only as the test says: the site's rules "take" 58.5 of the read's 60 seconds, so
+    Firecrawl is told, and waited for, the 1.5 that are left. Its answer, a good one, comes long after them."""
+    clock = StandingClock()
+    monkeypatch.setattr(firecrawl_adapter, "time", clock)
+    waits = socket_waits(monkeypatch)
 
-    with pytest.raises(DependencyUnavailableError) as caught:
-        read(timeout=0.4, delay=1.0)
+    with firecrawl(timeout=60, rules_asked=lambda: clock.advance(58.5), held=LATE_SECONDS) as (reader, stub, slept):
+        with pytest.raises(DependencyUnavailableError) as caught:
+            reader.read("http://site.test/page")
+        # A stub notes a request on a thread of its own, which may come to it after the client has given up.
+        wait_until(lambda: bool(stub.requests), "Firecrawl is asked", LATE_SECONDS)
 
-    assert time.perf_counter() - started < 0.95
+    [sent] = stub.requests
+    assert (sent.json()["timeout"], slept) == (1_500, [])
+    assert waits[-1] == 1.5  # what its answer was waited for
     # A page can take longer than one read has every time, so this is the page's failure, not the provider's.
     assert type(caught.value) is DependencyUnavailableError
 
 
-def test_an_answer_still_arriving_when_our_time_is_up_is_the_page_s_failure() -> None:
-    slowly = drip(reply(content_type="application/json", length=100_000), b" ")
+def test_an_answer_still_arriving_when_our_time_is_up_is_the_page_s_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = StandingClock()
+    monkeypatch.setattr(firecrawl_adapter, "time", clock)
 
-    with answering(slowly, timeout=0.4) as reader, pytest.raises(DependencyUnavailableError) as caught:
+    def slowly() -> Iterator[bytes]:
+        for piece in drip(reply(content_type="application/json", length=100_000), b" ", every=0.01):
+            clock.advance(5)  # each piece "takes" 5 of the read's 60 seconds, and no wait for one ever ends
+            yield piece
+
+    with answering(slowly(), timeout=60) as reader, pytest.raises(DependencyUnavailableError) as caught:
         reader.read("http://site.test/page")
 
     assert type(caught.value) is DependencyUnavailableError
 
 
 @pytest.mark.parametrize("later", ["no answer in time", (408, "SCRAPE_TIMEOUT"), (200, "SCRAPE_TIMEOUT")])
-def test_time_that_runs_out_after_a_refused_attempt_is_the_provider_s_failure(later: str | tuple[int, str]) -> None:
+def test_time_that_runs_out_after_a_refused_attempt_is_the_provider_s_failure(
+    later: str | tuple[int, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A page that reads well on its own: after a refused attempt, too little of its time may be left, and that says
     nothing about the page."""
+    clock = StandingClock()
+    monkeypatch.setattr(firecrawl_adapter, "time", clock)
     requests: list[object] = []
+    over = threading.Event()
 
     def respond(request: object) -> tuple[int, Any]:
         requests.append(request)
         if len(requests) == 1:
+            clock.advance(58.5)  # the refused attempt "takes" all but 1.5 of the read's 60 seconds
             return 429, {"success": False}
         if isinstance(later, str):
-            time.sleep(1.0)
+            over.wait(LATE_SECONDS)
             return 200, scraped()
         return later[0], {"success": False, "code": later[1]}
 
@@ -456,12 +489,16 @@ def test_time_that_runs_out_after_a_refused_attempt_is_the_provider_s_failure(la
             api_key=KEY,
             http=http,
             robots=Robots(http, "TestReader"),
-            timeout_seconds=0.6,
+            timeout_seconds=60,
             base_url=stub.url,
             sleep=lambda _seconds: None,
         )
-        with pytest.raises(ProviderUnavailableError):
-            reader.read("http://site.test/page")
+        try:
+            with pytest.raises(ProviderUnavailableError):
+                reader.read("http://site.test/page")
+            wait_until(lambda: len(requests) >= 2, "the page is asked for again", LATE_SECONDS)
+        finally:
+            over.set()
         reader.close()
 
     assert len(requests) == 2
@@ -492,7 +529,7 @@ def test_a_site_that_cannot_be_reached_is_not_the_provider_s_failure(resolve: An
     ):
         http = client(resolve, http=site if rules else Site(port=1))
         reader = FirecrawlReader(
-            api_key=KEY, http=http, robots=Robots(http, "TestReader"), timeout_seconds=5, base_url=stub.url
+            api_key=KEY, http=http, robots=Robots(http, "TestReader"), timeout_seconds=AMPLE_SECONDS, base_url=stub.url
         )
         with pytest.raises(DependencyUnavailableError) as caught:
             reader.read("http://site.test/page")
@@ -508,7 +545,7 @@ def test_no_connection_is_tried_again_twice() -> None:
             api_key=KEY,
             http=reader._http,
             robots=reader._robots,
-            timeout_seconds=5,
+            timeout_seconds=AMPLE_SECONDS,
             base_url="http://127.0.0.1:1",
             sleep=slept.append,
         )
