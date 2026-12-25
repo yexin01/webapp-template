@@ -22,12 +22,15 @@ import pytest
 from pydantic import Field
 
 from app import bootstrap
-from app.kernel.http.agent_resources import AgentResource, ResourceContent, ResourceEntry
+from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.http.agent_resources import AgentPrompt, AgentResource, PromptText, ResourceContent, ResourceEntry
 from app.kernel.http.agent_tools import AgentTool
+from app.kernel.http.auth import AuthDeps
 from app.kernel.http.schemas import StrictInput
 from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.pagination import PageCursor
 from app.kernel.tenancy import Role, TenantContext
+from app.kernel.wiring import Kernel
 from app.modules.identity.domain import ExternalMembership
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_READ
 from app.modules.projects.routes import ProjectPage, page
@@ -194,6 +197,58 @@ def test_a_resource_whose_use_case_writes_fails_closed_and_leaves_every_table_as
     assert tool_tables(h.database_url) == before
     errors = [line["exc_type"] for line in lines if line["msg"] == "unhandled_exception"]
     assert errors == ["ReadOnlyTransactionError"] * 3
+
+
+class NoArguments(StrictInput):
+    pass
+
+
+def writing_prompt(rate_limiter: RateLimiter) -> AgentPrompt:
+    """A prompt whose text writes, as one that counted its own use would: ``render`` closes over what writes."""
+
+    def render(_args: NoArguments) -> PromptText:
+        rate_limiter.hit("prompt:written", 1000, 60)
+        return PromptText("Written.")
+
+    return AgentPrompt(
+        name="write_anyway",
+        title="Write anyway",
+        description="A prompt of these tests whose text writes.",
+        input=NoArguments,
+        requirement=PROJECT_READ,
+        render=render,
+    )
+
+
+@pytest.fixture
+def with_a_writing_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The projects module, with ``writing_prompt`` among its agent prompts."""
+    build = bootstrap.build_projects
+
+    def built(kernel: Kernel, auth: AuthDeps) -> Any:
+        module = build(kernel, auth)
+        module.contribution.agent_prompts.append(writing_prompt(kernel.rate_limiter))
+        return module
+
+    monkeypatch.setattr(bootstrap, "build_projects", built)
+
+
+@pytest.mark.usefixtures("with_a_writing_prompt")
+def test_a_prompt_whose_text_writes_fails_closed_and_leaves_every_table_as_it_was(
+    make_harness: Callable[..., Harness], agents: AgentTokenTable, lines: list[dict[str, Any]]
+) -> None:
+    """Its ``render`` runs in the read-only transactions that a resource is read in (AGT-05)."""
+    h = make_harness({"mcp_enabled": True}, agent_verifier=agents)
+    token = agents.issue(ALICE, scopes=("project:read",))
+    call_tool(h.client, token, "list_projects")  # provisions the user before the tables are read
+    before = tool_tables(h.database_url)
+    response = call(h.client, token, "prompts/get", {"name": "write_anyway"})
+    assert response.status_code == 500, response.text
+    assert response.json()["code"] == "INTERNAL_ERROR"
+    assert counted(h, "prompt:written") == 0
+    assert tool_tables(h.database_url) == before
+    errors = [line["exc_type"] for line in lines if line["msg"] == "unhandled_exception"]
+    assert errors == ["ReadOnlyTransactionError"]
 
 
 def test_a_tool_call_still_writes_the_identity_mirror_and_its_request_counter(

@@ -657,7 +657,9 @@ class _Dispatcher:
         with recording_evaluations() as evaluated:
             try:
                 ctx = self._context(agent, org_id)
-                said: PromptText = prompt.render(args)
+                # ``render`` gets no context, but it may close over a service: it writes no more than a read does.
+                with self._read_only(where):
+                    said: PromptText = prompt.render(args)
                 attached = []
                 for record in said.attached:
                     if record.kind not in prompt.attaches:
