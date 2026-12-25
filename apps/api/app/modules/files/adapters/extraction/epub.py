@@ -30,6 +30,7 @@ _DOCUMENT_TYPES = frozenset({"application/xhtml+xml", "text/html"})
 _OBFUSCATION = frozenset({"http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"})
 _FONT_NAMES = (".ttf", ".otf", ".ttc", ".woff", ".woff2", ".eot")
 # The media types a manifest gives a font: font/…, application/font-…, application/x-font-… and Microsoft's two.
+_MAX_FALLBACKS = 32  # a chain of items that stand in for one another; books have one or two
 _FONT_TYPES = re.compile(r"font/|application/(?:x-)?font|application/vnd\.ms-(?:opentype|fontobject)")
 
 
@@ -135,15 +136,15 @@ def _documents(package: Element, items: dict[str, _Item], archive: Archive) -> d
 
 
 def _readable(item: _Item, items: dict[str, _Item]) -> _Item | None:
-    """The item, or the document that stands in for it through its chain of fallbacks."""
-    seen: set[str] = set()
-    while item.media_type not in _DOCUMENT_TYPES:
-        following = items.get(item.fallback)
-        if following is None or item.fallback in seen:
+    """The item, or the document that stands in for it through its chain of fallbacks, followed so far and no further:
+    a chain that goes round ends there too."""
+    for _ in range(_MAX_FALLBACKS):
+        if item.media_type in _DOCUMENT_TYPES:
+            return item
+        if (following := items.get(item.fallback)) is None:
             return None
-        seen.add(item.fallback)
         item = following
-    return item
+    return None
 
 
 def _document_text(archive: Archive, path: str) -> str:

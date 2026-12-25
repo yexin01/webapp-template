@@ -41,6 +41,7 @@ _WORDS = {
     b"page": "\n",
     b"line": "\n",
     b"softline": "\n",
+    b"column": "\n",
     b"row": "\n",
     b"nestrow": "\n",
     b"tab": "\t",
@@ -201,6 +202,8 @@ class _Reader:
             group.into, group.shape = group.shape, None
             self._add(group.into, "\n")
         elif ignorable or word == b"shpinst":
+            if word == b"nesttableprops" and group.into is not None:  # it ends a row of a table within a table
+                self._add(group.into, "\n")
             group.shape, group.into = group.into if word == b"shpinst" else None, None
         elif word in _SKIPPED:
             group.shape, group.into = None, None

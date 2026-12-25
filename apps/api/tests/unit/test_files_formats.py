@@ -28,6 +28,7 @@ from tests.files_documents import (
     ods,
     odt,
     package_xml,
+    OPF,
     packaged,
     rtf,
     text_p,
@@ -112,6 +113,15 @@ def test_a_fallback_chain_that_goes_round_ends() -> None:
     )
     data = epub([("c.xhtml", chapter("<p>text</p>"))], extra={"OEBPS/content.opf": package})
     refused(read_book(data), FileCode.NO_TEXT)
+
+
+def test_a_long_chain_of_fallbacks_is_followed_only_so_far() -> None:
+    items = "".join(f'<item id="f{n}" href="{n}.bin" media-type="x/y" fallback="f{n + 1}"/>' for n in range(20_000))
+    items += '<item id="f20000" href="c.xhtml" media-type="application/xhtml+xml"/>'
+    spine = '<itemref idref="f0"/>' * 2_000
+    package = f'<package xmlns="{OPF}"><manifest>{items}</manifest><spine>{spine}</spine></package>'
+    data = epub([("c.xhtml", chapter("<p>words</p>"))], extra={"OEBPS/content.opf": package})
+    refused(within(5, lambda: read_book(data)), FileCode.NO_TEXT)
 
 
 def test_the_same_document_named_twice_is_read_once() -> None:
@@ -649,6 +659,13 @@ def test_a_shape_in_a_header_says_nothing_and_one_in_a_note_is_part_of_the_note(
     assert result.parts == (("Document", "text"), ("Footnotes", "note\nboxed"))
 
 
+def test_the_rows_of_a_table_within_a_table_end_where_they_do() -> None:
+    row = r"{\*\nesttableprops\trowd\nestrow}{\nonesttables\par}"
+    body = r"\itap2 a\nestcell b\nestcell" + row + r"c\nestcell d\nestcell" + row
+    assert rtf_text(body) == "a\tb\nc\td"
+    assert rtf_text(r"left\column right") == "left\nright"
+
+
 def test_deleted_text_is_left_out() -> None:
     assert rtf_text(r"kept{\deleted gone} and \deleted more gone\deleted0 back") == "kept and back"
     assert rtf_text(r"a\deleted gone\plain back") == "aback"
@@ -812,6 +829,18 @@ def test_a_name_from_an_email_is_one_visible_line() -> None:
     assert dict(read_email(data).parts)["Attachments"] == "acod.exe"
 
 
+def test_a_name_that_no_text_can_hold_does_not_stop_the_email() -> None:
+    hostile = message(
+        [
+            ("Content-Type", "application/pdf"),
+            ("Content-Disposition", "attachment; filename*=unicode_escape''%5Cud800x"),
+        ],
+        "x",
+    )
+    parts = dict(read_email(message([("Subject", "s")], parts=[plain("b"), hostile])).parts)
+    assert (parts["Body"], parts["Attachments"].endswith("x")) == ("b", True)
+
+
 def forwarded(inner: bytes, *, disposition: str = "") -> bytes:
     headers = [("Content-Type", "message/rfc822")]
     if disposition:
@@ -833,6 +862,16 @@ def test_an_email_that_is_attached_is_named_and_not_read() -> None:
     parts = dict(read_email(data).parts)
     assert parts["Attachments"] == "forwarded.eml"
     assert not any("SECRET" in text for text in parts.values())
+
+
+def test_a_message_that_is_attached_in_an_encoding_is_named_and_not_read() -> None:
+    encoded = message(
+        [("Content-Type", "message/rfc822"), ("Content-Transfer-Encoding", "base64")],
+        "U3ViamVjdDogaW5uZXIKClNFQ1JFVA==",
+    )
+    parts = dict(read_email(message([("Subject", "s")], parts=[plain("b"), encoded])).parts)
+    assert parts["Attachments"] == "(unnamed, message/rfc822)"
+    assert set(parts) == {"Headers", "Body", "Attachments"}
 
 
 def test_messages_inside_messages_are_read_to_a_bound() -> None:
@@ -898,6 +937,16 @@ def test_an_encrypted_email_is_encrypted_and_a_signed_one_is_read() -> None:
         [("Subject", "s"), ("Content-Type", "application/pkcs7-mime; smime-type=enveloped-data")], "MIAGCSqGSIb3"
     )
     refused(read_email(smime), FileCode.ENCRYPTED)
+    for header in ("smime-type=authEnveloped-data", 'name="smime.p7m"'):
+        sealed = message([("Content-Type", f"application/pkcs7-mime; {header}")], "MIAGCSqGSIb3")
+        refused(read_email(sealed), FileCode.ENCRYPTED)
+    attached_cipher = message(
+        [("Content-Type", "application/pkcs7-mime; smime-type=enveloped-data"), ("Content-Disposition", "attachment")],
+        "MIAGCSqGSIb3",
+    )
+    assert ready(read_email(message([("Subject", "s")], parts=[plain("open words"), attached_cipher])))["Body"] == (
+        "open words"
+    )
     signed = message(
         [("Subject", "s")],
         parts=[plain("signed words"), attached("smime.p7s", "application/pkcs7-signature")],

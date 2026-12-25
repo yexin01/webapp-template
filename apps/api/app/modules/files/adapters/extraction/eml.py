@@ -31,6 +31,7 @@ _SHOWN = ("Subject", "From", "To", "Cc", "Bcc", "Date")
 _TEXT_TYPES = ("text/plain", "text/html")
 _ENCLOSED = ("message/rfc822", "message/global")
 _PKCS7 = ("application/pkcs7-mime", "application/x-pkcs7-mime")
+_SEALED = ("enveloped-data", "authenveloped-data")  # the kinds of PKCS #7 that only a key opens
 # Codecs that decode no charset: they would turn plain bytes into other text, and two of them take as long as the square
 # of the input.
 _NOT_CHARSETS = frozenset({"idna", "punycode", "raw-unicode-escape", "undefined", "unicode-escape"})
@@ -134,7 +135,7 @@ def _bodies(part: Message, content: _Content, *, root: bool = False, related: bo
     if kind == "multipart/encrypted" or (
         kind in _PKCS7
         and (root or disposition != "attachment")
-        and _quietly(lambda: str(part.get_param("smime-type", "enveloped-data"))) in ("enveloped-data", None)
+        and _quietly(lambda: str(part.get_param("smime-type", "enveloped-data")).lower()) in (*_SEALED, None)
     ):
         raise UnreadableError(FileCode.ENCRYPTED)
     if part.is_multipart():
@@ -200,7 +201,10 @@ def _decode_as(data: bytes, charset: str) -> str | None:
 def _text_of(value: str) -> str:
     """A value of a header as text: the parser keeps bytes past ASCII apart, and they are read as UTF-8, or else as
     Windows-1252."""
-    data = value.encode("utf-8", "surrogateescape")
+    try:
+        data = value.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:  # half of a character that a parameter's own charset made: it shows nothing
+        return value
     try:
         return data.decode()
     except UnicodeDecodeError:
