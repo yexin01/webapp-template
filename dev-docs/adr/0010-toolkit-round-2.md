@@ -101,7 +101,7 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 1. The pack reads which pages are public from the one list that decides it (`page-access.ts`, FE-15) and adds no list of its own.
 2. Only the production deployment may be indexed: every other build disallows everything and marks every page `noindex`. Alternative: leave previews to the platform's own header, which holds only on Vercel.
 3. The card's image is made at build time from the app's name, with no font or picture fetched. Alternative: a picture file the adopter replaces.
-4. `NEXT_PUBLIC_SITE_URL` is a new public setting. On Vercel it may stay unset, and the production address the platform names is used.
+4. No new setting: the site's address is `APP_BASE_URL`, which every app has and the web build already validates. Alternative: a setting of the pack's own, for a site whose public address is not the app's (a marketing site on another host); an adopter with that case adds it. Not taken: two settings that say the same thing can disagree.
 5. It ships no marketing pages. A landing page, a pricing page and legal pages are each product's own words; the pack is what every one of them needs.
 
 ## Open for the owner

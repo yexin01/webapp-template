@@ -1258,8 +1258,8 @@ The assistant is the agent inside the application. Agents outside it reach the A
 ### 10.15 Public pages for search engines (the `seo` pack, DEC-018)
 
 - **SEO-01** Which pages are public is decided in one place (FE-15), and the pack reads it. `robots.txt` lets the public pages be crawled and nothing else, and names the sitemap; the sitemap lists the public pages that are meant to be found, with absolute addresses. Both are built at build time, with no request-time API (FE-02).
-- **SEO-02** Every absolute address comes from `NEXT_PUBLIC_SITE_URL`, validated as the other public settings are: `https` in production, no credentials, no path. On Vercel it may be unset, and the production address the platform names is used.
-- **SEO-03** Only the production deployment may be indexed: any other build disallows everything in `robots.txt` and marks every page `noindex`. A page behind the sign-in is `noindex` in every environment.
+- **SEO-02** Every absolute address comes from `APP_BASE_URL`, the public address of the web app, which the web build already validates: an origin, required outside local and test, `https` in production. The pack adds no setting.
+- **SEO-03** Only a build whose environment is production (`APP_ENV`) may be indexed: any other disallows everything in `robots.txt` and marks every page `noindex`. A page behind the sign-in is `noindex` in every environment.
 - **SEO-04** Each public page has a title, a description, a canonical address, and Open Graph and Twitter tags with an image made at build time, with nothing fetched from the network. A public page without a description fails a test that names it.
 - **SEO-05** Structured data is written by one function that escapes what could end its block. The pack adds no origin to the Content Security Policy, no API route, and collects nothing.
 
