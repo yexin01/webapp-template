@@ -8,11 +8,11 @@ when no ``limit`` is given; a key with sending access only gets ``401 restricted
 second per team, with ``retry-after`` on a 429.
 
 Attempts share the timeout. A send is retried at most twice, and only when a repeat cannot send a second email:
-the idempotency key makes Resend return the first email for a repeat, so a lost connection, a read timeout,
-a rate limit with short guidance, a concurrent request with the same key, and a 5xx are retried; a refusal
-never is. A wait with no guidance from Resend is exponential, spread by jitter (spec §15.3); Resend's own
-``retry-after`` is waited as given. Logs carry the HTTP status and Resend's error name, never an address, a subject
-or a body.
+the idempotency key makes Resend return the first email for a repeat, so a lost connection, a read timeout, an
+answer that cannot be read, a rate limit with short guidance, a concurrent request with the same key, and a 5xx are
+retried; a refusal never is. A wait with no guidance from Resend is exponential, spread by jitter (spec §15.3);
+Resend's own ``retry-after`` is waited as given. Logs carry the HTTP status and Resend's error name, never an
+address, a subject or a body.
 """
 
 from __future__ import annotations
@@ -156,8 +156,10 @@ class ResendEmailSender:
         if response.status_code == 401:  # restricted_api_key: the key is valid and may only send
             return DomainReport(sending_only_key=True)
         rows = _json(response).get("data")
+        if not isinstance(rows, list):  # a proxy's page or a changed API, not an account without domains
+            raise DependencyUnavailableError("Email is temporarily unavailable.")
         found: list[SendingDomain] = []
-        for row in rows if isinstance(rows, list) else []:
+        for row in rows:
             if not isinstance(row, dict) or not isinstance(row.get("name"), str):
                 continue
             capabilities = row.get("capabilities")
@@ -182,9 +184,10 @@ class ResendEmailSender:
             try:
                 remaining = max(deadline - time.monotonic(), 0.001)
                 response = self._client.request(method, path, timeout=remaining, **kwargs)
-            except httpx.TransportError as exc:
-                # Nothing came back. The idempotency key makes a repeated send return the first email, and a
-                # read repeats safely, so both are retried within the deadline.
+            except httpx.RequestError as exc:
+                # Nothing came back, or nothing that can be read (a lost connection, a timeout, a body that does not
+                # decompress). The idempotency key makes a repeated send return the first email, and a read repeats
+                # safely, so both are retried within the deadline.
                 logger.warning("resend_request_failed", extra={"action": action, "error_type": type(exc).__name__})
                 delay = self._backoff(attempt)
             else:
