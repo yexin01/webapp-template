@@ -172,7 +172,7 @@ The header of a signed-in user has the **Search** button, with the key written o
 
 | In the box | What happens |
 |---|---|
-| Typing | 200 ms after the last key the app asks, for five hits of each kind. A question of fewer than two characters asks nothing |
+| Typing | 200 ms after the last key the app asks, for five hits of each kind; while an input method is composing a character, 600 ms after it. A question of fewer than two characters asks nothing |
 | ↓ and ↑ | Move through the hits, across the kinds. The keyboard stays in the field. ↑ from the first hit goes back to no hit; ↑ with no hit chosen goes to the last |
 | Home and End | The first and the last hit, once a hit is chosen. Before that they move the caret in the field, as in any field |
 | ← and →, or typing | Give the keys back to the field: no hit is chosen |
@@ -297,7 +297,7 @@ What to put in place elsewhere:
 5. Each row becomes a hit of the source's kind on the source's page (`SearchSource.hit`). The title and the snippet are made one line of plain text and cut, and the path is checked again. A row that breaks a rule fails its source: no hit of that kind is answered.
 6. **A source that raises, or whose statement is cancelled,** has `failed: true` and no hits. The log line `app_search_source_failed` names the kind, the type of the error and the database's code (`57014` for a statement that ran too long), never the query or an error's own words, which can quote a statement. The next source is asked in a new transaction.
 7. A search that has run eight seconds asks no further source: the kinds left are `failed`. The source asked last still has its time: the wait for a connection (`DATABASE_CONNECT_TIMEOUT_SECONDS`, 5) and the two seconds of its statement. So a search ends within about fifteen seconds, however many sources there are, while the database answers. A database that has stopped answering is given up on at the round-trip deadline, as in every request ([operations.md](../operations.md#provider-outages)).
-8. **In the browser** each change of the field starts a timer of 200 ms and aborts what the change replaces: the timer, or the request already sent. An answer is kept with what it answers (the workspace, the question, the limit), and shown only while that is what the field holds.
+8. **In the browser** each change of the field starts a timer of 200 ms, of 600 ms while a character is being composed, and aborts what the change replaces: the timer, or the request already sent. The end of a composition starts the 200 ms, and asks nothing that was already asked. An answer is kept with what it answers (the workspace, the question, the limit), and shown only while that is what the field holds.
 
 **What many sources cost.** The sources are asked one after the other, so a search takes the sum of their times: a few milliseconds each at the sizes below, and two seconds for each one whose statement is cancelled, until the eight are over. They are not asked at once on purpose: each would hold a connection of the API's pool, and one search would take as many connections as the app has kinds. One after the other, a search holds one connection at a time, and the places of step 2 bound the connections that all searches hold.
 
@@ -333,7 +333,7 @@ What to put in place elsewhere:
 | The search key in an editor, or in a field that uses it | Left to them | "is left to a field that uses the key itself", "is left to …, where it makes a link" |
 | The search key while another dialog is shown | Nothing | "does nothing while … is on the page", "does not open on the key while another dialog is open" |
 | A keyboard layout without a Latin K | The key where K is | "… is the key: …" |
-| A character being composed (an input method) | Nothing is asked, and Escape and the arrow keys are the input method's | "does not ask while a character is being composed, and asks once it is", "leaves Escape to a character that is being composed" |
+| A character being composed (an input method) | The app waits 600 ms instead of 200, so the letters on the way to a character are rarely asked, and text whose composition stays open after the last key, as the last syllable of a Korean word does, is found without another key. Escape, the arrow keys and Enter are the input method's, the Escape that Safari sends after a composition has ended among them | "waits 600 ms, not 200, while a character is being composed, then asks for the text once", "starts the short wait when a composition ends", "starts the short wait when a composition ends with the text it began to wait for", "waits longer while a character is being composed, as the box of the header does", "leaves the keys to the input method while it composes, though hits are shown by then", "leaves the Escape that cancelled a composition to the input method, as Safari sends it" |
 | The box is closed, or another user signs in | Nothing typed or found is left; the address, the history, the storage and the cookies hold nothing | "starts empty each time it opens, and asks nothing for what was typed before", "puts nothing in the address, the history, the browser's storage or a cookie", "starts anew for another user: nothing the one before typed or found is shown" |
 | Too many searches at once | Past the places, a search waits, then gets `503`; it costs none of the user's searches, and its place is given back however a search ends | `test_a_search_that_finds_no_place_is_refused_and_uses_none_of_the_allowance`, `test_a_search_gives_its_place_back_however_it_ends` |
 | A log line, also when a source fails | Never holds the query | `test_the_query_reaches_no_log_line_also_when_a_source_fails`, `test_a_failed_source_is_logged_by_kind_and_error_type_and_never_with_the_query` |
@@ -417,7 +417,7 @@ The pack ships no extension and no migration: none of this is on unless you add 
 - 120 searches a minute for each user (`APP_SEARCH_SEARCHES_PER_USER_PER_MINUTE`), in every workspace together.
 - As many searches at once as the API's pool has connections (`DATABASE_POOL_MAX_SIZE`, 5); the others wait up to `DATABASE_CONNECT_TIMEOUT_SECONDS` (5), then get `503`.
 - One search is one small write (the count of the user's minute) and one read for each kind the caller may read. A read tests every row of that owner and kind: [When a table grows](#when-a-table-grows) has the sizes.
-- The box asks once for each pause of 200 ms in typing: a word typed without a pause is one request.
+- The box asks once for each pause of 200 ms in typing (600 ms while a character is being composed): a word typed without a pause is one request.
 
 ## What it does not do
 

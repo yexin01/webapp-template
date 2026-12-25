@@ -227,16 +227,76 @@ describe("when it asks", () => {
     expect(titles()).toEqual(["Globex roadmap"]);
   });
 
-  it("does not ask while a character is being composed, and asks once it is", async () => {
+  // While a character is being composed the box waits longer: the letters on the way to one are rarely asked, and
+  // a composition that stays open, as a Korean one does until the next key, is asked all the same.
+  it("waits 600 ms, not 200, while a character is being composed, then asks for the text once", async () => {
+    opened({ clock: true });
+    fireEvent.compositionStart(box());
+    typed("ㅎ");
+    await wait(500);
+    typed("하");
+    await wait(500);
+    typed("한글"); // each key starts the wait again
+    await wait(200);
+    expect(api.appSearch).not.toHaveBeenCalled();
+    await wait(399);
+    expect(api.appSearch).not.toHaveBeenCalled();
+    await wait(1);
+    expect(api.appSearch).toHaveBeenCalledExactlyOnceWith(
+      null,
+      { query: "한글", limit: 5 },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(titles()).toEqual(["Roadmap", "Road trip"]);
+
+    // The composition ends with the text it held: nothing is asked again, and the answer stays.
+    fireEvent.compositionEnd(box());
+    await wait(1_000);
+    expect(api.appSearch).toHaveBeenCalledOnce();
+    expect(signalOf(0).aborted).toBe(false);
+    expect(titles()).toEqual(["Roadmap", "Road trip"]);
+  });
+
+  it("starts the short wait when a composition ends", async () => {
     opened({ clock: true });
     fireEvent.compositionStart(box());
     typed("ke");
-    await wait(1_000);
+    await wait(300);
     expect(api.appSearch).not.toHaveBeenCalled();
     typed("計画");
     fireEvent.compositionEnd(box());
-    await wait(200);
+    await wait(199);
+    expect(api.appSearch).not.toHaveBeenCalled();
+    await wait(1);
     expect(api.appSearch.mock.calls.map(([, body]) => body)).toEqual([{ query: "計画", limit: 5 }]);
+  });
+
+  it("starts the short wait when a composition ends with the text it began to wait for", async () => {
+    opened({ clock: true });
+    fireEvent.compositionStart(box());
+    typed("計画");
+    await wait(100);
+    fireEvent.compositionEnd(box());
+    await wait(199);
+    expect(api.appSearch).not.toHaveBeenCalled();
+    await wait(1);
+    expect(api.appSearch).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the keys to the input method while it composes, though hits are shown by then", async () => {
+    opened({ clock: true });
+    fireEvent.compositionStart(box());
+    typed("ro");
+    await wait(600);
+    expect(titles()).toEqual(["Roadmap", "Road trip"]);
+    for (const keys of [{ isComposing: true }, { keyCode: 229 }]) {
+      fireEvent.keyDown(box(), { key: "ArrowDown", ...keys });
+      fireEvent.keyDown(box(), { key: "Enter", ...keys });
+      fireEvent.keyDown(box(), { key: "Escape", ...keys });
+      expect(box()).not.toHaveAttribute("aria-activedescendant");
+      expect(router.push).not.toHaveBeenCalled();
+      expect(dialog()).toBeInTheDocument();
+    }
   });
 });
 

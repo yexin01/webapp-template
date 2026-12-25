@@ -16,6 +16,11 @@ export const MIN_QUERY = 2;
 export const MAX_TYPED = 1000;
 /** How long the search waits after the last key before it asks (FIND-06). */
 export const WAIT_MS = 200;
+/**
+ * How long it waits while an input method is composing a character: longer, so that the letters on the way to one
+ * are rarely asked. It asks all the same: a Korean composition stays open until the next key.
+ */
+export const COMPOSING_WAIT_MS = 600;
 /** The hits of each kind in the search box, and on the page. */
 export const BOX_HITS = 5;
 export const PAGE_HITS = 20;

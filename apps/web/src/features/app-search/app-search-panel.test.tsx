@@ -123,6 +123,20 @@ describe("the search page", () => {
     expect(box()).toHaveValue(" ro ");
   });
 
+  it("waits longer while a character is being composed, as the box of the header does", async () => {
+    vi.useFakeTimers();
+    render(<AppSearchPanel />);
+    fireEvent.compositionStart(box());
+    fireEvent.change(box(), { target: { value: "한글" } });
+    await act(() => vi.advanceTimersByTimeAsync(599));
+    expect(api.appSearch).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(api.appSearch).toHaveBeenCalledOnce();
+    fireEvent.compositionEnd(box());
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(api.appSearch).toHaveBeenCalledOnce();
+  });
+
   it("asks in the organization that is active", async () => {
     clerk.organization = { id: "org_acme", name: "Acme" };
     render(<AppSearchPanel />);

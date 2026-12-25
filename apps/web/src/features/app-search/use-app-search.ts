@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { presentError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { inputErrors } from "@/ui/text-field";
 
-import { isAskable, normalize, openable, summary, WAIT_MS, type Group } from "./query";
+import { COMPOSING_WAIT_MS, isAskable, normalize, openable, summary, WAIT_MS, type Group } from "./query";
 
 /** What the search shows for the text in its field. */
 export type SearchState =
@@ -35,18 +35,19 @@ function failure(error: unknown): SearchState {
  * answer to an older question is never shown, whichever arrives last.
  *
  * `tenant`: the organization to search in, null for the caller's own rows, undefined while it is not known
- * (nothing is asked until it is). `paused`: a character is still being composed, so the text is not asked yet.
+ * (nothing is asked until it is). `composing`: a character is being composed, so it waits longer before it asks,
+ * 600 ms; the end of the composition starts the short wait.
  */
 export function useAppSearch({
   tenant,
   limit,
   text,
-  paused = false,
+  composing = false,
 }: {
   tenant: string | null | undefined;
   limit: number;
   text: string;
-  paused?: boolean;
+  composing?: boolean;
 }): { state: SearchState; retry: () => void } {
   const api = useApi();
   const [attempt, setAttempt] = useState(0);
@@ -55,25 +56,38 @@ export function useAppSearch({
   const askable = isAskable(question);
   // What an answer is the answer to: the question, where it was asked, and which try it was.
   const key = JSON.stringify([tenant === undefined ? 0 : tenant, attempt, limit, question]);
+  // The request that is out for the question now asked, so that a composition that begins or ends, which changes
+  // how long to wait and not what is asked, sends no second one.
+  const sent = useRef<{ key: string; request: AbortController } | null>(null);
 
   useEffect(() => {
-    if (!askable || paused || tenant === undefined) return;
-    const request = new AbortController();
-    // A request that was replaced settles too, as an abort or with an answer that crossed it: neither is kept.
-    const settle = (state: SearchState) => {
-      if (!request.signal.aborted) setSettled({ key, state });
-    };
-    const timer = window.setTimeout(() => {
-      api.appSearch(tenant, { query: question, limit }, { signal: request.signal }).then(
-        (answer) => settle({ status: "answered", groups: openable(answer.groups) }),
-        (error: unknown) => settle(failure(error)),
-      );
-    }, WAIT_MS);
-    return () => {
-      window.clearTimeout(timer);
-      request.abort();
-    };
-  }, [api, tenant, limit, question, askable, paused, key]);
+    if (!askable || tenant === undefined || sent.current?.key === key) return;
+    const timer = window.setTimeout(
+      () => {
+        const request = new AbortController();
+        sent.current = { key, request };
+        // A request that was replaced settles too, as an abort or with an answer that crossed it: neither is kept.
+        const settle = (state: SearchState) => {
+          if (!request.signal.aborted) setSettled({ key, state });
+        };
+        api.appSearch(tenant, { query: question, limit }, { signal: request.signal }).then(
+          (answer) => settle({ status: "answered", groups: openable(answer.groups) }),
+          (error: unknown) => settle(failure(error)),
+        );
+      },
+      composing ? COMPOSING_WAIT_MS : WAIT_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [api, tenant, limit, question, askable, composing, key]);
+
+  // What a newer question replaces is stopped at once, and so is the last request when the search goes away.
+  useEffect(
+    () => () => {
+      sent.current?.request.abort();
+      sent.current = null;
+    },
+    [api, key],
+  );
 
   const state = !askable ? IDLE : settled?.key === key ? settled.state : LOADING;
   return { state, retry: () => setAttempt((tries) => tries + 1) };

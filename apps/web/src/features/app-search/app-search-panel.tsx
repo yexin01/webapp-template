@@ -38,7 +38,7 @@ function Search({ orgId }: { orgId: string | null }) {
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [composing, setComposing] = useState(false);
-  const { state, retry } = useAppSearch({ tenant: orgId, limit: PAGE_HITS, text, paused: composing });
+  const { state, retry } = useAppSearch({ tenant: orgId, limit: PAGE_HITS, text, composing });
   const inputId = useId();
   const hintId = useId();
   const errorId = useId();

@@ -210,7 +210,7 @@ function Box({
     tenant: isLoaded ? orgId : undefined,
     limit: BOX_HITS,
     text,
-    paused: composing,
+    composing,
   });
   const listId = useId();
   const hintId = useId();
