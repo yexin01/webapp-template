@@ -73,12 +73,32 @@ BUILDERS = frozenset(
 LIBRARIES = frozenset({"httpx", "httpcore"})
 # Modules that open a connection by these names only.
 OPENERS = {
+    "anyio": frozenset({"connect_tcp", "connect_unix"}),
     "asyncio": frozenset({"open_connection", "open_unix_connection"}),
     "jwt": frozenset({"PyJWKClient"}),  # fetches keys from whatever URL it is given
     "socket": frozenset({"socket", "create_connection"}),
+    "ssl": frozenset({"get_server_certificate"}),
 }
-# Other ways to fetch a URL, none of which the API has a use for.
-OTHER_CLIENTS = ("urllib.request", "http.client", "requests", "aiohttp", "urllib3", "httplib2", "pycurl")
+# Other ways to fetch a URL, or to speak another protocol with whatever host is named, none of which the API has a
+# use for.
+OTHER_CLIENTS = (
+    "urllib.request",
+    "http.client",
+    "xmlrpc.client",
+    "requests",
+    "aiohttp",
+    "urllib3",
+    "httplib2",
+    "pycurl",
+    "websocket",
+    "websockets",
+    "ftplib",
+    "imaplib",
+    "nntplib",
+    "poplib",
+    "smtplib",
+    "telnetlib",
+)
 # A package of which a submodule is such a client: ``import urllib`` is enough to reach ``urllib.request``.
 PARENTS = frozenset(name.split(".")[0] for name in OTHER_CLIENTS if "." in name)
 
@@ -282,6 +302,19 @@ def test_the_scan_allows_the_public_client_as_the_product_builds_it(source: str)
         "from http.client import HTTPConnection",
         "import jwt\njwt.PyJWKClient(url)",
         "from jwt import PyJWKClient\nPyJWKClient(url)",
+        "import anyio\nanyio.connect_tcp(host, port)",
+        "from anyio import connect_unix\nconnect_unix(path)",
+        "import ssl\nssl.get_server_certificate((host, port))",
+        "import smtplib\nsmtplib.SMTP(host)",
+        "from ftplib import FTP\nFTP(host)",
+        "import poplib",
+        "import imaplib",
+        "import nntplib",
+        "import telnetlib",
+        "import xmlrpc.client",
+        "import xmlrpc\nxmlrpc.client.ServerProxy(url)",
+        "from websockets.sync.client import connect\nconnect(url)",
+        "import websocket",
     ],
 )
 def test_the_scan_sees_a_client(source: str) -> None:
@@ -304,6 +337,8 @@ def test_the_scan_sees_a_client(source: str) -> None:
         "from http import HTTPStatus\nHTTPStatus.OK",
         "import urllib.parse\nurllib.parse.urlsplit(url)",
         "def f(http):\n    return http.client",
+        "import ssl\ncontext = ssl.create_default_context()",
+        "from anyio import to_thread\nto_thread.run_sync(work)",
     ],
 )
 def test_the_scan_leaves_other_code_alone(source: str) -> None:
