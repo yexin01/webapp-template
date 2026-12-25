@@ -281,6 +281,15 @@ def is_bare_hostname(value: str) -> bool:
     return re.fullmatch(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", value) is not None
 
 
+def _without_blank_values(data: object) -> object:
+    """``KEY=`` in .env means "not set", never an empty value."""
+    if isinstance(data, dict):
+        for key in list(data):
+            if isinstance(data[key], str) and not data[key].strip():
+                del data[key]
+    return data
+
+
 def mode_problems(name: str, mode: Mode, app_env: AppEnv) -> list[str]:
     """The environment rules every integration mode follows."""
     production = app_env is AppEnv.PRODUCTION
@@ -355,12 +364,7 @@ class CoreSettings(BaseSettings):
     @model_validator(mode="before")
     @classmethod
     def _empty_means_unset(cls, data: object) -> object:
-        # `KEY=` in .env means "not set", never an empty secret.
-        if isinstance(data, dict):
-            for key in list(data):
-                if isinstance(data[key], str) and not data[key].strip():
-                    del data[key]
-        return data
+        return _without_blank_values(data)
 
     @model_validator(mode="before")
     @classmethod
@@ -455,7 +459,11 @@ class DatabaseSettings(BaseSettings):
     """Only what database maintenance commands need."""
 
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+        hide_input_in_errors=True,
+        env_ignore_empty=True,
     )
 
     database_url: SecretStr | None = None
@@ -464,6 +472,20 @@ class DatabaseSettings(BaseSettings):
     # No default: destructive commands need APP_ENV set explicitly (ENV-05).
     app_env: AppEnv | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_means_unset(cls, data: object) -> object:
+        return _without_blank_values(data)
+
+
+def _database_settings() -> DatabaseSettings:
+    try:
+        return DatabaseSettings()
+    except ValueError as exc:
+        # The only field a value can fail: the URLs are checked for what they are by their loaders.
+        names = ", ".join(environment.value for environment in AppEnv)
+        raise ConfigError(f"Invalid configuration: APP_ENV must be one of {names}") from exc
+
 
 def require_development_environment(operation: str) -> None:
     """ENV-05: development and test commands run only when APP_ENV is explicitly local or test.
@@ -471,10 +493,7 @@ def require_development_environment(operation: str) -> None:
     An unset APP_ENV does not count as local here: a shell that holds a remote
     DATABASE_URL, but no APP_ENV, must not pass.
     """
-    try:
-        app_env = DatabaseSettings().app_env
-    except ValueError as exc:
-        raise ConfigError("Invalid configuration: APP_ENV") from exc
+    app_env = _database_settings().app_env
     if app_env is None:
         raise ConfigError(
             f"Refusing to {operation}: APP_ENV is not set. Set APP_ENV=local (or test) in .env or the environment."
@@ -489,7 +508,7 @@ def requires_restricted_login_role(app_env: AppEnv) -> bool:
 
 
 def load_database_url() -> str:
-    url = DatabaseSettings().database_url
+    url = _database_settings().database_url
     if url is None or not url.get_secret_value().strip():
         raise ConfigError("Invalid configuration: DATABASE_URL is required")
     if problem := database_url_problem("DATABASE_URL", url.get_secret_value()):
@@ -499,7 +518,7 @@ def load_database_url() -> str:
 
 def load_migration_database_url() -> str:
     """The connection for migrate, seed, reset, and api-login: MIGRATION_DATABASE_URL, else DATABASE_URL."""
-    url = DatabaseSettings().migration_database_url
+    url = _database_settings().migration_database_url
     if url is None or not url.get_secret_value().strip():
         return load_database_url()
     if problem := database_url_problem("MIGRATION_DATABASE_URL", url.get_secret_value()):
