@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from app.kernel import notices
+from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.search_sources import (
     MAX_LABEL_LENGTH,
     MAX_SNIPPET_LENGTH,
@@ -25,8 +26,9 @@ from app.kernel.search_sources import (
     title_match,
 )
 from app.kernel.tenancy import TenantContext
-from app.modules.projects.domain import PROJECT_READ
 
+# The permission of a module of this test's own: the contract knows no module.
+THING_READ = Permission("things:read", personal=True, org_roles=ALL_ROLES)
 WHEN = datetime(2026, 12, 25, 9, 30, tzinfo=UTC)
 ROW = UUID("00000000-0000-4000-8000-0000000000aa")
 ILIKE = "ILIKE %s ESCAPE '\\'"
@@ -40,7 +42,7 @@ def source(**changes: Any) -> SearchSource:
     given: dict[str, Any] = {
         "kind": "things",
         "label": "Things",
-        "permission": PROJECT_READ,
+        "permission": THING_READ,
         "search": nothing,
         "path": "/things",
         **changes,
@@ -57,7 +59,7 @@ def test_a_source_names_its_kind_its_label_the_permission_that_reads_it_and_its_
     assert (declared.kind, declared.label, declared.permission, declared.path) == (
         "things",
         "Things",
-        PROJECT_READ,
+        THING_READ,
         "/things",
     )
     assert declared.search is nothing

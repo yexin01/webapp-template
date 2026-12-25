@@ -1,13 +1,14 @@
-import type { Schemas } from "@/lib/api/client";
-
 /**
  * What the search decides before it asks, and how it words an answer. The rules of a query are the API's
  * (`app/modules/app_search/domain.py`), which says in plain words why it refuses one: only the shortest length is
  * known here too, so that a single letter asks nothing.
+ *
+ * This file imports nothing, so it can be taken into another app as it is.
  */
 
-export type Group = Schemas["AppSearchGroup"];
-export type Hit = Schemas["AppSearchHit"];
+/** A hit and the hits of one kind, as the API answers them (`AppSearchHit` and `AppSearchGroup` of its contract). */
+export type Hit = { id: string; title: string; snippet: string; path: string; updated_at: string };
+export type Group = { kind: string; label: string; hits: Hit[]; more: boolean; failed: boolean };
 
 /** The API's shortest query, in characters as a person counts them. */
 export const MIN_QUERY = 2;

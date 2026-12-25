@@ -15,7 +15,9 @@ A chat inside the app: a language model answers from what the signed-in user may
   - `search_knowledge`, in an app with a knowledge base, while an embedding model is configured <!-- pack:rag -->
   - `list_files` and `read_file`, in an app with files <!-- pack:files -->
   - `list_webhook_endpoints`, in an app with outgoing webhooks <!-- pack:outgoing-webhooks -->
+  - `search_app`, in an app with the search over its rows: the kind, the title and the page of each row found <!-- pack:app-search -->
 - A conversation belongs to the person who started it. Nobody else reads it, an administrator of the organization included (row-level security).
+- The search over the app's rows finds a person's own conversations by their titles: `ConversationService.search_source` ([Search over the app's rows](app-search.md)). <!-- pack:app-search -->
 
 Anyone signed in may use it (permission `assistant:use`, personal and every organization role).
 
@@ -150,6 +152,7 @@ files:
   apps/api/app/kernel/application/tenant_writes.py
   apps/api/app/kernel/model_tools.py
   apps/api/app/kernel/pagination.py
+  apps/api/app/kernel/search_sources.py <!-- pack:app-search -->
   apps/api/app/kernel/text.py
   apps/api/app/kernel/web_address.py
   apps/api/app/modules/assistant/__init__.py

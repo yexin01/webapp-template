@@ -153,8 +153,8 @@ def test_letters_of_other_scripts_match_in_any_case_as_the_database_folds_them(
     conn: psycopg.Connection, upper: str, lower: str, script: str
 ) -> None:
     """``ILIKE`` folds case by the database's locale: every script with a UTF-8 locale (what the template's image
-    and Supabase create a database with), ASCII alone in a database of the ``C`` locale. The test says what is true
-    of the database it runs on, and requires the folding where the locale has it."""
+    creates a database with), ASCII alone in a database of the ``C`` locale. The test says what is true of the
+    database it runs on, and requires the folding where the locale has it."""
     add(conn, upper, lower)
     [(folds,)] = conn.execute("SELECT %s ILIKE %s", (upper, lower)).fetchall()
     [(ctype,)] = conn.execute("SELECT datctype FROM pg_database WHERE datname = current_database()").fetchall()

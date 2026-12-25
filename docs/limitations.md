@@ -285,6 +285,18 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A receiver that does not check the signature can be deceived by anyone who finds its address (T-34).
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:app-search:start -->
+**Search over the app's rows**
+
+- It matches the words of a title and nothing else: no typing mistakes, no word stems, no ranking by relevance, and not what a row holds besides its title. Accents are not folded, and the letter case is folded as the database's locale does: every script with a UTF-8 locale, ASCII alone with the locale `C`.
+- Every search tests the title of every row of one owner and one kind. Measured, that is right up to about 100,000 such rows (a tenth of a second or two for the kind); around 500,000 a search of two words took about two seconds, where the kind begins to fail alone. A trigram index does not change this for the application's role: under forced row-level security PostgreSQL does not use it, unless a superuser marks the function of `ILIKE` leakproof, which is a promise about the whole database and is not possible where the database gives no superuser. The pack ships no extension and no index. The measurements, and what can be done instead: [features/app-search.md](features/app-search.md#when-a-table-grows).
+- The kinds are asked one after the other, so a search takes the sum of their times: two seconds for each kind whose statement is cancelled, and no further kind once the search has run eight seconds.
+- No hit opens one row: every page of the template shows a list, so a hit opens the list that has the row.
+- A member removed in Clerk still finds that organization's rows until the app's copy of the memberships says so: at the latest `MEMBERSHIP_MAX_STALENESS_SECONDS` (300) later.
+- A source is held to reading by the transactions it opens, which the search makes read-only. That does not reach database work on a thread the use case starts without its context, nor work outside the database, such as a call to a provider. No source of the template does either.
+- The box and the page were checked with component tests in jsdom, with axe on every state. Not run: a browser signed in against Clerk, a screen reader, and the trigram index on Supabase (NOT RUN).
+
+<!-- pack:app-search:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).

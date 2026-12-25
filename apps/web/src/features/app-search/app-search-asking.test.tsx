@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { expectTypeOf } from "vitest";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -7,6 +8,7 @@ import { AppSearchTrigger, closeAppSearch, openAppSearch } from "@/ui/app-search
 import { accessibilityFindings } from "@/ui/axe.testing";
 
 import { AppSearchDialog } from "./app-search-dialog";
+import type { Group as ReadGroup } from "./query";
 
 /**
  * What the search box asks, when, and what it says about the answer (FIND-03, FIND-05, FIND-06): the wait after
@@ -119,6 +121,13 @@ afterEach(() => {
   act(() => closeAppSearch());
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("what it reads", () => {
+  it("is the answer of the API's contract, field for field", () => {
+    // query.ts imports nothing, so that it can be taken into another app: its two types are held to the contract here.
+    expectTypeOf<ReadGroup>().toEqualTypeOf<Group>();
+  });
 });
 
 describe("when it asks", () => {

@@ -1,10 +1,8 @@
-import type { Schemas } from "@/lib/api/client";
+import { describe, expect, it } from "vitest";
 
-import { isAppPath, isAskable, normalize, openable, summary } from "./query";
+import { isAppPath, isAskable, normalize, openable, summary, type Group, type Hit } from "./query";
 
-type Group = Schemas["AppSearchGroup"];
-
-const hit = (id: string, path = "/dashboard"): Schemas["AppSearchHit"] => ({
+const hit = (id: string, path = "/dashboard"): Hit => ({
   id,
   title: `Title ${id}`,
   snippet: "",
