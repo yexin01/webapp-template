@@ -20,7 +20,7 @@ export function formatBytes(bytes: number): string {
 const WHY: Record<Schemas["FileCode"], string> = {
   no_text: "it holds no text (a scanned or empty document)",
   unsupported_type: "this kind of file cannot be read",
-  encrypted: "it is protected by a password",
+  encrypted: "it is encrypted or protected",
   macros: "it holds macros",
   damaged: "it is damaged",
   too_large: "it is too large",

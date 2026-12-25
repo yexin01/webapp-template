@@ -284,7 +284,7 @@ export const PACKS = [
   pack({
     name: "files",
     aliases: ["uploads", "documents"],
-    job: "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)",
+    job: "Upload files straight to storage, read their text (PDF, Office, OpenDocument, EPUB, RTF, email, HTML, text, CSV)",
     provider: "Any S3-compatible store",
     keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_REGION (not for R2), FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
     // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
@@ -298,6 +298,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_files_domain.py",
       "apps/api/tests/unit/test_files_extraction.py",
       "apps/api/tests/unit/test_files_extractor.py",
+      "apps/api/tests/unit/test_files_formats.py",
       "apps/api/tests/unit/test_files_local.py",
       "apps/api/tests/unit/test_files_notice_words.py",
       "apps/api/tests/unit/test_files_probe.py",

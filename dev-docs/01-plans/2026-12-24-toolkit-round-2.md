@@ -307,6 +307,25 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Done when:** the pack's tests, the tests that hold the whole together, the checks of the footprint, contracts and links, and the removal checks of `no-mcp` and `no-rag`.
 
+### Task 10: more formats in `files`
+
+**Goal:** design §15: text from EPUB, OpenDocument, RTF and email files, in the `files` pack, with the standard library.
+
+**Read first:** design §3 and §15; ADR-0010 G14; `adapters/extraction/` whole (`common.py` holds every bound, `office.py` how a ZIP of XML is read, `text.py` how HTML and text are); `domain.py` (`DECLARED_TYPES`); `adapters/child.py`; the files tests and `tests/files_documents.py`; T-31 and FILE-05 to FILE-09 in the specification; the formats' own specifications, read and dated (EPUB 3.3, ODF 1.3, the RTF specification).
+
+**Build**
+
+1. A test document for each case, made by the tests (`tests/files_documents.py`), never downloaded.
+2. One reader a family (`epub.py`, `opendocument.py`, `rtf.py`, `eml.py`), each a pure function that adds labelled parts and raises a refusal, chosen in `extract` by the bytes (an email by its declared type).
+3. `DECLARED_TYPES`, the page's declared types for `.eml` and `.rtf`, the guide, `docs/limitations.md`, the pack's `job` sentence and the README's catalogue, FILE-10 to FILE-13, T-31 and the matrix.
+4. Time and memory of each reader on the largest input its bounds allow, measured.
+
+**Edge cases, each with a test:** design §15's list.
+
+**Requirement IDs:** FILE-10 to FILE-13 (§10.5).
+
+**Done when:** every test of the files pack, the tests that hold the whole together, the web tests of the feature, the linters and type checks pass; the removal check of `no-files` and `pnpm check:packs` pass. Files written by real programs (LibreOffice, `textutil`, Python's `email`) are read once, by hand, and what was not tried is named in the guide.
+
 ## Rulings made while the plan ran
 
 What the orchestrating session decided without asking the owner while the plan ran, in order, each with what it costs if it is wrong. The decisions about behaviour are also in [ADR-0010](../adr/0010-toolkit-round-2.md); the rest is how the work was run.
