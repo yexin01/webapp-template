@@ -451,11 +451,13 @@ def decode_position(cursor: str) -> ListPosition | None:
 
 
 def cut(text: str, end: int) -> str:
-    """``text[:end]``, ending before a character and its marks, so that no mark or joiner is parted from what it
-    belongs to."""
+    """``text[:end]``, ending before a character and its marks, so that no mark, joiner or tag is parted from what it
+    belongs to: a flag cut among its tags would leave characters of which nothing is seen."""
     end = max(0, min(end, len(text)))
     while 0 < end < len(text) and (
-        unicodedata.category(text[end]).startswith("M") or "\u200d" in (text[end - 1], text[end])
+        unicodedata.category(text[end]).startswith("M")
+        or "\u200d" in (text[end - 1], text[end])
+        or "\U000e0000" <= text[end] <= "\U000e007f"  # a tag, of a flag that ``visible`` kept
     ):
         end -= 1
     return text[:end]

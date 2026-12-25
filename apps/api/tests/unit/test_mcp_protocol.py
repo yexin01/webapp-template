@@ -890,9 +890,15 @@ def test_the_keyset_of_a_list_cursor_is_the_apis_own() -> None:
     assert domain.decode_position(cursor) == domain.ListPosition(None, "projects", AFTER)
 
 
+FLAG_OF_ENGLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"  # a flag and six tags
+
+
 @pytest.mark.parametrize(
     ("text", "end", "cut"),
     [
+        (f"a{FLAG_OF_ENGLAND}b", 2, "a"),  # after the black flag, before its tags
+        (f"a{FLAG_OF_ENGLAND}b", 5, "a"),  # among the tags, which show nothing by themselves
+        (f"a{FLAG_OF_ENGLAND}b", 8, f"a{FLAG_OF_ENGLAND}"),
         ("abc", 10, "abc"),
         ("abc", 2, "ab"),
         ("abc", 0, ""),
