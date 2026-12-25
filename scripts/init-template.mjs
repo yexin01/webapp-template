@@ -38,7 +38,9 @@
  * stays as inherited reference with the ADRs; drops prose wrapped in
  * template-only markers from the Markdown files; and
  * turns links to the removed files into plain text. A copy that has finished
- * initializing is not touched again, so the adopter's later edits stay.
+ * initializing is not touched again, so the adopter's later edits stay. A run
+ * that would delete a folder holding what git could not give back (a file it
+ * does not track, a change that is not staged) stops before it changes anything.
  *
  * The optional integrations are the packs of scripts/lib/packs.mjs. They are
  * picked on the first run only (REPO-13): --with keeps the named ones, and what
@@ -472,6 +474,14 @@ const envCreated = !existsSync(envFile);
 const steps = firstRun && !dryRun && selection.remove.length ? CONSISTENCY_STEPS : [];
 
 if (!dryRun) {
+  const unsaved = removals.length ? unsavedInRemovals() : [];
+  if (unsaved.length) {
+    const more = unsaved.length > 10 ? `\n  and ${unsaved.length - 10} more` : "";
+    console.error(
+      `init-template: the folders the run deletes hold what git could not give back, so nothing was changed:\n  ${unsaved.slice(0, 10).join("\n  ")}${more}\nCommit or stage them (git add), or move them out of the way, then run the same command again.`,
+    );
+    process.exit(2);
+  }
   // Check every target first, so a permission problem changes nothing.
   const targets = [...pending.keys()].map((rel) => [rel, constants.W_OK]);
   for (const rel of removals) {
@@ -615,15 +625,14 @@ function applicableManifest() {
   }));
 }
 
-/**
- * Where the template came from, for the record: the remote `origin` of the git checkout at the root (its own, never a
- * repository around it), as `publicRemote` gives it, and the commit checked out; null for each that is unknown.
- */
-function templateSource() {
-  const git = (...args) => {
-    const result = spawnSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    return result.status === 0 ? result.stdout.trim() : "";
-  };
+/** What git printed, run at the root; "" when it is not installed or refused. */
+function git(...args) {
+  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] });
+  return result.status === 0 ? result.stdout : "";
+}
+
+/** Whether the root is a git checkout of its own, never a folder inside a repository around it. */
+function ownCheckout() {
   const real = (file) => {
     try {
       return realpathSync(file);
@@ -631,12 +640,34 @@ function templateSource() {
       return null;
     }
   };
-  const top = git("rev-parse", "--show-toplevel");
-  if (!top || real(top) !== real(root)) return { origin: null, commit: null };
+  const top = git("rev-parse", "--show-toplevel").trim();
+  return top !== "" && real(top) === real(root);
+}
+
+/**
+ * What stands in a folder the run deletes and git could not give back: a file it does not track, and a change that is
+ * not staged. Nothing is said where git cannot tell the adopter's files from the template's: without a checkout of the
+ * project's own, or with one that tracks nothing yet.
+ */
+function unsavedInRemovals() {
+  if (!ownCheckout() || !git("ls-files")) return [];
+  const listed = (...args) => git(...args).split("\0").filter(Boolean);
+  const untracked = listed("ls-files", "-z", "--others", "--exclude-standard");
+  const changed = listed("diff", "-z", "--name-only", "--no-renames", "--diff-filter=d");
+  // `._name` is what a Mac writes beside a file on a volume without extended attributes: nobody's work.
+  return [...new Set([...untracked, ...changed])].filter((rel) => removing(rel) && !path.basename(rel).startsWith("._")).sort();
+}
+
+/**
+ * Where the template came from, for the record: the remote `origin` of the git checkout at the root (its own, never a
+ * repository around it), as `publicRemote` gives it, and the commit checked out; null for each that is unknown.
+ */
+function templateSource() {
+  if (!ownCheckout()) return { origin: null, commit: null };
   const commit = git("rev-parse", "HEAD");
   return {
-    origin: publicRemote(git("remote", "get-url", "origin")),
-    commit: /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit) ? commit : null,
+    origin: publicRemote(git("remote", "get-url", "origin").trim()),
+    commit: /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit.trim()) ? commit.trim() : null,
   };
 }
 

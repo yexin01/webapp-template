@@ -810,6 +810,36 @@ try {
     "init-template did not stage dev-docs/evidence/README.md",
   );
 
+  // A run deletes folders, and with them whatever stands in them: what git could not give back stops it first. In
+  // the template's own folders and in a pack's, a file of the adopter's and an edit of a tracked one.
+  {
+    const unsaved = copyTrackedFiles();
+    dirs.push(unsaved);
+    const unsavedGit = (...args) => execFileSync("git", args, { cwd: unsaved, env: isolatedGit, encoding: "utf8" });
+    unsavedGit("init", "-q");
+    unsavedGit("add", "-A");
+    unsavedGit("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "template");
+    const packFolder = PACKS.flatMap((p) => (p.name === "template" ? [] : p.owns)).find((entry) => entry.endsWith("/"));
+    const own = [`proofs/my-notes [1].md`, `${packFolder}my_own file.py`];
+    const edited = unsavedGit("ls-files", "-z", "--", packFolder).split("\0").find((rel) => rel.endsWith(".py"));
+    // The second is what a Mac writes beside a file on some volumes: nobody's work.
+    for (const rel of [...own, "proofs/._notes.md"]) writeFileSync(path.join(unsaved, rel), "mine\n");
+    writeFileSync(path.join(unsaved, edited), `${readFileSync(path.join(unsaved, edited), "utf8")}# mine\n`);
+    const state = () => JSON.stringify(Object.entries(snapshot(unsaved)).filter(([rel]) => !rel.startsWith(".git/")));
+    const untouched = state();
+    const identity = ["--name", NAME, "--slug", SLUG, ...CONTACTS, "--with", "none", "--no-install"];
+    const stopped = init(unsaved, identity);
+    check(
+      stopped.status === 2 && [...own, edited].every((rel) => stopped.stderr.includes(rel)) && !stopped.stderr.includes("._") && /nothing was changed/.test(stopped.stderr),
+      `files git could not give back were not named and kept (exit ${stopped.status}): ${stopped.stderr.trim()}`,
+    );
+    check(state() === untouched, "a run stopped for uncommitted files changed files");
+    // Committed, they can be had again, and the run goes on; so does one whose files are only staged.
+    unsavedGit("add", "-A");
+    const accepted = init(unsaved, identity);
+    check(accepted.status === 0, `init failed once the files were staged: ${accepted.stderr.trim()}`);
+  }
+
   // 11. Integrations (REPO-07, REPO-13). `--list` needs no other option; `--with` picks them on the first run only.
   const IDENTITY = ["--name", NAME, "--slug", SLUG, ...CONTACTS];
   // Clerk (core: accepted and ignored) and the manifest's first two integrations. The names come from the manifest, so
