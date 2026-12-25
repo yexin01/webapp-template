@@ -1,8 +1,8 @@
-"""A call for a caller: the permission, the bounds, the limits, then the provider (RRK-02, RRK-03), and the order a
-knowledge search gets from it (RRK-05).
+"""A call for a caller: the permission, the bounds, the limits, then the provider (RRK-02, RRK-03), and the order
+another module's search gets from it (RRK-05).
 
-The route, the knowledge base and other modules (``api.py``) all rerank through here, so one order and one set of
-limits hold for each of them. What a caller sends is their own text: nothing of it is logged, kept or put in an error.
+The route and other modules (``api.py``) all rerank through here, so one order and one set of limits hold for each of
+them. What a caller sends is their own text: nothing of it is logged, kept or put in an error.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from app.kernel.errors import (
     BudgetExceededError,
     DependencyUnavailableError,
     DomainError,
+    ForbiddenError,
     InvalidRequestError,
     NotConfiguredError,
     ProviderRejectedError,
@@ -24,8 +25,8 @@ from app.kernel.errors import (
 )
 from app.kernel.tenancy import TenantContext
 from app.modules.rerank.domain import (
-    KNOWLEDGE_CANDIDATES,
     RERANK_RUN,
+    SEARCH_CANDIDATES,
     NotAnOrderError,
     Ranked,
     clean_query,
@@ -37,6 +38,9 @@ from app.modules.rerank.ports import Reranker
 _log = logging.getLogger(__name__)
 _MINUTE, _DAY = 60, 86_400
 _UNAVAILABLE = "The reranker is temporarily unavailable. Try again shortly."
+# The reason a search's log line gives where the error's code says less: a refused key has the code of a reranker
+# that is turned off.
+_REASONS: dict[type[DomainError], str] = {ProviderRejectedError: "provider_rejected"}
 
 
 class RerankService:
@@ -50,7 +54,6 @@ class RerankService:
         calls_per_user_per_day: int,
         calls_global_per_day: int,
         max_concurrent_calls: int,
-        knowledge: bool,
     ) -> None:
         self._reranker = reranker
         self._rate_limiter = rate_limiter
@@ -60,7 +63,6 @@ class RerankService:
         self._per_day = calls_global_per_day
         # Calls to the provider in flight, per instance, whoever makes them.
         self._in_flight = threading.BoundedSemaphore(max_concurrent_calls)
-        self._knowledge = knowledge
 
     @property
     def provider(self) -> str:
@@ -117,33 +119,39 @@ class RerankService:
             raise DependencyUnavailableError(_UNAVAILABLE) from None
         return full if top_n is None else full[:top_n]
 
-    def order_for_knowledge(
+    def order_for_search(
         self, ctx: TenantContext, query: str, texts: Sequence[str], seconds_left: float
     ) -> tuple[int, ...] | None:
-        """The order of a knowledge search's candidates (RRK-05), as indexes into ``texts``: the first
-        ``KNOWLEDGE_CANDIDATES`` in the reranker's order, the rest after them as they were. ``None`` when the order
-        the search has is to stand.
+        """The order of another module's search results (RRK-05), as indexes into ``texts``: the first
+        ``SEARCH_CANDIDATES`` in the reranker's order, the rest after them as they were. ``None`` when the order the
+        search has is to stand.
 
-        It never fails a search (ADR-0010 G5, item 3: a worse order is better than no answer). With
-        ``RERANK_KNOWLEDGE=false`` or fewer than two candidates nothing is asked and nothing is said. Otherwise one
-        call is made as ``ctx``, under the limits of any call, with ``seconds_left`` of the search's time at most; and
-        when it cannot be made or fails (reranking disabled, a limit, a budget, no place, no time, the provider, a
-        fault), one log line says why, with a reason code and neither the query nor a text.
+        It never fails a search (ADR-0010 G5, item 3: a worse order is better than no answer). With fewer than two
+        texts nothing is asked and nothing is said. Otherwise one call is made as ``ctx``, under the limits of any
+        call, with ``seconds_left`` of the search's time at most; and when it cannot be made or fails (reranking
+        disabled, the permission, a limit, a budget, no place, no time, the provider, a fault), one log line says why,
+        with a reason code and neither the query nor a text: at INFO what a setting or a limit decided, at WARNING
+        what failed and may pass, at ERROR what an operator has to act on (a key, a model or an address the
+        provider refuses, as the platform reports it, and a fault).
         """
-        if not self._knowledge or len(texts) < 2:
+        if len(texts) < 2:
             return None
-        first = texts[:KNOWLEDGE_CANDIDATES]
+        first = texts[:SEARCH_CANDIDATES]
         try:
             if seconds_left <= 0:
                 _skipped(logging.WARNING, "no_time")
                 return None
             ranking = self.rerank(ctx, query, first, timeout_seconds=seconds_left)
         except DomainError as error:
-            if type(error) is NotConfiguredError:  # off is a setting, not a fault
-                _skipped(logging.INFO, "disabled")
+            off = type(error) is NotConfiguredError  # RERANK_MODE=disabled; a refused key is its subclass
+            reason = "disabled" if off else _REASONS.get(type(error), error.code.lower())
+            if off or isinstance(error, RateLimitedError | ForbiddenError):
+                level = logging.INFO  # what a setting or a limit decided is nobody's fault: said, not warned of
+            elif isinstance(error, ProviderRejectedError):
+                level = logging.ERROR  # no search is reranked until an operator acts
             else:
-                reason = "provider_rejected" if isinstance(error, ProviderRejectedError) else error.code.lower()
-                _skipped(logging.WARNING, reason)
+                level = logging.WARNING
+            _skipped(level, reason)
             return None
         except Exception as error:  # noqa: BLE001 - whatever it is, the search answers in the order it has
             # The type only: an error's words can quote the text it failed on.
@@ -176,5 +184,5 @@ class RerankService:
 
 
 def _skipped(level: int, reason: str, **more: str) -> None:
-    """The one line of a knowledge search that was not reranked: why, and nothing of what was asked."""
-    _log.log(level, "rerank_knowledge_skipped", extra={"reason": reason, **more})
+    """The one line of a search that was not reranked: why, and nothing of what was asked."""
+    _log.log(level, "rerank_search_skipped", extra={"reason": reason, **more})

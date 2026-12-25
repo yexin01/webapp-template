@@ -110,14 +110,19 @@ def may_be_sent(url: str) -> bool:
 
 
 def _scheme_and_host(url: str) -> tuple[str, str] | None:
-    """The scheme and the host of ``url``, in lower case, when its authority is nothing but a host and an optional
-    port; ``None`` for any other address.
+    """The scheme and the host of ``url``, in lower case, when it is written in printable ASCII without a space, has
+    no query and no fragment, and its authority is nothing but a host and an optional port; ``None`` for any other
+    address.
 
-    The authority is compared with the host and the port that were read from it, so that the answer does not depend on
-    what an interpreter makes of a malformed one: ``http://[::1].example.com`` has the host ``::1`` to Python 3.12.7
-    and is no address at all to 3.12.13. Here it is none on both. Credentials, a port that is no plain number and an
-    empty port are refused the same way.
+    The characters are checked before the address is parsed, and the authority is compared with the host and the port
+    that were read from it, so that the answer does not depend on what an interpreter makes of a malformed address:
+    ``urlsplit`` drops a tab and a line break from inside one, drops a space before it since Python 3.11.4 only, and
+    ``http://[::1].example.com`` has the host ``::1`` to Python 3.12.7 and is no address at all to 3.12.13. Here each
+    is none on every release. Credentials, a port that is no plain number and an empty port are refused the same way.
+    A name in another script is written in its ASCII form (``xn--``).
     """
+    if not all("!" <= char <= "~" for char in url) or "?" in url or "#" in url:
+        return None
     try:
         parts = urlsplit(url)
         port = parts.port  # reading it refuses a port out of range
@@ -215,7 +220,10 @@ class HttpReranker:
     ) -> None:
         # The settings refuse this too. An application that has settings of its own is held to it here.
         if not may_be_sent(base_url):
-            raise ValueError("A reranker's address is https; http is accepted only to this machine.")
+            raise ValueError(
+                "A reranker's address is an https URL without credentials, query or fragment; http is accepted only "
+                "to this machine."
+            )
         self.model = model
         self._timeout = timeout_seconds
         self._sleep = sleep

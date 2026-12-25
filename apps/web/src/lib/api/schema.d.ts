@@ -937,6 +937,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org_id}/rerank": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Rerank
+         * @description Order documents as a member of the organization. The limits are the user's and everyone's.
+         */
+        post: operations["run_org_rerank"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org_id}/scrape": {
         parameters: {
             query?: never;
@@ -1351,6 +1371,26 @@ export interface paths {
         get: operations["get_readiness"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rerank": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Rerank
+         * @description Order documents by how well each answers the query. The provider receives the query and the documents.
+         */
+        post: operations["run_rerank"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1977,7 +2017,7 @@ export interface components {
          * @description An external service that diagnostics can describe and check.
          * @enum {string}
          */
-        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "scrape" | "analytics" | "error_reporting";
+        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "scrape" | "analytics" | "error_reporting" | "rerank";
         /**
          * IntegrationMode
          * @enum {string}
@@ -2343,6 +2383,55 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** RerankRequest */
+        RerankRequest: {
+            /**
+             * Documents
+             * @description 1 to 100 texts. Each is cut to RERANK_MAX_DOCUMENT_CHARACTERS characters (4,000 unless the operator set another number). An empty one is not sent and ranks last; the same text twice is sent once. The reranker's provider receives them.
+             */
+            documents: string[];
+            /**
+             * Query
+             * @description 1 to 1000 characters once control characters are removed and each run of whitespace is one space. The reranker's provider receives it.
+             */
+            query: string;
+            /**
+             * Top N
+             * @description Only the best this many; without it, every document
+             */
+            top_n?: number | null;
+        };
+        /** RerankResponse */
+        RerankResponse: {
+            /**
+             * Model
+             * @description The model that was asked for; empty when a server of one's own chose it
+             */
+            model: string;
+            /**
+             * Provider
+             * @description The provider that was asked: cohere, voyage, jina, compatible, or mock
+             */
+            provider: string;
+            /**
+             * Results
+             * @description Every document of the call exactly once, best first; with top_n, the first top_n of that order
+             */
+            results: components["schemas"]["RerankResult"][];
+        };
+        /** RerankResult */
+        RerankResult: {
+            /**
+             * Index
+             * @description The document's place in the list that was sent, from 0
+             */
+            index: number;
+            /**
+             * Score
+             * @description The provider's own measure of how well the document answers the query: a higher one is better. It orders the documents of this call and compares nothing across calls or providers. An empty document has the lowest of the call, and 0 at most.
+             */
+            score: number;
+        };
         /** ScrapeRequest */
         ScrapeRequest: {
             /** Url */
@@ -2352,6 +2441,8 @@ export interface components {
         SearchOut: {
             /** Passages */
             passages: components["schemas"]["PassageOut"][];
+            /** Reranked */
+            reranked?: boolean;
             /** Waiting For Reindex */
             waiting_for_reindex: number;
         };
@@ -7245,6 +7336,100 @@ export interface operations {
             };
         };
     };
+    run_org_rerank: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RerankRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RerankResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     run_organization_scrape: {
         parameters: {
             query?: never;
@@ -9307,6 +9492,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Readiness"];
+                };
+            };
+        };
+    };
+    run_rerank: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RerankRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RerankResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

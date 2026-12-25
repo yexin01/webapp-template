@@ -33,6 +33,7 @@ class IntegrationKey(StrEnum):
     SCRAPE = "scrape"  # pack:scrape
     ANALYTICS = "analytics"  # pack:posthog
     ERROR_REPORTING = "error_reporting"  # pack:sentry
+    RERANK = "rerank"  # pack:rerank
 
 
 class IntegrationMode(StrEnum):

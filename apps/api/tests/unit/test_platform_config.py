@@ -47,6 +47,7 @@ PREVIEW: dict[str, Any] = {
     "analytics_mode": "disabled",  # pack:posthog
     "error_reporting_mode": "disabled",  # pack:sentry
     "outgoing_webhooks_mode": "mock",  # pack:outgoing-webhooks
+    "rerank_mode": "mock",  # pack:rerank
 }
 # A valid configuration of a production deployment.
 PRODUCTION: dict[str, Any] = {
@@ -89,6 +90,10 @@ PRODUCTION: dict[str, Any] = {
     "outgoing_webhooks_mode": "live",
     "outgoing_webhooks_signing_key": "k" * 32,
     # pack:outgoing-webhooks:end
+    # pack:rerank:start
+    "rerank_mode": "live",
+    "rerank_api_key": "rerank-" + "k" * 30,
+    # pack:rerank:end
 }
 
 
@@ -284,6 +289,7 @@ MODES.append("scrape_mode")  # pack:scrape
 MODES.append("analytics_mode")  # pack:posthog
 MODES.append("error_reporting_mode")  # pack:sentry
 MODES.append("outgoing_webhooks_mode")  # pack:outgoing-webhooks
+MODES.append("rerank_mode")  # pack:rerank
 
 
 def test_the_modes_below_are_every_setting_of_type_mode() -> None:
@@ -312,6 +318,7 @@ def test_local_development_falls_back_to_default_modes() -> None:
         analytics_mode=...,  # pack:posthog
         error_reporting_mode=...,  # pack:sentry
         outgoing_webhooks_mode=...,  # pack:outgoing-webhooks
+        rerank_mode=...,  # pack:rerank
     )
     assert local.app_env is AppEnv.LOCAL
     assert local.billing_mode.value == "mock"  # pack:stripe

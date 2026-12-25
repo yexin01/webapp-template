@@ -79,6 +79,7 @@ from app.modules.outgoing_webhooks.module import (  # pack:outgoing-webhooks
 )  # pack:outgoing-webhooks
 from app.modules.projects.module import ProjectsModule, build_projects
 from app.modules.rag.module import RagModule, build_rag  # pack:rag
+from app.modules.rerank.module import RerankModule, build_rerank  # pack:rerank
 from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
 from app.modules.websearch.module import WebSearchModule, build_websearch  # pack:websearch
 
@@ -106,6 +107,7 @@ class Container:
     rag: RagModule  # pack:rag
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
+    rerank: RerankModule  # pack:rerank
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     closers: list[Callable[[], None]] = field(default_factory=list)
@@ -389,6 +391,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     projects = built.add(build_projects(kernel, identity.auth))
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
+    rerank = built.add(build_rerank(settings, kernel, identity.auth, overrides))  # pack:rerank
     # new:module:build
     # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
@@ -414,6 +417,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             embeddings=llm.embeddings,
             model=llm.language_model,
             scrape=scrape.service,  # pack:scrape
+            rerank=rerank.service if settings.rerank_knowledge else None,  # pack:rerank
         )
     )
     # pack:rag:end
@@ -437,6 +441,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         rag=rag,  # pack:rag
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
+        rerank=rerank,  # pack:rerank
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         closers=closers,

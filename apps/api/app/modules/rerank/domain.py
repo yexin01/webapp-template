@@ -27,9 +27,9 @@ MAX_DOCUMENTS = 100
 # What may be sent as a query before it is cleaned: far more than one can hold, and little enough that cleaning it
 # costs nothing.
 MAX_RAW_QUERY_LENGTH = 4_000
-# How many of a knowledge search's fused candidates the reranker reads (ADR-0010 G5, item 3): one call per search,
-# and what it costs has this ceiling.
-KNOWLEDGE_CANDIDATES = 40
+# How many of another module's search results the reranker reads, from the first (ADR-0010 G5, item 3): one call per
+# search, and what it costs has this ceiling.
+SEARCH_CANDIDATES = 40
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +111,7 @@ def checked(answer: Iterable[tuple[object, object]], count: int) -> tuple[Ranked
         # ``type`` and not ``isinstance``: ``True`` is an ``int`` to the latter.
         if type(index) is not int:
             raise NotAnOrderError("an index that is not a whole number")
-        if type(score) not in (int, float):
+        if not (type(score) is int or type(score) is float):
             raise NotAnOrderError("a score that is not a number")
         try:
             ranking.append(Ranked(index, float(score)))

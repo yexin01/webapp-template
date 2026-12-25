@@ -9,8 +9,8 @@ Facts this relies on, read on 2026-12-25 (no call was made: docs/limitations.md)
   ``relevance_score``, which is "normalized to be in the range [0, 1]". Errors carry a ``message`` and no code; the
   page lists 400, 401, 403, 404 (the model, for one), 422, 429, 498 ("a request or response contains a deny-listed
   token"), 499, 500, 501, 503 and 504.
-- https://docs.cohere.com/reference/errors: 402 is sent "when the account has reached its billing limit"; 429 "when
-  the rate limit has been exceeded".
+- https://docs.cohere.com/reference/errors: 402 means the account has reached the limit of what it may be charged;
+  429 is sent "when the rate limit has been exceeded".
 - https://docs.cohere.com/docs/rate-limits: a trial key has 10 rerank calls a minute and 1,000 calls a month. How the
   used-up month answers is not said: under a 429 it is read as a rate limit here.
 - https://docs.cohere.com/docs/rerank: ``rerank-v5.0-pro`` is "our highest-quality reranker", multilingual, with a

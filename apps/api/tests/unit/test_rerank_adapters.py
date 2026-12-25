@@ -309,9 +309,10 @@ def test_nothing_to_rank_is_no_call(provider: str) -> None:
 
 
 # What may be sent where (RRK-01), for the adapters and for the settings alike (tests/unit/test_rerank_settings.py).
-# The rule decides each case itself. Two kinds are answered differently by the interpreters this runs on: of an IPv4
-# address written as an IPv6 one, ``is_loopback`` says False before Python 3.12.4 and True since; and an address with
-# a bracket outside its place has the host ``::1`` to ``urlsplit`` up to 3.12.7 at least and is an error to 3.12.13.
+# The rule decides each case itself. Three kinds are answered differently by the interpreters this runs on: of an IPv4
+# address written as an IPv6 one, ``is_loopback`` says False before Python 3.12.4 and True since; an address with a
+# bracket outside its place has the host ``::1`` to ``urlsplit`` up to 3.12.7 at least and is an error to 3.12.13; and
+# a space before an address is dropped by ``urlsplit`` since 3.11.4 and makes it no address before.
 TAKEN_ADDRESSES = [
     "https://rerank.internal.example",
     "https://rerank.internal.example:8443/v1",
@@ -352,6 +353,21 @@ REFUSED_ADDRESSES = {
     "no scheme": "127.0.0.1:7997",
     "a name and a port without a scheme": "localhost:7997",
     "nothing": "",
+    # What urlsplit drops or keeps differently from one release to another, refused before it is asked.
+    "a space before the address": " http://127.0.0.1:7997",
+    "a space before an https address": " https://rerank.internal.example",
+    "a space after the address": "https://rerank.internal.example ",
+    "a tab inside the host": "http://127.0.0.1\t.example.com:7997",
+    "a line break inside the host": "https://rerank.internal\n.example",
+    "a line break at the end": "https://rerank.internal.example\n",
+    "a control character": "https://rerank.internal.example\x00",
+    "a name in another script": "https://r\u00e9rank.internal.example",
+    "a host in full-width letters": "http://\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54:7997",
+    "a port in other digits": "http://127.0.0.1:\u0667\u0669\u0669\u0667",
+    "a query": "https://rerank.internal.example/v1?key=value",
+    "an empty query": "https://rerank.internal.example?",
+    "a fragment": "https://rerank.internal.example/v1#part",
+    "a backslash before a user name": "http://127.0.0.1\\@10.0.0.5:7997",
 }
 
 
@@ -435,10 +451,10 @@ def test_what_each_status_means(provider: str, status: int, error: type[DomainEr
 
 def test_a_used_up_plan_says_when_to_try_again() -> None:
     """RRK-03: in an hour, since no provider says when its plan has room again."""
-    raised, _ = fails("cohere", lambda: httpx.Response(402, json={"message": "Maximum billing reached"}))
+    raised, _ = fails("cohere", lambda: httpx.Response(402, json={"message": "Maximum payment reached"}))
     assert isinstance(raised, BudgetExceededError)
     assert raised.retry_after_seconds == 3_600
-    assert "billing" not in raised.public_message  # never the provider's words
+    assert "payment" not in raised.public_message  # never the provider's words
 
 
 @pytest.mark.parametrize(
@@ -668,7 +684,7 @@ class TestCalls:
 
     @pytest.mark.parametrize(("given", "used"), [(3.0, 3.0), (25.0, 10.0), (None, 10.0)])
     def test_a_caller_with_less_time_gives_the_call_less(self, given: float | None, used: float) -> None:
-        """RRK-05: the knowledge base's search gives the reranker what is left of its own time, and never more than
+        """RRK-05: a search gives the reranker what is left of its own time, and never more than
         RERANK_TIMEOUT_SECONDS."""
         timeouts: list[float] = []
 

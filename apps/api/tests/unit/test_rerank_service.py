@@ -1,6 +1,6 @@
 """The order before cost, for every caller (RRK-02, RRK-03): permission, the bounds of a call, a place, the user's
-limits, the day's budget, then the provider. The route, the knowledge base and other modules all go through this
-service. And the order it gives a knowledge search (RRK-05), which never fails the search.
+limits, the day's budget, then the provider. The route and other modules all go through this service. And the order it
+gives another module's search (RRK-05), which never fails the search.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from app.kernel.errors import (
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.rerank import service as rerank_service
 from app.modules.rerank.adapters import MockReranker
-from app.modules.rerank.domain import KNOWLEDGE_CANDIDATES, MAX_DOCUMENTS, RERANK_RUN, Ranked
+from app.modules.rerank.domain import MAX_DOCUMENTS, RERANK_RUN, SEARCH_CANDIDATES, Ranked
 from app.modules.rerank.service import RerankService
 
 USER = uuid.uuid4()
@@ -73,7 +73,7 @@ class Reranker:
 
 
 def service(
-    reranker: object | None, limiter: Limiter | None = None, *, places: int = 2, knowledge: bool = True, cut: int = 20
+    reranker: object | None, limiter: Limiter | None = None, *, places: int = 2, cut: int = 20
 ) -> RerankService:
     return RerankService(
         reranker,  # type: ignore[arg-type]
@@ -83,7 +83,6 @@ def service(
         calls_per_user_per_day=4,
         calls_global_per_day=5,
         max_concurrent_calls=places,
-        knowledge=knowledge,
     )
 
 
@@ -310,20 +309,20 @@ def test_a_ranking_out_of_order_is_put_in_order() -> None:
     assert ranking == (Ranked(1, 0.9), Ranked(0, 0.1))
 
 
-# -- The order of a knowledge search (RRK-05) -----------------------------------------------------------------------
+# -- The order of another module's search (RRK-05) ----------------------------------------------------------------
 
 
 def skipped(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
-    return [record for record in caplog.records if record.message == "rerank_knowledge_skipped"]
+    return [record for record in caplog.records if record.message == "rerank_search_skipped"]
 
 
-class TestTheOrderOfAKnowledgeSearch:
+class TestTheOrderOfASearch:
     def test_is_the_rerankers_for_the_first_candidates_and_the_rest_stay_as_they_were(self) -> None:
         """RRK-05, ADR-0010 G5 item 3: one call for the first 40 candidates, whatever the search found."""
-        assert KNOWLEDGE_CANDIDATES == 40
+        assert SEARCH_CANDIDATES == 40
         reranker = Reranker()
         texts = [f"passage {number}" for number in range(45)]
-        order = service(reranker, cut=4_000).order_for_knowledge(context(), "a question", texts, 30.0)
+        order = service(reranker, cut=4_000).order_for_search(context(), "a question", texts, 30.0)
         assert order == (*reversed(range(40)), 40, 41, 42, 43, 44)
         [(query, sent, timeout)] = reranker.calls
         assert (query, sent, timeout) == ("a question", tuple(texts[:40]), 30.0)
@@ -331,7 +330,7 @@ class TestTheOrderOfAKnowledgeSearch:
     def test_counts_against_the_callers_limits_like_any_call(self) -> None:
         """RRK-05: one caller's passages, under that caller's limits."""
         limiter = Limiter()
-        assert service(Reranker(), limiter).order_for_knowledge(context(), "a question", ["a", "b"], 30.0) == (1, 0)
+        assert service(Reranker(), limiter).order_for_search(context(), "a question", ["a", "b"], 30.0) == (1, 0)
         assert [bucket for bucket, *_ in limiter.hits] == [
             f"rerank:user:{USER}",
             f"rerank:user-day:{USER}",
@@ -339,7 +338,7 @@ class TestTheOrderOfAKnowledgeSearch:
         ]
 
     def test_names_every_candidate_once_also_when_some_are_equal_or_empty(self) -> None:
-        order = service(Reranker()).order_for_knowledge(context(), "a question", ["a", "", "a", "b"], 30.0)
+        order = service(Reranker()).order_for_search(context(), "a question", ["a", "", "a", "b"], 30.0)
         assert order == (3, 0, 2, 1)
 
     @pytest.mark.parametrize("texts", [[], ["only one"]])
@@ -347,47 +346,40 @@ class TestTheOrderOfAKnowledgeSearch:
         """RRK-05: one candidate has one order, so no call is paid for and nothing is said."""
         caplog.set_level(logging.DEBUG)
         limiter, reranker = Limiter(), Reranker()
-        assert service(reranker, limiter).order_for_knowledge(context(), "a question", texts, 30.0) is None
+        assert service(reranker, limiter).order_for_search(context(), "a question", texts, 30.0) is None
         assert (limiter.hits, reranker.calls, skipped(caplog)) == ([], [], [])
-
-    def test_is_not_asked_for_when_rerank_knowledge_is_false(self, caplog: pytest.LogCaptureFixture) -> None:
-        """RRK-05: RERANK_KNOWLEDGE=false turns only this off, and that is no failure to log."""
-        caplog.set_level(logging.DEBUG)
-        limiter, reranker = Limiter(), Reranker()
-        off = service(reranker, limiter, knowledge=False)
-        assert off.order_for_knowledge(context(), "a question", ["a", "b"], 30.0) is None
-        assert (limiter.hits, reranker.calls, skipped(caplog)) == ([], [], [])
-        assert off.rerank(context(), "a question", ["a", "b"])  # the route still works
 
     @pytest.mark.parametrize("left", [0.0, -3.0])
     def test_is_not_asked_for_with_no_time_left(self, left: float, caplog: pytest.LogCaptureFixture) -> None:
         """RRK-05: the search's deadline still holds."""
         caplog.set_level(logging.DEBUG)
         limiter, reranker = Limiter(), Reranker()
-        assert service(reranker, limiter).order_for_knowledge(context(), "a question", ["a", "b"], left) is None
+        assert service(reranker, limiter).order_for_search(context(), "a question", ["a", "b"], left) is None
         assert (limiter.hits, reranker.calls) == ([], [])
         [record] = skipped(caplog)
         assert (record.levelno, record.reason) == (logging.WARNING, "no_time")
 
     @pytest.mark.parametrize(
-        ("failure", "reason"),
+        ("failure", "level", "reason"),
         [
-            (DependencyUnavailableError(f"down for {QUERY}"), "dependency_unavailable"),
-            (InvalidRequestError(f"refused {LETTER}"), "invalid_request"),
-            (BudgetExceededError(9, f"used up by {QUERY}"), "budget_exceeded"),
-            (RateLimitedError(9), "rate_limited"),
-            (ProviderRejectedError(), "provider_rejected"),
+            (DependencyUnavailableError(f"down for {QUERY}"), logging.WARNING, "dependency_unavailable"),
+            (InvalidRequestError(f"refused {LETTER}"), logging.WARNING, "invalid_request"),
+            (ProviderRejectedError(), logging.ERROR, "provider_rejected"),
+            (BudgetExceededError(9, f"used up by {QUERY}"), logging.INFO, "budget_exceeded"),
+            (RateLimitedError(9), logging.INFO, "rate_limited"),
         ],
     )
     def test_a_failing_reranker_leaves_the_fused_order_and_one_log_line(
-        self, failure: DomainError, reason: str, caplog: pytest.LogCaptureFixture
+        self, failure: DomainError, level: int, reason: str, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """RRK-05: a worse order is better than no answer. The line names the reason, never the query or a text."""
+        """RRK-05: a worse order is better than no answer. The line names the reason, never the query or a text; what
+        failed is a warning, a key the provider refuses an error (an operator has to act), and what a limit decided
+        neither."""
         caplog.set_level(logging.DEBUG)
         reranker = Reranker(failure=failure)
-        assert service(reranker).order_for_knowledge(context(), QUERY, [LETTER, f"{LETTER} 2"], 30.0) is None
+        assert service(reranker).order_for_search(context(), QUERY, [LETTER, f"{LETTER} 2"], 30.0) is None
         [record] = skipped(caplog)
-        assert (record.levelno, record.reason) == (logging.WARNING, reason)
+        assert (record.levelno, record.reason) == (level, reason)
         self.holds_nothing_of_the_call(caplog)
 
     @pytest.mark.parametrize(
@@ -401,9 +393,9 @@ class TestTheOrderOfAKnowledgeSearch:
         caplog.set_level(logging.DEBUG)
         reranker = Reranker()
         searching = service(reranker, Limiter(used_up))
-        assert searching.order_for_knowledge(context(), QUERY, [LETTER, f"{LETTER} 2"], 30.0) is None
+        assert searching.order_for_search(context(), QUERY, [LETTER, f"{LETTER} 2"], 30.0) is None
         assert reranker.calls == []
-        assert [record.reason for record in skipped(caplog)] == [reason]
+        assert [(record.levelno, record.reason) for record in skipped(caplog)] == [(logging.INFO, reason)]
 
     def test_no_free_place_leaves_the_fused_order(self, caplog: pytest.LogCaptureFixture) -> None:
         """RRK-05: a search does not wait for a place."""
@@ -412,16 +404,16 @@ class TestTheOrderOfAKnowledgeSearch:
         searching = service(Reranker(during=lambda: again()), places=1)
 
         def again() -> None:
-            orders.append(searching.order_for_knowledge(context(), "another question", ["a", "b"], 30.0))
+            orders.append(searching.order_for_search(context(), "another question", ["a", "b"], 30.0))
 
-        assert searching.order_for_knowledge(context(), "a question", ["a", "b"], 30.0) == (1, 0)
+        assert searching.order_for_search(context(), "a question", ["a", "b"], 30.0) == (1, 0)
         assert orders == [None]
-        assert [record.reason for record in skipped(caplog)] == ["rate_limited"]
+        assert [(record.levelno, record.reason) for record in skipped(caplog)] == [(logging.INFO, "rate_limited")]
 
     def test_a_caller_without_the_permission_gets_the_fused_order(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """RRK-05: an application that narrows rerank:run does not break its knowledge base."""
+        """RRK-05: an application that narrows rerank:run does not break the search that asks."""
         caplog.set_level(logging.DEBUG)
 
         def refuse(_ctx: TenantContext, _permission: Permission) -> None:
@@ -429,16 +421,16 @@ class TestTheOrderOfAKnowledgeSearch:
 
         monkeypatch.setattr(rerank_service, "authorize", refuse)
         limiter, reranker = Limiter(), Reranker()
-        assert service(reranker, limiter).order_for_knowledge(context(), "a question", ["a", "b"], 30.0) is None
+        assert service(reranker, limiter).order_for_search(context(), "a question", ["a", "b"], 30.0) is None
         assert (limiter.hits, reranker.calls) == ([], [])
-        assert [record.reason for record in skipped(caplog)] == ["forbidden"]
+        assert [(record.levelno, record.reason) for record in skipped(caplog)] == [(logging.INFO, "forbidden")]
 
     def test_a_disabled_reranker_leaves_the_fused_order_and_says_so_quietly(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         """RRK-05: off is a setting, not a fault: one line at INFO."""
         caplog.set_level(logging.DEBUG)
-        assert service(None).order_for_knowledge(context(), "a question", ["a", "b"], 30.0) is None
+        assert service(None).order_for_search(context(), "a question", ["a", "b"], 30.0) is None
         [record] = skipped(caplog)
         assert (record.levelno, record.reason) == (logging.INFO, "disabled")
 
@@ -446,15 +438,17 @@ class TestTheOrderOfAKnowledgeSearch:
         """RRK-04, RRK-05: a ranking that is no order is never used as one."""
         caplog.set_level(logging.DEBUG)
         lying = Lying((Ranked(0, 0.9), Ranked(0, 0.8)))
-        assert service(lying).order_for_knowledge(context(), "a question", ["a", "b"], 30.0) is None
-        assert [record.reason for record in skipped(caplog)] == ["dependency_unavailable"]
+        assert service(lying).order_for_search(context(), "a question", ["a", "b"], 30.0) is None
+        assert [(record.levelno, record.reason) for record in skipped(caplog)] == [
+            (logging.WARNING, "dependency_unavailable")
+        ]
 
     def test_a_fault_of_any_kind_leaves_the_fused_order(self, caplog: pytest.LogCaptureFixture) -> None:
         """RRK-05: also one that is no error of the domain. The line names its type and not its words, which can
         quote the text."""
         caplog.set_level(logging.DEBUG)
         reranker = Reranker(failure=RuntimeError(f"could not encode {LETTER} for {QUERY}"))
-        assert service(reranker).order_for_knowledge(context(), QUERY, [LETTER, f"{LETTER} 2"], 30.0) is None
+        assert service(reranker).order_for_search(context(), QUERY, [LETTER, f"{LETTER} 2"], 30.0) is None
         [record] = skipped(caplog)
         assert (record.levelno, record.reason, record.error_type) == (logging.ERROR, "fault", "RuntimeError")
         self.holds_nothing_of_the_call(caplog)
@@ -467,8 +461,8 @@ class TestTheOrderOfAKnowledgeSearch:
             assert secret not in written
 
 
-def test_the_mock_gives_a_knowledge_search_an_order_that_means_something() -> None:
+def test_the_mock_gives_a_search_an_order_that_means_something() -> None:
     """RRK-01, RRK-05: with the mock, the passage that holds the question's words comes first."""
     texts = ["Shipping (Delivery)\n\nParcels leave within a day.", "Refunds\n\nA refund is paid within ten days."]
-    order = service(MockReranker(), cut=4_000).order_for_knowledge(context(), "when is a refund paid", texts, 30.0)
+    order = service(MockReranker(), cut=4_000).order_for_search(context(), "when is a refund paid", texts, 30.0)
     assert order == (1, 0)

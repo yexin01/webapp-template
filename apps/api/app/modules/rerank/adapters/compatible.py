@@ -8,8 +8,8 @@ Facts this relies on, read on 2026-12-25 (no server was called: docs/limitations
   ``query``, ``documents`` (1 to 2,048 strings), ``return_documents`` (false by default), ``top_n`` and an optional
   ``model``; answers ``{"results": [{"relevance_score", "index", "document"}], ...}``. ``--url-prefix`` puts every
   route under a prefix, and ``--api-key`` is the "api_key used for authentication headers".
-- **vLLM**, v0.35 (https://docs.vllm.ai/en/latest/models/pooling_models/scoring/ and
-  https://docs.vllm.ai/en/latest/serving/openai_compatible_server/): ``/rerank``, ``/v1/rerank`` and ``/v2/rerank``,
+- **vLLM**, v0.35 (https://docs.vllm.ai/en/latest/models/pooling_models/scoring/ and the page of its server's
+  routes under https://docs.vllm.ai/en/latest/serving/): ``/rerank``, ``/v1/rerank`` and ``/v2/rerank``,
   "compatible with both Jina AI's rerank API interface and Cohere's", take ``query``, ``documents``, an optional
   ``model``, ``top_n`` (all documents without it) and ``return_documents`` (TRUE by default); answer
   ``{"results": [{"index", "document": {"text"}, "relevance_score"}], ...}``. An input longer than the model reads is

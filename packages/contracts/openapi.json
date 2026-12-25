@@ -1010,7 +1010,8 @@
           "web_search",
           "scrape",
           "analytics",
-          "error_reporting"
+          "error_reporting",
+          "rerank"
         ],
         "title": "IntegrationKey",
         "type": "string"
@@ -1943,6 +1944,95 @@
         "title": "Redirect",
         "type": "object"
       },
+      "RerankRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "documents": {
+            "description": "1 to 100 texts. Each is cut to RERANK_MAX_DOCUMENT_CHARACTERS characters (4,000 unless the operator set another number). An empty one is not sent and ranks last; the same text twice is sent once. The reranker's provider receives them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "query": {
+            "description": "1 to 1000 characters once control characters are removed and each run of whitespace is one space. The reranker's provider receives it.",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "top_n": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only the best this many; without it, every document",
+            "title": "Top N"
+          }
+        },
+        "required": [
+          "query",
+          "documents"
+        ],
+        "title": "RerankRequest",
+        "type": "object"
+      },
+      "RerankResponse": {
+        "properties": {
+          "model": {
+            "description": "The model that was asked for; empty when a server of one's own chose it",
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "description": "The provider that was asked: cohere, voyage, jina, compatible, or mock",
+            "title": "Provider",
+            "type": "string"
+          },
+          "results": {
+            "description": "Every document of the call exactly once, best first; with top_n, the first top_n of that order",
+            "items": {
+              "$ref": "#/components/schemas/RerankResult"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results",
+          "provider",
+          "model"
+        ],
+        "title": "RerankResponse",
+        "type": "object"
+      },
+      "RerankResult": {
+        "properties": {
+          "index": {
+            "description": "The document's place in the list that was sent, from 0",
+            "title": "Index",
+            "type": "integer"
+          },
+          "score": {
+            "description": "The provider's own measure of how well the document answers the query: a higher one is better. It orders the documents of this call and compares nothing across calls or providers. An empty document has the lowest of the call, and 0 at most.",
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "index",
+          "score"
+        ],
+        "title": "RerankResult",
+        "type": "object"
+      },
       "ScrapeRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1967,6 +2057,10 @@
             },
             "title": "Passages",
             "type": "array"
+          },
+          "reranked": {
+            "title": "Reranked",
+            "type": "boolean"
           },
           "waiting_for_reindex": {
             "title": "Waiting For Reindex",
@@ -9864,6 +9958,147 @@
         ]
       }
     },
+    "/api/v1/orgs/{org_id}/rerank": {
+      "post": {
+        "description": "Order documents as a member of the organization. The limits are the user's and everyone's.",
+        "operationId": "run_org_rerank",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RerankRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerankResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Org Rerank",
+        "tags": [
+          "rerank"
+        ]
+      }
+    },
     "/api/v1/orgs/{org_id}/scrape": {
       "post": {
         "description": "The page at url as Markdown, with its title and links.",
@@ -13023,6 +13258,122 @@
         "summary": "Get Readiness",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/rerank": {
+      "post": {
+        "description": "Order documents by how well each answers the query. The provider receives the query and the documents.",
+        "operationId": "run_rerank",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RerankRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerankResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Rerank",
+        "tags": [
+          "rerank"
         ]
       }
     },

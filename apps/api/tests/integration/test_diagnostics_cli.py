@@ -66,6 +66,7 @@ def test_the_shipped_defaults_pass_the_database_and_skip_everything_else(
     skipped.append("Web search")  # pack:websearch
     skipped.append("PostHog")  # pack:posthog
     skipped.append("Sentry")  # pack:sentry
+    skipped.append("Reranking")  # pack:rerank
     for name in skipped:
         assert f"SKIPPED  {name}" in out
     assert "| PostgreSQL | local | PASS | PASS |" in out
@@ -111,6 +112,7 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
         "PASS     LLM provider",  # pack:llm
         "PASS     S3-compatible store",  # pack:files
         "PASS     Web search",  # pack:websearch
+        "PASS     Reranking",  # pack:rerank
     ):
         assert line in text, line
     assert "SKIPPED  PostHog" in text  # pack:posthog
