@@ -48,6 +48,10 @@ def test_the_routes_that_take_a_key_are_the_ones_listed_here() -> None:
         # transaction, begun after it.
         assert container.identity.auth.authenticate in calls, f"{where} is not signed in as other routes are"
         assert container.kernel.request_transaction in calls, f"{where} has no request transaction"
+        # The context is the key's, restricted to what it holds: a context resolved another way would give the key all
+        # that its owner may do (KEY-05).
+        contexts = (container.identity.auth.personal, container.identity.auth.organization)
+        assert any(context in calls for context in contexts), f"{where} does not take its context from the key"
         taking[where] = permission.name
     assert taking == TAKING
 

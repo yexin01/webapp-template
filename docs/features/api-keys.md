@@ -120,6 +120,7 @@ def list_reports(ctx: Personal) -> ReportPage:
 
 `requires` refuses it for anything but a permission named `<noun>:read`, and only a `GET` takes a key. Before you add one, check what the route does, because a program will call it without the person:
 
+- It takes its context from `auth.personal` or `auth.organization` (the `Personal` and `Organization` parameters), as the example does: that context is the key's, restricted to what the key holds. A context resolved any other way would give the key all that its owner may do.
 - It only reads. It runs behind `kernel.request_transaction`, and whatever it writes (a "seen" mark, a count in a limit of its own, a cache row) is refused by PostgreSQL: the request answers `500`.
 - It costs nothing: no call to a provider, a model or a search.
 - It answers no more than the permission lets its owner read.
