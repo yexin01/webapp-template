@@ -59,9 +59,13 @@ Each lane records the commands it ran on its own branch, with their last lines. 
 
 *(The `agent-entry` lane fills this section.)*
 
-### The dependency refresh and the measured optimizations
+### The dependency refresh
 
 *(The `deps` lane fills this section.)*
+
+### Optimizations that a measurement justified
+
+*(The `perf` lane fills this section.)*
 
 ## The reviews
 

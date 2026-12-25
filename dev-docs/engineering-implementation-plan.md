@@ -580,7 +580,7 @@ Every approved provider stays the default for its job, and the only one, except 
 - **Owner:** Repository owner (what the template ships, and its defaults); each adopter (which packs, and their settings).
 - **Blocks:** treating as decided what is only adopted: API keys as a second way to authenticate beside a session (§10.10), and the two operator capabilities the round adds, managing feature flags (§10.12) and reading the operators' console (§10.13), which ADM-02 puts under a register entry and approval. Any "sandbox-tested" or "live-tested" claim (DEC-006).
 - **Rationale:** a key is a credential the application issues itself; an operator capability reaches across tenants; a connector sends what a model wrote to another system; a container image is a second way to deploy. Each changes the security posture or the obligations of whoever runs the app, so each is written down and kept open.
-- **Options:** for every feature, the choice made and what was weighed against it are in ADR-0010, G1 to G11.
+- **Options:** for every feature, the choice made and what was weighed against it are in ADR-0010, G1 to G12.
 - **Questions:**
   1. Should the template ship API keys at all, and on by default once the pack is kept?
   2. May operators manage feature flags and read the console, under the operator policy of DEC-014 as it stands?

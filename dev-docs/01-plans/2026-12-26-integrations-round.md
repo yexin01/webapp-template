@@ -17,7 +17,8 @@ The owner asked on 2026-12-25 for "every possible integration and optimization",
 | `docker` | `lane/docker` | `/home/user/wt/docker` | pack `docker`: container images and a compose file to run the app anywhere | HOST-01…, T-43 |
 | `agent-kit` | `lane/agent-kit` | `/home/user/wt/agent-kit` | a machine-readable catalogue, `pnpm pack:take`, a toolkit MCP server | REPO-15, REPO-16, REPO-17 |
 | `agent-entry` | `lane/agent-entry` | `/home/user/wt/agent-entry` | agent skills, entry files for the agents that do not read `AGENTS.md`, a dev container, the two-command start from a tarball | REPO-18, REPO-19, REPO-20 |
-| `deps` | `lane/deps` | `/home/user/wt/deps` | a dependency refresh inside SEC-04, and optimizations that a measurement justifies | none new (SEC-04, PERF) |
+| `deps` | `lane/deps` | `/home/user/wt/deps` | a dependency refresh inside SEC-04 | none new (SEC-04) |
+| `perf` | `lane/perf` | `/home/user/wt/perf` | optimizations that a measurement justifies | none new (PERF) |
 
 The orchestrator built the foundation before the lanes started: this plan, ADR-0010's skeleton, DEC-018, the empty sections of the specification (§10.10 to §10.16, the sub-tables of §21) and of the evidence record.
 
@@ -207,11 +208,15 @@ For an agent that has never seen the repository and wants one tool or a combinat
 3. **REPO-20, a dev container.** `.devcontainer/` that gives a contributor or a cloud agent the toolchain the quick start asks for and a database, and `docs/setup.md` says how an agent in a sandbox starts (what this round's orchestrator had to do by hand: a Docker daemon, the database, the pinned scanner image).
 4. Use the names the `agent-kit` lane will deliver: `catalog.json`, `pnpm catalog`, `pnpm pack:take <names> --to <folder>`, `node scripts/toolkit-mcp.mjs`.
 
-### Lane `deps`: a refresh, and optimizations that a measurement justifies
+### Lane `deps`: a dependency refresh
 
 1. Bring the JavaScript and Python dependencies up to date within SEC-04 (a release is installed only once it is 15 days old; an exception needs its reason recorded), one group at a time, each with the gates that cover it; back off from an upgrade that needs a change you cannot prove. A table of before and after goes into the evidence record. `pnpm security:audit` and `pnpm security:licenses` hold.
-2. Measure before you change anything else: the API's import time (a cold start), the web app's first-load size per route, the slowest tests. Repair what a measurement shows, with the measurement before and after in the evidence record; leave the rest alone ("Measured, not guessed", `docs/architecture.md`).
-3. This lane lands first where it can: tell the orchestrator as soon as the refresh alone is done and green.
+2. Nothing else changes in this lane: no feature, no refactoring. It lands first, so that the other lanes meet the new versions when they merge.
+
+### Lane `perf`: optimizations that a measurement justifies
+
+1. Measure before you change anything: the API's import time (a cold start of a serverless function), the web app's first-load size per route, the slowest tests, and whatever else the code suggests is paid on every request.
+2. Repair what a measurement shows, with the measurement before and after in the evidence record, each change with a test that would notice its loss; leave the rest alone ("Measured, not guessed", `docs/architecture.md`). No cache (it needs an ADR of its own), no new dependency, and nothing that changes what a user or a client sees.
 
 ## After the lanes
 

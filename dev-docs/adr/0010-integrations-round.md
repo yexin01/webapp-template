@@ -23,7 +23,7 @@ The template had been reviewed adversarially the same day ([the record](../evide
 
 Rules for reading this record:
 
-- **Labels.** G1 to G11 name the choices; the items under each are numbered, so that each can be confirmed or reversed alone, as in "G3, item 2". The labels are not requirement IDs.
+- **Labels.** G1 to G12 name the choices; the items under each are numbered, so that each can be confirmed or reversed alone, as in "G3, item 2". The labels are not requirement IDs.
 - **Evidence.** All evidence is `mocked` or `local`. No provider was called, and nothing was deployed. A confirmation records a decision, not a verification.
 - **What did not change.** The behavior of every earlier integration, the tenancy and authorization rules for a session, and the owner's decisions of §3.
 
@@ -71,9 +71,13 @@ Rules for reading this record:
 
 *(The `agent-entry` lane fills this section.)*
 
-## G11 — The dependency refresh and the measured optimizations
+## G11 — The dependency refresh
 
 *(The `deps` lane fills this section.)*
+
+## G12 — Optimizations that a measurement justified
+
+*(The `perf` lane fills this section.)*
 
 ## What was not built, on purpose
 
@@ -86,7 +90,7 @@ Rules for reading this record:
 
 ## Open for the owner
 
-1. **Confirm or reverse each of G2 to G11**, item by item.
+1. **Confirm or reverse each of G2 to G12**, item by item.
 2. **The operator capabilities of G4 and G5** (ADM-02): confirm that operators may manage flags and read the console, under the policy of DEC-014.
 3. **A second way to authenticate** (G2): confirm that the template ships API keys, on by default once the pack is kept.
 4. **What was not built**: translations, account deletion and export, a consent banner, an organization plan, product email and tools that change something each need a decision of the owner before any work.
