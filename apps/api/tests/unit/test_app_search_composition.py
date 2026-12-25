@@ -144,6 +144,6 @@ def test_both_routes_take_a_place_after_the_token_is_verified_and_before_the_sea
         assert seen == ["/search", "/orgs/{org_id}/search"]
         assert gates[0] is gates[1]  # one gate for both routes
         assert anyio.run(peak_inside, gates[0], 5) == 2
-        assert gates[0]._wait_seconds == 4
+        assert gates[0].wait_seconds == 4
     finally:
         container.close()

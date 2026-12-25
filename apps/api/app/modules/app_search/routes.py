@@ -9,18 +9,15 @@ leaves what the others read alone (FIND-05). They are admitted by a gate of thei
 # dependency aliases defined inside the router factories at definition time.
 
 import logging
-from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated
 
-import anyio
-from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
 
-from app.kernel.errors import DependencyUnavailableError
+from app.kernel.http.admission import Admission as RequestAdmission
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.schemas import StrictInput, errors
 from app.kernel.search_sources import MAX_SNIPPET_LENGTH, MAX_TITLE_LENGTH
@@ -132,46 +129,20 @@ def answer(search: AppSearchService, ctx: TenantContext, body: AppSearchRequest)
     return AppSearchResponse(groups=[AppSearchGroup.from_group(g) for g in search.search(ctx, asked)])
 
 
-class Admission:
-    """At most ``places`` searches at once, per event loop (an ASGI server runs one per process).
-
-    The routes have no request-scoped transaction, so that transaction's gate does not admit them; this is their
-    own, of the same size and wait (``module.py``). A search past the places waits here, holding no thread and no
-    connection, before its count takes a worker connection. If no place frees within the wait, it gets a 503, so a
-    backlog cannot grow without bound. Without it, a burst of searches would wait on request threads for
-    connections, and the database would refuse the excess at once, other users' requests among them (ADR-0004,
-    which rejected counting before admission for the same reason).
+class Admission(RequestAdmission):
+    """The gate of the searches (``kernel.http.admission``), of the same size and wait as request transactions
+    (``module.py``): the routes have no request-scoped transaction, so that transaction's gate does not admit them.
+    A search waits before its count takes a worker connection (ADR-0004, which rejected counting before admission).
     """
 
     def __init__(self, places: int, wait_seconds: float) -> None:
-        if places < 1:
-            raise ValueError(f"The admission of searches needs at least one place, not {places}")
-        self._places = places
-        self._wait_seconds = wait_seconds
-        self._gates: RunVar[anyio.Semaphore] = RunVar(f"app_search_admission_{id(self)}")
-
-    def _gate(self) -> anyio.Semaphore:
-        try:
-            return self._gates.get()
-        except LookupError:
-            gate = anyio.Semaphore(self._places)
-            self._gates.set(gate)
-            return gate
-
-    async def place(self) -> AsyncIterator[None]:
-        """Dependency: a place for one search, held until its answer is made."""
-        gate = self._gate()
-        admitted = False
-        with anyio.move_on_after(self._wait_seconds):
-            await gate.acquire()
-            admitted = True
-        if not admitted:
-            logger.warning("app_search_admission_timeout", extra={"limit": self._places})
-            raise DependencyUnavailableError("The server is busy with other searches. Try again shortly.")
-        try:
-            yield
-        finally:
-            gate.release()
+        super().__init__(
+            places,
+            wait_seconds,
+            timeout_event="app_search_admission_timeout",
+            busy_message="The server is busy with other searches. Try again shortly.",
+            log=logger,
+        )
 
 
 def build_router(search: AppSearchService, auth: AuthDeps, admission: Admission) -> APIRouter:

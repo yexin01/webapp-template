@@ -9,8 +9,8 @@ The access token is verified (``AgentAuth.authenticate``); a refusal is a 401 wh
 the metadata and names the basic scopes. The body, one JSON-RPC message of at most 64 KiB (413 past it), is
 read before the request waits for an admission place, as a route's declared body is read before its
 dependencies, so a body that is slow to arrive holds no place. The request then waits for an admission place
-(``_Admission``; 503 if none frees in time), and only then counts against the user's own limit (429). Then
-the message is answered. A tool, a resource (AGT-09) and a prompt (AGT-10) run as the module's route
+(``kernel.http.admission``; 503 if none frees in time), and only then counts against the user's own limit (429).
+Then the message is answered. A tool, a resource (AGT-09) and a prompt (AGT-10) run as the module's route
 would: in the context the identity module resolves, inside a recording of the permissions evaluated, so one
 whose declared permission nothing evaluated fails closed (500). The use case runs with every transaction it opens
 read-only, in its thread or one given its context (``read_only_transactions``), so one that writes fails
@@ -30,14 +30,12 @@ the outcome, the protocol version and the OAuth client; never a URI, a cursor, a
 
 import logging
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager, asynccontextmanager
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-import anyio
-from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
@@ -48,11 +46,11 @@ from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, EvaluationRecord, Permission, authorize, recording_evaluations
 from app.kernel.errors import (
     AuthenticationError,
-    DependencyUnavailableError,
     DomainError,
     ForbiddenError,
     NotFoundError,
 )
+from app.kernel.http.admission import Admission
 from app.kernel.http.agent_resources import (
     AgentPrompt,
     AgentResource,
@@ -142,9 +140,9 @@ def build_router(
     (``agent_tool_problems``, ``agent_resource_problems``, ``agent_prompt_problems``) stops the router being built.
 
     At most ``admitted_requests`` POSTs are served at once; the others wait up to ``admission_wait_seconds`` for a
-    place (``_Admission``). ``on_server_error`` is told of each 5xx ``DomainError`` a tool, a resource or a prompt
-    meets, which the client gets as a tool error or a JSON-RPC error and the API's error handler therefore never sees
-    (``module.py`` logs and reports it as that handler would). ``read_only(work)`` is entered around each tool's
+    place (``kernel.http.admission``). ``on_server_error`` is told of each 5xx ``DomainError`` a tool, a resource or a
+    prompt meets, which the client gets as a tool error or a JSON-RPC error and the API's error handler therefore never
+    sees (``module.py`` logs and reports it as that handler would). ``read_only(work)`` is entered around each tool's
     ``run`` and each resource's list and read: every transaction opened inside it is read-only, and a write raises an
     error that names ``work`` (``module.py`` gives the database's own)."""
     offered = [*tools, LIST_ORGANIZATIONS]
@@ -159,7 +157,17 @@ def build_router(
     # The basic scopes only: the rest are asked for by the 403 of the call that needs one.
     metadata |= {"scopes_supported": list(scopes), "bearer_methods_supported": ["header"], "resource_name": server.name}
     dispatcher = _Dispatcher(auth, offered, resources, prompts, server, metadata_url, on_server_error, read_only)
-    admission = _Admission(admitted_requests, admission_wait_seconds)
+    # The endpoint has no request-scoped transaction, so ``request_transaction``'s gate does not admit it: it has its
+    # own, of the same size and wait. A request waits there holding no thread and no connection, before its count takes
+    # a worker connection (ADR-0004 §17, which rejected counting before admission). A place is held while a call waits
+    # on Clerk for memberships: only MCP requests queue behind it.
+    admission = Admission(
+        admitted_requests,
+        admission_wait_seconds,
+        timeout_event="mcp_admission_timeout",
+        busy_message="The server is busy with other MCP requests. Try again shortly.",
+        log=logger,
+    )
 
     async def refuse_browsers(request: Request) -> None:
         # Any Origin, an empty one included: no browser page may call this endpoint (DNS rebinding, CSRF).
@@ -173,7 +181,7 @@ def build_router(
 
     async def admitted(_agent: Annotated[AgentIdentity, Depends(auth.authenticate)]) -> AsyncIterator[None]:
         # After the token is verified, so a bad token never takes a place; held until the request is answered.
-        async with admission.place():
+        async with admission.admitted():
             yield
 
     async def limit(agent: Annotated[AgentIdentity, Depends(auth.authenticate)]) -> None:
@@ -230,47 +238,6 @@ def _challenging(challenge: str) -> type[APIRoute]:
             return route
 
     return ChallengingRoute
-
-
-class _Admission:
-    """At most ``places`` MCP requests at once, per event loop (an ASGI server runs one per process).
-
-    The endpoint has no request-scoped transaction, so ``request_transaction``'s gate does not admit it; this is its
-    own, with the same size and wait (``build_mcp``). A request past the places waits here, holding no thread and no
-    connection, before its count takes a worker connection; if no place frees within the wait, it gets a 503, so a
-    backlog cannot grow without bound. Without it, a burst from one client waited on threads for connections, and the
-    database refused the excess with a 503 at once, other users' requests too (ADR-0004 §17, which rejected counting
-    before admission for the same reason). A place is held while a call waits on Clerk for memberships: only MCP
-    requests queue behind it.
-    """
-
-    def __init__(self, places: int, wait_seconds: float) -> None:
-        self._places = places
-        self._wait_seconds = wait_seconds
-        self._gates: RunVar[anyio.Semaphore] = RunVar(f"mcp_admission_{id(self)}")
-
-    def _gate(self) -> anyio.Semaphore:
-        try:
-            return self._gates.get()
-        except LookupError:
-            gate = anyio.Semaphore(self._places)
-            self._gates.set(gate)
-            return gate
-
-    @asynccontextmanager
-    async def place(self) -> AsyncIterator[None]:
-        gate = self._gate()
-        admitted = False
-        with anyio.move_on_after(self._wait_seconds):
-            await gate.acquire()
-            admitted = True
-        if not admitted:
-            logger.warning("mcp_admission_timeout", extra={"limit": self._places})
-            raise DependencyUnavailableError("The server is busy with other MCP requests. Try again shortly.")
-        try:
-            yield
-        finally:
-            gate.release()
 
 
 @dataclass
