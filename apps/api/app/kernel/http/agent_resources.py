@@ -195,6 +195,13 @@ def _requirement_and_scope_problems(requirement: object, scopes: tuple[str, ...]
     return problems
 
 
+def _referred(schema: Mapping[str, Any], definitions: Mapping[str, Any]) -> Mapping[str, Any]:
+    """``schema``, or what it refers to: an enum class is described once, under ``$defs``."""
+    if (reference := schema.get("$ref")) is None:
+        return schema
+    return {**definitions[reference.removeprefix("#/$defs/")], **schema}
+
+
 def _argument_problems(model: type[StrictInput], where: str) -> list[str]:
     """MCP's prompt arguments are strings, named as the model's fields are, and each has a bound."""
     problems = [
@@ -204,8 +211,11 @@ def _argument_problems(model: type[StrictInput], where: str) -> list[str]:
     ]
     if problems:
         return problems
-    for name, schema in model.model_json_schema()["properties"].items():
-        branches = [branch for branch in schema.get("anyOf", [schema]) if branch.get("type") != "null"]
+    document = model.model_json_schema()
+    definitions = document.get("$defs", {})
+    for name, schema in document["properties"].items():
+        branches = [_referred(branch, definitions) for branch in schema.get("anyOf", [schema])]
+        branches = [branch for branch in branches if branch.get("type") != "null"]
         if not branches or any(branch.get("type") != "string" for branch in branches):
             problems.append(f"{where}: the argument {name!r} is not a string")
         elif not all(

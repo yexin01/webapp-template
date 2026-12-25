@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from enum import IntEnum, StrEnum
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -153,6 +154,30 @@ class Unbounded(StrictInput):
     note: str | None = None
 
 
+class Style(StrEnum):
+    SHORT = "short"
+    LONG = "long"
+
+
+class Styled(StrictInput):
+    """An enum class is described by reference in the model's JSON schema, alone and beside null."""
+
+    style: Style = Field(default=Style.SHORT, description="How long")
+    other: Style | None = None
+
+
+class Level(IntEnum):
+    ONE = 1
+
+
+class Levelled(StrictInput):
+    level: Level
+
+
+class Nested(StrictInput):
+    inner: AboutWidget
+
+
 def nothing(_args: Any) -> PromptText:
     return PromptText("Nothing.")
 
@@ -170,6 +195,8 @@ def nothing(_args: Any) -> PromptText:
         ({"input": Aliased}, "widget_id"),
         ({"input": NumberedOrganization}, "org_id"),
         ({"input": Unbounded, "attaches": (), "render": nothing}, "'note' has no bound"),
+        ({"input": Levelled, "attaches": (), "render": nothing}, "'level' is not a string"),
+        ({"input": Nested, "attaches": (), "render": nothing}, "'inner' is not a string"),
         ({"attaches": ("gadgets",)}, "attaches 'gadgets'"),
     ],
 )
@@ -178,8 +205,9 @@ def test_a_prompt_that_breaks_the_contract_is_named(changes: dict[str, Any], sai
     assert any(said in problem for problem in problems), problems
 
 
-def test_a_prompts_arguments_may_be_strings_choices_and_ids() -> None:
-    assert agent_prompt_problems([replace(ABOUT, input=Worded, attaches=(), render=nothing)], [WIDGETS]) == []
+@pytest.mark.parametrize("model", [Worded, Styled])
+def test_a_prompts_arguments_may_be_strings_choices_and_ids(model: type[StrictInput]) -> None:
+    assert agent_prompt_problems([replace(ABOUT, input=model, attaches=(), render=nothing)], [WIDGETS]) == []
 
 
 def test_two_prompts_have_two_names() -> None:
