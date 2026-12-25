@@ -9,7 +9,7 @@ from itertools import pairwise
 
 import pytest
 
-from app.kernel.text import one_line
+from app.kernel.text import one_line, shows_something
 from app.modules.rag.domain import (
     CHUNK_CHARACTERS,
     MAX_CHUNKS,
@@ -51,6 +51,51 @@ def test_a_short_text_is_one_passage_with_the_label_of_its_part() -> None:
 
 def test_a_text_with_nothing_to_read_has_no_passage() -> None:
     assert split_into_passages([("", "   \n\n \x00\u200b "), ("Page 2", "")]) == []
+
+
+# What ``kernel.text.visible`` keeps one of, for the scripts and emoji that need it: alone, none of it is seen.
+UNSEEN = ["\u200d", "\u200c", "\u200e", "\u200f", "\u061c", "\u2800", "\u0301", "\u20dd", "\ufe0f"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [*UNSEEN, "\u200d\n\n\u0301 \u2800\n\u200f", "\u0301" * 5_000, "\u2800\n" * 4_000],
+    ids=[*(f"U+{ord(char):04X}" for char in UNSEEN), "several", "long-accents", "long-blank-lines"],
+)
+def test_a_text_of_which_nothing_is_seen_has_no_passage(text: str) -> None:
+    assert split_into_passages([("", text), ("Page 2", text)]) == []
+
+
+def test_no_passage_is_made_of_what_nothing_is_seen_of() -> None:
+    """A passage is embedded under its document's title, so one of which nothing is seen would be found by the title
+    and show nothing: not as a part of its own, and not as a run of paragraphs between two that are seen."""
+    blank = "\u200d\n\n" * 3_000
+    text = f"Refunds take 14 days.\n\n{blank}Parcels arrive on Friday."
+
+    parts = split_into_passages([("Page 1", sentences(40)), ("Page 2", "\u2800"), ("Page 3", sentences(40))])
+    chunks = checked(cut(text))
+
+    assert {chunk.label for chunk in parts} == {"Page 1", "Page 3"}
+    assert [shows_something(chunk.text) for chunk in chunks] == [True, True]
+    seen = [line for line in rebuilt(chunks).splitlines() if shows_something(line)]
+    assert seen == ["Refunds take 14 days.", "Parcels arrive on Friday."]
+    # After a passage that is not made there is nothing to repeat: the next one begins a run of its own.
+    assert (chunks[1].overlap, chunks[1].starts_run) == (0, True)
+
+
+@pytest.mark.parametrize(
+    "after",
+    ["\n\n" + "\u2800\n\n" * 3_000, "\n" + "\u2800\n" * 3_000, "\n" + "\u0301\n" * 3_000, " " + "\u2800" * 5_000],
+    ids=["paragraphs", "lines", "accents-on-lines-of-their-own", "one-long-blank-word"],
+)
+def test_no_passage_is_made_of_a_repeat_and_nothing_seen_after_it(after: str) -> None:
+    """The repeated end of the passage before can be seen; a passage that adds nothing to it is not one."""
+    text = sentences(45) + after
+
+    chunks = checked(cut(text))
+
+    assert [shows_something(chunk.text[chunk.overlap :]) for chunk in chunks] == [True] * len(chunks)
+    assert [word for word in rebuilt(chunks).split() if shows_something(word)] == sentences(45).split()
 
 
 def test_hidden_characters_are_not_kept() -> None:

@@ -27,7 +27,7 @@ from app.kernel.errors import (
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 from app.modules.files.api import FileService, FileStatus
 from app.modules.llm.api import (
     Caller,
@@ -161,7 +161,7 @@ class KnowledgeService:
         if not title:
             raise InvalidRequestError("A document needs a title.")
         kept = visible(text).strip()
-        if not kept:
+        if not shows_something(kept):
             raise InvalidRequestError("There is no text to add.")
         if len(kept) > MAX_TEXT_CHARACTERS:
             raise InvalidRequestError(f"A text is at most {MAX_TEXT_CHARACTERS} characters.")
@@ -199,11 +199,12 @@ class KnowledgeService:
             self._require_room(t, ctx)
         page = self._scrape.read(ctx, url)  # no transaction of ours is open while it waits
         text = visible(page.markdown).strip()
-        if page.truncated and not text:
+        readable = shows_something(text)
+        if page.truncated and not readable:
             raise InvalidRequestError(_NOTHING_READ)
         if page.needs_javascript:
             raise InvalidRequestError("This page shows almost nothing without running its scripts: it cannot be added.")
-        if not text:
+        if not readable:
             raise InvalidRequestError("This page holds no text.")
         title = one_line(page.title, MAX_TITLE_LENGTH) or one_line(page.final_url, MAX_TITLE_LENGTH)
         new = NewDocument(

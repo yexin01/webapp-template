@@ -5,7 +5,7 @@ the one before, so that a sentence on the seam is whole in one of them; ``overla
 reader of several neighbours takes them out again.
 
 A passage keeps the label of its place (a page, a sheet, a heading). Parts with different labels share a passage only
-when both are short.
+when both are short. No passage is made of pieces of which nothing is seen (``kernel.text.shows_something``).
 
 A passage is embedded under a line that says what it is about, its document's title and its place in it
 (``embedded_text``): a passage seldom says that itself. The passage as it is stored, returned and given to a model is
@@ -23,7 +23,7 @@ import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 
 CHUNK_CHARACTERS = 1_800
 OVERLAP_CHARACTERS = 200
@@ -105,6 +105,21 @@ class _Filling:
         joined = self._joined + (len(more.joiner) + len(more.text) if more else 0)
         return len(self.prefix) + joined if self.follows else joined - len(self.units[0].joiner)
 
+    def close(self, chunks: list[Chunk]) -> Chunk | None:
+        """Add its passage to ``chunks`` and return it; None, adding nothing, when nothing is seen of its own pieces.
+        Such a passage would be embedded under its document's title, found by the title alone, and show nothing."""
+        seen = any(shows_something(unit.text) for unit in self.units)
+        if not (seen or (self.follows and self._goes_on_a_letter(chunks[-1].text))):
+            return None
+        chunks.append(self.chunk())
+        return chunks[-1]
+
+    def _goes_on_a_letter(self, before: str) -> bool:
+        """Whether it goes on, without a break, from the letter that ``before`` ends in: the marks of a letter that has
+        more of them than a passage holds. Cut from their letter, they are still seen on it."""
+        first = self.units[0]
+        return not (first.joiner or before[-1].isspace()) and _joined(before[-1] + first.text[0], 1)
+
     def chunk(self) -> Chunk:
         joined = "".join(unit.joiner + unit.text for unit in self.units)
         text = self.prefix + joined if self.follows else joined[len(self.units[0].joiner) :]
@@ -120,7 +135,7 @@ def split_into_passages(parts: Iterable[tuple[str, str]]) -> list[Chunk]:
     filling = _Filling()
     for unit in _units(parts):
         if filling.units and unit.label != filling.units[-1].label and not (unit.short and filling.short):
-            chunks.append(filling.chunk())
+            filling.close(chunks)
             filling = _Filling()
         elif filling.units and (
             filling.length(unit) > CHUNK_CHARACTERS or (unit.is_heading and filling.length() > CHUNK_CHARACTERS // 2)
@@ -128,16 +143,18 @@ def split_into_passages(parts: Iterable[tuple[str, str]]) -> list[Chunk]:
             # A heading goes with what follows it, never at the end of a passage.
             room = CHUNK_CHARACTERS - len(unit.joiner) - len(unit.text)
             carried = [filling.take_last() for _ in range(_headings_to_carry(filling.units, room))][::-1]
-            chunks.append(filling.chunk())
+            closed = filling.close(chunks)
             rest = sum(len(u.joiner) + len(u.text) for u in [*carried, unit])
-            filling = _Filling(_tail(chunks[-1].text, min(OVERLAP_CHARACTERS, CHUNK_CHARACTERS - rest)), follows=True)
+            most = min(OVERLAP_CHARACTERS, CHUNK_CHARACTERS - rest)
+            # After a passage that is not made there is nothing to repeat: the next one begins a run of its own.
+            filling = _Filling(_tail(closed.text, most), follows=True) if closed else _Filling()
             for heading in carried:
                 filling.add(heading)
         filling.add(unit)
         if len(chunks) > MAX_CHUNKS:
             return chunks[: MAX_CHUNKS + 1]
     if filling.units:
-        chunks.append(filling.chunk())
+        filling.close(chunks)
     return chunks[: MAX_CHUNKS + 1]
 
 
