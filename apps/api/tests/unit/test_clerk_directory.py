@@ -147,6 +147,27 @@ def test_an_unknown_user_has_no_memberships() -> None:
 @pytest.mark.parametrize(
     "response",
     [
+        httpx.Response(404, text="<html>no such page</html>"),
+        httpx.Response(404, json={"detail": "Not Found"}),
+        httpx.Response(404),
+        httpx.Response(404, json=["not Clerk's error document"]),
+    ],
+    ids=["a web page", "another API", "empty", "a list"],
+)
+def test_a_404_that_is_not_clerks_is_an_outage_not_a_user_with_no_memberships(
+    response: httpx.Response, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A wrong address or a proxy answers 404 for every user: read as "no memberships", it would take every
+    organization away from whoever is read, silently."""
+    d = directory(lambda request: response)
+    with pytest.raises(DependencyUnavailableError):
+        d.list_user_memberships("user_1")
+    assert [(r.message, r.__dict__["status_code"]) for r in caplog.records] == [("clerk_directory_error", 404)]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
         httpx.Response(200, text="<html>maintenance</html>"),  # not JSON
         httpx.Response(200, json=None),
         httpx.Response(200, json={"total_count": 0}),  # no data: never read as "no memberships"
