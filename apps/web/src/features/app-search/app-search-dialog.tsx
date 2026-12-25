@@ -99,6 +99,8 @@ function Dialog() {
   const closeButton = useRef<HTMLButtonElement>(null);
   // Whether a hit was opened, for where the keyboard goes afterwards.
   const followed = useRef(false);
+  // Whether the press under way began on what dims the page, beside the box.
+  const pressedBeside = useRef(false);
   const titleId = useId();
   const inputId = useId();
 
@@ -136,11 +138,16 @@ function Dialog() {
   }
 
   return (
-    // A press on what dims the page closes the search; one that begins inside the dialog does not.
+    // A press on what dims the page closes the search, at its click; one that begins inside the dialog does not.
+    // Closing as the press begins would take the box from under the finger, and the click the browser makes of the
+    // same tap would press whatever the page has there.
     <div
       className={styles.backdrop}
       onPointerDown={(event) => {
-        if (event.target === event.currentTarget) closeAppSearch();
+        pressedBeside.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        if (pressedBeside.current && event.target === event.currentTarget) closeAppSearch();
       }}
     >
       {/* tabIndex -1: a press on its edge leaves the keyboard in the dialog. */}

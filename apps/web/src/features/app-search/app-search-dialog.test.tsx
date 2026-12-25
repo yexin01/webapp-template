@@ -194,6 +194,32 @@ describe("opening and closing", () => {
     expect(isOpen()).toBe(false);
   });
 
+  // jsdom lays nothing out, so it cannot show what lies under a finger: what holds a tap back from the page is
+  // that the box is still there when the browser makes the click of that tap.
+  it("closes at the click of a press beside the box, not as the press begins, so the tap presses nothing else", async () => {
+    render(<Page />);
+    await userEvent.click(trigger());
+    const beside = dialog().parentElement!;
+    fireEvent.pointerDown(beside);
+    expect(isOpen()).toBe(true);
+    fireEvent.click(beside);
+    expect(isOpen()).toBe(false);
+  });
+
+  it("stays open when a press that began in the box is let go beside it, as a selection dragged out of the field is", async () => {
+    render(<Page />);
+    await userEvent.click(trigger());
+    const beside = dialog().parentElement!;
+    // The browser gives the click of such a drag to what holds both of its ends: what dims the page.
+    fireEvent.pointerDown(box());
+    fireEvent.click(beside);
+    expect(isOpen()).toBe(true);
+    // The next press that begins beside the box closes it all the same.
+    fireEvent.pointerDown(beside);
+    fireEvent.click(beside);
+    expect(isOpen()).toBe(false);
+  });
+
   it("closes when the page under it becomes another one (back or forward in the browser)", async () => {
     const { rerender } = render(<Page />);
     await userEvent.click(trigger());
