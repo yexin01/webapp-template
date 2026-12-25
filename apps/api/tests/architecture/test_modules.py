@@ -40,6 +40,7 @@ def test_modules_are_discovered() -> None:
         "rerank",  # pack:rerank
         "scholar",  # pack:scholar
         "nlp",  # pack:nlp
+        "ocr",  # pack:ocr
         "projects",
     } <= set(MODULES)
 

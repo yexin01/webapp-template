@@ -724,6 +724,32 @@ export const PACKS = [
       /import[_-]?export|(?<![a-z])row[_-]?(?:format|file)|\brows:(?:export|import)\b|\b(?:export|import)Rows\b|\bcheckImport\b|\bstubModalDialog\b|modal-dialog\.testing/i,
   }),
   pack({
+    name: "ocr",
+    aliases: ["text-recognition", "scans"],
+    job: "Read scanned PDFs and pictures as text",
+    provider: "Mistral OCR",
+    keys: "OCR_API_KEY",
+    requires: ["files"],
+    // The module (the port, the Mistral adapter and the mock), its tests and their pictures, the note of the files
+    // page and the guide. The files pack's worker reads scans on marked lines; the knowledge base's test of a scan goes
+    // with either pack.
+    owns: [
+      "apps/api/app/modules/ocr/",
+      "apps/api/tests/ocr_pictures.py",
+      "apps/api/tests/*/test_ocr_*.py",
+      "apps/api/tests/integration/test_rag_ocr.py",
+      "apps/web/src/features/ocr/",
+      "docs/features/ocr.md",
+    ],
+    // Every case runs with OCR_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["OCR_MODE"] }],
+    // The pack's own names in the spellings of code (a path, a quoted name, a member, a variable, a setting), its
+    // requirements, its classes and the files' code for a used-up day. Never "OCR" as a word of prose: the knowledge
+    // base's guide says it has none of its own.
+    identifiers:
+      /(?<=[/"'`=-])ocr\b|(?<=\bmodules\.)ocr\b|\bocr(?=["'`]|\.[a-z_]|[:=[(])|(?<![A-Za-z0-9_])ocr_|(?<=\.)_ocr\b|IntegrationKey\.OCR\b|\b(?:build|describe)_ocr\b|\bOCR-0\d\b|\bocr(?:service|settings|module|probe|status|usage|providername)\b|\bgetOcr\b|scannote|\bscan_limit\b|textrecognizer|mistralrecognizer|mockrecognizer|mistral-ocr/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",
@@ -840,6 +866,16 @@ export const ALLOW = [
   { path: "scripts/check-packs.mjs", packs: "*", reason: "the footprint check names every pack and documents the marker forms" },
   { path: "scripts/tests/check-packs.test.mjs", packs: "*", reason: "the footprint check's test names every pack" },
   { path: "scripts/tests/show-pack.test.mjs", packs: "*", reason: "the test of pack:show writes marker examples in its fixtures and reads every pack" },
+];
+
+/**
+ * Words of one pack's identifiers that another pack uses for a reason of its own: a provider that two packs ask. In the
+ * files and regions of `pack` they are no footprint of `of`, so a copy that keeps `pack` without `of` holds them as it
+ * should; everywhere else, and in a copy without `pack`, they are `of`'s as ever. `words` has the g flag.
+ * @type {Array<{ pack: string, of: string, words: RegExp, reason: string }>}
+ */
+export const SHARED_WORDS = [
+  { pack: "ocr", of: "llm", words: /mistral/gi, reason: "reading scans asks Mistral OCR, whether or not the app keeps the language-model pack" },
 ];
 
 // ------------------------------------------------------------------------------------------------ selection

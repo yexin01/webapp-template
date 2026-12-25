@@ -115,6 +115,7 @@ def registered_jobs(api_dir: Path) -> dict[str, str]:
         files_mode="mock",  # pack:files
         outgoing_webhooks_mode="mock",  # pack:outgoing-webhooks
         rerank_mode="mock",  # pack:rerank
+        ocr_mode="mock",  # pack:ocr
         scholar_mode="mock",  # pack:scholar
     )
     container = build_container(

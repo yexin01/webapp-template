@@ -52,6 +52,7 @@ from app.modules.identity.domain import UserDeleted  # pack:stripe
 from app.modules.identity.module import build_identity
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.nlp.domain import NLP_RUN  # pack:nlp
+from app.modules.ocr.domain import OCR_RUN  # pack:ocr
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
 from app.modules.rag.domain import KNOWLEDGE_ADD, KNOWLEDGE_DELETE, KNOWLEDGE_READ  # pack:rag
@@ -413,6 +414,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "websearch",  # pack:websearch
             "scrape",  # pack:scrape
             "rerank",  # pack:rerank
+            "ocr",  # pack:ocr
             "scholar",  # pack:scholar
             "nlp",  # pack:nlp
             "first_steps",  # pack:first-steps
@@ -672,6 +674,7 @@ BUILDERS = [
     "build_notifications",  # pack:notifications
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend
+    "build_ocr",  # pack:ocr
     "build_files",  # pack:files
     "build_projects",
     "build_websearch",  # pack:websearch
@@ -1220,6 +1223,7 @@ def test_the_refusal_names_each_method_of_a_route_and_only_the_permission_no_mod
         WEB_SEARCH_RUN,  # pack:websearch
         RERANK_RUN,  # pack:rerank
         SCHOLAR_RUN,  # pack:scholar
+        OCR_RUN,  # pack:ocr
         NLP_RUN,  # pack:nlp
         Access.OWN_ACCOUNT,
         Access.ANY_MEMBER,
@@ -1424,6 +1428,7 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         # pack:rag:end
         RERANK_RUN,  # pack:rerank
         NLP_RUN,  # pack:nlp
+        OCR_RUN,  # pack:ocr
     } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}
     assert UNREGISTERED not in registered

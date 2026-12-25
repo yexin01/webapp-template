@@ -225,3 +225,16 @@ SURFACE += Counter(
     personal_routes=4,
 )
 # pack:import-export:end
+# pack:ocr:start
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=10,
+    declares_422=1,
+    permissions=1,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:ocr:end

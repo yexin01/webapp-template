@@ -9,7 +9,6 @@ import pytest
 
 from app.kernel.authorization import ALL_ROLES
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, InvalidRequestError
-from app.modules.files.adapters.extraction import extract
 from app.modules.ocr.domain import (
     OCR_RUN,
     PICTURE_TYPES,
@@ -48,9 +47,8 @@ def test_the_kinds_of_pictures_are_the_ones_the_first_bytes_name() -> None:
     [b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", b"\xef\xbb\xbf \r\n%PDF-1.4\n"],
     ids=["plain", "after a mark and spaces"],
 )
-def test_a_pdf_is_known_as_the_files_pack_knows_one(data: bytes) -> None:
+def test_a_pdf_is_known_by_its_first_bytes(data: bytes) -> None:
     assert media_type(data) == "application/pdf"
-    assert extract(data, "application/pdf").detected_type == "application/pdf"
 
 
 @pytest.mark.parametrize(

@@ -100,6 +100,7 @@ function canaries() {
     FILES_S3_SECRET_ACCESS_KEY: hex(20), // pack:files
     OUTGOING_WEBHOOKS_SIGNING_KEY: hex(32), // pack:outgoing-webhooks
     RERANK_API_KEY: hex(16), // pack:rerank
+    OCR_API_KEY: hex(16), // pack:ocr
     CRON_SECRET: hex(20),
     // A public key nobody holds the private half of. The web build inlines it into the proxy; the scan compares its lines.
     CLERK_JWT_KEY: generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ type: "spki", format: "pem" }),

@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "import-export"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "import-export", "ocr"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -92,6 +92,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["feature-flags", ["flags", "toggles"], "Turn a feature on for one user, one organization or a share of users", "None: the app's own database"],
       ["first-steps", ["onboarding", "getting-started", "checklist"], "A short list of first steps for a new user, taken from the modules", "None: the app's own database"],
       ["import-export", ["csv", "import", "export"], "Export a module's rows as a CSV file, and import one through the module's own create", "None: the app's own database"],
+      ["ocr", ["text-recognition", "scans"], "Read scanned PDFs and pictures as text", "Mistral OCR"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -119,6 +120,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "None",
       "None",
+      "OCR_API_KEY",
       "",
     ],
   );
@@ -864,6 +866,48 @@ test("import-export's identifiers match its module, contract, permissions, route
     "exportedRows(null)",
   ]) {
     assert.doesNotMatch(miss, importExport, miss);
+  }
+});
+
+test("ocr's identifiers match its module, settings, requirements, classes and routes, and never OCR in prose", () => {
+  const ocr = PACKS.find((p) => p.name === "ocr").identifiers;
+  for (const hit of [
+    "from app.modules.ocr.module import OcrModule, build_ocr",
+    "OCR_MODE=mock",
+    "    ocr = built.add(build_ocr(settings, kernel, identity.auth, overrides))",
+    "        ocr=ocr.service,",
+    "self._ocr = ocr",
+    '    "OCR_",',
+    "await api.getOcr(orgId, readOptions);",
+    'import { ScanNote } from "@/features/ocr";',
+    '    @router.get("/ocr",',
+    'OCR_RUN = Permission("ocr:run", personal=True, org_roles=ALL_ROLES)',
+    "IntegrationKey.OCR: IntegrationMode.MOCK,",
+    'OCR = "ocr"',
+    '  ocr: "reading scans",',
+    "--selection no-ocr",
+    "[Reading scans](ocr.md) does, where it is on.",
+    'assert body["code"] == "scan_limit"',
+    "FileCode.SCAN_LIMIT",
+    "# > apps=api kind=config need=deployed scopes=all pack=ocr",
+    "https://api.mistral.ai/v1/ocr",
+    'model = "mistral-ocr-latest"',
+    "Reading scans (OCR-04)",
+    "class MockRecognizer:",
+    "a TextRecognizer behind a port",
+  ]) {
+    assert.match(hit, ocr, hit);
+  }
+  for (const miss of [
+    "- No OCR of its own: a scanned PDF has no text.",
+    "- No OCR, no crawling and no reading of a page again, no reranker, no folders or tags",
+    "Check that the model is an OCR model.",
+    "LLM_PROVIDER=mistral",
+    '"mistral-embed"',
+    "a scanned PDF is unsupported",
+    "an ocre colour",
+  ]) {
+    assert.doesNotMatch(miss, ocr, miss);
   }
 });
 

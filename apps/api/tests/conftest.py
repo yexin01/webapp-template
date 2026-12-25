@@ -89,6 +89,7 @@ _ENV_PREFIXES = (
     "RAG_",  # pack:rag
     "OUTGOING_WEBHOOKS_",  # pack:outgoing-webhooks
     "RERANK_",  # pack:rerank
+    "OCR_",  # pack:ocr
     "NLP_",  # pack:nlp
     "IMPORT_EXPORT_",  # pack:import-export
 )
@@ -700,8 +701,6 @@ def make_settings(**overrides: Any) -> Settings:
         "analytics_mode": "disabled",  # pack:posthog
         "error_reporting_mode": "disabled",  # pack:sentry
         "rerank_mode": "mock",  # pack:rerank
-        # A scan stays as the files pack reads it, except in the tests that switch reading on.  # pack:ocr
-        "ocr_mode": "disabled",  # pack:ocr
     }
     values.update(overrides)
     return load_settings(**values)
@@ -733,6 +732,8 @@ def make_harness(db: str) -> Iterator[Callable[..., Harness]]:
     created: list[Harness] = []
 
     def factory(settings_overrides: dict[str, Any] | None = None, **container_overrides: Any) -> Harness:
+        # A scan stays as the files pack reads it, except in the tests that switch reading on.  # pack:ocr
+        settings_overrides = {"ocr_mode": "disabled", **(settings_overrides or {})}  # pack:ocr
         settings = make_settings(database_url=db, **(settings_overrides or {}))
         verifier = TokenTableVerifier()
         directory = StaticMembershipDirectory()

@@ -24,11 +24,13 @@ from app.kernel.errors import (
     InvalidRequestError,
     ProviderRejectedError,
 )
+from app.modules.files.adapters.extraction import extract
 from app.modules.ocr.domain import (
     DocumentTooLargeError,
     Recognition,
     UnansweredError,
     UnreadableDocumentError,
+    media_type,
 )
 from tests.conftest import Harness, superuser_query
 from tests.files_documents import pdf
@@ -107,6 +109,16 @@ def drain_later(h: Harness, seconds: int = 3_700) -> None:
 
 
 # -- What is read (OCR-01) -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", b"\xef\xbb\xbf \r\n%PDF-1.4\n"],
+    ids=["plain", "after a mark and spaces"],
+)
+def test_a_pdf_is_known_to_the_recognizer_as_the_files_reader_knows_it(data: bytes) -> None:
+    assert media_type(data) == "application/pdf"
+    assert extract(data, "application/pdf").detected_type == "application/pdf"
 
 
 def test_a_pdf_without_a_text_layer_is_read_page_by_page(scans: Callable[..., Harness]) -> None:

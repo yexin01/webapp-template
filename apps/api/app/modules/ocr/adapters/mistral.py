@@ -12,9 +12,9 @@ Read on 2026-12-25 at docs.mistral.ai; no call was made to the API:
   3730); only the pages asked for are billed.
 - ``/resources/troubleshoot/studio-audio-ocr``: 400 with code 3310 for a file it cannot decode; a limit of 0 pages a
   minute (``x-ratelimit-limit-ocr-pages-minute``) is not ended by trying again.
-- ``/resources/error-glossary``: the body of an error, its codes, and 402 for billing.
+- ``/resources/error-glossary``: the body of an error, its codes, and 402 for a used-up plan.
 
-The call, as the reranker's adapters make theirs:
+How the call is made:
 
 - **Retries:** a page is paid for, so a call is sent again only when it surely did not run: the connection failed
   before the request left, or the answer was ``429`` or ``503``. At most two, waiting what ``Retry-After`` names when

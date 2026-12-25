@@ -16,9 +16,9 @@ from app.kernel.tenancy import TenantContext
 from app.modules.ocr.domain import OCR_RUN
 from app.modules.ocr.service import OcrService
 
-# Besides 500: 401 and 403 of any signed-in call. An organization route also answers 404 to a caller who is not a
-# member (TEN-05).
-OCR_ERRORS = errors(401, 403)
+# Besides 500: 401, 403 and 503 of any signed-in call (503 while tokens cannot be verified or the database is
+# down). An organization route also answers 404 to a caller who is not a member (TEN-05).
+OCR_ERRORS = errors(401, 403, 503)
 NOT_A_MEMBER = errors(404)
 
 
