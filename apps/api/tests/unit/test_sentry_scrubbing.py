@@ -10,6 +10,7 @@ import logging
 from typing import Any
 
 import sentry_sdk
+from sentry_sdk.data_collection import _resolve_data_collection
 from sentry_sdk.envelope import Envelope
 from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.transport import Transport
@@ -126,6 +127,28 @@ def test_sentry_event_carries_the_request_id() -> None:
     finally:
         request_id_var.reset(token)
     assert event["tags"] == {"handler": "x", "request_id": "req-1234567890"}
+
+
+def test_every_kind_of_data_the_sdk_can_collect_is_off() -> None:
+    """Held whole, as the SDK resolves it: a release that adds a kind of data, collected unless the options say
+    otherwise, fails here. Source lines of the application's own code are the one thing sent (``frame_context_lines``).
+    """
+    settings = make_settings(error_reporting_mode="sandbox", sentry_dsn="https://public@o0.ingest.example/0")
+    off = {"mode": "off"}
+    assert _resolve_data_collection(sentry_options(settings)) == {
+        "provided_by_user": True,
+        "user_info": False,
+        "cookies": off,
+        "http_headers": {"request": off},
+        "http_bodies": [],
+        "url_query_params": off,
+        "graphql": {"document": False, "variables": False},
+        "gen_ai": {"inputs": False, "outputs": False},
+        "database_query_data": False,
+        "queues": False,
+        "stack_frame_variables": False,
+        "frame_context_lines": 5,
+    }
 
 
 def test_sentry_collects_no_personal_or_request_data() -> None:
