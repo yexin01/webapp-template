@@ -101,6 +101,8 @@ def test_the_same_key_for_the_same_user_is_one_notification(app: Harness) -> Non
     """NTF-02: an outbox handler runs at least once."""
     send(app, key="tests.happened:1", title="once")
     send(app, key="tests.happened:1", title="again")
+    # The key is the user's, not the kind's: two kinds keyed by one event's id alone would be one notification.
+    send(app, key="tests.happened:1", title="of another kind", kind=OTHER.name)
     assert titles(app) == ["once"]
 
     send(app, "user_b", key="tests.happened:1", title="theirs")

@@ -206,7 +206,7 @@ The rules of a `Notice`, which hold where it is built, so a mistake shows in eve
 | `title` | Required. One line of plain text: `one_line` of `app/kernel/text.py` takes out the characters that hide or reorder text; past 120 characters it is cut with "…" |
 | `body` | Optional. The same, to 500 characters |
 | `link` | Optional. A path of this application (`/digests`, `/digests?tab=new`): never a host, a scheme, a backslash, `//`, or a `.` or `..` segment; at most 500 characters. Anything else raises `ValueError` |
-| `key` | Required. 1 to 200 visible ASCII characters. Build it from what happened, such as the event's id: the same key for the same user is one notification |
+| `key` | Required. 1 to 200 visible ASCII characters. Build it from the kind's name and what happened, such as the event's id, as the example does. The same key for the same user is one notification, whatever its kind and whichever module sent it: keyed by the event's id alone, the notice of a second subscriber of that event is dropped without a word |
 | `org_id` | The organization it is about, by the database's ID (`TenantContext.org_id`). Its user sees it only while a member, and gets none once they are not |
 
 Nothing is stored for a user who has turned the kind off, who is deleted, or who is not a member of the organization it names. Those are not errors: `notify` returns.
@@ -314,6 +314,7 @@ What to put in place elsewhere:
 | A module calls `notify` while a request's transaction is open | `RuntimeError`, with this pack or without it | `test_a_notice_is_refused_while_a_requests_transaction_is_open`, `test_the_outlet_refuses_a_notice_inside_a_requests_transaction_in_every_app` |
 | A handler runs twice | One notification | `test_the_same_key_for_the_same_user_is_one_notification` |
 | The same key sent twice at once | One notification | `test_the_same_key_sent_twice_at_once_is_one_notification` |
+| Two kinds, or two modules, send one key to one user | One notification, the first: the key does not count the kind | `test_the_same_key_for_the_same_user_is_one_notification` |
 | A kind turned off between the event and its handler | Nothing is stored: the switch is read when the row is written | `test_a_notice_of_a_kind_its_user_turned_off_is_not_stored` |
 | A deleted user, or one who never existed | Nothing is stored | `test_a_deleted_user_gets_nothing`, `test_a_user_who_does_not_exist_gets_nothing` |
 | A former member of the organization | Nothing new is stored, and the earlier ones are not shown | `test_a_notice_about_an_organization_reaches_members_only_and_is_shown_while_they_are` |
