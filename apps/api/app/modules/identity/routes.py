@@ -79,7 +79,10 @@ def build_auth(
         return identity
 
     signed_in: Callable[..., Any] = authenticate
-    signed_in = reading_only(authenticate)  # pack:api-keys
+    # pack:api-keys:start
+    if keys is not None:  # keys are on: what a key signs in runs read-only (KEY-03)
+        signed_in = reading_only(authenticate)
+    # pack:api-keys:end
     Identity = Annotated[VerifiedIdentity, Depends(signed_in)]
 
     def personal(identity: Identity) -> TenantContext:

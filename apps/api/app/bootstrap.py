@@ -397,7 +397,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         request_transaction=request_transaction(database),
         writes_per_user_per_minute=settings.writes_per_user_per_minute,
         flags=flags,  # pack:feature-flags
-        api_keys=ApiKeysOutlet(),  # pack:api-keys
+        api_keys=ApiKeysOutlet() if settings.api_keys_enabled else None,  # pack:api-keys
     )
     # Daily schedules work on every Vercel plan; tighten drain-outbox where the plan allows.
     jobs.register(Job("drain-outbox", "Dispatch outbox events left after requests.", "15 2 * * *", _drain(outbox)))
@@ -548,11 +548,11 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         for subscription in contribution.subscriptions:
             handlers.subscribe(subscription.event, subscription.name, subscription.handler, slow=subscription.slow)
     # pack:api-keys:start
-    # What a new key can hold: the permissions of the routes that take one (KEY-05). While keys are off, the sign-in
-    # is not connected to them, so no token is a key (KEY-01).
+    # What a new key can hold: the permissions of the routes that take one (KEY-05). While keys are off there is no
+    # outlet and the sign-in is as without the pack: no token is a key (KEY-01).
     offered_to_keys = routes_taking_keys(router for c in container.contributions() for router in c.routers)
     api_keys.service.offer(offered_to_keys.values())
-    if settings.api_keys_enabled:
+    if kernel.api_keys is not None:
         kernel.api_keys.connect(api_keys.service)
     # pack:api-keys:end
     # pack:feature-flags:start

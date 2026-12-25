@@ -2,9 +2,9 @@
 on.
 
 A route takes a key only when it says so (``requires(PERMISSION, accepts_api_key=True)``, ``app.kernel.http.auth``).
-The sign-in asks the kernel's ``ApiKeysOutlet`` whether a bearer token is offered as a key; until the pack connects to
-it, which it does only while keys are on, none is. A request that a key signs in is a ``KeyIdentity``: it holds the
-context the key was made in, restricted to what the key may read, and it runs in read-only transactions
+While keys are on, the sign-in asks the kernel's ``ApiKeysOutlet``, which the pack connects to, whether a bearer token
+is offered as a key; while they are off there is no outlet. A request that a key signs in is a ``KeyIdentity``: it
+holds the context the key was made in, restricted to what the key may read, and it runs in read-only transactions
 (``app.kernel.http.api_keys``).
 """
 

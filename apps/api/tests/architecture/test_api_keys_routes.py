@@ -7,6 +7,7 @@ change to this file. Before you add one, look at what it does with a key: it mus
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import pytest
@@ -54,6 +55,15 @@ def test_the_routes_that_take_a_key_are_the_ones_listed_here() -> None:
         assert any(context in calls for context in contexts), f"{where} does not take its context from the key"
         taking[where] = permission.name
     assert taking == TAKING
+
+
+def test_while_keys_are_off_the_sign_in_is_the_session_s_own() -> None:
+    """KEY-01: off, nothing sits between a request and the session's sign-in, as without the pack."""
+    container = build_container(make_settings())
+    try:
+        assert not inspect.isasyncgenfunction(container.identity.auth.authenticate)
+    finally:
+        container.close()
 
 
 @pytest.mark.parametrize(
