@@ -486,7 +486,7 @@ Loggers: `app.access` and `app.errors` are the request middleware's; every other
 | `billing_checkout_expire_failed` | WARNING | `modules.billing.service` | none | Expiring a superseded Checkout session failed. | <!-- pack:stripe -->
 | `billing_divergence` | WARNING | `modules.billing.service` | `stripe_subscription_id`, `kind`, `local_status`, `remote_status` | Reconciliation found the stored subscription differing from Stripe's. | <!-- pack:stripe -->
 | `billing_reconcile_rejected` | WARNING | `modules.billing.service` | `stripe_customer_id` | Stripe rejected reconciliation's read of a customer. | <!-- pack:stripe -->
-| `billing_reconcile_unavailable` | WARNING | `modules.billing.service` | `stripe_customer_id` | Stripe did not answer reconciliation's read of a customer. | <!-- pack:stripe -->
+| `billing_reconcile_unavailable` | WARNING | `modules.billing.service` | `stripe_customer_id` | Reconciliation could not finish a customer's check: Stripe (or, rarely, the database) did not answer. | <!-- pack:stripe -->
 | `billing_deleted_user_has_subscription` | ERROR | `modules.billing.service` | `stripe_customer_id`, `stripe_subscription_ids` | A deleted user's subscription could not be ended: it may keep charging. | <!-- pack:stripe -->
 | `billing_trialing_anomaly` | WARNING | `modules.billing.service` | `stripe_subscription_id` | A trialing subscription (trials are out of scope, DEC-010; not entitled). | <!-- pack:stripe -->
 | `billing_unknown_price` | ERROR while paid (active, past due), else WARNING | `modules.billing.service` | `stripe_subscription_id`, `price_id` | A subscription on a price that is neither configured nor a monthly or yearly price of `STRIPE_PRODUCT_PRO`. | <!-- pack:stripe -->

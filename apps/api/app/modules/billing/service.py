@@ -144,7 +144,8 @@ class ReconciliationReport:
     unlinked_customers: list[str] = field(default_factory=list)
     # Customers whose check Stripe rejected (for example, deleted customers).
     rejected_customers: list[str] = field(default_factory=list)
-    # Customers Stripe did not answer for: nothing is known about them until a later run.
+    # Customers whose check did not finish because Stripe (or, rarely, the database) did not answer: nothing is
+    # known about them until a later run.
     unavailable_customers: list[str] = field(default_factory=list)
     applied: bool = False
 
@@ -636,7 +637,7 @@ class BillingService:
         for customer_id in report.rejected_customers:
             logger.warning("billing_reconcile_rejected", extra={"stripe_customer_id": customer_id})
         if report.unavailable_customers:
-            raise DependencyUnavailableError("Stripe did not answer for every customer of this batch.")
+            raise DependencyUnavailableError("Not every customer of this batch could be checked.")
         return {
             "customers": report.customers_checked,
             "divergences": len(report.divergences),
