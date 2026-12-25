@@ -200,7 +200,8 @@ export function loadRepoConfig({ home, name, root }) {
 /** The settings that bound what a branch can do, which a configuration file `file` written before they existed lacks. Their defaults protect no path and name no host. */
 export function missingSafety(file) {
   const content = readJson(file, {});
-  return ["fence", "protected"].filter((key) => !Object.hasOwn(content, key));
+  // a file that holds no object lacks nothing that could be filled in: validation says what it is
+  return isPlainObject(content) ? ["fence", "protected"].filter((key) => !Object.hasOwn(content, key)) : [];
 }
 
 /** Keys that would change the prototype of the object they are set on, or of every object. */

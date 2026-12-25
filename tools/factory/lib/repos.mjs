@@ -430,14 +430,19 @@ function planConfig({ home, name, top, layout, sets }) {
   if (source === "committed" && sets.length > 0) {
     throw new FactoryError("--set cannot change a configuration that is committed in the repository", { hint: "edit .factory/config.json in the checkout instead" });
   }
+  const check = (config) => {
+    const problems = validateRepoConfig(config);
+    if (problems.length > 0) {
+      throw new FactoryError(`the configuration of ${name} has problems: ${problems.join("; ")}`, { hint: FIX_FOR[source](layout.config) });
+    }
+  };
+  // a file that holds no object has nothing to fill in, or to lay a --set over: it is refused as it is
+  if (loaded === null || typeof loaded !== "object" || Array.isArray(loaded)) check(loaded);
   const lacking = source === "data" ? missingSafety(layout.config) : [];
   const proposed = lacking.length === 0 ? {} : proposeRepoConfig(top, { name });
   const complete = { ...loaded, ...Object.fromEntries(lacking.map((key) => [key, proposed[key]])) };
   const config = sets.reduce((current, [key, raw]) => setPath(current, key, raw), complete);
-  const problems = validateRepoConfig(config);
-  if (problems.length > 0) {
-    throw new FactoryError(`the configuration of ${name} has problems: ${problems.join("; ")}`, { hint: FIX_FOR[source](layout.config) });
-  }
+  check(config);
   const write =
     source === "defaults"
       ? `write the configuration ${layout.config} (proposed from the checkout's files)`

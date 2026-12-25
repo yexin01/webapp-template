@@ -256,7 +256,7 @@ export function briefLessons({ home, name, root }) {
  */
 export function lessonSettings(home) {
   const config = loadGlobalConfig(home);
-  const problems = validateGlobalConfig(config).filter((problem) => /^lessons[.:]/.test(problem));
+  const problems = validateGlobalConfig(config).filter((problem) => /^(?:config|lessons)[.:]/.test(problem));
   if (problems.length > 0) {
     throw new FactoryError(`the configuration of the lessons is wrong: ${problems.join("; ")}`, { hint: `correct "lessons" in ${homeLayout(home).config}` });
   }
