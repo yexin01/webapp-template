@@ -358,6 +358,13 @@ try {
     `the search source of ${MAIN} is not declared with its kind and its label`,
   );
   // pack:app-search:end
+  // pack:import-export:start
+  // The module's rows are written to a CSV file under its name, labelled with that name as a person reads it.
+  check(
+    new RegExp(`RowFormat\\(\\s*kind="${MAIN}",\\s*label="${Prefix} time entries",`).test(inCopy(`apps/api/app/modules/${MAIN}/service.py`)),
+    `the row format of ${MAIN} is not declared with its kind and its label`,
+  );
+  // pack:import-export:end
 
   const uv = (args, label, extraEnv) => runIn(dir, "apps/api", "uv", ["run", "--frozen", ...args], label, failures, extraEnv);
   uv(["ruff", "check", "."], "ruff check");

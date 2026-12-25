@@ -222,6 +222,7 @@ const tokens = {
   __path__: name.replaceAll("_", "-"),
   __label__: name.replaceAll("_", " "),
   __Label__: name[0].toUpperCase() + name.slice(1).replaceAll("_", " "), // pack:app-search
+  __Title__: name[0].toUpperCase() + name.slice(1).replaceAll("_", " "), // pack:import-export
 };
 const render = (text) => Object.entries(tokens).reduce((out, [token, value]) => out.replaceAll(token, value), text);
 const raw = (rel) => readFileSync(path.join(templates, rel), "utf8");

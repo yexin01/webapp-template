@@ -286,6 +286,8 @@ and add at the end of the class:
 
 ## 4. The use cases
 
+The lines marked `pack:import-export` below are what `new:module` writes for the CSV export and import of the app's rows ([import-export.md](import-export.md)), with the address as a column of its own. Keep them in an app that keeps `import-export`, and leave them out of one that does not.
+
 Replace `apps/api/app/modules/page_watches/service.py`:
 
 ```python
@@ -311,6 +313,7 @@ from app.kernel.jobs import TIME_BUDGET_SECONDS, JobSummary
 from app.kernel.notices import Notice, Notifier
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Clock, Transactions, Tx
+from app.kernel.row_formats import Column, Row, RowFormat  # pack:import-export
 from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.identity.api import UserDeleted
@@ -365,6 +368,37 @@ class PageWatchesService:
         return SearchSource("page_watches", "Page watches", PAGE_WATCH_READ, self.search_titles, "/page-watches")
 
     # pack:app-search:end
+    # pack:import-export:start
+    def file_rows(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> tuple[Row, ...]:
+        """A page of ``list``, as the rows of a file."""
+        return tuple(
+            Row(
+                {"name": w.name, "url": w.url, "id": str(w.id), "created_at": w.created_at},
+                PageCursor(w.created_at, w.id),
+            )
+            for w in self.list(ctx, limit, after)
+        )
+
+    def row_format(self) -> RowFormat:
+        """How watches are written to a CSV file and read back (CSV-01): the name and the address go out and come in,
+        so a file of them makes watches, each with ``create``."""
+        return RowFormat(
+            kind="page_watches",
+            label="Page watches",
+            columns=(
+                Column("name", "string", required=True),
+                Column("url", "string", required=True),
+                Column("id", "string", exported_only=True),
+                Column("created_at", "datetime", exported_only=True),
+            ),
+            read_permission=PAGE_WATCH_READ,
+            page=self.file_rows,
+            create_permission=PAGE_WATCH_CREATE,
+            check=lambda values: (clean_name(values["name"]), clean_url(values["url"])),
+            create=lambda ctx, values: self.create(ctx, values["name"], values["url"]),
+        )
+
+    # pack:import-export:end
     def capabilities(self, ctx: TenantContext) -> Capabilities:
         """The UI shows actions from this, never from a role. ``delete`` says whether anyone's watch may be deleted;
         each watch says whether it may (``may_delete``)."""
