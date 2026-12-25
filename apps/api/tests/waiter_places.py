@@ -41,7 +41,9 @@ class Crowd:
         for thread in self._threads:
             thread.start()
         wait_until(
-            lambda: waiting_for_a_connection(self._database, self._role) >= self.size, "the crowd did not gather"
+            lambda: waiting_for_a_connection(self._database, self._role) >= self.size,
+            "the crowd did not gather",
+            seconds=60,  # only ends a broken test: a busy machine takes long to start so many threads
         )
 
     def disperse(self) -> None:
