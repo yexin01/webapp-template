@@ -725,6 +725,46 @@ def test_a_long_record_in_a_prompt_is_cut_so_the_whole_answer_fits(
     assert attached.endswith(service.CUT_NOTE)
 
 
+class NoArguments(StrictInput):
+    pass
+
+
+def wordy(words: str, kind: str | None = None, record: UUID | None = None) -> AgentPrompt:
+    """A prompt whose own text is ``words``, with one record of ``kind`` attached if one is given."""
+    attached = () if kind is None or record is None else (Attached(kind, record),)
+    return AgentPrompt(
+        name="wordy",
+        title="Wordy",
+        description="A long request.",
+        input=NoArguments,
+        requirement=NOTE_READ,
+        render=lambda _args: PromptText(words, attached),
+        attaches=() if kind is None else (kind,),
+    )
+
+
+@pytest.mark.parametrize("kind", [None, "notes", "widgets"])
+def test_a_prompt_whose_own_text_is_over_the_bound_is_refused_and_no_record_is_blamed(
+    kind: str | None, shelf: Shelf, make_endpoint: Callable[..., Endpoint]
+) -> None:
+    record = None if kind is None else shelf.add(kind, ALICE, "Short", "A short text.").id
+    endpoint = make_endpoint(prompts=(wordy("y" * MAX_RESULT_BYTES, kind, record),))
+    message = rpc_error(endpoint.call("prompts/get", {"name": "wordy"}), 500, INTERNAL_ERROR)
+    assert message == "The prompt is larger than this server returns."
+
+
+def test_a_long_prompt_text_leaves_an_attached_text_the_room_that_is_left(
+    shelf: Shelf, make_endpoint: Callable[..., Endpoint]
+) -> None:
+    record = shelf.add("notes", ALICE, "Long", "z" * 200_000).id
+    endpoint = make_endpoint(prompts=(wordy("y" * 60_000, "notes", record),))
+    response = endpoint.call("prompts/get", {"name": "wordy"})
+    assert len(response.content) <= MAX_RESULT_BYTES + 200
+    attached = result_of(response)["messages"][1]["content"]["resource"]["text"]
+    assert attached.startswith("zzz")
+    assert attached.endswith(service.CUT_NOTE)
+
+
 @pytest.mark.parametrize(
     ("scopes", "arguments", "needed"),
     [

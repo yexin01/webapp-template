@@ -676,7 +676,7 @@ class _Dispatcher:
         self._met(where, evaluated, prompt.requirement, org_id)
         result = service.prompt_result(prompt.description, said.text, attached, version, self._server)
         if result is None:
-            return self._too_large(message, version, trace)
+            return self._too_large(message, version, trace, "prompt")
         trace.outcome = "ok"
         return _result(message, result)
 
@@ -707,8 +707,8 @@ class _Dispatcher:
         code = domain.RESOURCE_NOT_FOUND if era is domain.Era.LEGACY else domain.INVALID_PARAMS
         return _error(domain.ProtocolError(code, NOT_FOUND, request_id=message.id), era, trace, outcome="not_found")
 
-    def _too_large(self, message: domain.Message, version: str, trace: _Trace) -> JSONResponse:
-        text = "The resource is larger than this server returns."
+    def _too_large(self, message: domain.Message, version: str, trace: _Trace, what: str = "resource") -> JSONResponse:
+        text = f"The {what} is larger than this server returns."
         error = domain.ProtocolError(domain.INTERNAL_ERROR, text, request_id=message.id)
         return _error(error, domain.era_of(version), trace, outcome="result_too_large")
 

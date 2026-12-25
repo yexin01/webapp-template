@@ -291,7 +291,8 @@ def prompt_result(
     description: str, text: str, attached: Sequence[Found], version: str, server: ServerInfo
 ) -> dict[str, Any] | None:
     """``prompts/get``: the prompt's text, then each attached record as its resource, within ``MAX_RESULT_BYTES``
-    (the records share what the text leaves); None for an attached object too large."""
+    (the records share what the text leaves). None when no result can be: an attached object too large, or a text
+    that leaves too little for what is attached, or is itself over the bound."""
     first = {"role": "user", "content": {"type": "text", "text": sanitize(text)}}
 
     def wrap(contents: Sequence[dict[str, str]]) -> dict[str, Any]:
@@ -303,7 +304,8 @@ def prompt_result(
     contents = [_contents(found, room) for found in attached]
     if any(c is None for c in contents):
         return None
-    return wrap([c for c in contents if c is not None])
+    result = wrap([c for c in contents if c is not None])
+    return result if json_size(result) <= MAX_RESULT_BYTES else None  # the whole, whatever it is made of
 
 
 def tool_output(structured: Mapping[str, Any], version: str, server: ServerInfo) -> dict[str, Any]:
