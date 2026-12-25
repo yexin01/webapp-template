@@ -381,6 +381,7 @@ export const PACKS = [
       "apps/api/tests/integration/test_mcp.py",
       "apps/api/tests/integration/test_mcp_deleted_user.py",
       "apps/api/tests/integration/test_mcp_read_only.py",
+      "apps/api/tests/integration/test_mcp_resources.py",
       "apps/api/tests/integration/test_mcp_tools.py",
     ],
     // `mcp` in any name (`McpModule`, `build_mcp`, `MCP_ENABLED`, `/api/v1/mcp`), the agent tools, resources and

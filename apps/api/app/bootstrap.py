@@ -161,15 +161,18 @@ class Container:
     # pack:mcp:start
     @cached_property
     def mcp(self) -> McpModule:
-        """Built from the modules, like the diagnostics: it serves the agent tools their contributions offer
-        (DEC-016), and is no field, so its own contribution is not among theirs. ``contributions()`` builds it, so
-        ``build_container`` does, where an agent tool that breaks a rule stops startup even while MCP is off."""
+        """Built from the modules, like the diagnostics: it serves the agent tools, resources and prompts their
+        contributions offer (DEC-016, AGT-09, AGT-10), and is no field, so its own contribution is not among theirs.
+        ``contributions()`` builds it, so ``build_container`` does, where one that breaks a rule stops startup even
+        while MCP is off."""
         return build_mcp(
             self.settings,
             self.settings,
             self.kernel.rate_limiter,
             agent_auth=self.identity.agent_auth,
             tools=[tool for contribution in self.module_contributions() for tool in contribution.agent_tools],
+            resources=[found for c in self.module_contributions() for found in c.agent_resources],
+            prompts=[prompt for c in self.module_contributions() for prompt in c.agent_prompts],
             authorization_server=self.settings.clerk_issuer,
             server=ServerInfo(API_TITLE, API_VERSION),
         )
@@ -523,7 +526,11 @@ def declarations(contributions: Iterable[Contribution]) -> list[tuple[str, Permi
     found: list[tuple[str, Permission | Access]] = []
     for contribution in contributions:
         found += route_requirements([route for router in contribution.routers for route in router.routes], API_PREFIX)
-        found += [(f"agent tool {tool.name!r}", tool.requirement) for tool in contribution.agent_tools]  # pack:mcp
+        # pack:mcp:start
+        found += [(f"agent tool {tool.name!r}", tool.requirement) for tool in contribution.agent_tools]
+        found += [(f"agent resource {item.kind!r}", item.requirement) for item in contribution.agent_resources]
+        found += [(f"agent prompt {prompt.name!r}", prompt.requirement) for prompt in contribution.agent_prompts]
+        # pack:mcp:end
         # pack:assistant:start
         found += [(f"model tool {tool.name!r}", tool.requirement) for tool in contribution.model_tools]
         # pack:assistant:end

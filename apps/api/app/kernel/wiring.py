@@ -19,6 +19,7 @@ from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
+from app.kernel.http.agent_resources import AgentPrompt, AgentResource  # pack:mcp
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
 from app.kernel.http.idempotency import IdempotentCreates
@@ -115,6 +116,10 @@ class Contribution:
     # Read-only operations offered to AI agents (DEC-016). The MCP module checks them at startup even while
     # MCP_ENABLED is false, and serves them only while it is true.
     agent_tools: list[AgentTool] = field(default_factory=list)
+    # What the module lets an agent read by URI (AGT-09) and the prompts it offers (AGT-10), checked and served as
+    # the tools are (``app.kernel.http.agent_resources``).
+    agent_resources: list[AgentResource] = field(default_factory=list)
+    agent_prompts: list[AgentPrompt] = field(default_factory=list)
     # pack:mcp:end
     # pack:assistant:start
     # Read-only operations the assistant's model may call for the user it answers. Startup checks them

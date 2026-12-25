@@ -34,6 +34,18 @@ class ProjectService:
         with self._tx.as_tenant(ctx) as t:
             return t.repo.list(ctx, bounded_limit(limit), after)
 
+    # pack:mcp:start
+    def get(self, ctx: TenantContext, project_id: UUID) -> Project:
+        """One of the context's projects, as ``list`` reads it. 404 when the context has none with this ID, so another
+        user's project and another organization's look like one that was deleted (AGT-09)."""
+        authorize(ctx, PROJECT_READ)
+        with self._tx.as_tenant(ctx) as t:
+            project = t.repo.get(ctx, project_id)
+        if project is None:
+            raise NotFoundError()
+        return project
+
+    # pack:mcp:end
     # pack:app-search:start
     def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
         """The context's projects whose name holds every word of ``query``, for the search over the application's
