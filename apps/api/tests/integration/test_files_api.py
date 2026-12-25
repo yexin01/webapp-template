@@ -11,7 +11,6 @@ from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -28,6 +27,7 @@ from app.modules.files.domain import ObjectInfo
 from app.modules.files.ports import ObjectMissingError
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
+from tests.deadlines import StandingClock
 from tests.files_documents import pdf
 from tests.files_s3_stub import ACCESS_KEY, BUCKET, REGION, SECRET_KEY, Fault, S3Stub, s3_stub
 
@@ -1197,12 +1197,12 @@ def due(h: Harness) -> int:
     return int(rows[0][0])
 
 
-def stopped_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """In place of the service's ``time``: it reads ``now[0]``, which only the test moves, so what the machine takes
-    between two of the service's readings counts for nothing."""
-    now = [0.0]
-    monkeypatch.setattr(service_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
-    return now
+def stopped_clock(monkeypatch: pytest.MonkeyPatch) -> StandingClock:
+    """In place of the service's ``time``: a clock that only the test moves, so what the machine takes between two of
+    the service's readings counts for nothing."""
+    clock = StandingClock()
+    monkeypatch.setattr(service_module, "time", clock)
+    return clock
 
 
 def test_reading_an_upload_clears_a_few_of_the_deletions_that_are_due(
@@ -1221,12 +1221,12 @@ def test_clearing_deletions_has_a_time_bound(
 ) -> None:
     """FILE-08: no deletion is started once the time for them is up, so a slow store does not hold the pass."""
     queue_due(h, 6)
-    now = stopped_clock(monkeypatch)
+    clock = stopped_clock(monkeypatch)
     remove = LocalFileStore.delete
 
     def slow(store: LocalFileStore, key: str) -> None:
         if key.startswith("files/user/"):
-            now[0] += 0.2  # what the store took, by the service's clock
+            clock.advance(0.2)  # what the store took, by the service's clock
         remove(store, key)
 
     monkeypatch.setattr(LocalFileStore, "delete", slow)

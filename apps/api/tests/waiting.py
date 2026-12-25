@@ -11,10 +11,11 @@ import time
 from collections.abc import Callable
 
 
-def wait_until(condition: Callable[[], bool], what: str, seconds: float = 10.0) -> None:
+def wait_until(condition: Callable[[], bool], what: str, seconds: float = 60.0) -> None:
     """Return once ``condition()`` is true; after ``seconds`` fail with ``what``.
 
-    The bound only ends a broken test: a passing one returns as soon as the condition holds.
+    The bound only ends a broken test: a passing one returns as soon as the condition holds. It is far past any pause
+    of a busy machine, so that no passing test meets it.
     """
     give_up = time.monotonic() + seconds
     while not condition():
