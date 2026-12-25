@@ -18,11 +18,11 @@ function nextStep(record) {
     case "parked":
       return `answer: factory answer ${id}`;
     case "failed":
-      return `retry: factory retry ${id}`;
+      return `retry: factory retry ${id} (phase P3, not built yet)`;
     case "interrupted":
       return `resumes: ${STAGE_OF_STATE[record.resume] ?? "its stage"}`;
     case "merged":
-      return `morning review: factory accept, or factory reject ${id} --note <why>`;
+      return `morning review: factory accept, or factory reject ${id} --note <why> (phase P4, not built yet)`;
     case "accepted":
       return "done";
     case "rejected":
