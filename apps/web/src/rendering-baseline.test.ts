@@ -8,7 +8,7 @@ import path from "node:path";
  * Handler, no request made with `fetch`, no Server Action, and no server-side Clerk (`auth()` and the rest of
  * @clerk/nextjs/server), and nothing that makes a page render per request or cache data on the server: the
  * request-time APIs (`cookies`, `headers`, `draftMode`, `connection`), route segment config (`dynamic`,
- * `revalidate`, `fetchCache`, `runtime`), `"use cache"`, `unstable_cache`, `unstable_noStore`, and a page's
+ * `revalidate`, `fetchCache`, the edge `runtime`), `"use cache"`, `unstable_cache`, `unstable_noStore`, and a page's
  * `searchParams` prop. A Server Component that a page imports from anywhere else would do the same, so the rest
  * of src is scanned too, all but `fetch` (the browser's API client uses it). `next build` prerenders every other
  * page as static; `/sign-in` and `/sign-up` are rendered on demand (`ƒ` in its output). The proxy (src/proxy.ts)
@@ -27,7 +27,7 @@ const USE_CACHE = 'a "use cache" directive';
 const NO_STORE = "unstable_noStore";
 const SEARCH_PARAMS = "a read of searchParams (the page renders per request)";
 const FETCH_CACHE = "route segment config (export const fetchCache)";
-const RUNTIME = "route segment config (export const runtime)";
+const RUNTIME = "the edge runtime (export const runtime)";
 const DATA_CACHE = "unstable_cache";
 const SERVER_FETCH = "a request made in a route file (API data loads in the browser)";
 
@@ -48,8 +48,8 @@ const BREAKS_THE_BASELINE: [string, RegExp, RegExp?][] = [
   [NO_STORE, /\bunstable_noStore\b/],
   [DATA_CACHE, /\bunstable_cache\b/],
   [FETCH_CACHE, /\bexport\s+(?:const|let|var)\s+fetchCache\b/],
-  // The edge runtime renders a page per request, whatever else the page does.
-  [RUNTIME, /\bexport\s+(?:const|let|var)\s+runtime\b/],
+  // The edge runtime renders a page per request, whatever else the page does. "nodejs", the default, does not.
+  [RUNTIME, /\bexport\s+(?:const|let|var)\s+runtime\s*=\s*["'](?:experimental-)?edge\b/],
   // `globalThis.fetch(` too; `prefetch(` and `refetch(` are other words.
   [SERVER_FETCH, /\bfetch\s*\(/],
   // Any mention in a page: Prettier puts a destructured prop on a line of its own (`  searchParams,`). Elsewhere
@@ -91,6 +91,7 @@ const RECOGNIZED: [string, string[]][] = [
   ["export const revalidate = false;", [REVALIDATE]],
   ['export const fetchCache = "force-cache";', [FETCH_CACHE]],
   ['export const runtime = "edge";', [RUNTIME]],
+  ["export const runtime = 'experimental-edge'", [RUNTIME]],
   ['const projects = await fetch(`${origin}/api/v1/projects`, { cache: "no-store" });', [SERVER_FETCH]],
   ["await globalThis.fetch(url);", [SERVER_FETCH]],
   ['import { unstable_cache } from "next/cache";', [DATA_CACHE]],
@@ -120,7 +121,7 @@ const NEAR_MISSES: [string, string][] = [
   ["const revalidate = 60;", REVALIDATE],
   ["export const revalidated = true;", REVALIDATE],
   ["const fetchCache = new Map();", FETCH_CACHE],
-  ['const runtime = "nodejs";', RUNTIME],
+  ['export const runtime = "nodejs";', RUNTIME],
   ["router.prefetch(href); await refetch();", SERVER_FETCH],
   ['const cacheLabel = "unstable_cached";', DATA_CACHE],
   ['const directive = "use cache";', USE_CACHE],
