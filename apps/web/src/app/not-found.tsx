@@ -1,5 +1,4 @@
 import Link from "next/link";
-
 import { rootMetadata } from "@/features/seo"; // pack:seo
 
 export const metadata = { title: "Page not found" };
