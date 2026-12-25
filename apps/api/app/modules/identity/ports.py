@@ -25,7 +25,7 @@ class IdentityWebhookEvent:
 # pack:api-keys:start
 @dataclass(frozen=True, slots=True)
 class SignInState:
-    """What is kept of the provider's answer to whether a user may sign in (KEY-05)."""
+    """What is kept of the provider's answer to whether it bars a user (KEY-05)."""
 
     generation: int  # how many changes of the user the provider has reported
     barred: bool  # what the kept read said

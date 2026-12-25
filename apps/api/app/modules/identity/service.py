@@ -90,7 +90,7 @@ _TOO_LARGE_RETRY_AFTER = timedelta(seconds=60)
 _TOO_LARGE_REMEMBERED = 1_024  # users; bounds the memory this takes
 _DIRECTORY_BUSY = "Organization directory is busy. Retry shortly."
 _DIRECTORY_UNAVAILABLE = "Organization directory is unavailable."
-# The key, in place of an organization, of a shared read of whether the user may sign in (no organization ID
+# The key, in place of an organization, of a shared read of whether the provider bars the user (no organization ID
 # looks like it).  # pack:api-keys
 _SIGN_IN = "sign-in"  # pack:api-keys
 
