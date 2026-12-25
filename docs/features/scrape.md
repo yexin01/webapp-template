@@ -173,6 +173,7 @@ files:
 tests:
   apps/api/tests/__init__.py
   apps/api/tests/cpu_budget.py
+  apps/api/tests/deadlines.py
   apps/api/tests/public_web.py
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
@@ -190,6 +191,7 @@ tests:
   apps/api/tests/unit/test_scrape_sitemaps.py
   apps/api/tests/unit/test_text.py
   apps/api/tests/unit/test_web_address.py
+  apps/api/tests/waiting.py
 packages:
   anyio
   cryptography

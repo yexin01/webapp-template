@@ -237,6 +237,7 @@ files:
 tests:
   apps/api/tests/__init__.py
   apps/api/tests/cpu_budget.py
+  apps/api/tests/deadlines.py
   apps/api/tests/files_documents.py
   apps/api/tests/files_s3_stub.py
   apps/api/tests/frozen_clock.py
@@ -252,6 +253,7 @@ tests:
 packages:
   anyio
   cryptography
+  httpcore>=1.0.9,<2
   httpx>=0.28,<0.29
   psycopg[binary]>=3.3,<3.4
   pydantic>=2.14,<3

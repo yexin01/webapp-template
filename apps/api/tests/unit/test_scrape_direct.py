@@ -247,7 +247,8 @@ def test_a_page_that_drips_is_cut_off_by_the_deadline(monkeypatch: pytest.Monkey
         reader(site, timeout=0.5).read("http://site.test/page")
 
     # No wait on the socket was longer than the read's time, so none of them could outlast it.
-    assert round(max(waits, default=0.0), 6) <= 0.5
+    assert waits
+    assert round(max(waits), 6) <= 0.5
 
 
 def test_the_deadline_of_a_read_holds_for_the_reading_of_what_came_too(monkeypatch: pytest.MonkeyPatch) -> None:

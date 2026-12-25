@@ -272,6 +272,7 @@ files:
 tests:
   apps/api/tests/__init__.py
   apps/api/tests/cpu_budget.py
+  apps/api/tests/deadlines.py
   apps/api/tests/frozen_clock.py
   apps/api/tests/llm_fakes.py
   apps/api/tests/llm_stubs.py
@@ -289,8 +290,10 @@ tests:
   apps/api/tests/unit/test_llm_service.py
   apps/api/tests/unit/test_llm_usage_meter.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/waiting.py
 packages:
   anyio
+  httpcore>=1.0.9,<2
   httpx>=0.28,<0.29
   psycopg[binary]>=3.3,<3.4
   pydantic>=2.14,<3
