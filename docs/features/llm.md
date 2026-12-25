@@ -431,9 +431,12 @@ Around the files, do what the index lists under [What the template does around e
 | A stream dropped without being closed | Its place is given back and `llm_stream_dropped` logged; it is not counted | `test_one_that_is_only_dropped_gives_its_place_back_and_asks_the_database_nothing` |
 | The count cannot be written | The answer is kept, `llm_usage_not_recorded` is logged | `test_a_record_that_cannot_be_written_does_not_lose_the_answer` |
 | A call that could not be counted at all | Refused before the provider | `test_a_call_that_could_not_be_counted_is_not_made` |
+| An answer that fails to be read in a way nobody foresaw | Counted, and the error is raised as it is | `test_a_whole_call_that_fails_in_no_foreseen_way_counts_what_was_sent` |
+| Tool arguments nested deeper than Python recurses | Read, like any others | `test_arguments_nested_past_what_python_recurses_are_read` |
+| An object asked for, its answer cut at the token limit | Not asked for again; `llm_object_cut` is logged | `test_an_answer_cut_at_its_limit_is_not_asked_for_again` |
 | A user asks for another's use | There is no way to: the route takes no ID, and row-level security shows a user's own rows | `test_a_request_sees_its_users_rows_only_and_never_everyones_total` |
 
-The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_meter.py` and `tests/integration/test_llm_usage.py`; those of the adapters and the order of the checks are beside them (`test_chat_model_contract.py`, `test_llm_http.py`, `test_llm_<provider>.py`, `integration/test_llm_limits.py`).
+The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_meter.py` and `tests/integration/test_llm_usage.py`; those of the adapters and the order of the checks are beside them (`test_chat_model_contract.py`, `test_language_model.py`, `test_llm_http.py`, `test_llm_<provider>.py`, `integration/test_llm_limits.py`).
 
 ## Extend it
 
