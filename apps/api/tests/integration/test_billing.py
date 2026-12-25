@@ -305,7 +305,7 @@ def test_stripe_calls_from_checkout_and_the_portal_are_bounded_per_instance(make
             peak = max(peak, inside)
         entered.release()
         try:
-            release.wait(10)  # Stripe answers only once the test lets it
+            release.wait(120)  # Stripe answers only once the test lets it
             return original(self, customer_id=customer_id, return_url=return_url)
         finally:
             with lock:
@@ -337,11 +337,12 @@ def test_stripe_calls_from_checkout_and_the_portal_are_bounded_per_instance(make
             for i in range(bound):
                 send(f"held{i}", "/api/v1/billing/portal", headers)
             for _ in range(bound):
-                assert entered.acquire(timeout=10)
+                assert entered.acquire(timeout=60)
             excess = [send(f"portal{i}", "/api/v1/billing/portal", headers) for i in range(3)]
             checkout_headers = {**other, "Idempotency-Key": uuid.uuid4().hex}
             excess.append(send("checkout", "/api/v1/billing/checkout", checkout_headers, json={"plan": "pro_monthly"}))
-            deadline = time.monotonic() + 5
+            # Ends a test whose excess calls wait for Stripe, which answers none of them before the release below.
+            deadline = time.monotonic() + 60
             for t in excess:
                 t.join(max(0.0, deadline - time.monotonic()))
             # Answered while every slot is still held: none of them waited for Stripe.
@@ -357,7 +358,7 @@ def test_stripe_calls_from_checkout_and_the_portal_are_bounded_per_instance(make
         finally:
             release.set()
             for t in threads:
-                t.join(10)
+                t.join(60)
         assert [responses[f"held{i}"].status_code for i in range(bound)] == [200] * bound
         assert client.post("/api/v1/billing/portal", headers=headers).status_code == 200  # slots given back
     # The refused checkout made no Stripe call: the only customer and session are user_a's.
@@ -788,7 +789,7 @@ class HeldRead:
         def read(provider: InMemoryBillingProvider, customer: str) -> list[SubscriptionSnapshot]:
             if customer == customer_id and not self.entered.is_set():
                 self.entered.set()
-                self.release.wait(10)
+                self.release.wait(120)  # past any pause of a busy machine: the tests let it go themselves
             return original(provider, customer)
 
         h.billing.list_customer_subscriptions = read.__get__(h.billing)  # type: ignore[method-assign]
@@ -1683,7 +1684,7 @@ def test_concurrent_distinct_events_converge_on_the_latest_stripe_state(harness:
         seen = original(self, customer_id)
         if not first_read.is_set():
             first_read.set()
-            wait_for_lock_wait(harness.database_url)  # the second delivery queues behind the customer lock
+            wait_for_lock_wait(harness.database_url, timeout=30)  # the second delivery queues behind the customer lock
         return seen
 
     provider.list_customer_subscriptions = slow_first_read.__get__(provider)  # type: ignore[method-assign]
@@ -1692,7 +1693,7 @@ def test_concurrent_distinct_events_converge_on_the_latest_stripe_state(harness:
     assert first_read.wait(10)
     provider.set_subscriptions(customer, [snapshot(customer, SubscriptionStatus.CANCELED)])
     second = send_webhook(harness, event_payload(customer, "customer.subscription.deleted"))
-    first.join(20)
+    first.join(60)  # longer than its wait for the lock above, so that a failed wait shows as its answer
     # The wait runs inside the first delivery, so a failed wait shows only as that delivery's 500.
     assert delivered[0].status_code == 200
     assert delivered[0].json()["status"] == "processed"
@@ -1805,7 +1806,7 @@ def test_reconciliation_never_overwrites_a_concurrent_webhook(harness: Harness) 
                 )
             )
             webhook.start()
-            wait_for_lock_wait(harness.database_url)  # the webhook waits on the customer lock
+            wait_for_lock_wait(harness.database_url, timeout=30)  # the webhook waits on the customer lock
         return seen
 
     provider.list_customer_subscriptions = racing_list.__get__(provider)  # type: ignore[method-assign]
@@ -2349,7 +2350,7 @@ def test_redelivered_flagged_event_during_reconciliation_does_not_deadlock(harne
         if redelivery is None:  # reconciliation holds the customer lock: redeliver the flagged event now
             redelivery = threading.Thread(target=lambda: delivered.append(send_webhook(harness, payload)))
             redelivery.start()
-            wait_for_lock_wait(harness.database_url)  # the redelivery queues behind the lock
+            wait_for_lock_wait(harness.database_url, timeout=30)  # the redelivery queues behind the lock
         return original(self, customer_id)
 
     harness.billing.list_customer_subscriptions = racing.__get__(harness.billing)  # type: ignore[method-assign]
@@ -2364,14 +2365,14 @@ def test_sync_slots_bound_the_callers_that_wait() -> None:
     """Waiting callers hold threadpool threads, so only ``max_waiting`` of them wait (BILL-10)."""
     from app.modules.billing.service import _Slots
 
-    slots = _Slots(1, wait_seconds=5.0, max_waiting=1)
+    slots = _Slots(1, wait_seconds=30.0, max_waiting=1)  # far longer than the second caller is kept waiting
     holder, waiting = threading.Event(), threading.Event()
     results: list[str] = []
 
     def hold() -> None:
         with slots.admit():
             holder.set()
-            waiting.wait(5)
+            waiting.wait(200)  # longer than five callers that each wait out the 30 s, were they let into the queue
 
     def wait_for_slot() -> None:
         try:
@@ -2381,24 +2382,24 @@ def test_sync_slots_bound_the_callers_that_wait() -> None:
             results.append("busy")
 
     first = threading.Thread(target=hold)
-    first.start()
-    holder.wait(5)
     second = threading.Thread(target=wait_for_slot)
-    second.start()
-    deadline = time.monotonic() + 5
-    while slots._waiting == 0 and time.monotonic() < deadline:
-        time.sleep(0.01)
+    first.start()
+    try:
+        assert holder.wait(60)
+        second.start()
+        wait_until(lambda: slots._waiting == 1, "the second caller never queued for the slot", seconds=60)
 
-    def refused() -> None:  # a third caller finds the slot taken and the queue full
-        with pytest.raises(DependencyUnavailableError), slots.admit():
-            pass
+        def refused() -> None:  # a third caller finds the slot taken and the queue full
+            with pytest.raises(DependencyUnavailableError), slots.admit():
+                pass
 
-    # Refused at once, without holding its thread: the fastest of a few such callers (tests.promptness).
-    assert fastest(refused, limit=1.0) < 1
-    assert results == []  # the second caller still waits
-    waiting.set()
-    first.join(5)
-    second.join(5)
+        # Refused at once, without holding its thread: the fastest of a few such callers (tests.promptness).
+        assert fastest(refused, limit=1.0) < 1, "a caller past the queue waited for the slot"
+        assert results == []  # the second caller still waits
+    finally:
+        waiting.set()
+    first.join(60)
+    second.join(60)
     assert results == ["admitted"]
     with slots.admit():  # every slot was given back
         pass
@@ -2529,7 +2530,8 @@ def test_a_webhook_burst_waits_in_the_event_loop_not_on_threads(make_harness: An
 
     from app.bootstrap import create_app
 
-    h = make_harness()
+    # A queued delivery waits this long for a slot, and then gets 503: far longer than the first round is held.
+    h = make_harness({"database_connect_timeout_seconds": 30})
     service = h.container.billing.service
     deliveries = 6
     # One customer per delivery: syncs for one customer take turns on its lock, and only one at a time reaches Stripe.
@@ -2587,7 +2589,9 @@ def test_a_webhook_burst_waits_in_the_event_loop_not_on_threads(make_harness: An
             t.start()
         try:
             # Every delivery is verified, so each has a slot or is queued for one; a full round is in Stripe's read.
-            wait_until(lambda: verified == deliveries and reads >= held, "the burst never reached the slots")
+            wait_until(
+                lambda: verified == deliveries and reads >= held, "the burst never reached the slots", seconds=60
+            )
 
             def ready() -> None:  # the syncs hold every slot but one worker connection is left
                 assert client.get("/api/v1/ready").status_code == 200
@@ -2609,16 +2613,21 @@ def test_webhook_admission_verifies_first_and_refuses_after_the_wait(make_harnes
 
     from app.bootstrap import create_app
 
-    h = make_harness({"database_connect_timeout_seconds": 1})
+    h = make_harness({"database_connect_timeout_seconds": 30})
     service = h.container.billing.service
+    assert service.sync_wait_seconds == 30  # the wait for a slot is that setting
+    wait = 4.0
     # One customer per holder: deliveries for one customer would queue on its lock instead.
     *held_customers, spare = [make_pro(h, f"user_{i}") for i in range(service.sync_slots + 1)]
+    # The route reads the wait for each delivery. It is shortened only now, so that a connection that is slow to open
+    # has had the setting's 30 s.
+    service.sync_wait_seconds = wait
     original = InMemoryBillingProvider.list_customer_subscriptions
     entered, release = threading.Semaphore(0), threading.Event()
 
     def held_read(self: InMemoryBillingProvider, customer_id: str) -> list[SubscriptionSnapshot]:
         entered.release()
-        release.wait(10)  # Stripe answers only once the test lets it
+        release.wait(120)  # Stripe answers only once the test lets it
         return original(self, customer_id)
 
     h.billing.list_customer_subscriptions = held_read.__get__(h.billing)  # type: ignore[method-assign]
@@ -2640,22 +2649,35 @@ def test_webhook_admission_verifies_first_and_refuses_after_the_wait(make_harnes
             thread.start()
             return thread
 
+        def answered(name: str, customer: str, secret: str = TEST_STRIPE_WEBHOOK_SECRET) -> tuple[Any, float]:
+            deliver(name, customer, secret).join(60)
+            assert name in responses, "a delivery waited for a slot without a bound"
+            return responses.pop(name)
+
         try:
             for i, customer in enumerate(held_customers):
                 deliver(f"held{i}", customer)
             for _ in held_customers:
-                assert entered.acquire(timeout=10)
-            deliver("forged", spare, secret="whsec_attacker_secret_00000000000").join(5)
-            forged, forged_seconds = responses["forged"]
-            assert (forged.status_code, forged.json()["code"]) == (400, "WEBHOOK_SIGNATURE_INVALID")
-            assert forged_seconds < service.sync_wait_seconds / 2
-            deliver("waiting", spare).join(5)
-            assert "waiting" in responses, "a delivery waited for a slot without a bound"
-            waiting, waited_seconds = responses["waiting"]
-            assert (waiting.status_code, waiting.json()["code"]) == (503, "DEPENDENCY_UNAVAILABLE")
-            assert waited_seconds >= service.sync_wait_seconds * 0.9
+                assert entered.acquire(timeout=60)
+
+            def forged() -> None:
+                r, _ = answered("forged", spare, secret="whsec_attacker_secret_00000000000")
+                assert (r.status_code, r.json()["code"]) == (400, "WEBHOOK_SIGNATURE_INVALID")
+
+            # At once, not after a wait for a slot, which would be in every answer (tests.promptness).
+            assert fastest(forged, limit=wait / 2) < wait / 2, "a forged delivery queued for a slot"
+            waits: list[float] = []
+
+            def valid() -> None:
+                r, seconds = answered("waiting", spare)
+                assert (r.status_code, r.json()["code"]) == (503, "DEPENDENCY_UNAVAILABLE")
+                waits.append(seconds)
+
+            quickest = fastest(valid, limit=2 * wait)
+            assert min(waits) >= wait * 0.9, f"a delivery gave up after {min(waits):.1f} s"
+            assert quickest < 2 * wait, f"each delivery waited {quickest:.1f} s or more for a slot"
         finally:
             release.set()
             for t in threads:
-                t.join(10)
+                t.join(60)
     assert [responses[f"held{i}"][0].status_code for i in range(len(held_customers))] == [200] * len(held_customers)
