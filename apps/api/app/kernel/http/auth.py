@@ -83,12 +83,15 @@ class Requires:
 def requires(requirement: Permission | Access) -> Any:
     """Declare what authorizes a route (TEN-02): ``dependencies=[requires(PROJECT_READ)]``.
 
-    Every protected route declares exactly one. The use case still decides, inside its
-    transaction, and writes the audit entry of a denial (NT-07, ADM-01). A request that
-    completes without meeting the declaration fails (a 500), so a mistake in a route is
-    found by the first test of it. What it wrote through the request transaction is rolled
-    back, what it wrote after a membership refresh included: a refresh commits only the
-    work before it (``Transactions.release``). What meets the declaration:
+    Every protected route declares exactly one, on the route itself. The use case still
+    decides, inside its transaction, and writes the audit entry of a denial (NT-07, ADM-01).
+    A request that completes without meeting the declaration fails (a 500), so a mistake in
+    a route is found by the first test of it. What it wrote through the request transaction
+    is rolled back, what it wrote after a membership refresh included: a refresh commits only
+    the work before it (``Transactions.release``). That holds while the declaration runs after
+    the request transaction among the route's dependencies, as a route's own does: listed
+    before it, on a router, it would be checked after the commit
+    (``tests/integration/test_route_contexts.py`` refuses that). What meets the declaration:
 
     - a ``Permission``: the use case evaluated it and was granted it, in the context the path
       fits: the personal context on a path without ``{org_id}``, the organization context of
