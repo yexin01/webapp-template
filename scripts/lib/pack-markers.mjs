@@ -32,6 +32,8 @@ const SYNTAX_BY_NAME = new Map([
   [".env.example", "hash"],
   [".gitignore", "hash"],
   ["Dockerfile", "hash"],
+  // Markdown under another name: its marked lines go with their packs.
+  ["llms.txt", "html"],
 ]);
 const SYNTAX_BY_EXTENSION = new Map(
   Object.entries({

@@ -186,7 +186,8 @@ def build_router(service: DigestsService, auth: AuthDeps, write_limit: Any) -> A
         responses=errors(400, 401, 403, 429, 503),
         dependencies=[requires(Access.OWN_ACCOUNT)],
     )
-    async def summarize(ctx: Personal, body: Text) -> Summary:
+    async def create_summary(ctx: Personal, body: Text) -> Summary:
+        """A summary of the text sent."""
         return Summary(summary=await threads.run(lambda: service.summarize(ctx, body.text)))
 
     return router
