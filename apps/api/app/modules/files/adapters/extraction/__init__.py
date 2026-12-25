@@ -4,6 +4,7 @@ says which flavour of text it is."""
 
 from __future__ import annotations
 
+import codecs
 import re
 
 from app.modules.files.adapters.extraction.common import Archive, Parts, UnreadableError
@@ -11,6 +12,7 @@ from app.modules.files.adapters.extraction.epub import read_epub
 from app.modules.files.adapters.extraction.office import read_docx, read_pptx, read_xlsx
 from app.modules.files.adapters.extraction.opendocument import read_opendocument
 from app.modules.files.adapters.extraction.pdf import read_pdf
+from app.modules.files.adapters.extraction.rtf import read_rtf
 from app.modules.files.adapters.extraction.text import read_text
 from app.modules.files.domain import (
     DOCX,
@@ -19,6 +21,7 @@ from app.modules.files.domain import (
     ODS,
     ODT,
     PPTX,
+    RTF,
     XLSX,
     Extraction,
     FileCode,
@@ -79,6 +82,9 @@ def extract(data: bytes, declared_type: str) -> Extraction:
                 if any(name.lower().endswith("vbaproject.bin") for name in archive.names):
                     raise UnreadableError(FileCode.MACROS)
                 read(archive, parts)
+        elif data.removeprefix(codecs.BOM_UTF8).startswith(b"{\\rtf"):
+            detected = RTF
+            read_rtf(data, parts)
         elif data.startswith(_OLE):
             encrypted = "EncryptedPackage".encode("utf-16-le") in data
             raise UnreadableError(FileCode.ENCRYPTED if encrypted else FileCode.UNSUPPORTED_TYPE)

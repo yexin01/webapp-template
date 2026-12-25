@@ -1,4 +1,4 @@
-"""Text extraction of the formats that are not Office or PDF (FILE-10, FILE-11, T-31): the labelled parts of each,
+"""Text extraction of the formats that are not Office or PDF (FILE-10 to FILE-12, T-31): the labelled parts of each,
 what is refused, and the bounds that a hostile file meets."""
 
 from __future__ import annotations
@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from app.modules.files.adapters.extraction import common, extract
-from app.modules.files.domain import EPUB, ODP, ODS, ODT, Extraction, FileCode
+from app.modules.files.domain import EPUB, ODP, ODS, ODT, RTF, Extraction, FileCode
 from tests.cpu_budget import within
 from tests.files_documents import (
     ADOBE_OBFUSCATION,
@@ -27,6 +27,7 @@ from tests.files_documents import (
     odt,
     package_xml,
     packaged,
+    rtf,
     text_p,
     xhtml,
 )
@@ -498,3 +499,167 @@ def test_a_flat_opendocument_file_is_unsupported(declared: str) -> None:
     flat = odf_content("<office:text><text:p>x</text:p></office:text>").replace("document-content", "document")
     refused(extract(flat.encode(), declared), FileCode.UNSUPPORTED_TYPE)
     assert ready(extract(b"<office:document>a note about a format</office:document>", "text/plain"))
+
+
+# -- RTF -------------------------------------------------------------------------------------------------------------
+
+
+def read_rtf(data: bytes, declared: str = RTF) -> Extraction:
+    return extract(data, declared)
+
+
+def rtf_text(body: str, header: str | None = None) -> str:
+    result = read_rtf(rtf(body) if header is None else rtf(body, header))
+    return ready(result)["Document"]
+
+
+def test_rtf_reads_paragraphs_tabs_lines_and_cells() -> None:
+    result = read_rtf(rtf(r"\pard Hello\par World\tab and\line more\par\par last"))
+    assert (result.detected_type, result.parts) == (RTF, (("Document", "Hello\nWorld\tand\nmore\nlast"),))
+    assert rtf_text(r"\trowd a\cell b\cell\row\trowd c\cell d\cell\row") == "a\tb\nc\td"
+
+
+@pytest.mark.parametrize("declared", [RTF, "text/rtf", "text/plain", "application/octet-stream", "message/rfc822"])
+def test_rtf_is_known_by_its_bytes_whatever_is_declared(declared: str) -> None:
+    assert read_rtf(rtf("words"), declared).detected_type == RTF
+    assert read_rtf(b"\xef\xbb\xbf" + rtf("words"), declared).parts == (("Document", "words"),)
+
+
+def test_what_is_not_text_of_the_document_is_skipped() -> None:
+    body = (
+        r"{\colortbl;\red0\green0\blue0;}{\stylesheet{\s1 heading 1;}}{\info{\title A title}{\author Somebody}}"
+        r"{\*\generator Msftedit 5.41;}{\*\unknowndest secret}{\header page header}{\footer page footer}"
+        r"{\pict\wmetafile8\picw1 010203040506}{\object\objemb{\*\objdata 0105000002}{\result an object}}"
+        r"{\field{\*\fldinst HYPERLINK \"http://example.test\"}{\fldrslt a link}}"
+        r"{\xe index entry}{\tc contents entry}{\listtext\tab\bullet\tab}visible"
+    )
+    assert rtf_text(body) == "a linkvisible"
+
+
+@pytest.mark.parametrize(
+    ("header", "body", "shown"),
+    [
+        (r"\rtf1\ansi\deff0", r"caf\'e9", "café"),
+        (r"\rtf1\ansi\ansicpg1251\deff0", r"\'ef\'f0", "пр"),
+        (r"\rtf1\ansi\ansicpg932\deff0", r"\'82\'a0\'82\'a2", "あい"),
+        (r"\rtf1\mac\deff0", r"\'8e", "é"),
+        (r"\rtf1\pc\deff0", r"\'82", "é"),
+        (r"\rtf1\pca\deff0", r"\'82", "é"),
+        (r"\rtf1\ansi\ansicpg99999\deff0", r"\'e9", "é"),  # a code page that is not known is read as Windows-1252
+        (r"\rtf1\ansi\ansicpg65001\deff0", r"\'c3\'a9", "é"),
+        (r"\rtf1\ansi\deff0", "é and é", "é and é"),  # bytes past ASCII as they are
+        (r"\rtf1\ansi\deff0", r"\'80\'93x\'94", "€“x”"),
+    ],
+)
+def test_bytes_are_read_in_the_code_page_of_the_document(header: str, body: str, shown: str) -> None:
+    assert rtf_text(body, header) == shown
+
+
+def test_a_font_that_names_its_character_set_is_read_in_it() -> None:
+    fonts = (
+        r"\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fnil\fcharset204 Arial CYR;}{\f2\fcharset128 MS Mincho;}"
+        r"{\f3\cpg437 Terminal;}}"
+    )
+    body = r"{\f1 \'ef}\'e9{\f2 \'82\'a0}{\f3 \'82}{\f1 \'ef\f0\'e9}\plain\'e9"
+    assert rtf_text(body, fonts) == "пéあéпéé"
+
+
+@pytest.mark.parametrize(
+    ("body", "shown"),
+    [
+        (r"\u8364?", "€"),  # the question mark is the text for a reader that knows no \u
+        (r"\uc0 \u8364 x", "€x"),
+        (r"\uc2 \u8364??x", "€x"),
+        (r"\uc1\u233\'e9 after", "é after"),
+        (r"\uc1\u233\tab x", "éx"),  # a control word counts as one character of the fallback
+        (r"\uc3\u233 a{b}c", "ébc"),  # a group ends the fallback early
+        (r"{\uc0\u65 }\u66?x", "ABx"),  # the count belongs to its group
+        (r"\u-223?", "\uff21"),  # a number past 32,767 is written below zero
+        (r"\u-10179?\u-8704?", "\U0001f600"),
+    ],
+)
+def test_unicode_characters_replace_the_text_given_for_readers_that_know_none(body: str, shown: str) -> None:
+    assert rtf_text(body) == shown
+
+
+def test_a_lone_half_of_a_pair_does_not_break_the_text() -> None:
+    assert rtf_text(r"\u-10179?x").endswith("x")
+
+
+def test_binary_data_is_passed_over_as_it_is_written() -> None:
+    hostile = r"}{{{\ \'zz\par"
+    body = rf"{{\pict\bin{len(hostile)} " + hostile + "}after"
+    assert rtf_text(body) == "after"
+    assert rtf_text(r"\bin5 XXXXXtext") == "text"
+    assert rtf_text(r"a\bin0 b") == "ab"
+    assert rtf_text(r"{\*\objdata\bin4 }}}}}kept") == "kept"
+
+
+@pytest.mark.parametrize("body", [r"\bin100 short", r"\bin-1 x", r"\bin99999999999 x"])
+def test_binary_data_that_runs_past_the_file_is_damaged(body: str) -> None:
+    refused(read_rtf(rtf(body)), FileCode.DAMAGED)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [rb"{\rtf1 text", rb"{\rtf1 {{text}", rb"{\rtf1 text\\", rb"{\rtf1", b"{\\rtf1 " + b"{" * 1_000_000],
+    ids=["unclosed", "unclosed nested", "a backslash at the end", "nothing", "a megabyte of braces"],
+)
+def test_a_group_that_never_closes_is_damaged(data: bytes) -> None:
+    refused(within(5, lambda: read_rtf(data)), FileCode.DAMAGED)
+
+
+def test_groups_nest_to_a_bound() -> None:
+    assert rtf_text("{" * 490 + "deep" + "}" * 490) == "deep"
+    refused(read_rtf(rtf("{" * 600 + "deep" + "}" * 600)), FileCode.DAMAGED)
+
+
+def test_what_follows_the_document_is_left_alone() -> None:
+    assert read_rtf(rtf("words") + b"\x00\r\n{ more").parts == (("Document", "words"),)
+
+
+def test_an_rtf_with_no_words_is_unsupported() -> None:
+    refused(read_rtf(rtf("")), FileCode.NO_TEXT)
+
+
+def test_footnotes_and_endnotes_are_parts_of_their_own() -> None:
+    body = (
+        r"Text{\super\chftn{\footnote\pard\plain\chftn a note}} more"
+        r"{\footnote\ftnalt an endnote}{\footnote second note}"
+    )
+    result = read_rtf(rtf(body))
+    assert result.parts == (("Document", "Text more"), ("Footnotes", "a note\nsecond note"), ("Endnotes", "an endnote"))
+
+
+def test_the_words_of_a_shape_are_read_once() -> None:
+    body = (
+        r"before{\shp{\*\shpinst\shpleft0{\sp{\sn shapeType}{\sv 202}}{\shptxt\pard in a box\par}}"
+        r"{\shprslt{\pard in a box\par}}}after"
+    )
+    assert rtf_text(body) == "before\nin a box\nafter"
+
+
+def test_a_shape_in_a_header_says_nothing_and_one_in_a_note_is_part_of_the_note() -> None:
+    shape = r"{\shp{\*\shpinst{\shptxt boxed\par}}}"
+    assert rtf_text(r"{\header " + shape + "}body") == "body"
+    result = read_rtf(rtf(r"text{\footnote note " + shape + "}"))
+    assert result.parts == (("Document", "text"), ("Footnotes", "note\nboxed"))
+
+
+def test_deleted_text_is_left_out() -> None:
+    assert rtf_text(r"kept{\deleted gone} and \deleted more gone\deleted0 back") == "kept and back"
+    assert rtf_text(r"a\deleted gone\plain back") == "aback"
+
+
+def test_the_symbols_of_rtf_give_their_characters() -> None:
+    assert rtf_text(r"a\~b\_c\-d \{x\}\\y") == "a\u00a0b-cd {x}\\y"
+    assert (
+        rtf_text(r"\emdash \endash \lquote x\rquote \ldblquote y\rdblquote \bullet")
+        == "\u2014\u2013\u2018x\u2019\u201cy\u201d\u2022"
+    )
+    assert rtf_text("a\\\nb\r\nc") == "a\nbc"  # a backslash before a new line ends a paragraph; a new line says nothing
+
+
+def test_long_words_and_numbers_do_not_stop_the_reader() -> None:
+    assert rtf_text(r"\fs99999999999999999999 x \\" + "a" * 100 + " y").endswith("y")
+    assert rtf_text("\\" + "a" * 100 + " x").endswith("x")

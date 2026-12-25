@@ -227,6 +227,7 @@ files:
   apps/api/app/modules/files/adapters/extraction/office.py
   apps/api/app/modules/files/adapters/extraction/opendocument.py
   apps/api/app/modules/files/adapters/extraction/pdf.py
+  apps/api/app/modules/files/adapters/extraction/rtf.py
   apps/api/app/modules/files/adapters/extraction/text.py
   apps/api/app/modules/files/adapters/extractor.py
   apps/api/app/modules/files/adapters/local.py
