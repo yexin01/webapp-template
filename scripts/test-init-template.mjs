@@ -374,6 +374,8 @@ try {
     const again = report(init(dir, args));
     check(again?.updated.length === 0 && !again.envCreated, `re-run was not idempotent: ${JSON.stringify(args)}`);
   }
+  // Nothing was left out of this copy, so no command can be left either.
+  check(!init(dir, ["--name", NAME, "--slug", SLUG]).stdout.includes("stopped before it ended"), "a re-run of a copy with every integration named commands to finish");
   check(JSON.stringify(snapshot(dir)) === JSON.stringify(before), "re-run changed files");
 
   // 2b. A re-run with a different identity is refused, not silently ignored.
@@ -1032,6 +1034,11 @@ try {
     report(repeat)?.updated.length === 0 && report(repeat).removed.length === 0,
     `the same --with again was not a no-op: ${repeat.stderr.trim()}`,
   );
+  // It runs no command either, so it names the ones an earlier run that was stopped would have left.
+  check(
+    /stopped before it ended, finish with: pnpm install --lockfile-only && \(cd apps\/api && uv lock\) && /.test(repeat.stdout) && repeat.stdout.includes(API_RULE),
+    `a later run did not name the commands a stopped run leaves:\n${repeat.stdout}`,
+  );
   const another = init(chosen, [...IDENTITY, "--with", "clerk"]);
   check(
     another.status === 2 && another.stderr.includes(CHOSEN.keep.join(", ")),
@@ -1066,6 +1073,9 @@ try {
   offlineGit("remote", "add", "origin", "https://adopter:s3cr3t-t0ken@example.invalid/acme/template.git?private=1");
   const head = offlineGit("rev-parse", "HEAD").trim();
   const failed = init(offline, [...IDENTITY, ...WITH], OFFLINE);
+  // Named before the first of them starts, so that a run killed among them has said what is left.
+  const early = failed.stderr.indexOf("if this run is stopped before it ends, finish with: pnpm install --lockfile-only && ");
+  check(early !== -1 && early < failed.stderr.indexOf("init-template: pnpm install"), `the steps were not named before they started:\n${failed.stderr}`);
   check(
     failed.status === 1 && /^init-template: .+ failed\. Finish with: pnpm install --lockfile-only && /m.test(failed.stderr),
     `a failing consistency step did not stop the run with the commands that finish it (exit ${failed.status}):\n${failed.stderr}`,

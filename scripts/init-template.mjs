@@ -61,7 +61,10 @@
  * installed dependencies, the formatting and the generated contract in line,
  * and raises API_VERSION when the contract broke; --no-install prints those
  * commands instead, and a command that fails stops the run with the commands
- * that finish the job (the removal and the record are written by then).
+ * that finish the job (the removal and the record are written by then). A later
+ * run does not repeat those commands (it has nothing left to remove), so a run
+ * that may be stopped among them (a timeout, Ctrl-C) names them before it starts
+ * them, and a later run that removes nothing names them again.
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -567,6 +570,8 @@ else if (composeName === undefined && /^name:/m.test(pending.get("docker-compose
 }
 
 if (steps.length && !noInstall) {
+  // Named before they start: a run that is killed among them has no chance to say what is left.
+  console.error(`init-template: if this run is stopped before it ends, finish with: ${steps.map(shown).join(" && ")}. Then, ${API_RULE}.`);
   const before = read(OPENAPI);
   for (const [index, step] of steps.entries()) {
     if (!run(step)) stop(shown(step), steps.slice(index).map(shown));
@@ -590,6 +595,13 @@ if (steps.length && noInstall) {
   if (envCreated) console.log(`Next: ${setup}`);
 } else if (envCreated) {
   console.log(`Next: run \`pnpm bootstrap\`, then ${setup}`);
+}
+// A later run finds nothing left to remove, and so runs none of the steps; it cannot tell whether an earlier one was
+// stopped among them.
+if (!firstRun && !dryRun && selection.remove.length) {
+  console.log(
+    `This run removes nothing and runs no command. If an earlier one was stopped before it ended, finish with: ${CONSISTENCY_STEPS.map(shown).join(" && ")}. Then, ${API_RULE}.`,
+  );
 }
 
 /**
