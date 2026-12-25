@@ -165,6 +165,15 @@ def test_an_organizations_row_takes_the_step_in_that_organization_alone(people: 
 
 
 @EACH
+def test_a_row_of_an_organization_the_caller_is_not_in_takes_no_step(people: Harness, shipped: Shipped) -> None:
+    shipped.add(people, ALICE, GLOBEX)  # Bob does not belong to Globex
+
+    assert not done(people, shipped.key, BOB)
+    assert not done(people, shipped.key, BOB, ACME)
+    assert people.client.get(f"{base(GLOBEX)}/first-steps", headers=people.login(BOB)).status_code == 404
+
+
+@EACH
 def test_the_check_reads_one_row_of_the_modules_list_as_the_caller(
     people: Harness, monkeypatch: pytest.MonkeyPatch, shipped: Shipped
 ) -> None:

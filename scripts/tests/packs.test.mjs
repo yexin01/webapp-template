@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "first-steps"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -88,6 +88,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
       ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
       ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
+      ["first-steps", ["onboarding", "checklist"], "A short list of first steps for a new user, taken from the modules", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -111,6 +112,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
       "None",
       "None of its own (the llm pack's)",
+      "None",
       "",
     ],
   );
@@ -695,6 +697,36 @@ test("nlp's identifiers match its module, settings, page and names, and never th
     "kernlp",
   ]) {
     assert.doesNotMatch(miss, nlp, miss);
+  }
+});
+
+test("first-steps' identifiers match its module, contract, routes, page and names, and never a first step of anything else", () => {
+  const firstSteps = PACKS.find((p) => p.name === "first-steps").identifiers;
+  for (const hit of [
+    "from app.modules.first_steps.module import FirstStepsModule, build_first_steps",
+    "from app.kernel.first_steps import FirstStep",
+    "        first_steps=[service.first_step()],",
+    "    def first_step(self) -> FirstStep:",
+    'FIRST_STEPS_USE = Permission("first_steps:use")',
+    "CREATE TABLE app.first_steps_dismissals (",
+    'client.get("/api/v1/orgs/{org_id}/first-steps")',
+    'import { FirstStepsCard } from "@/features/first-steps";',
+    "useFirstStepsSignal(items.length > 0)",
+    "await api.firstSteps(orgId)",
+    '{ href: "/first-steps", label: "First steps" },',
+    "--selection no-first-steps",
+    "[the guide](docs/features/first-steps.md)",
+    "what the first steps say",
+  ]) {
+    assert.match(hit, firstSteps, hit);
+  }
+  for (const miss of [
+    "def test_the_texts_are_those_of_the_first_step(",
+    "the first step is to read the code",
+    "// First, step through the list.",
+    "steps_of_the_first_run",
+  ]) {
+    assert.doesNotMatch(miss, firstSteps, miss);
   }
 });
 

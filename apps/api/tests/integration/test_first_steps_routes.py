@@ -130,10 +130,11 @@ def test_the_same_change_twice_changes_nothing_more(people: Harness, org: str | 
     ],
     ids=["empty", "null", "another-field", "not-an-object", "not-text"],
 )
-def test_a_body_that_is_not_a_dismissal_is_refused(people: Harness, body: bytes, status: int) -> None:
+@pytest.mark.parametrize("org", [None, ACME], ids=["personal", "organization"])
+def test_a_body_that_is_not_a_dismissal_is_refused(people: Harness, org: str | None, body: bytes, status: int) -> None:
     headers = {**people.login(ALICE), "Content-Type": "application/json"}
 
-    response = people.client.put("/api/v1/first-steps/dismissal", content=body, headers=headers)
+    response = people.client.put(f"{base(org)}/first-steps/dismissal", content=body, headers=headers)
 
     assert response.status_code == status, response.text
     assert rows(people) == 0

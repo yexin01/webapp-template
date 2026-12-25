@@ -1,3 +1,5 @@
+import { expect, it } from "vitest";
+
 import { isAppPath } from "./paths";
 
 it.each(["/", "/dashboard", "/things/", "/things?new=1#form", "/a.b/c-d_e~f"])(
