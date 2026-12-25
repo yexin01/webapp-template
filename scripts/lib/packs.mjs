@@ -615,6 +615,29 @@ export const PACKS = [
       /(?<![a-z])nlp|\btext[ -]tools\b|\bText(?:Service|ToolsPanel)\b|\b(?:summarize|classify|translate)Text\b|\b(?:extract|redact)FromText\b|\btextLanguages\b/i,
   }),
   pack({
+    name: "seo",
+    aliases: ["sitemap", "robots", "open-graph"],
+    job: "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data",
+    provider: "None: the app itself",
+    keys: "None (APP_BASE_URL)",
+    // The web app alone: the feature, the three metadata files of src/app and their tests, and the build helper that
+    // reads the app's name.
+    owns: [
+      "apps/web/src/features/seo/",
+      "apps/web/src/app/robots.ts",
+      "apps/web/src/app/sitemap.ts",
+      "apps/web/src/app/opengraph-image.tsx",
+      "apps/web/src/app/seo-card.test.tsx",
+      "apps/web/src/app/seo-pages.test.ts",
+      "apps/web/src/seo.build.ts",
+      "apps/web/src/seo.build.test.ts",
+    ],
+    // The pack by name, what it names in code and settings, and its files of src/app by their names. Never "robots"
+    // or "sitemap" alone, which the scrape pack reads and writes about, and never "canonical", a word of the kernel's.
+    identifiers:
+      /\bseo\b|opengraph|\bjson[-_ ]?ld\b|\bpageMetadata\b|(?<![a-z])site_?(?:origin|name)\b|\bnoindex\b|\b(?:robots|sitemap)\.ts\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",
