@@ -101,6 +101,15 @@ POOLER_RUNTIME_URL = "postgresql://app_login.abcdefgh:<password>@aws-0-eu-west-1
         ),
         # A dot in a plain server's role name says nothing about a project.
         ("postgresql://my.owner:x@db.example.com/app", "postgresql://app_login:<password>@db.example.com/app"),
+        # An IPv6 address goes back between brackets, and a database name is encoded as a URL holds it.
+        (
+            "postgresql://owner:x@[2001:db8::7]:6432/app",
+            "postgresql://app_login:<password>@[2001:db8::7]:6432/app",
+        ),
+        (
+            "postgresql://owner:x@db.example.com/my%20db%3F",
+            "postgresql://app_login:<password>@db.example.com/my%20db%3F",
+        ),
         ("postgresql:///app?host=/var/run/postgresql", None),
         ("postgresql://u:p@a.example.com,b.example.com/app", None),
     ],

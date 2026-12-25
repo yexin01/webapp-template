@@ -31,6 +31,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 import psycopg
 from psycopg import sql
@@ -592,4 +593,6 @@ def runtime_url_template(url: str, role: str = APP_LOGIN_ROLE) -> str | None:
     ref = str(params.get("user") or "").partition(".")[2] if pooled else ""
     number = TRANSACTION_POOLER_PORT if pooled else params.get("port")
     port = f":{number}" if number else ""
-    return f"postgresql://{role}{'.' + ref if ref else ''}:<password>@{host}{port}/{params.get('dbname') or ''}"
+    address = f"[{host}]" if ":" in host else host  # an IPv6 address
+    database = quote(str(params.get("dbname") or ""), safe="")
+    return f"postgresql://{role}{'.' + ref if ref else ''}:<password>@{address}{port}/{database}"
