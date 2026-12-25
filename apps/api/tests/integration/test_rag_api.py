@@ -13,6 +13,7 @@ from httpx import Response  # pack:scrape
 
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
+from app.modules.scrape.adapters import mock as mock_reader  # pack:scrape
 from app.modules.scrape.service import ScrapeService  # pack:scrape
 from tests.conftest import Harness, superuser_query
 from tests.llm_fakes import ScriptedChatModel, says
@@ -496,6 +497,18 @@ def test_a_page_is_read_added_and_found(harness: Harness) -> None:
     assert any("Headings and paragraphs" in text for text in found(harness, "user_alice", "headings and paragraphs"))
     again = add_page(harness, "user_alice", ARTICLE)
     assert (again.json()["already_added"], again.json()["document"]["id"]) == (True, created["id"])
+
+
+def test_a_page_longer_than_is_read_is_added_in_its_first_part_and_says_so(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paragraphs = "".join(f"<p>Rule {n} about refunds.</p>" for n in range(6_000))  # more than one read keeps
+    monkeypatch.setitem(mock_reader._PAGES, "/long", f"<title>Every rule</title><body>{paragraphs}</body>")
+
+    r = add_page(harness, "user_alice", "https://example.com/long")
+
+    assert (r.status_code, r.json()["truncated"]) == (201, True), r.text
+    assert add_page(harness, "user_alice", ARTICLE).json()["truncated"] is False
 
 
 @pytest.mark.parametrize(

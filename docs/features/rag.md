@@ -66,11 +66,12 @@ Idempotency-Key: 4f1c9a7e-release-plan
     "url": null, "file_id": null, "passage_count": null, "embedded_count": 0,
     "organization_scoped": false, "created_at": "2026-12-22T13:37:53.794129Z", "ready_at": null, "can_delete": true
   },
-  "already_added": false
+  "already_added": false,
+  "truncated": false
 }
 ```
 
-Instead of `title` and `text`, give `{"file_id": "..."}` for one of your files ([`GET /api/v1/files`](../../packages/contracts/openapi.json)): only a file whose text is stored can be added, and one still being read makes the document `waiting`. `already_added` is true, and `document` the existing one, when the knowledge base holds this content or this file already.
+Instead of `title` and `text`, give `{"file_id": "..."}` for one of your files ([`GET /api/v1/files`](../../packages/contracts/openapi.json)): only a file whose text is stored can be added, and one still being read makes the document `waiting`. `already_added` is true, and `document` the existing one, when the knowledge base holds this content or this file already. `truncated` is true when a web page was too long to be read at once and only its first part was added.
 
 `GET /api/v1/rag/documents?limit=20` lists them newest first, with `next_cursor`, `can` (`add`, `delete`), `available` (false while no embedding model is configured) and `answers` (false while no language model is: a question can be searched, not answered). A moment later the document above answers `status: "ready"`, `passage_count: 1`.
 
@@ -309,6 +310,7 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 | A question or a passage in an address or an analytics property | Never | panel: "goes into no address, attribute a report copies, or analytics event" |
 | Somebody types on while an answer is written, or a search runs | The result arrives and the keyboard stays in the box | panel: "leaves the keyboard in the box" |
 | A citation by keyboard | A button named after its document opens the passage, and a link returns | panel: "makes each citation a button named after its document, which opens that passage", "opens a citation from the keyboard" |
+| A web page longer than one read keeps (100,000 characters of Markdown, `SCRAPE_MAX_BYTES` of the page) | Its first part is added; the answer says `truncated`, and the page says so | `test_a_page_longer_than_is_read_is_added_in_its_first_part_and_says_so`; panel: "says when only the first part of a long page was added" | <!-- pack:scrape -->
 | The page a web page came from is refused, or the knowledge base is full | Nothing is added; a full one reads no page | `test_a_page_that_cannot_be_added_adds_nothing`, `test_a_page_counts_against_the_limits_of_reading`, `test_a_full_knowledge_base_reads_no_page` | <!-- pack:scrape -->
 | The assistant's model asks to search | The caller's own passages only, bounded, no error repeating the query | `integration/test_rag_model_tools.py` | <!-- pack:assistant -->
 

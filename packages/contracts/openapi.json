@@ -323,11 +323,16 @@
           },
           "document": {
             "$ref": "#/components/schemas/DocumentOut"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
           "document",
-          "already_added"
+          "already_added",
+          "truncated"
         ],
         "title": "CreatedDocument",
         "type": "object"

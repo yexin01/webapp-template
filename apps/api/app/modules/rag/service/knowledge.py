@@ -173,8 +173,9 @@ class KnowledgeService:
         return self._add(ctx, NewDocument(DocumentSource.FILE, title, status, file_id=file_id))
 
     # pack:scrape:start
-    def add_page(self, ctx: TenantContext, url: str) -> tuple[Document, bool]:
-        """Add the page at ``url``, read now, under the limits of page reading (SCR-07)."""
+    def add_page(self, ctx: TenantContext, url: str) -> tuple[Document, bool, bool]:
+        """Add the page at ``url``, read now, under the limits of page reading (SCR-07). The last value says that the
+        page is longer than is read at once, so that only its first part is added."""
         authorize(ctx, KNOWLEDGE_ADD)
         self._require_embeddings()
         if self._scrape is None:
@@ -196,7 +197,8 @@ class KnowledgeService:
             source_text=text,
             content_hash=content_hash([("", text)]),
         )
-        return self._add(ctx, new)
+        document, already_added = self._add(ctx, new)
+        return document, already_added, page.truncated
 
     # pack:scrape:end
 

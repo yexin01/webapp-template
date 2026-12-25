@@ -1726,6 +1726,8 @@ export interface components {
             /** Already Added */
             already_added: boolean;
             document: components["schemas"]["DocumentOut"];
+            /** Truncated */
+            truncated: boolean;
         };
         /** CreatedFile */
         CreatedFile: {
