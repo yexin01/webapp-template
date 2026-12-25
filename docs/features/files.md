@@ -70,6 +70,7 @@ What follows was read on 2026-12-22 in the stores' documentation and, where it s
 | `FILES_S3_REGION` | the bucket's | `auto` | the project's | any, unless the server is configured with one |
 | A copy conditional on the object's ETag | yes | yes | yes | yes |
 | A download address can ask for `attachment` | yes | **not documented** | yes (source) | yes (source) |
+| A kept object says `attachment` itself | yes | yes | **no** (source, read 2026-12-25) | yes (source, read 2026-12-25) |
 
 **AWS S3.** Create a bucket and leave public access blocked. Put the JSON above in the bucket's CORS setting (the console takes JSON only). Make an IAM access key with this policy, for this bucket only:
 
@@ -94,7 +95,7 @@ What follows was read on 2026-12-22 in the stores' documentation and, where it s
 ### Check it
 
 1. `pnpm check:setup` (it contacts a store only when `FILES_MODE` is `sandbox`) or `/integrations` when signed in: the check writes, reads, copies and deletes a small object, verifies that a copy conditional on an ETag is refused for another object, reads its object back through a signed download address and fails when the answer is not an attachment, and reads a small text in the process that reads files.
-2. In the app, upload one file and then **download it**: the browser must save it, not open it. The object that is kept says `application/octet-stream` and `Content-Disposition: attachment` itself, and a download address asks for both once more (`response-content-type`, `response-content-disposition`, with the file's name), so a store that ignores what an address asks still sends an attachment, without the name.
+2. In the app, upload one file and then **download it**: the browser must save it, not open it. The object that is kept says `application/octet-stream` and `Content-Disposition: attachment` itself, and a download address asks for both once more (`response-content-type`, `response-content-disposition`, with the file's name), so a store that ignores what an address asks still sends an attachment, without the name. One store keeps no `Content-Disposition` on the copy (Supabase Storage, in the table above): there the object's `application/octet-stream` and what the address asks make it a download.
 
 ### HTTP
 
