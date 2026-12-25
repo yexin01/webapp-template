@@ -714,9 +714,12 @@ class TestCalls:
         assert made == 1
 
     @pytest.mark.parametrize(("given", "used"), [(3.0, 3.0), (25.0, 10.0), (None, 10.0)])
-    def test_a_caller_with_less_time_gives_the_call_less(self, given: float | None, used: float) -> None:
+    def test_a_caller_with_less_time_gives_the_call_less(
+        self, monkeypatch: pytest.MonkeyPatch, given: float | None, used: float
+    ) -> None:
         """RRK-05: a search gives the reranker what is left of its own time, and never more than
         RERANK_TIMEOUT_SECONDS."""
+        monkeypatch.setattr(adapter_http, "time", SimpleNamespace(monotonic=lambda: 1_000.0, time=time.time))
         timeouts: list[float] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -724,7 +727,7 @@ class TestCalls:
             return httpx.Response(200, json=COHERE_ANSWER)
 
         answering("cohere", handler).rerank(QUERY, DOCUMENTS, timeout_seconds=given)
-        assert timeouts == [pytest.approx(used, abs=0.5)]
+        assert timeouts == [used]
 
     @pytest.mark.parametrize(("given", "connect"), [(None, 3.0), (25.0, 3.0), (3.0, 3.0), (2.0, 2.0)])
     def test_connecting_to_one_address_has_a_bound_of_its_own(
