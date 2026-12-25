@@ -179,7 +179,7 @@ class OpenAlexIndex(HttpScholarIndex):
         if search.sort in _SORT:
             params["sort"] = _SORT[search.sort]
         found = self._fetch("/works", params) or {}
-        works = self._works(found.get("results"), _work)
+        works = self._works(found.get("results"), _work, most=search.count)
         if not works and an_object(found.get("meta")).get("timed_out") is True:
             # A search that stopped before it found anything is not one that found nothing.
             self._failed(reason="timed_out", status=200)

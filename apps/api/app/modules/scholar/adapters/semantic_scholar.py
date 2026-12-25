@@ -118,8 +118,9 @@ class SemanticScholarIndex(HttpScholarIndex):
         words = " ".join(search.query.translate(_HYPHENS).split())
         if not words:  # a query of hyphens: nothing to look for
             return ()
-        ordered = search.sort is not WorkSort.RELEVANCE
-        params = {"query": words, "fields": _FIELDS, "limit": str(_MOST if ordered else search.count)}
+        # An order is made here, of as many papers as one call returns: otherwise only the wanted ones are asked for.
+        limit = _MOST if search.sort is not WorkSort.RELEVANCE else search.count
+        params = {"query": words, "fields": _FIELDS, "limit": str(limit)}
         if years := _years(search):
             params["year"] = years
         if search.open_access:
@@ -128,7 +129,7 @@ class SemanticScholarIndex(HttpScholarIndex):
         papers, total = found.get("data"), found.get("total")
         if papers is None and type(total) is int and total == 0:  # nothing was found
             return ()
-        return sorted_works(self._works(papers, _work), search.sort)
+        return sorted_works(self._works(papers, _work, most=limit), search.sort)
 
     def lookup(self, doi: str) -> Work | None:
         paper = self._fetch(f"/paper/DOI:{self._doi(doi, slashes=True)}", {"fields": _FIELDS}, lookup=True)

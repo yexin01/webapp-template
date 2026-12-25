@@ -1,5 +1,6 @@
 """What every index adapter's call shares: one deadline, at most two retries, a bounded answer, no redirect, and the
-same kernel error for the same kind of failure.
+same kernel error for the same kind of failure. Of an answer, as many records are read as the index was asked for,
+since no deadline is checked while works are made of them.
 
 The deadline is not a watchdog: each wait to connect and for the answer's headers is bounded by the time left when
 the attempt starts, not their sum, so an index that sends them in trickles can hold a call past it. The body is
@@ -257,9 +258,13 @@ class HttpScholarIndex:
 
     # -- The answer -------------------------------------------------------------------------------------------------
 
-    def _works(self, records: object, read: Callable[[dict[str, Any]], Work | None]) -> tuple[Work, ...]:
-        """The works made of the index's list, in its order. A record that is no object, or that has no id, is left
-        out. An answer without a list is not a search's answer.
+    def _works(self, records: object, read: Callable[[dict[str, Any]], Work | None], *, most: int) -> tuple[Work, ...]:
+        """The works made of the first ``most`` entries of the index's list, in its order: ``most`` is how many the
+        index was asked for. A record that is no object, or that has no id, is left out. An answer without a list is
+        not a search's answer.
+
+        An answer has room for tens of thousands of short records, and no deadline is checked while works are made
+        of them: what an index sends beyond what it was asked for is not read.
 
         A record whose making fails is left out too, counted and logged by the part that did not fit, never by its
         text. ``Work.from_index`` raises nothing; should a rule of the kernel and one of this pack ever disagree
@@ -269,7 +274,7 @@ class HttpScholarIndex:
             raise self._unexpected()
         works: list[Work] = []
         unfit: dict[str, int] = {}
-        for record in records:
+        for record in records[:most]:
             if not isinstance(record, dict):
                 continue
             try:
@@ -288,7 +293,7 @@ class HttpScholarIndex:
     def _work(self, record: dict[str, Any], read: Callable[[dict[str, Any]], Work | None]) -> Work:
         """The work made of a lookup's answer. One that makes no work is not a work's record: the index has the
         work, so the answer is neither "no such work" nor a work."""
-        found = self._works([record], read)
+        found = self._works([record], read, most=1)
         if not found:
             raise self._unexpected()
         return found[0]

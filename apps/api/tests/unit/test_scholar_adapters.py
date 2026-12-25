@@ -12,6 +12,7 @@ import json
 import logging
 import random
 import re
+import time
 import traceback
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
@@ -1000,13 +1001,14 @@ class TestSemanticScholar:
     @pytest.mark.parametrize(
         ("sort", "ids"),
         [
-            (WorkSort.RELEVANCE, ["a", "b", "c", "d"]),
+            (WorkSort.RELEVANCE, ["a", "b"]),
             (WorkSort.NEWEST, ["c", "b", "a", "d"]),
             (WorkSort.MOST_CITED, ["b", "c", "a", "d"]),
         ],
     )
     def test_an_order_it_lacks_is_made_here_of_its_hundred_most_relevant(self, sort: WorkSort, ids: list[str]) -> None:
-        """SCH-02: no parameter of the search orders its papers. A paper without a date, or a count, comes last."""
+        """SCH-02: no parameter of the search orders its papers. A paper without a date, or a count, comes last. In
+        its own order two are asked for, and of an answer with more the first two are read."""
         papers = [
             {"paperId": "a", "publicationDate": "2019-05-01", "citationCount": 5},
             {"paperId": "b", "year": 2021, "citationCount": 90},
@@ -1547,7 +1549,7 @@ class TestARecordThatDoesNotFit:
                 raise ValueError(f"cannot read {UNFIT}")
             return made
 
-        works = index("openalex")._works([{"bad": True}, {}, {"bad": True}], read)
+        works = index("openalex")._works([{"bad": True}, {}, {"bad": True}], read, most=3)
         assert works == (made,)
         assert left_out(caplog) == [("openalex", 2, "unknown")]
         assert UNFIT not in log_output()
@@ -1559,7 +1561,88 @@ class TestARecordThatDoesNotFit:
             raise KeyError("a mistake")
 
         with pytest.raises(KeyError):
-            index("openalex")._works([{}], read)
+            index("openalex")._works([{}], read, most=1)
+
+
+# -- An answer of more records than were asked for (SCH-04) --------------------------------------------------------
+
+
+class TestAnAnswerOfMoreThanWasAskedFor:
+    """An answer may be 8,000,000 bytes, which is room for tens of thousands of short records, and making a work of
+    each takes seconds of a thread. No more records are read than the index was asked for."""
+
+    @pytest.mark.parametrize("provider", INDEXES)
+    def test_no_more_records_are_read_than_were_asked_for(self, provider: str) -> None:
+        body = answer(provider, [titled(provider, number, f"Work {number}") for number in range(1, 501)])
+        built = answering(provider, lambda _r: httpx.Response(200, json=body))
+        works = built.search(WorkSearch(query=QUERY, count=3))
+        assert [work.title for work in works] == ["Work 1", "Work 2", "Work 3"]
+
+    @pytest.mark.parametrize("provider", INDEXES)
+    def test_what_is_no_record_counts_among_those_read(self, provider: str) -> None:
+        """Otherwise an answer of junk before its works would be read to its end."""
+        records = [None, "text", 7, *(titled(provider, number, f"Work {number}") for number in range(1, 501))]
+        body = answer(provider, records)
+        built = answering(provider, lambda _r: httpx.Response(200, json=body))
+        assert [work.title for work in built.search(WorkSearch(query=QUERY, count=5))] == ["Work 1", "Work 2"]
+
+    def test_crossref_is_read_as_far_as_it_was_asked_when_free_works_are_chosen_here(self) -> None:
+        """Three times the works wanted are asked for then (the adapter's own rule), and as many are read."""
+        free = [{"URL": "https://creativecommons.org/licenses/by/4.0/", "content-version": "vor", "delay-in-days": 0}]
+        records = [titled("crossref", number, f"Work {number}") | {"license": free} for number in range(1, 501)]
+        body = answer("crossref", records)
+        built = answering("crossref", lambda _r: httpx.Response(200, json=body))
+        works = built.search(WorkSearch(query=QUERY, count=2, open_access=True))
+        assert [work.title for work in works] == [f"Work {number}" for number in range(1, 7)]
+
+    def test_semantic_scholar_is_read_as_far_as_its_hundred_when_the_order_is_made_here(self) -> None:
+        records = [
+            titled("semantic_scholar", number, f"Work {number}") | {"year": 1000 + number} for number in range(1, 501)
+        ]
+        body = answer("semantic_scholar", records)
+        built = answering("semantic_scholar", lambda _r: httpx.Response(200, json=body))
+        works = built.search(WorkSearch(query=QUERY, count=2, sort=WorkSort.NEWEST))
+        assert len(works) == 100
+        assert works[0].title == "Work 100"  # the newest of the hundred that were read, not of the five hundred
+
+    @pytest.mark.parametrize(("place", "free"), [(50, True), (51, False)])
+    def test_of_a_record_s_licences_crossref_s_first_fifty_are_read(self, place: int, free: bool) -> None:
+        """Each licence's address is read, which takes time, and a record's list has no end of its own."""
+        other = {"URL": "https://example.com/licence", "content-version": "vor", "delay-in-days": 0}
+        open_one = other | {"URL": "https://creativecommons.org/licenses/by/4.0/"}
+        record = titled("crossref", 1, "Work") | {"license": [other] * (place - 1) + [open_one]}
+        assert (found("crossref", record).open_access_url is not None) is free
+
+    @pytest.mark.parametrize("provider", INDEXES)
+    def test_one_record_that_fills_an_answer_is_read_in_time(self, provider: str) -> None:
+        """The member of a record that costs most to read, as long as an answer has room for."""
+        if provider == "openalex":
+            member = {"authorships": [{"author": {"display_name": f"Ada Quillfeather {n}"}} for n in range(120_000)]}
+        elif provider == "crossref":
+            licence = {"URL": "https://example.com/licence", "content-version": "vor", "delay-in-days": 0}
+            member = {"license": [licence | {"start": {"timestamp": n}} for n in range(60_000)]}
+        else:
+            member = {"publicationTypes": [f"A kind of its own {n}" for n in range(250_000)]}
+        content = json.dumps(answer(provider, [titled(provider, 1, "Work") | member])).encode()
+        assert 4_000_000 < len(content) <= adapter_http.MAX_RESPONSE_BYTES
+        built = answering(provider, lambda _r: httpx.Response(200, content=content))
+        started = time.thread_time()
+        works = built.search(WorkSearch(query=QUERY, count=1))
+        assert time.thread_time() - started < 2.0
+        assert [work.title for work in works] == ["Work"]
+
+    @pytest.mark.parametrize("provider", INDEXES)
+    def test_the_largest_answer_takes_the_time_of_what_was_asked_for(self, provider: str) -> None:
+        """As many short records as an answer has room for. No deadline is checked while an answer is read, so its
+        time is that of parsing it and of making twenty-five works, whatever the machine's other work."""
+        records = [titled(provider, number, f"Work {number}") for number in range(1, 100_001)]
+        content = json.dumps(answer(provider, records)).encode()
+        assert 4_000_000 < len(content) <= adapter_http.MAX_RESPONSE_BYTES
+        built = answering(provider, lambda _r: httpx.Response(200, content=content))
+        started = time.thread_time()
+        works = built.search(WorkSearch(query=QUERY, count=25))
+        assert time.thread_time() - started < 2.0
+        assert len(works) == 25
 
 
 # -- An answer of any shape (SCH-04) -------------------------------------------------------------------------------

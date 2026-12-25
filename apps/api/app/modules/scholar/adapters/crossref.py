@@ -80,6 +80,9 @@ _TYPES = {
 # Crossref's filter keeps the works with any licence. Fewer of them are free to read by the rule below, so more are
 # asked for than are wanted.
 _ROWS_PER_FREE_WORK = 3
+# How many of a record's licences are read. Records carry a few (one for each version and its use), each one's
+# address is read, and a list has no end of its own: past these, a work is not said to be free to read.
+_MOST_LICENCES = 50
 # The heading many publishers put before an abstract, which says nothing once the abstract is shown as one.
 _HEADING = re.compile(r"\s*+<(?:jats:)?+title>\s*+abstract\s*+</(?:jats:)?+title>", re.IGNORECASE)
 
@@ -132,8 +135,8 @@ def _creative_commons(value: object) -> bool:
 def _free_to_read(item: dict[str, Any]) -> bool:
     """Whether the published version ("vor", the version of record) is under a Creative Commons licence from the day
     it was published. A licence for the accepted manuscript, or one that starts later, does not say that the work
-    can be read where its DOI leads."""
-    for licence in map(an_object, a_list(item.get("license"))):
+    can be read where its DOI leads. Of a record's licences the first fifty are read."""
+    for licence in map(an_object, a_list(item.get("license"))[:_MOST_LICENCES]):
         delay = licence.get("delay-in-days")
         published = licence.get("content-version") == "vor"
         if published and type(delay) is int and delay == 0 and _creative_commons(licence.get("URL")):
@@ -197,7 +200,7 @@ class CrossrefIndex(HttpScholarIndex):
             params["sort"] = _SORT[search.sort]
             params["order"] = "desc"
         found = self._fetch("/works", params) or {}
-        return self._works(an_object(found.get("message")).get("items"), _work)
+        return self._works(an_object(found.get("message")).get("items"), _work, most=rows)
 
     def lookup(self, doi: str) -> Work | None:
         found = self._fetch(f"/works/{self._doi(doi, slashes=False)}", {}, lookup=True)
