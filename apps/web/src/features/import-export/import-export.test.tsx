@@ -92,7 +92,7 @@ const dialog = () => screen.getByRole("dialog", { name: "Import into Projects" }
 const chooser = () => within(dialog()).getByLabelText("CSV file");
 
 /** The dialog, open, with a file chosen. */
-async function chosen(file = csv("name\r\nApollo\r\nGemini\r\n")) {
+async function chosen(file = csv("name\r\nApollo\r\nVega\r\n")) {
   const actor = await shown();
   await actor.click(screen.getByRole("button", { name: "Import CSV: Projects" }));
   await actor.upload(chooser(), file);
@@ -210,17 +210,17 @@ describe("import", () => {
 
   it("checks the file as text, then imports it on one press, once", async () => {
     api.importRows.mockReturnValue(new Promise(() => undefined));
-    const actor = await chosen(csv("\uFEFFname\r\nApollo\r\nGemini\r\n"));
+    const actor = await chosen(csv("\uFEFFname\r\nApollo\r\nVega\r\n"));
 
     const press = await within(dialog()).findByRole("button", { name: "Import 2 rows" });
     await actor.dblClick(press);
 
-    expect(api.checkImport).toHaveBeenCalledWith(null, "projects", "name\r\nApollo\r\nGemini\r\n");
+    expect(api.checkImport).toHaveBeenCalledWith(null, "projects", "name\r\nApollo\r\nVega\r\n");
     expect(api.importRows).toHaveBeenCalledTimes(1);
     expect(api.importRows).toHaveBeenCalledWith(
       null,
       "projects",
-      "name\r\nApollo\r\nGemini\r\n",
+      "name\r\nApollo\r\nVega\r\n",
       expect.any(String),
     );
     expect(within(dialog()).getByRole("button", { name: "Importing…" })).toBeDisabled();

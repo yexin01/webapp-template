@@ -278,3 +278,70 @@ def test_the_handlers_that_the_index_shows_answer_refusals_and_repeat_nothing_se
         ],
     }
     assert "secret" not in invalid.text
+
+
+# pack:import-export:start
+# ------------------------------------------------------------------- import-export.md, the format of a module's rows
+
+
+def test_the_row_format_that_import_export_md_shows_writes_rows_and_reads_them_back() -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from app.kernel.authorization import ALL_ROLES, Permission
+    from app.kernel.errors import InvalidRequestError
+    from app.kernel.row_formats import RowFormats
+    from app.modules.import_export.service import ImportExportService
+
+    def clean_title(title: str) -> str:
+        if not title.strip():
+            raise InvalidRequestError("A task needs a title.")
+        return title.strip()
+
+    class Writes:
+        @contextmanager
+        def every_row_or_none(self, ctx: TenantContext) -> Iterator[None]:
+            yield
+
+    guide = shown("import-export.md", "row-format")
+    guide["TASK_READ"] = Permission("tasks:read", personal=True, org_roles=ALL_ROLES)
+    guide["TASK_CREATE"] = Permission("tasks:create", personal=True, org_roles=ALL_ROLES)
+    guide["clean_title"] = clean_title
+    tasks = guide["TasksService"]()
+    made_at = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+    task = SimpleNamespace(id=uuid.UUID(int=1), title="Plan", due=date(2027, 1, 31), done=True, created_at=made_at)
+    tasks.list = lambda ctx, limit, after: [task] if after is None else []
+    created: list[tuple[Any, ...]] = []
+    tasks.create = lambda ctx, title, due, done: created.append((title, due, done))
+    formats = RowFormats()
+    formats.register([tasks.row_format()])
+    files = ImportExportService(
+        formats,
+        Writes(),
+        _Limiter(),
+        FrozenClock(),
+        max_import_rows=10,
+        max_export_rows=10,
+        imports_per_user_per_hour=1,
+        checks_per_user_per_minute=1,
+        exports_per_user_per_minute=1,
+        max_concurrent_runs=1,
+    )
+    ctx = TenantContext(user_id=uuid.uuid4(), external_user_id="user", kind=ContextKind.PERSONAL)
+
+    exported = files.export(ctx, "tasks", None).content.decode("utf-8-sig")
+
+    assert exported == (
+        "title,due,done,id,created_at\r\n"
+        '"Plan",2027-01-31,true,"00000000-0000-0000-0000-000000000001",2026-12-01T09:30:00+00:00\r\n'
+    )
+    assert files.import_rows(ctx, "tasks", exported + '"Call",,\r\n') == 2
+    assert created == [("Plan", date(2027, 1, 31), True), ("Call", None, False)]
+    refused = files.check(ctx, "tasks", "title,due\r\n   ,2027-01-31\r\n,2027-01-31\r\n")
+    assert [(problem.row, problem.column, problem.message) for problem in refused.errors] == [
+        (2, None, "A task needs a title."),
+        (3, "title", "A value is required."),
+    ]
+
+
+# pack:import-export:end

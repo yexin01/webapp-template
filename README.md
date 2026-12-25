@@ -17,6 +17,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **Search over your app's own rows**: one box on every page finds what the signed-in person may list, in every module | `app-search` | [Search over the app's rows](docs/features/app-search.md) | <!-- pack:app-search -->
 | **Text tools**: a text summarized, sorted into labels, read for fields or translated by the language model, each answer checked; its email addresses and its phone, card and account numbers taken out by pattern | `nlp` | [Text tools](docs/features/nlp.md) | <!-- pack:nlp -->
 | **Found by search engines, shared as a card**: `robots.txt`, a sitemap, canonical addresses, social cards and structured data; crawlers asked to leave what is behind the sign-in alone | `seo` | [Public pages for search engines](docs/features/seo.md) | <!-- pack:seo -->
+| **CSV import and export**: the rows of a list out to a file a spreadsheet opens, and back in: every row or none | `import-export` | [Import and export of rows](docs/features/import-export.md) | <!-- pack:import-export -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
@@ -86,6 +87,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `app-search` | `find`, `command-palette` | Search over the app's own rows, from a box on every page | None: the app's own database | - | The app_search module: `POST /api/v1/search`; the contract by which a module says how its rows are found, and the sources of projects, files, the knowledge base and conversations; the search box of the header and `/search`; `search_app` for the assistant; the source of a module made by `pnpm new:module` ([guide](docs/features/app-search.md)) | None |
 | `nlp` | `text-tools`, `text-operations` | Summarize, classify, extract from, translate and redact a text | The llm pack's model | `llm` | The nlp module: a summary, labels, fields and a translation from the model, each answer checked, and redaction by patterns, which asks no model; `TextService` for your own modules; `/text-tools`; no table | None of its own (the llm pack's) |
 | `seo` | `sitemap`, `robots`, `open-graph` | Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data | None: the app itself | - | `robots.txt` and `sitemap.xml`, made at build time from the list of public pages; canonical addresses at `APP_BASE_URL`; a social card drawn from the app's name; JSON-LD on the home page; only public pages, only in production, may be indexed; no API, no table | None (`APP_BASE_URL`) | <!-- pack:seo -->
+| `import-export` | `csv`, `import`, `export` | Export a module's rows as a CSV file, and import one through the module's own create | None: the app's own database | - | The import_export module: a list's rows as a CSV file, and an import that makes every row with the module's create, or none; the contract by which a module says what its file holds, and the format of projects; the buttons of the projects panel and `/import-export`; the format of a module made by `pnpm new:module` ([guide](docs/features/import-export.md)) | None | <!-- pack:import-export -->
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -204,6 +206,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `scholar`: scholarly works through OpenAlex, Crossref or Semantic Scholar, and their citations <!-- pack:scholar -->
   - `app_search`: one search over the rows each module says how to find <!-- pack:app-search -->
   - `nlp`: a text summarized, sorted into labels, read for fields, translated or redacted <!-- pack:nlp -->
+  - `import_export`: the rows of a list out to a CSV file and back in, through the module's own list and create <!-- pack:import-export -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

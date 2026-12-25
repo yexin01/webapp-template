@@ -639,6 +639,34 @@ export const PACKS = [
       /\bseo\b|opengraph|\bjson[-_ ]?ld\b|\bpageMetadata\b|(?<![a-z])site_?(?:origin|name)\b|\bnoindex\b|\b(?:robots|sitemap)\.ts\b/i,
   }),
   pack({
+    name: "import-export",
+    aliases: ["csv", "import", "export"],
+    job: "Export a module's rows as a CSV file, and import one through the module's own create",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (no table: it reads through a module's list and writes through its create), the contract by which a
+    // module says what file it has (app.kernel.row_formats), the rules every format is tested by, the buttons of a
+    // list and the page /import-export, the client's reading of a CSV answer, their tests and the guide. A module's
+    // own format is marked lines of that module.
+    owns: [
+      "apps/api/app/modules/import_export/",
+      "apps/api/app/kernel/row_formats.py",
+      "apps/api/tests/row_format_rules.py",
+      "apps/api/tests/*/test_import_export_*.py",
+      "apps/web/src/features/import-export/",
+      "apps/web/src/app/import-export/",
+      "apps/web/src/lib/api/row-files.ts",
+      "apps/web/src/lib/api/row-files.test.ts",
+      // The stub of the dialog element that jsdom lacks, which the tests of the import dialog use.
+      "apps/web/src/ui/modal-dialog.testing.ts",
+      "docs/features/import-export.md",
+    ],
+    // The pack's own names in any spelling, what a module declares its file with, the two permissions, the client's
+    // calls and the stub. Never "import" or "export" alone, which every file of code uses, nor "format".
+    identifiers:
+      /import[_-]?export|(?<![a-z])row[_-]?(?:format|file)|\brows:(?:export|import)\b|\b(?:export|import)Rows\b|\bcheckImport\b|\bstubModalDialog\b|modal-dialog\.testing/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",

@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "import-export"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -89,6 +89,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
       ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
       ["seo", ["sitemap", "robots", "open-graph"], "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data", "None: the app itself"],
+      ["import-export", ["csv", "import", "export"], "Export a module's rows as a CSV file, and import one through the module's own create", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -113,6 +114,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "None of its own (the llm pack's)",
       "None (APP_BASE_URL)",
+      "None",
       "",
     ],
   );
@@ -734,6 +736,47 @@ test("seo's identifiers match its feature, settings and files, and never what th
     "a SiteHeader",
   ]) {
     assert.doesNotMatch(miss, seo, miss);
+  }
+});
+
+test("import-export's identifiers match its module, contract, permissions, routes, page and names, and never an import of code", () => {
+  const importExport = PACKS.find((p) => p.name === "import-export").identifiers;
+  for (const hit of [
+    "from app.modules.import_export.module import ImportExportModule, build_import_export",
+    "IMPORT_EXPORT_MAX_IMPORT_ROWS=1000",
+    "from app.kernel.row_formats import Column, Row, RowFormat",
+    "row_formats=[service.row_format()],",
+    "tests/row_format_rules.py",
+    'ROWS_IMPORT = Permission("rows:import", personal=True, org_roles=ALL_ROLES)',
+    'assert refused == ("403", "rows:export")',
+    '("GET", "/api/v1/row-formats"),',
+    "await api.rowFormats(orgId, { signal });",
+    "await api.exportRows(null, kind, cursor);",
+    "api.importRows.mockReturnValue(never());",
+    "await api.checkImport(orgId, format.kind, chosen.text);",
+    'import { csvBody, rowFile } from "./row-files";',
+    'import { stubModalDialog } from "@/ui/modal-dialog.testing";',
+    '{ href: "/import-export", label: "Import and export" },',
+    "--selection no-import-export",
+    "[the guide](docs/features/import-export.md)",
+  ]) {
+    assert.match(hit, importExport, hit);
+  }
+  for (const miss of [
+    // What every file of code does.
+    'import { render } from "@testing-library/react";',
+    "export default function Page() {",
+    "const exported = await import(path);",
+    "import importlib",
+    "path.resolve(import.meta.dirname)",
+    // Words the other packs and the kernel use.
+    "a CSV file, read as text by the files pack",
+    "the rows of a file of the knowledge base",
+    "row-level security",
+    "a narrow_filter and narrow_files",
+    "exportedRows(null)",
+  ]) {
+    assert.doesNotMatch(miss, importExport, miss);
   }
 });
 

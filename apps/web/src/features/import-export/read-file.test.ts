@@ -1,3 +1,5 @@
+import { expect, it, vi } from "vitest";
+
 import { MAX_FILE_BYTES, readChosenFile } from "./read-file";
 
 const file = (bytes: Uint8Array<ArrayBuffer> | string) => new File([bytes], "rows.csv");
