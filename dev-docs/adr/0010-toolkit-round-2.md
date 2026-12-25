@@ -4,7 +4,7 @@
 - **Date:** 2026-12-24
 - **Decided by:** The owner asked for the round and named its subjects. Agents chose the packs and their details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
 - **Relates to:**
-  - specification DEC-018 (§3), §10.10 to §10.17 (the requirements SCH, RRK, TXT, FIND, FLAG, SEO, STEP and CSV), §7.5 (AGT-09, AGT-10), the threats T-28, T-32, T-33 and T-35 to T-37 (§13.2) with T-13, T-24 and T-25 amended, §15.3, REPO-14 and §21;
+  - specification DEC-018 (§3), §10.10 to §10.18 (the requirements SCH, RRK, TXT, FIND, FLAG, SEO, STEP, CSV and OCR), §7.5 (AGT-09, AGT-10), the threats T-28, T-32, T-33 and T-35 to T-38 (§13.2) with T-13, T-24 and T-25 amended, §15.3, REPO-14 and §21;
   - the design, [`00-brainstorming/2026-12-24-toolkit-round-2-design.md`](../00-brainstorming/2026-12-24-toolkit-round-2-design.md), and its plan, [`01-plans/2026-12-24-toolkit-round-2.md`](../01-plans/2026-12-24-toolkit-round-2.md);
   - [ADR-0009](0009-toolkit-features.md), whose rules these packs follow, and [ADR-0007](0007-composable-integrations.md), whose packs they are.
 - **Amends:** nothing. ADR-0009's F1 to F14 hold; where a pack of this round adds lines to a pack of the first, [G3](#g3--a-pack-that-makes-another-better) says how.
@@ -153,6 +153,21 @@ The owner's words name MCP ("mcp, etc."). The `mcp` pack served tools only; it n
 10. A ZIP that holds `vbaProject.bin` is `macros` whatever its `mimetype` entry says, and whether or not it holds Office parts: the entry is the file's own claim, and an added one would let a `.docm` in. Alternative: check Office documents only. Cost of reversal: one condition.
 11. A charset that decodes no charset (`unicode_escape`, `raw_unicode_escape`, `punycode`, `idna`) is never used, whether a header or an HTML file's markup names it: it would turn written text into other text. HTML and text files used them before this change. Alternative: keep them for markup. Cost of reversal: one call.
 
+## G16 — Reading scans (`ocr`)
+
+The owner's words name "document ingestions, pdf and other formats"; the `files` pack reads the text a file holds, and a scan holds none. Requirements OCR-01 to OCR-06; design §17.
+
+1. A recognizer behind a port of its own (`TextRecognizer`), not the language model given pictures. The `llm` port takes text only, and widening it to pictures and files changes an earlier pack for one use; a model asked to transcribe can also rewrite what it reads. Alternative: pictures on the `llm` port, with a prompt for each page. Cost of reversal: an adapter behind the same port.
+2. Automatic, with budgets, not a button: a scan becomes text when it is uploaded, so that it goes into the knowledge base like any file. Cost is bounded before it is made: the first 50 pages of a file, 2 calls at once per instance, 100 pages a day per user and 1,000 for everyone. Alternative: a button for each file. Cost of reversal: a route and a state of the file.
+3. No rasterizer and no dependency: the provider takes the PDF itself, and only the pages asked for are read and billed. So a PDF with text on any page is not sent: nothing looks for the pages that are pictures. Alternative: render each page without text to a picture, which needs a library. Cost of reversal: a dependency and a step before the call.
+4. A call that timed out while its answer was read, or whose answer was lost or could not be used, is never sent again: the file fails (`processing_failed`). A call is sent again only where the provider surely did not run it. Alternative: try again, at the risk of paying twice. Cost of reversal: one branch.
+5. Mistral OCR is the default and the only provider, since it takes a PDF or a picture in one synchronous call: an open question for the owner. Azure Document Intelligence's read model was not built. Its analysis is asynchronous (`202` with an `Operation-Location` to ask until it is done: its reference, read 2026-12-25), so a reading longer than the call's deadline would be paid for and lost (keeping that address for a later run needs storage the pack does not have, and item 4 forbids sending the file again), and it reads no WebP, one of the four kinds of picture the pack takes (its page of limits). An app on Azure writes an adapter behind the port. Cost of reversal: that adapter, and a place to keep an operation's address.
+6. A day whose pages are used up ends a file `unsupported` with a code of the pack's own, `scan_limit` ("upload it again tomorrow"), and its uploader hears of it at once. Alternative: put the file off until the next day. Cost of reversal: one condition.
+7. With `OCR_MODE=disabled`, a picture may still be declared and uploaded, and ends `unsupported_type`: what can be declared does not change with a setting. Cost of reversal: one condition in the `files` pack.
+8. A page of which the provider found no blocks is left out, where other pages of the same answer have some: Mistral says that a model may write words for a blank page, and such words would be kept and searched as the file's. Alternative: keep every page as it came. Cost of reversal: one condition.
+9. No record of a call is kept: a worker stopped during one reads the file again on its retry, and the provider may bill both calls; the pages of the day bound it. Alternative: a row for each call, which needs a table (the pack has none). Cost of reversal: a migration.
+10. `mistral` is the language-model pack's word and this pack's provider. The footprint check now lets a pack name words it shares with another (`SHARED_WORDS` in `scripts/lib/packs.mjs`), in its own files and lines only. Alternative: make `ocr` require `llm`, which has nothing it needs. Cost of reversal: the list and one function of the check.
+
 ## Open for the owner
 
 1. Are the packs of the three waves the right ones, and is the first wave first (G1)?
@@ -167,3 +182,4 @@ The owner's words name MCP ("mcp, etc."). The `mcp` pack served tools only; it n
 10. `first-steps`: is a list on the dashboard what you mean by onboarding, or do you want a wizard that a new account walks through (G11, item 3)?
 11. `import-export`: may every member export what they can list, or only admins (G12, item 6)?
 12. `mcp`: should an agent be able to read documents' and files' texts at all, and should their scopes be asked for at the first consent (G13, items 3 and 6)?
+13. `ocr`: every uploaded scan and picture goes to Mistral once reading is on. Is that the provider and the default you want (G16, items 2 and 5), and are 100 pages a day per user and 1,000 for everyone right?

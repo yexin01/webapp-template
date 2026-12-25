@@ -45,6 +45,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S17 | Optional: to send webhooks for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and a signing key | `OUTGOING_WEBHOOKS_MODE`, `OUTGOING_WEBHOOKS_SIGNING_KEY` | [Sending webhooks](#sending-webhooks) | <!-- pack:outgoing-webhooks -->
 | S18 | Optional: create a reranking provider key (Cohere, Voyage or Jina) with a spending limit, or name a server of your own | `RERANK_API_KEY`, `RERANK_PROVIDER`, `RERANK_MODE=sandbox` | [Reranking](#reranking) | <!-- pack:rerank -->
 | S19 | Optional: to search a real scholarly index, set `SCHOLAR_MODE=sandbox` (no account); for an allowance of your own, create a key at OpenAlex or Semantic Scholar, or give Crossref a contact address | `SCHOLAR_MODE`, `SCHOLAR_PROVIDER`, `SCHOLAR_API_KEY`, `SCHOLAR_CONTACT_EMAIL` | [Scholarly works](#scholarly-works) | <!-- pack:scholar -->
+| S20 | Optional: to read real scans, create a Mistral key with a spending limit | `OCR_API_KEY`, `OCR_MODE=sandbox` | [Reading scans](#reading-scans) | <!-- pack:ocr -->
 
 ### Needed to deploy
 
@@ -75,6 +76,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D23 | If the app reads web pages, set the production mode and your user agent, and for Firecrawl a production key with a spending limit; else set `SCRAPE_MODE=disabled` | [Web page reading production](deployment.md#web-page-reading-production) | <!-- pack:scrape -->
 | D24 | If the app reranks, create a production key with a spending limit; else set `RERANK_MODE=disabled` | [Reranking production](deployment.md#reranking-production) | <!-- pack:rerank -->
 | D25 | If the app searches scholarly works, set the production mode and what the chosen index asks for (a key at OpenAlex or Semantic Scholar, a contact address at Crossref); else set `SCHOLAR_MODE=disabled` | [Scholarly works production](deployment.md#scholarly-works-production) | <!-- pack:scholar -->
+| D26 | If the app reads scans, create a production key with a spending limit and tell your users where their files go; else set `OCR_MODE=disabled` | [Reading scans production](deployment.md#reading-scans-production) | <!-- pack:ocr -->
 
 ### Authorizations only the owner can give
 
@@ -471,6 +473,15 @@ Optional. In `mock` mode, the default, `/scholar` finds made-up works and calls 
 2. Check: **(A3)** `pnpm check:setup` looks one work up by its DOI, which counts against the index's allowance; while `SCHOLAR_MODE=sandbox`, every later run does too. Then search on `/scholar`. The index receives every query and every DOI ([features/scholar.md](features/scholar.md)).
 
 <!-- pack:scholar:end -->
+<!-- pack:ocr:start -->
+### Reading scans
+
+Optional. In `mock` mode, the default, an uploaded scan becomes text that says no provider read it ([features/ocr.md](features/ocr.md)).
+
+1. **[YOU S20]** Create an account and an API key at [Mistral](https://console.mistral.ai), and **set a spending limit there**. Then set `OCR_API_KEY` and `OCR_MODE=sandbox` in `.env`.
+2. Check: **(A3)** `pnpm check:setup` shows the recognizer a picture of one word, which costs one page; while `OCR_MODE=sandbox`, every later run spends one too. Then upload a scanned PDF or a picture on `/files`. The provider receives the whole file ([features/ocr.md](features/ocr.md)).
+
+<!-- pack:ocr:end -->
 ### You are done with Part 2 when
 
 **(A3)** this command

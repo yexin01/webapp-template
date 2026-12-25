@@ -244,7 +244,7 @@ The provider bills each page it processes, so set a spending limit there. By def
 
 ## What it does not do
 
-It does not read the pictures of a PDF that has text, of an Office document, an EPUB or an email. It reads only the first `OCR_MAX_PAGES_PER_FILE` pages of a longer scan, and reads a file once: a change of settings reads nothing again (upload it again). The text is the markdown the provider wrote; its pictures are left out. There is no language hint, no handwriting setting and no other provider than Mistral (Azure Document Intelligence was not built: see [ADR-0010](../../dev-docs/adr/0010-toolkit-round-2.md)). No route takes a file of its own: scans are read where the files pack reads files, or by your code.
+It does not read the pictures of a PDF that has text, of an Office document, an EPUB or an email. It reads only the first `OCR_MAX_PAGES_PER_FILE` pages of a longer scan and the first page of a picture of several (a TIFF), and reads a file once: a change of settings reads nothing again (upload it again). The text is the markdown the provider wrote; its pictures are left out. There is no language hint, no handwriting setting and no other provider than Mistral (Azure Document Intelligence was not built: see [ADR-0010](../../dev-docs/adr/0010-toolkit-round-2.md)). No route takes a file of its own: scans are read where the files pack reads files, or by your code.
 
 ## Evidence
 

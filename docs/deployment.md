@@ -209,6 +209,17 @@ An operation is one request that stays open while the model answers, for up to `
 | `SCHOLAR_CONTACT_EMAIL` | api | secret | Optional with `sandbox`: Crossref alone is sent it | With `live` and `crossref`, unless a key is set |
 
 <!-- pack:scholar:end -->
+<!-- pack:ocr:start -->
+**Reading scans**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `OCR_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `OCR_PROVIDER` | api | config | With `sandbox` | With `live` |
+| `OCR_API_KEY` | api | secret | With `sandbox` | With `live` |
+| `OCR_MODEL`, `OCR_TIMEOUT_SECONDS`, `OCR_MAX_PAGES_PER_FILE`, `OCR_MAX_CONCURRENT_CALLS`, `OCR_PAGES_PER_USER_PER_DAY`, `OCR_PAGES_GLOBAL_PER_DAY` | api | config | Optional | Optional |
+
+<!-- pack:ocr:end -->
 **Analytics, errors**
 
 | Variable | Read by | Kind | Preview | Production |
@@ -466,6 +477,12 @@ With a knowledge base, `live` also sends every query searched there and the pass
 **[YOU D25]** If the app searches scholarly works, set `SCHOLAR_MODE=live` and `SCHOLAR_PROVIDER` in the Production scope, with what the chosen index asks for: at OpenAlex or Semantic Scholar a key for Production, as `SCHOLAR_API_KEY`; at Crossref an address of yours that it may write to, as `SCHOLAR_CONTACT_EMAIL` (or a Metadata Plus key). Startup refuses `live` without it and names the setting ([settings](features/scholar.md#settings)). Else set `SCHOLAR_MODE=disabled`.
 
 <!-- pack:scholar:end -->
+<!-- pack:ocr:start -->
+### Reading scans production
+
+**[YOU D26]** If the app reads scans, create a key for Production at Mistral, with a spending limit, and set `OCR_MODE=live` and `OCR_API_KEY` in the Production scope ([settings](features/ocr.md#settings)). Every scanned PDF and picture that users upload then goes to Mistral: tell them so, and ask for zero data retention if your users' files call for it. Else set `OCR_MODE=disabled`.
+
+<!-- pack:ocr:end -->
 ### Live verification
 
 After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=true` temporarily, run these, turn diagnostics off again, and record the result as `live` evidence:
@@ -481,6 +498,7 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 - the Reranking check on `/integrations`, with reranking on: one call about two sentences, which your plan counts <!-- pack:rerank -->
 - the Scholarly works check on `/integrations`, with scholarly works on: one lookup of a fixed DOI, which the index's allowance counts <!-- pack:scholar -->
 - `/robots.txt`, `/sitemap.xml` and `/opengraph-image/card.png`, fetched without signing in: the first two name your domain, the third is the card ([features/seo.md](features/seo.md)) <!-- pack:seo -->
+- the Reading scans check on `/integrations`, with reading on: one page, which your plan counts <!-- pack:ocr -->
 - the membership-removal procedure ([integrations.md](integrations.md#checking-an-integration))
 
 ## Rollback
@@ -502,6 +520,7 @@ Only the owner can give these; an agent never does them on its own initiative.
    `pnpm check:setup` with `WEBSEARCH_MODE=sandbox` (it spends a search), <!-- pack:websearch -->
    `pnpm check:setup` with `RERANK_MODE=sandbox` (it spends a reranking call), <!-- pack:rerank -->
    `pnpm check:setup` with `SCHOLAR_MODE=sandbox` (it asks the index for one work), <!-- pack:scholar -->
+   `pnpm check:setup` with `OCR_MODE=sandbox` (it reads one page), <!-- pack:ocr -->
    `pnpm verify:sandbox` (it runs the sandbox suites), `pnpm db:migrate --allow-remote`, `pnpm db:api-login --allow-remote`, and the Database migrate workflow.
 4. **[YOU A4]** A production release: deploying or promoting to production, and approving the production migration run.
 5. **[YOU A5]** Live verification in production ([above](#live-verification)).

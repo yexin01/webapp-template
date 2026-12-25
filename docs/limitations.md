@@ -92,6 +92,11 @@ Each is true by design or by documentation and has not been observed. What would
   - what no page says, where the reading that fails safely was taken: how Cohere answers a trial key's used-up month (under a `429` it is a rate limit: two more tries, then `503`); Voyage's status for an account it cannot charge (a `402`, should one come, is a used-up plan) and for a model it does not know (under a `400` it is the caller's request, so a wrong `RERANK_MODEL` there answers `400`, not `503 NOT_CONFIGURED`); a `Retry-After` header, which none of the three documents (one that comes is kept); <!-- pack:rerank -->
   - a server of one's own: Infinity 0.0.78 and vLLM 0.35 by their documentation only (that they take the request of `RERANK_PROVIDER=compatible`; `--url-prefix` and `--api-key`; that vLLM refuses a text longer than its model reads). That either reads its key as a `Bearer` token, as it is sent, is on neither page. Text Embeddings Inference 1.10.1 is not covered: it names the documents `texts`. <!-- pack:rerank -->
   - Verify: with a key, `pnpm check:setup`, then rank passages on `/rerank`, and send one longer than the model reads over HTTP. <!-- pack:rerank -->
+- **Reading scans:** Mistral has not been called; every answer in the tests is a stub's (`NOT RUN`). Taken from its documentation (read 2026-12-25), never observed: <!-- pack:ocr -->
+  - the request (`POST /v1/ocr`, the file as a Base64 data URI in a `document_url` or an `image_url`, `pages` numbered from 0, `include_blocks`) and the answer (`pages[]` with `index`, `markdown` and `blocks`, `usage_info.pages_processed`). Its example numbers pages from 1 and its field description from 0, so an answer that holds exactly the numbers 1 to n is read as numbered from 1; <!-- pack:ocr -->
+  - the bounds (50 MB a file, 1,000 pages a PDF even where fewer are asked for, code `3730`), code `3310` for a file it cannot decode, `402` for a used-up plan, a limit of 0 pages a minute, the words the model may invent for a blank page, and the model alias `mistral-ocr-latest`; <!-- pack:ocr -->
+  - what no page says: whether a page number past a PDF's end is ignored or refused (the pages asked for are those the files pack's reader counted), and what an answer holds for a TIFF of several pages (the first is kept); <!-- pack:ocr -->
+  - Verify: with a key, `pnpm check:setup`, then upload a scanned PDF of a few pages, one of which is blank, and a TIFF of two pages. <!-- pack:ocr -->
 - **A page opened in a browser with the placeholder Clerk pair:** no page of the web app was seen in a browser without a Clerk instance (command-line checks show the handshake redirect).
 
 <!-- template-only:start -->
@@ -304,7 +309,8 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A step of processing that fails is tried again by the job `drain-outbox`, once a day as shipped. A document that waits for a day's budget or a busy provider goes on once that time is over, at a later request that records an event or at the next drain, and one that makes no progress for three days is failed by `reindex-knowledge` (one it embeds again for a new model that only waits its turn for a day's budget is not, while others get theirs).
 - After a change of the embedding model, documents are not searched until `reindex-knowledge` (at most 100 documents a run) and `drain-outbox` have run, and reindexing spends everyone's day (`LLM_TOKENS_GLOBAL_PER_DAY`, and nobody's own allowance): a large knowledge base can use it up, and until 00:00 UTC no other call of the models is then made. With more documents than one day's budget can embed, this repeats on the following days until all are done: raise `LLM_TOKENS_GLOBAL_PER_DAY` for the change.
 - On plain PostgreSQL (not Supabase), `CREATE EXTENSION vector` needs a superuser, once.
-- No OCR, no crawling and no reading of a page again, no reranker, no folders or tags, and no conversation: each question stands alone. More: [features/rag.md](features/rag.md#what-it-does-not-do).
+- No OCR of its own, no crawling and no reading of a page again, no reranker, no folders or tags, and no conversation: each question stands alone. More: [features/rag.md](features/rag.md#what-it-does-not-do).
+  With the pack `ocr`, which is here, a scanned file that is added has been read: [features/ocr.md](features/ocr.md). <!-- pack:ocr -->
   With the pack `rerank`, which is here, and a reranker set up, a search does come in a reranker's order: [features/rerank.md](features/rerank.md#in-the-knowledge-base). <!-- pack:rerank -->
 
 <!-- pack:rag:end -->
@@ -334,6 +340,18 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - With the knowledge base, a reranker is asked only with `RERANK_MODE` `sandbox` or `live`. A reranked search is one call of the user's 2,000 a day; the page `/knowledge` does not say which order it shows, and an answer does not say which order its passages were in. <!-- pack:rag -->
 
 <!-- pack:rerank:end -->
+<!-- pack:ocr:start -->
+**Reading scans**
+
+- A PDF with text on any page is not sent: the pictures on its other pages stay unread, and so do the pictures of Office documents, EPUBs and emails.
+- Of a longer PDF only the first `OCR_MAX_PAGES_PER_FILE` pages are read, and of a picture of several pages only the first. A scan whose first pages are all blank is `no_text`, whatever its later pages hold.
+- Words the model invents for a blank page are dropped only when other pages of the same answer have blocks: a one-page blank scan can give words that are not on it.
+- A file is read once. Turning reading on, or changing the model, reads nothing that was read before: upload the file again.
+- A worker stopped during a call, by the longest a function may run or by a crash, reads the file again on its retry, and the provider may bill both calls. The pages of the day bound it.
+- A call can take minutes, and holds one of the four places for slow events of its instance meanwhile.
+- The provider's address is Mistral's own: no setting names another region or a gateway.
+
+<!-- pack:ocr:end -->
 <!-- pack:scholar:start -->
 **Scholarly works**
 
