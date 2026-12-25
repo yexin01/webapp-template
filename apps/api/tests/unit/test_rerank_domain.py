@@ -9,6 +9,7 @@ instead of becoming a wrong one.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import random
 import time
 from collections.abc import Callable
@@ -43,9 +44,22 @@ class TestAQuery:
         assert MAX_QUERY_LENGTH == 1_000
         longest = "x" * MAX_QUERY_LENGTH
         assert clean_query(f"  {longest}\n") == longest
-        for query in ("", "   ", "\n\t", "\u200b\u2060\ufeff", longest + "x"):
+        for query in ("", "   ", "\n\t", "\u200b\u2060\ufeff", "\u3000\ufe0f", longest + "x"):
             with pytest.raises(InvalidRequestError):
                 clean_query(query)
+
+    def test_cleaned_twice_is_cleaned_once(self) -> None:
+        """RRK-02: a route cleans a query and the service cleans it again. What the first reading leaves the second
+        leaves too, so a query that shows nothing is refused at the first: it is never sent, nor counted."""
+        # The hostile units of the largest inputs, spaces that are not ASCII, and a letter that is not.
+        units = [*_HOSTILE_UNITS.values(), "\u3000", "\xa0", "\u00e9"]
+        for parts in itertools.product(units, repeat=3):
+            text = "".join(parts)
+            try:
+                once = clean_query(text)
+            except InvalidRequestError:
+                continue
+            assert clean_query(once) == once, ascii(text)
 
     def test_longer_than_what_is_read_is_refused_unread(self) -> None:
         """Far more than a query can hold is not cleaned to see what is left of it."""

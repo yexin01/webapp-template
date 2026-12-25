@@ -63,11 +63,13 @@ class NotAnOrderError(ValueError):
 
 def clean_query(text: str) -> str:
     """``text`` as a provider is sent it: without the characters that hide or reorder text (``kernel.text.visible``),
-    on one line, each run of whitespace one space.
+    on one line, each run of whitespace one space. Cleaning what this gives gives it back.
 
     ``InvalidRequestError`` unless 1 to ``MAX_QUERY_LENGTH`` characters are left. The error does not repeat the text.
     """
-    query = " ".join(visible(text).split()) if len(text) <= MAX_RAW_QUERY_LENGTH else ""
+    # One space for each run of whitespace before ``visible`` reads the text too: a selector after a space that is not
+    # ASCII is kept by it, and would be left alone once the space is one, so that a second cleaning removed it.
+    query = " ".join(visible(" ".join(text.split())).split()) if len(text) <= MAX_RAW_QUERY_LENGTH else ""
     if not 1 <= len(query) <= MAX_QUERY_LENGTH:
         raise InvalidRequestError(f"A query has 1 to {MAX_QUERY_LENGTH} characters.")
     return query
