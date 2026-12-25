@@ -168,6 +168,15 @@ describe("the list of files (FILE-01, FILE-06, FILE-07)", () => {
     expect(screen.getByRole("button", { name: "Delete ready.txt" })).toBeInTheDocument();
   });
 
+  it("does not say of every encrypted file that it has a password: a book with DRM has none", async () => {
+    api.listFiles.mockResolvedValue(
+      listing([fileOut("f1", "novel.epub", { status: "unsupported", code: "encrypted" })]),
+    );
+    await renderPanel();
+
+    expect(within(row("novel.epub")).getByText("No text: it is encrypted or protected")).toBeInTheDocument();
+  });
+
   it("names a file as text, never as markup", async () => {
     const name = '<img src=x onerror="alert(1)">.txt';
     api.listFiles.mockResolvedValue(listing([fileOut("f1", name)]));
