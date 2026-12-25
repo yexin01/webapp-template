@@ -2,7 +2,7 @@
 
 A request with a key is refused, one after another, for a route that takes none, a token of the wrong form (both
 without the database), an unknown, expired or revoked key, a key of another context, its own limit (429), and an owner
-who may not sign in at the provider, is gone or, for an organization's key, is no longer its member: every refusal but
+whom the provider has barred, is gone or, for an organization's key, is no longer its member: every refusal but
 the limit's is the same ``AuthenticationError`` as an unknown token, and one that the provider cannot answer for is a
 503. What a key may then do is what both its permissions and the owner's role grant at that moment.
 """
@@ -71,7 +71,7 @@ class ApiKeyService:
         # The resolution of a session's context: the same one a key's request is checked by.
         self._personal = personal
         self._organization = organization
-        # Whether the provider lets a key's owner sign in, which a session learns when it ends (KEY-05).
+        # Whether the provider has not barred a key's owner: their sessions it ends itself (KEY-05).
         self._may_sign_in = may_sign_in
         self._grantable: dict[str, Permission] = {}
 

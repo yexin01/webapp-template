@@ -92,7 +92,13 @@ def build_identity(
     resolver = ContextResolver(
         tx, directory, kernel.clock, staleness, kernel.rate_limiter, settings.clerk_max_concurrent_reads
     )
-    sync = IdentitySyncService(tx, webhooks, resolver, kernel.clock)
+    sync = IdentitySyncService(
+        tx,
+        webhooks,
+        resolver,
+        kernel.clock,
+        keys_on=kernel.api_keys is not None,  # pack:api-keys
+    )
     reconciler = MembershipReconciler(tx, resolver, kernel.clock, staleness, settings.membership_reconcile_batch_size)
     auth = build_auth(
         verifier,

@@ -1,10 +1,12 @@
-"""Whether Clerk still lets the owner of an API key sign in (KEY-05): ``GET /v1/users/{user_id}`` of the Backend API.
+"""Whether Clerk has barred the owner of an API key (KEY-05): ``GET /v1/users/{user_id}`` of the Backend API.
 
 From the Backend User object (https://clerk.com/docs/reference/backend/types/backend-user) and the Backend API's
-specification (operation ``GetUser``, https://github.com/clerk/openapi-specs/blob/main/bapi/2026-11-18.yml), both read
-2026-12-25: ``banned`` and ``locked`` are booleans every user has, ``locked`` saying whether the user is locked now, and
-``deprovisioned`` is a boolean of Directory Sync. Any of the three restricts the user from signing in. An unknown user
-is a 404 with Clerk's error document.
+specification (operation ``GetUser``, https://github.com/clerk/openapi-specs/blob/main/bapi/2026-11-18.yml), and the
+pages of what bars a user, all read 2026-12-25: a ban revokes the user's sessions
+(https://clerk.com/docs/reference/backend/user/ban-user), as a Directory Sync deprovisioning does
+(``deprovisioned``), so either bars their keys. A lock only stops new sign-ins
+(https://clerk.com/docs/reference/backend/user/lock-user says nothing of sessions), and anyone who knows a sign-in
+identifier can cause one, so it bars no key. An unknown user is a 404 with Clerk's error document.
 
 The adapter's own HTTP client is used, on an in-process mock transport: nothing leaves the machine.
 """
@@ -60,11 +62,21 @@ def test_a_user_who_is_not_restricted_may_sign_in(flags: dict[str, Any]) -> None
 
 @pytest.mark.parametrize(
     "flags",
-    [{"banned": True}, {"locked": True}, {"deprovisioned": True}, {"banned": True, "locked": True}],
-    ids=["banned", "locked", "deprovisioned", "banned-and-locked"],
+    [{"banned": True}, {"deprovisioned": True}, {"banned": True, "locked": True}],
+    ids=["banned", "deprovisioned", "banned-and-locked"],
 )
-def test_a_banned_locked_or_deprovisioned_user_may_not(flags: dict[str, Any]) -> None:
+def test_a_banned_or_deprovisioned_user_may_not(flags: dict[str, Any]) -> None:
     assert directory(Answer(httpx.Response(200, json=user(**flags)))).user_may_sign_in("user_1") is False
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [user(locked=True, lockout_expires_in_seconds=3600), user(locked=None), {**user(), "locked": "later"}],
+    ids=["locked", "lock-unknown", "lock-as-text"],
+)
+def test_a_lock_bars_no_key(answer: dict[str, Any]) -> None:
+    """A lock is not read: it ends no session, and anyone who knows the sign-in identifier can cause one."""
+    assert directory(Answer(httpx.Response(200, json=answer))).user_may_sign_in("user_1") is True
 
 
 def test_a_user_clerk_no_longer_knows_may_not() -> None:
@@ -84,9 +96,7 @@ def test_a_user_clerk_no_longer_knows_may_not() -> None:
         httpx.Response(200, text="not json"),
         httpx.Response(200, json=[user()]),
         httpx.Response(200, json={k: v for k, v in user().items() if k != "banned"}),
-        httpx.Response(200, json={k: v for k, v in user().items() if k != "locked"}),
         httpx.Response(200, json=user(banned="false")),
-        httpx.Response(200, json=user(locked=None)),
         httpx.Response(200, json=user(deprovisioned="yes")),
         httpx.Response(200, json=user("user_2")),  # an answer about somebody else
         httpx.Response(200, json=user(public_metadata={"big": "x" * (1024 * 1024)})),
@@ -101,9 +111,7 @@ def test_a_user_clerk_no_longer_knows_may_not() -> None:
         "not-json",
         "a-list",
         "no-banned",
-        "no-locked",
         "banned-as-text",
-        "locked-null",
         "deprovisioned-as-text",
         "another-user",
         "too-large",

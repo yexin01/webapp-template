@@ -19,7 +19,7 @@ class StaticMembershipDirectory:
         self.available = True
         self.calls = 0
         # pack:api-keys:start
-        self.barred: set[str] = set()  # who may not sign in: banned, locked, deprovisioned or unknown
+        self.barred: set[str] = set()  # barred: banned, deprovisioned or unknown
         self.account_reads = 0
         # pack:api-keys:end
 

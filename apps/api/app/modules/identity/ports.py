@@ -77,7 +77,8 @@ class IdentityVerifier(Protocol):
 class MembershipDirectory(Protocol):
     # pack:api-keys:start
     def user_may_sign_in(self, external_user_id: str) -> bool:
-        """False for a user the provider bars (banned, locked, deprovisioned) or does not know.
+        """False for a user the provider has barred, ending their sessions (banned, deprovisioned), or does not know. A
+        lock, which ends no session, does not count.
 
         Raises ``DependencyUnavailableError`` when the provider cannot be read, or its answer does not say.
         """

@@ -1,9 +1,9 @@
--- Whether Clerk lets a user sign in, as the API last read it (KEY-05, design §16). A session ends with Clerk's session,
--- within about a minute, when the user is banned, locked or deprovisioned; an API key has no session, so a request with
--- one reads the user from Clerk and keeps the answer here no longer than the staleness bound of memberships (DEC-009).
+-- Whether Clerk has barred a user, as the API last read it (KEY-05, design §16). A ban or a deprovisioning revokes a
+-- user's sessions; an API key has no session, so a request with one reads the user from Clerk and keeps the answer here
+-- no longer than the staleness bound of memberships (DEC-009). A lock ends no session, so it bars no key.
 --
 -- sign_in_checked_at is when the read that is kept started (NULL: nothing read since Clerk last reported a change of the
--- user), and sign_in_barred what it said: banned, locked, deprovisioned, or unknown to Clerk. sign_in_generation counts
+-- user), and sign_in_barred what it said: banned, deprovisioned, or unknown to Clerk. sign_in_generation counts
 -- Clerk's user.updated events: each adds one and clears sign_in_checked_at. A read takes the count before it asks Clerk
 -- and keeps its answer only if the count is still the same, so one under way while Clerk reports a ban cannot put back
 -- what was true before, whatever the clocks of the instances say. The worker writes all three, as it writes the

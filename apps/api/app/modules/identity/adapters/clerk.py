@@ -549,13 +549,16 @@ class ClerkMembershipDirectory:
 
     # pack:api-keys:start
     def user_may_sign_in(self, external_user_id: str) -> bool:
-        """``GET /v1/users/{user_id}``: False for a user Clerk marks ``banned``, ``locked`` or ``deprovisioned``, or
-        does not know (a 404 with its error document). An answer that does not say clearly is an outage, never a yes.
+        """``GET /v1/users/{user_id}``: False for a user Clerk marks ``banned`` or ``deprovisioned``, or does not know
+        (a 404 with its error document): those whose sessions Clerk ends. ``locked`` is not read: a lock only stops new
+        sign-ins, and anyone who knows a sign-in identifier can cause one. An answer that does not say clearly is an
+        outage, never a yes.
 
-        Built from Clerk's Backend User object (https://clerk.com/docs/reference/backend/types/backend-user) and its
+        Built from Clerk's Backend User object (https://clerk.com/docs/reference/backend/types/backend-user), its
         Backend API specification, operation ``GetUser``
-        (https://github.com/clerk/openapi-specs/blob/main/bapi/2026-11-18.yml), both read 2026-12-25; never observed
-        against a real instance.
+        (https://github.com/clerk/openapi-specs/blob/main/bapi/2026-11-18.yml), and its pages on banning and locking a
+        user (https://clerk.com/docs/reference/backend/user/ban-user and .../lock-user), all read 2026-12-25; never
+        observed against a real instance.
 
         Its failures open a breaker of its own, so that no read for a key makes a session's membership read fail; the
         membership reads' breaker holds it back too, as a provider that is down does.
@@ -590,7 +593,7 @@ class ClerkMembershipDirectory:
             body = answer.json()
             if not isinstance(body, dict) or body.get("id") != external_user_id:
                 raise ValueError("not the user asked for")
-            flags = (body["banned"], body["locked"], body.get("deprovisioned", False))
+            flags = (body["banned"], body.get("deprovisioned", False))
             if not all(isinstance(flag, bool) for flag in flags):
                 raise ValueError("a restriction that is not true or false")
         except (ValueError, KeyError) as exc:

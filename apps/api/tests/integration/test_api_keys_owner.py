@@ -1,9 +1,10 @@
 """Whether the provider still lets the owner of an API key sign in (KEY-05, T-40).
 
-A ban, a lock or a Directory Sync deprovisioning ends a session with the provider's session, within about a minute. A key
-has no session, so the API reads the owner's state from Clerk and keeps it no longer than the staleness bound of DEC-009
+A ban or a Directory Sync deprovisioning revokes a user's sessions at Clerk. A key has no session, so the API reads the
+owner's state from Clerk and keeps it no longer than the staleness bound of DEC-009
 (``MEMBERSHIP_MAX_STALENESS_SECONDS``, 300 s at most); when nothing that fresh is stored and Clerk cannot be read, the
-key is refused with 503. Evidence: mocked (Clerk, tokens, identity events), local (PostgreSQL).
+key is refused with 503. A lock ends no session, so it bars no key (``tests/unit/test_api_keys_account.py``). Evidence:
+mocked (Clerk, tokens, identity events), local (PostgreSQL).
 """
 
 import threading
@@ -12,9 +13,12 @@ from datetime import timedelta
 
 import pytest
 
+from app.kernel.tenancy import Role
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
+from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_api_keys import (
+    ACME,
     ACME_PROJECTS,
     IN_ACME,
     ON,
@@ -66,12 +70,12 @@ def test_a_user_barred_before_the_key_is_first_used_is_refused_at_once(harness: 
     assert refusal(get(harness, PROJECTS, token)) == unknown_token_refusal(harness)
 
 
-def test_a_locked_user_s_organization_key_is_refused(harness: Harness) -> None:
+def test_a_barred_user_s_organization_key_is_refused(harness: Harness) -> None:
     _, bob = world(harness)
     token = make_key(harness, bob, IN_ACME)["key"]
     assert get(harness, ACME_PROJECTS, token).status_code == 200
 
-    harness.directory.barred.add("user_bob")  # locked: the membership stays as it is
+    harness.directory.barred.add("user_bob")  # banned at Clerk: the membership stays as it is
     harness.clock.advance(seconds=BOUND + 1)
     assert refusal(get(harness, ACME_PROJECTS, token)) == unknown_token_refusal(harness)
 
@@ -143,6 +147,45 @@ def test_concurrent_requests_of_one_user_share_one_read(harness: Harness, monkey
     assert reads == ["user_alice"]
 
 
+@pytest.mark.parametrize(("size", "held_by_keys"), [(8, 6), (3, 2)])
+def test_keys_waiting_for_clerk_never_take_the_reads_kept_for_sessions(
+    make_harness: Make, monkeypatch: pytest.MonkeyPatch, size: int, held_by_keys: int
+) -> None:
+    """Clerk not answering for the owners of keys holds their requests, but of the provider reads in flight a quarter, at
+    least one, stays free: a session whose membership must be read gets its answer."""
+    harness = make_harness({**ON, "clerk_max_concurrent_reads": size})
+    alice, bob = world(harness)
+    keys = [make_key(harness, alice)["key"], make_key(harness, bob)["key"]]
+    harness.directory.set("user_carol", [ExternalMembership(ACME, Role.MEMBER)])
+    carol = harness.login("user_carol")
+    release = threading.Event()
+
+    def hung(external_user_id: str) -> bool:  # Clerk not answering GET /v1/users/{id}
+        assert release.wait(timeout=30)
+        return True
+
+    monkeypatch.setattr(harness.directory, "user_may_sign_in", hung)
+    slots = harness.container.identity.resolver._read_slots
+    answers: list[int] = []
+    requests = [
+        threading.Thread(target=lambda token=token: answers.append(get(harness, PROJECTS, token).status_code))
+        for token in keys
+        for _ in range(7)
+    ]
+    try:
+        for request in requests:
+            request.start()
+        wait_until(lambda: slots.in_use + len(answers) == len(requests), "each key request holds a slot or is refused")
+        held, refused = slots.in_use, set(answers)
+        session = harness.client.get(ACME_PROJECTS, headers=carol)  # carol's membership is not mirrored yet
+    finally:
+        release.set()
+        for request in requests:
+            request.join(timeout=30)
+    assert session.status_code == 200
+    assert (held, refused) == (held_by_keys, {503})
+
+
 def test_the_key_s_limit_comes_before_the_read(make_harness: Make) -> None:
     harness = make_harness({**ON, "api_keys_requests_per_key_per_minute": 1, "membership_max_staleness_seconds": 0})
     alice, _ = world(harness)
@@ -174,6 +217,21 @@ def test_what_a_user_updated_webhook_says_is_not_believed(make_harness: Make) ->
     assert clerk_send(harness, "user.updated", event).status_code == 200
     assert get(harness, PROJECTS, token).status_code == 200  # the directory was read again, and says the user may
     assert harness.directory.account_reads == 2
+
+
+def test_while_keys_are_off_a_user_updated_is_ignored_as_before(make_harness: Make) -> None:
+    harness = make_harness(identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))  # keys off, the default
+    alice, _ = world(harness)
+    assert harness.client.get(PROJECTS, headers=alice).status_code == 200  # alice has a row from here on
+
+    assert clerk_send(harness, "user.updated", {"id": "user_alice"}, msg_id="msg_off").status_code == 200
+
+    assert superuser_query(
+        harness.database_url, "SELECT status FROM app.identity_events WHERE event_id = 'msg_off'"
+    ) == [("ignored",)]
+    assert superuser_query(
+        harness.database_url, "SELECT sign_in_generation FROM app.users WHERE clerk_user_id = 'user_alice'"
+    ) == [(0,)]
 
 
 def report_change(harness: Harness) -> None:
