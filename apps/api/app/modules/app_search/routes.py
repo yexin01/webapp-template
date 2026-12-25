@@ -16,7 +16,8 @@ from typing import Annotated
 import anyio
 from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field
 
 from app.kernel.errors import DependencyUnavailableError
 from app.kernel.http.auth import AuthDeps, requires
@@ -55,7 +56,8 @@ class AppSearchRequest(StrictInput):
         description=f"{MIN_QUERY_LENGTH} to {MAX_QUERY_LENGTH} characters once control characters are removed and "
         "each run of whitespace is one space. Every word must be in a title, in any letter case.",
     )
-    # Their number is checked below: a bound in the schema ("maxItems") is one the contract check cannot compare.
+    # Their number is checked in ``to_search``: a bound in the schema ("maxItems") is one the contract check
+    # cannot compare.
     kinds: list[str] = Field(
         default_factory=list,
         description=f"Only these kinds, at most {MAX_KINDS}; without any, every kind the caller may read. A kind "
@@ -63,23 +65,22 @@ class AppSearchRequest(StrictInput):
     )
     limit: int = Field(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT, description="The most hits of each kind")
 
-    @field_validator("query")
-    @classmethod
-    def _searchable_query(cls, value: str) -> str:
-        query = normalize_query(value)
-        if (problem := query_problem(query)) is not None:
-            raise ValueError(problem)  # the rule, never what was typed
-        return query
-
-    @field_validator("kinds")
-    @classmethod
-    def _kind_words(cls, value: list[str]) -> list[str]:
-        if (problem := kinds_problem(value)) is not None:
-            raise ValueError(problem)
-        return value
-
     def to_search(self) -> Search:
-        return Search(query=self.query, kinds=tuple(self.kinds), limit=self.limit)
+        """The search this body asks for, with its query as it is searched.
+
+        A body that breaks a rule of the domain is refused as any invalid body is (422), field by field. The
+        message is the rule as the search box shows it: never what was typed, and without the prefix that the
+        validation library puts before a validator's own words.
+        """
+        query = normalize_query(self.query)
+        refused = [
+            {"type": f"app_search_{name}", "loc": ("body", name), "msg": problem}
+            for name, problem in (("query", query_problem(query)), ("kinds", kinds_problem(self.kinds)))
+            if problem is not None
+        ]
+        if refused:
+            raise RequestValidationError(refused)
+        return Search(query=query, kinds=tuple(self.kinds), limit=self.limit)
 
 
 class AppSearchHit(BaseModel):
@@ -115,7 +116,8 @@ class AppSearchResponse(BaseModel):
 
 
 def answer(search: AppSearchService, ctx: TenantContext, body: AppSearchRequest) -> AppSearchResponse:
-    return AppSearchResponse(groups=[AppSearchGroup.from_group(g) for g in search.search(ctx, body.to_search())])
+    asked = body.to_search()  # refused here, before the service counts it: a search that breaks a rule costs none
+    return AppSearchResponse(groups=[AppSearchGroup.from_group(g) for g in search.search(ctx, asked)])
 
 
 class Admission:

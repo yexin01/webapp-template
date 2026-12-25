@@ -533,6 +533,13 @@ export const PACKS = [
       // The sources the rag and assistant packs declare; each goes with its pack too.
       "apps/api/tests/integration/test_rag_app_search.py",
       "apps/api/tests/integration/test_assistant_app_search.py",
+      // The button of the header and what opens the box (the header imports no feature), the box and the page.
+      "apps/web/src/ui/app-search-trigger.tsx",
+      "apps/web/src/ui/app-search-trigger.test.tsx",
+      "apps/web/src/ui/app-search-trigger.module.css",
+      "apps/web/src/ui/app-search-trigger.module.css.d.ts",
+      "apps/web/src/features/app-search/",
+      "apps/web/src/app/search/",
     ],
     // The pack's own names, in any spelling, its two routes and its page where a link or a document names it. Never
     // "search" or "find" alone, which every second file uses, never the web search's permission (`websearch:run`,

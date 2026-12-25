@@ -28,6 +28,7 @@ for (const path of [
   "/web-search", // pack:websearch
   "/scrape", // pack:scrape
   "/webhooks", // pack:outgoing-webhooks
+  "/search", // pack:app-search
   "/integrations",
   "/files", // pack:files
 ]) {

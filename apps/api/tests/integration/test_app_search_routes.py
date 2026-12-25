@@ -339,7 +339,30 @@ def test_a_refusal_never_repeats_the_query(harness: Harness) -> None:
     assert SECRET not in refused.text
     [error] = refused.json()["errors"]
     assert error["loc"] == ["body", "query"]
-    assert "2 to 200 characters" in error["msg"]
+    # The rule alone, in the words the search box shows next to its field.
+    assert error["msg"] == "A search has 2 to 200 characters."
+
+
+@pytest.mark.parametrize(
+    ("body", "field", "rule"),
+    [
+        ({"query": "x"}, "query", "A search has 2 to 200 characters."),
+        (
+            {"query": " ".join(f"w{n}" for n in range(MAX_WORDS + 1))},
+            "query",
+            "A search has at most 10 different words.",
+        ),
+        ({"query": "ok", "kinds": ["Projects"]}, "kinds", "A kind is a lower-case word, such as projects."),
+        ({"query": "ok", "kinds": [f"k{n}" for n in range(21)]}, "kinds", "Name at most 20 kinds."),
+    ],
+    ids=["too short", "too many words", "not a kind", "too many kinds"],
+)
+def test_a_refusal_is_the_rule_in_plain_words(harness: Harness, body: dict[str, Any], field: str, rule: str) -> None:
+    """FIND-03, FIND-06: the search box shows this sentence next to its field, so it is the rule and nothing more:
+    no prefix of the validation library, and nothing of what was sent."""
+    refused = harness.client.post(SEARCH, json=body, headers=harness.login("user_alice"))
+    assert refused.status_code == 422
+    assert [(error["loc"], error["msg"]) for error in refused.json()["errors"]] == [(["body", field], rule)]
 
 
 # ------------------------------------------------------------------------------------------------------- the limit
