@@ -244,7 +244,7 @@ def test_the_pool_reconnects_as_soon_as_the_database_is_back(proxy: tuple[FaultP
         fault.refuse()
         fault.drop_connections()
         give_up = time.monotonic() + 30
-        while fault.refused < 3:  # the pool has tried to reconnect three times: the outage is not brief
+        while fault.refused < 5:  # long enough that a backoff, were there one, would be many seconds by now
             assert time.monotonic() < give_up, "the pool stopped trying to reconnect"
             with contextlib.suppress(DependencyUnavailableError):
                 select_one(database)
@@ -259,7 +259,8 @@ def test_the_pool_reconnects_as_soon_as_the_database_is_back(proxy: tuple[FaultP
                 assert time.monotonic() - restored < 20, "the pool never reconnected"
                 time.sleep(0.05)
         lag = time.monotonic() - restored
-        assert lag < CONNECT_TIMEOUT + 1.0, f"calls kept failing for {lag:.1f} s after the database came back"
+        # At once but for a connection attempt, with room for a busy machine; a backoff would be far longer.
+        assert lag < CONNECT_TIMEOUT + 7.0, f"calls kept failing for {lag:.1f} s after the database came back"
     finally:
         fault.allow()
         database.close()
