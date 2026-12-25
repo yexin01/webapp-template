@@ -172,6 +172,9 @@ def test_a_404_that_is_not_clerks_is_an_outage_not_a_user_with_no_memberships(
         httpx.Response(200, json=None),
         httpx.Response(200, json={"total_count": 0}),  # no data: never read as "no memberships"
         httpx.Response(200, json={"data": "x"}),
+        httpx.Response(200, json={"data": ""}),  # nothing to iterate is not "no memberships"
+        httpx.Response(200, json={"data": {}}),
+        httpx.Response(200, json=""),
         httpx.Response(200, json={"data": ["x"]}),
         httpx.Response(200, json={"data": [{"role": "org:admin", "organization": "org_a"}]}),
         httpx.Response(200, json=[membership("org_a"), 7]),

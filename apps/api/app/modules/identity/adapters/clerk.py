@@ -527,6 +527,8 @@ class ClerkMembershipDirectory:
             try:
                 body = response.json()
                 items: Any = body.get("data") if isinstance(body, dict) else body
+                if not isinstance(items, list):  # "" and {} iterate as "no memberships", and every row would go
+                    raise ValueError("no list of memberships")
                 page = [_membership(item) for item in items]
             except (ValueError, TypeError, AttributeError) as exc:
                 # A malformed answer is an outage: never a 500, and never a
