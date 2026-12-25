@@ -61,6 +61,18 @@ describe("content security policy", () => {
     expect(csp).toContain("'unsafe-eval'");
   });
 
+  // pack:sentry:start
+  // The SDK sends to the DSN's own scheme, so the policy must allow that one, not https whatever the DSN says.
+  it.each([
+    ["https://public@o123.ingest.de.sentry.io/456", "https://o123.ingest.de.sentry.io"],
+    ["http://public@127.0.0.1:9000/1", "http://127.0.0.1:9000"],
+    ["https://public@sentry.example.com:443/1", "https://sentry.example.com"],
+  ])("allows the origin the DSN %s names", (sentryDsn, origin) => {
+    const csp = buildContentSecurityPolicy({ clerkPublishableKey: key, sentryDsn, isDev: true });
+    expect(directive(csp, "connect-src")).toContain(origin);
+  });
+  // pack:sentry:end
+
   // pack:posthog:start
   it.each([
     [
