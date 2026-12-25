@@ -369,6 +369,10 @@ REFUSED_ADDRESSES = {
     "an empty query": "https://rerank.internal.example?",
     "a fragment": "https://rerank.internal.example/v1#part",
     "a backslash before a user name": "http://127.0.0.1\\@10.0.0.5:7997",
+    # A host that is no address although it has the shape of one: the client that would be built for it refuses it.
+    "four numbers that are no IPv4 address": "https://10.0.0.256",
+    "an IPv4 address written with zeros": "https://127.000.000.001/v1",
+    "a bracketed host that is no IPv6 address": "https://[v1.::1]",
 }
 
 

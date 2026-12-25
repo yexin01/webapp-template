@@ -139,6 +139,16 @@ def _scheme_and_host(url: str) -> tuple[str, str] | None:
     written = f"[{host}]" if ":" in host else host
     if not host or parts.netloc.lower() != (written if port is None else f"{written}:{port}"):
         return None
+    # A host in brackets is an IPv6 address and one of four numbers an IPv4 one, or the client refuses the address
+    # when it is built. Whether a text parses as an address is the same on every release.
+    labels = host.split(".")
+    try:
+        if ":" in host:
+            ipaddress.IPv6Address(host)
+        elif len(labels) == 4 and all(label.isdigit() for label in labels):
+            ipaddress.IPv4Address(host)
+    except ValueError:
+        return None
     return parts.scheme, host
 
 
