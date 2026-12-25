@@ -202,6 +202,7 @@ NOTHING_TO_SEE = {
     "zero-width joiner": "\u200d",
     "zero-width non-joiner": "\u200c",
     "tag characters": "\U000e0067\U000e0062",
+    "code points of the tag block that are no characters yet": "\U000e0002\U000e001f",
     "several, with spaces between": "\u3164 \u200d\ufe0f",
 }
 

@@ -50,6 +50,15 @@ def test_what_hides_or_reorders_text_is_removed(hidden: str) -> None:
     assert visible(hidden * 3) == ""
 
 
+def test_what_is_removed_is_never_what_a_reader_sees() -> None:
+    """The two answers agree for every code point there is: a rule that asks ``shows_something`` of a name it has not
+    cleaned first, as the rule for a project's name does, gets the answer that the cleaned name would give. The tag
+    block holds code points that are no characters yet and so have no kind to go by."""
+    removed = [code for code in range(0x110000) if visible(chr(code)) == ""]
+    assert {0xE0000, 0xE0002, 0xE001F, 0xE0041, 0xE007F} <= set(removed)
+    assert [f"U+{code:04X}" for code in removed if shows_something(chr(code))] == []
+
+
 @pytest.mark.parametrize("kept", points(KEPT))
 def test_what_borders_a_removed_range_stays(kept: str) -> None:
     assert visible(f"pro{kept}ject") == f"pro{kept}ject"
@@ -165,6 +174,8 @@ UNSEEN = [
     "\u200d \u0301 \u2800",
     "\u3164",
     "\U000e0061",
+    "\U000e0002",  # in the tag block, and no character yet
+    "\U000e0000 \U000e001f",
 ]
 SEEN = ["a", "\u00e9", "e\u0301", "\u0645\u200d", "\u2764\ufe0f", "\u2026", "-", "\u2801", "\u4e2d", "\U0001f3f4"]
 

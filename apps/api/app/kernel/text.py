@@ -115,12 +115,15 @@ def _without_stray_tags(text: str) -> str:
 # pattern without a dot is a symbol that is blank.
 _SHOWS_NOTHING = frozenset({"Cc", "Cf", "Mn", "Me", "Zs", "Zl", "Zp"})
 _BLANK_PATTERN = "\u2800"
+# What ``visible`` takes out, the tags among it: of a flag that keeps its tags, the black flag before them is what is
+# seen. Some of it has no kind to go by, being no character yet.
+_NEVER_SEEN = frozenset(HIDING) | frozenset(_BLANK)
 
 
 def shows_something(text: str) -> bool:
     """Whether a reader sees anything of ``text``: a letter, a digit, a sign. A text of spaces, of what ``visible``
     takes out, and of what it keeps for the letters that need it (a joiner, a selector, an accent) shows nothing."""
     return any(
-        char != _BLANK_PATTERN and ord(char) not in _REMOVED and unicodedata.category(char) not in _SHOWS_NOTHING
+        char != _BLANK_PATTERN and ord(char) not in _NEVER_SEEN and unicodedata.category(char) not in _SHOWS_NOTHING
         for char in text
     )
