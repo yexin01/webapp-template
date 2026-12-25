@@ -70,6 +70,7 @@ from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.files.module import FilesModule, build_files  # pack:files
 from app.modules.identity.module import IdentityModule, build_identity
+from app.modules.import_export.module import ImportExportModule, build_import_export  # pack:import-export
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
@@ -116,6 +117,7 @@ class Container:
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     app_search: AppSearchModule  # pack:app-search
+    import_export: ImportExportModule  # pack:import-export
     closers: list[Callable[[], None]] = field(default_factory=list)
 
     def module_contributions(self) -> list[Contribution]:
@@ -441,6 +443,11 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # module is built.
     app_search = built.add(build_app_search(settings, kernel, identity.auth, overrides))
     # pack:app-search:end
+    # pack:import-export:start
+    # It writes and reads the files of every module's rows, those built after it too: their formats are registered
+    # below, once every module is built.
+    import_export = built.add(build_import_export(settings, kernel, identity.auth))
+    # pack:import-export:end
     container = Container(
         settings=settings,
         kernel=kernel,
@@ -460,6 +467,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         app_search=app_search,  # pack:app-search
+        import_export=import_export,  # pack:import-export
         closers=closers,
     )
     built.container = container  # from here on, the container closes what composition opened
@@ -476,6 +484,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         analytics_events.register(contribution.analytics_events)
         notice_kinds.register(contribution.notice_kinds)
         app_search.sources.register(contribution.search_sources)  # pack:app-search
+        import_export.formats.register(contribution.row_formats)  # pack:import-export
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:
@@ -530,6 +539,14 @@ def declarations(contributions: Iterable[Contribution]) -> list[tuple[str, Permi
         # pack:app-search:start
         found += [(f"search source {source.kind!r}", source.permission) for source in contribution.search_sources]
         # pack:app-search:end
+        # pack:import-export:start
+        found += [
+            (f"row format {declared.kind!r}", permission)
+            for declared in contribution.row_formats
+            for permission in (declared.read_permission, declared.create_permission)
+            if permission is not None
+        ]
+        # pack:import-export:end
     return found
 
 

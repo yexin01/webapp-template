@@ -30,6 +30,7 @@ from app.kernel.model_tools import ModelTool  # pack:assistant
 from app.kernel.notices import NoticeKind, NoticeKinds, Notifier
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
+from app.kernel.row_formats import RowFormat  # pack:import-export
 from app.kernel.search_sources import SearchSource  # pack:app-search
 
 R = TypeVar("R")
@@ -136,6 +137,11 @@ class Contribution:
     # the app_search module asks each one the caller may read (``app.kernel.search_sources``).
     search_sources: list[SearchSource] = field(default_factory=list)
     # pack:app-search:end
+    # pack:import-export:start
+    # How the module's rows are written to a CSV file and read back (CSV-01). Startup checks them, and the
+    # import_export module serves each one to the callers who may read or create its rows (``app.kernel.row_formats``).
+    row_formats: list[RowFormat] = field(default_factory=list)
+    # pack:import-export:end
 
 
 class Overrides(Mapping[str, Any]):

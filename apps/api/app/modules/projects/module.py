@@ -38,5 +38,6 @@ def build_projects(kernel: Kernel, auth: AuthDeps) -> ProjectsModule:
         public_events=[PublicEvent("project.created", "A project was created.", ProjectCreated, data=("project_id",))],
         # pack:outgoing-webhooks:end
         search_sources=[service.search_source()],  # pack:app-search
+        row_formats=[service.row_format()],  # pack:import-export
     )
     return ProjectsModule(service, contribution)
