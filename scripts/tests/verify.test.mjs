@@ -632,6 +632,16 @@ test("the API's interpreter is asked of the project's own environment", () => {
   assert.equal(apiPython(repo, answer(null, null)), null);
 });
 
+test("the run's page names the tests that failed under the step they failed in", () => {
+  const results = [
+    { id: "api-tests", job: "api", status: FAIL, ms: 1000, detail: "exit 1; 2 failed", failed: ["tests/unit/test_a.py::test_b", "tests/unit/test_a.py::test_c"] },
+    { id: "api-types", job: "api", status: FAIL, ms: 1000, detail: "exit 1" },
+  ];
+  const page = renderMarkdownSummary({ results, meta: meta(), options: options(), totalMs: 2000 });
+  assert.ok(page.endsWith("\n**api-tests** failed:\n\n```text\ntests/unit/test_a.py::test_b\ntests/unit/test_a.py::test_c\n```\n"), page);
+  assert.doesNotMatch(page, /\*\*api-types\*\*/);
+});
+
 function gitScratch(t) {
   const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "verify-gather-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

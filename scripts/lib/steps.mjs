@@ -4,6 +4,7 @@
  * output streams are parameters, so the orchestration is tested without running anything.
  */
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 export const PASS = "PASS";
 export const FAIL = "FAIL";
@@ -38,9 +39,56 @@ export class Tail {
   }
 }
 
+// What a runner prints for one thing that failed. Each pattern keeps the name alone: pytest's message after " - " and
+// every other line quote values, and a run's public summary must not.
+const FAILED_NAMES = [
+  /^(?:FAILED|ERROR) (tests\/[^\s[]+(?:\[.*?\])?)(?= - |$)/, // pytest's short summary
+  /^\s*FAIL\s+(?:\|[^|]+\|\s+)?(\S.*\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+| \[ .+ \])?)\s*$/, // vitest
+  /^\s+\d+\) (\[[\w-]+\] › .+?)[\s─]*$/, // Playwright's list of failures
+  /^\s*✖ (?!failing tests:)(.+?)(?: \([\d.]+ms\))?\s*$/, // node --test
+  /^FAIL (?!against )(.+?)\s*$/, // the checks of scripts/test-supabase-image.mjs
+  /^([\w-]+: .+?): FAIL \(/, // the gates of scripts/test-compose.mjs
+];
+
+// Test names come from this repository's source. A parameter id can still spell a value, so anything shaped like a
+// credential is masked (the user part of a URL, provider keys, tokens), and in a parameter id any long opaque string.
+const SECRET_SHAPES =
+  /(?<=:\/\/)[^/\s@]+(?=@)|\b(?:sk|rk|pk)_(?:live|test)_\w+|\bwhsec_[\w+/=]+|\bsk-[\w-]{16,}|\bre_\w{16,}|\bgh[pousr]_\w{20,}|\bAKIA[0-9A-Z]{16}\b|\beyJ[\w-]{8,}\.[\w-]+\.[\w-]+/g;
+const OPAQUE = /(?=[A-Za-z+/_-]*\d)[A-Za-z0-9+/_=-]{32,}/g;
+const masked = (name) => name.replace(SECRET_SHAPES, "***").replace(/\[.*\]/, (parameters) => parameters.replace(OPAQUE, "***"));
+
+const FAILED_NAMES_KEPT = 30;
+
+/** The names of what failed, collected from a command's output line by line, masked and bounded. */
+export class Failures {
+  #names = new Set();
+  #more = 0;
+  line(text) {
+    const printable = plainText(text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029`]/g, " ");
+    for (const pattern of FAILED_NAMES) {
+      const found = pattern.exec(printable);
+      if (!found) continue;
+      const name = masked(found[1]).slice(0, 200);
+      if (this.#names.has(name)) return;
+      if (this.#names.size < FAILED_NAMES_KEPT) this.#names.add(name);
+      else this.#more += 1;
+      return;
+    }
+  }
+  names() {
+    return this.#more ? [...this.#names, `and ${this.#more} more`] : [...this.#names];
+  }
+}
+
+/** The names under a heading, as Markdown for a run's summary; in a code block, so nothing in a name is rendered. */
+export function renderFailures(label, names) {
+  return ["", `**${label.replace(/[*`\r\n]/g, " ")}** failed:`, "", "```text", ...names, "```", ""].join("\n");
+}
+
 /**
- * Runs one command, streaming its output, and resolves (never rejects) with how it ended.
- * @returns {Promise<{code: number | null, signal: string | null, missing: boolean, tail: string[]}>}
+ * Runs one command, streaming its output, and resolves (never rejects) with how it ended. `failed` names what the
+ * output says failed, when it names anything.
+ * @returns {Promise<{code: number | null, signal: string | null, missing: boolean, tail: string[], failed?: string[]}>}
  */
 export function runCommand({ command, args, cwd, env, stdout = process.stdout, stderr = process.stderr, spawnImpl = spawn }) {
   return new Promise((resolve) => {
@@ -52,14 +100,32 @@ export function runCommand({ command, args, cwd, env, stdout = process.stdout, s
       resolve({ code: null, signal: null, missing: error.code === "ENOENT", tail: [String(error.message)] });
       return;
     }
-    const forward = (stream) => (chunk) => {
-      stream.write(chunk);
-      tail.push(chunk.toString());
+    const failures = new Failures();
+    const flushes = [];
+    // The bytes are passed on as they come; the copy read here is decoded across chunk boundaries (the marks a runner
+    // prints are several bytes long) and cut into lines per stream.
+    const forward = (stream) => {
+      const decoder = new StringDecoder("utf8");
+      let partial = "";
+      flushes.push(() => partial && failures.line(partial));
+      return (chunk) => {
+        stream.write(chunk);
+        const text = decoder.write(Buffer.from(chunk));
+        tail.push(text);
+        const lines = (partial + text).split(/\r?\n/);
+        partial = lines.pop() ?? "";
+        lines.forEach((line) => failures.line(line));
+      };
     };
     child.stdout?.on("data", forward(stdout));
     child.stderr?.on("data", forward(stderr));
-    child.on("error", (error) => resolve({ code: null, signal: null, missing: error.code === "ENOENT", tail: [...tail.lines(), String(error.message)] }));
-    child.on("close", (code, signal) => resolve({ code, signal, missing: false, tail: tail.lines() }));
+    const ended = (outcome) => {
+      flushes.forEach((flush) => flush());
+      const failed = failures.names();
+      resolve({ ...outcome, ...(failed.length ? { failed } : {}) });
+    };
+    child.on("error", (error) => ended({ code: null, signal: null, missing: error.code === "ENOENT", tail: [...tail.lines(), String(error.message)] }));
+    child.on("close", (code, signal) => ended({ code, signal, missing: false, tail: tail.lines() }));
   });
 }
 
@@ -150,7 +216,8 @@ export function renderTable(header, rows) {
 export const annotations = {
   group: (title) => `::group::${title}`,
   endGroup: () => "::endgroup::",
-  error: (title, message) => `::error title=${title.replaceAll(/[:,\r\n]/g, " ")}::${message.replaceAll(/\r?\n/g, " ")}`,
+  // GitHub reads %25, %0D and %0A in a command as %, CR and LF, so a % of the text is written %25.
+  error: (title, message) => `::error title=${title.replaceAll(/[:,\r\n]/g, " ").replaceAll("%", "%25")}::${message.replaceAll("%", "%25").replaceAll(/\r?\n/g, " ")}`,
 };
 
 /**
@@ -189,11 +256,14 @@ export async function runSteps(steps, { keepGoing = false, now = Date.now, log =
           ? `killed by ${outcome.signal}`
           : `exit ${outcome.code}${step.summarize?.(outcome.tail ?? []) ? `; ${step.summarize(outcome.tail ?? [])}` : ""}`;
     if (ci) log(annotations.endGroup());
+    const names = ok ? [] : (outcome.failed ?? []);
     if (!ok) {
       failed = true;
-      log(ci ? annotations.error(step.label, `failed: ${detail}`) : `verify: ${step.label} FAILED (${detail})`);
+      // The annotation is the part of a failed run anyone can read without signing in, so it names what failed.
+      const named = names.length ? `: ${names.slice(0, 5).join(", ")}` : "";
+      log(ci ? annotations.error(step.label, `failed: ${detail}${named}`) : `verify: ${step.label} FAILED (${detail})`);
     }
-    results.push({ id: step.id, label: step.label, status: ok ? PASS : FAIL, ms, detail });
+    results.push({ id: step.id, label: step.label, status: ok ? PASS : FAIL, ms, detail, ...(names.length ? { failed: names } : {}) });
   }
   return results;
 }

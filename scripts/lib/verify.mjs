@@ -18,7 +18,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { findScanner } from "../check-secret-scan.mjs";
-import { FAIL, NOT_RUN, PASS, SKIPPED, formatDuration, ranNothing, renderTable, runCommand, runSteps, summarizeOutput } from "./steps.mjs";
+import { FAIL, NOT_RUN, PASS, SKIPPED, formatDuration, ranNothing, renderFailures, renderTable, runCommand, runSteps, summarizeOutput } from "./steps.mjs";
 import { gitRepositoryProblem, untrackedFilesProblem } from "./tracked-copy.mjs";
 
 export const JOBS = ["api", "web", "secrets", "supabase"];
@@ -583,6 +583,7 @@ export function renderMarkdownSummary({ results, meta, options, totalMs }) {
     ...summaryRows(results).map(row),
     "",
     ...verdictLines({ results, options, totalMs }).flatMap((line) => [line, ""]),
+    ...results.filter((result) => result.failed).map((result) => renderFailures(result.id, result.failed)),
   ].join("\n");
 }
 
