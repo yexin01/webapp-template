@@ -88,18 +88,27 @@ def _dsn_password(match: re.Match[str]) -> str:
     return match[1] + REDACTED + (word[max(across) :] if across else f"@{rest}")
 
 
+# The shapes of keys, each replaced whole. apps/web/src/lib/redact.ts lists the same ones (``KEY_SHAPES``), and its
+# test reads this list. A shape begins at a word boundary of ASCII (they are compiled with ``re.ASCII``), as
+# JavaScript's does: a key begins where no ASCII letter, digit or underscore stands before it. With Python's own
+# boundary, a key written straight after a letter of another script ("密钥sk_live_…", as a sentence without spaces
+# has it) was part of that word, and stayed.
+_KEY_SHAPES = (
+    r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}",  # Clerk's keys and keys of their shape
+    r"\bwhsec_[A-Za-z0-9+/=]{6,}",  # webhook secrets
+    r"\bsk-[A-Za-z0-9_-]{10,}",  # the sk- key shape several providers use
+    # The other keys the secret scanner knows (.gitleaks.toml), and those of the template's providers.
+    r"\bsb_secret_[A-Za-z0-9_-]{20,}|\bsbp_[0-9a-fA-F]{40}",  # Supabase
+    r"\bre_(?:[A-Za-z0-9]{6,12}_[A-Za-z0-9]{20,}|[A-Za-z0-9]{30,})",  # pack:resend
+    r"\bph[xs]_[A-Za-z0-9]{30,}",  # pack:posthog
+    r"\bAIza[A-Za-z0-9_-]{35}",  # pack:llm
+    r"\btvly-[A-Za-z0-9_-]{16,}",  # pack:websearch
+    r"\bfc-[A-Za-z0-9]{24,}",  # pack:scrape
+)
+
 # Each pattern runs in linear time: no long run of characters is rescanned from every position in it.
 _PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
-    (re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}"), REDACTED),  # Clerk's keys and keys of their shape
-    (re.compile(r"\bwhsec_[A-Za-z0-9+/=]{6,}"), REDACTED),  # webhook secrets
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}"), REDACTED),  # the sk- key shape several providers use
-    # The other keys the secret scanner knows (.gitleaks.toml), and those of the template's providers.
-    (re.compile(r"\bsb_secret_[A-Za-z0-9_-]{20,}|\bsbp_[0-9a-fA-F]{40}"), REDACTED),  # Supabase
-    (re.compile(r"\bre_(?:[A-Za-z0-9]{6,12}_[A-Za-z0-9]{20,}|[A-Za-z0-9]{30,})"), REDACTED),  # pack:resend
-    (re.compile(r"\bph[xs]_[A-Za-z0-9]{30,}"), REDACTED),  # pack:posthog
-    (re.compile(r"\bAIza[A-Za-z0-9_-]{35}"), REDACTED),  # pack:llm
-    (re.compile(r"\btvly-[A-Za-z0-9_-]{16,}"), REDACTED),  # pack:websearch
-    (re.compile(r"\bfc-[A-Za-z0-9]{24,}"), REDACTED),  # pack:scrape
+    *((re.compile(shape, re.ASCII), REDACTED) for shape in _KEY_SHAPES),
     # A JWT ([\w-] is [A-Za-z0-9_-]): tried once per run of token characters, from its first "eyJ".
     (
         re.compile(
@@ -107,7 +116,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], .
         ),
         rf"\g<1>{REDACTED}",
     ),
-    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"), REDACTED),
+    # The same boundary, written out: the blank after the word may be one of any script.
+    (re.compile(r"(?i)(?<![A-Za-z0-9_])bearer\s+[A-Za-z0-9._~+/=-]{8,}"), REDACTED),
     # A DSN password goes before email addresses, which would take its tail and leave its start ("Abc$" of
     # "Abc$123xyz@db.example.com"). Each match takes the rest of its word, so none is rescanned.
     (re.compile(r"(?i)(postgres(?:ql)?://[^:/\s]+:)(\S+)"), _dsn_password),

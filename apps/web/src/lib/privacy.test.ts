@@ -42,10 +42,14 @@ const API_QUERY_PARAMETERS: string[] = (() => {
   return list ? alternatives(list).filter((name) => !name.includes("[")) : [];
 })();
 
-/** The API's patterns for keys: those written as one line that replaces the whole match. */
-const API_KEY_SHAPES: string[] = [
-  ...API_REDACTION.matchAll(/\(re\.compile\(r"(\\b[^"]*)"\), REDACTED\)/g),
-].map((match) => match[1] ?? "");
+/**
+ * The API's patterns for keys: the sources in `_KEY_SHAPES` of its redaction.py. It compiles them with ASCII word
+ * boundaries, as JavaScript's are, and its own tests hold that.
+ */
+const API_KEY_SHAPES: string[] = (() => {
+  const list = /_KEY_SHAPES = \(([\s\S]*?)\n\)/.exec(API_REDACTION)?.[1] ?? "";
+  return [...list.matchAll(/r"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1] ?? "");
+})();
 
 describe("analytics allowlist", () => {
   it("drops properties that are not allowlisted for the event", () => {
@@ -74,6 +78,13 @@ describe("redaction", () => {
     "person@example.com",
   ])("removes %s", (secret) => {
     expect(redactText(`value ${secret} end`)).not.toContain(secret);
+  });
+
+  // A sentence without spaces between its words, as Chinese has: the key is glued to the word before it.
+  it("removes a key written straight after a letter of another script, as the API does", () => {
+    const key = "sk_" + "live_CANARY1234567890";
+    expect(redactText(`\u5bc6\u94a5${key} \u65e0\u6548`)).toBe("\u5bc6\u94a5[REDACTED] \u65e0\u6548");
+    expect(redactText(`\u6388\u6743Bearer abcdefghijklmnop`)).toBe("\u6388\u6743[REDACTED]");
   });
 
   it("removes token query parameters and strips URLs", () => {

@@ -187,6 +187,20 @@ class TestPatterns:
     # pack:sentry:end
 
 
+# Written in two halves, so that no scanner takes a synthetic value for a key.
+KEYS_OF_ANY_APP = ["sk_" + "live_CANARY1234567890", "whsec_" + "CANARY1234567890", "sk-" + "proj-CANARY_1234567890"]
+PROVIDER_KEYS = [
+    "sb_secret_" + "CANARY0123456789abcdefgh",
+    "sbp_" + "0123456789abcdef0123456789abcdef01234567",
+    "re_" + "CANARY12_CANARY0123456789abcdefgh",  # pack:resend
+    "phx_" + "CANARY0123456789abcdefghijklmnop",  # pack:posthog
+    "phs_" + "CANARY0123456789abcdefghijklmnop",  # pack:posthog
+    "AIza" + "SyCANARY0123456789abcdefghijklmnopq",  # pack:llm
+    "tvly-" + "CANARY0123456789abcdefgh",  # pack:websearch
+    "fc-" + "CANARY0123456789abcdefghijklmnop",  # pack:scrape
+]
+
+
 class TestSecretsInAddressesAndHeaders:
     """A signed storage address is a capability: whoever reads it may fetch or replace the object until it expires."""
 
@@ -214,22 +228,21 @@ class TestSecretsInAddressesAndHeaders:
     def test_other_credentials_in_a_query_or_a_fragment_are_redacted(self, text: str) -> None:
         assert "CANARY" not in redact_text(text)
 
-    @pytest.mark.parametrize(
-        "key",
-        [
-            # Written in two halves, so that no scanner takes a synthetic value for a key.
-            "sb_secret_" + "CANARY0123456789abcdefgh",
-            "sbp_" + "0123456789abcdef0123456789abcdef01234567",
-            "re_" + "CANARY12_CANARY0123456789abcdefgh",  # pack:resend
-            "phx_" + "CANARY0123456789abcdefghijklmnop",  # pack:posthog
-            "phs_" + "CANARY0123456789abcdefghijklmnop",  # pack:posthog
-            "AIza" + "SyCANARY0123456789abcdefghijklmnopq",  # pack:llm
-            "tvly-" + "CANARY0123456789abcdefgh",  # pack:websearch
-            "fc-" + "CANARY0123456789abcdefghijklmnop",  # pack:scrape
-        ],
-    )
+    @pytest.mark.parametrize("key", PROVIDER_KEYS)
     def test_a_key_of_a_provider_of_the_template_is_redacted(self, key: str) -> None:
         assert redact_text(f"refused {key} now") == f"refused {REDACTED} now"
+
+    @pytest.mark.parametrize("key", [*KEYS_OF_ANY_APP, *PROVIDER_KEYS, "Bearer abcdefghijklmnop"])
+    @pytest.mark.parametrize("before", ["\u5bc6\u94a5", "cl\u00e9", "\u043a\u043b\u044e\u0447", "\ud0a4", "\uff11"])
+    def test_a_key_written_straight_after_a_letter_of_another_script_is_redacted(self, before: str, key: str) -> None:
+        """Chinese, Japanese and Korean put no space between words, so a message there has the key glued to the word
+        before it. A key begins where no ASCII letter, digit or underscore stands before it, as in the web app's copy
+        of these patterns (a word boundary of JavaScript): a letter of another script hides no key."""
+        assert redact_text(f"{before}{key} \u65e0\u6548") == f"{before}{REDACTED} \u65e0\u6548"
+
+    @pytest.mark.parametrize("key", [*KEYS_OF_ANY_APP, *PROVIDER_KEYS])
+    def test_what_stands_after_an_ascii_letter_is_part_of_a_longer_word(self, key: str) -> None:
+        assert redact_text(f"x{key}") == f"x{key}"
 
     @pytest.mark.parametrize(
         "text",
