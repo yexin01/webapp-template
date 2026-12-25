@@ -7,7 +7,15 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, SecretStr
 
-from app.kernel.infrastructure.config import AppEnv, CoreSettings, Mode, may_be_sent, mode_problems, secret
+from app.kernel.infrastructure.config import (
+    AppEnv,
+    CoreSettings,
+    Mode,
+    key_problems,
+    may_be_sent,
+    mode_problems,
+    secret,
+)
 from app.kernel.infrastructure.reservations import Reservation
 
 
@@ -79,9 +87,7 @@ def rerank_problems(s: RerankSettings, core: CoreSettings) -> list[str]:
             problems.append("RERANK_API_KEY is required when RERANK_MODE is sandbox or live")
         if not s.rerank_base_url and compatible:
             problems.append("RERANK_BASE_URL is required when RERANK_PROVIDER is compatible")
-    # A key goes in a header: a space or a line break would be refused there, with the key in the error.
-    if not all("!" <= char <= "~" for char in key):
-        problems.append("RERANK_API_KEY must be printable ASCII without spaces or line breaks")
+    problems += key_problems("RERANK_API_KEY", key)
     # Neither value is repeated: an address can hold a key of its own.
     development = core.app_env in (AppEnv.LOCAL, AppEnv.TEST)
     if s.rerank_base_url and not may_be_sent(s.rerank_base_url, plain_http=development):

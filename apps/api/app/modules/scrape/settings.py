@@ -7,7 +7,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, SecretStr
 
-from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
+from app.kernel.infrastructure.config import CoreSettings, Mode, key_problems, mode_problems, secret
 from app.kernel.infrastructure.reservations import Reservation
 
 # What a site sees: "Name/1.0", printable ASCII. The part before "/" is the name robots.txt rules are matched by.
@@ -52,10 +52,7 @@ def scrape_problems(s: ScrapeSettings, core: CoreSettings) -> list[str]:
         problems.append(
             "SCRAPE_API_KEY is required when SCRAPE_PROVIDER is firecrawl and SCRAPE_MODE is sandbox or live"
         )
-    # A key goes in a header: a space or a line break would be refused there.
-    elif not all("!" <= c <= "~" for c in key):
-        problems.append("SCRAPE_API_KEY must be printable ASCII without spaces or line breaks")
-    return problems
+    return problems + key_problems("SCRAPE_API_KEY", key)
 
 
 def scrape_reservations(s: ScrapeSettings) -> list[Reservation]:

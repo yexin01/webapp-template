@@ -7,7 +7,15 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, SecretStr
 
-from app.kernel.infrastructure.config import AppEnv, CoreSettings, Mode, may_be_sent, mode_problems, secret
+from app.kernel.infrastructure.config import (
+    AppEnv,
+    CoreSettings,
+    Mode,
+    key_problems,
+    may_be_sent,
+    mode_problems,
+    secret,
+)
 from app.kernel.infrastructure.reservations import Reservation
 
 
@@ -158,10 +166,7 @@ def _embedding_problems(s: LLMSettings, core: CoreSettings) -> list[str]:
 
 def _reach_problems(key_name: str, key: SecretStr | None, url_name: str, url: str | None, app_env: AppEnv) -> list[str]:
     """What is wrong with a key and an address a call would use; neither value is repeated."""
-    problems = []
-    # A key with other characters cannot be written into a header: every call would fail.
-    if key is not None and not all("!" <= char <= "~" for char in secret(key)):
-        problems.append(f"{key_name} must be printable ASCII without spaces")
+    problems = key_problems(key_name, secret(key))
     if url and not may_be_sent(url, plain_http=app_env in (AppEnv.LOCAL, AppEnv.TEST)):
         problems.append(
             f"{url_name} must be an https URL without credentials, query or fragment; http is accepted only to a "

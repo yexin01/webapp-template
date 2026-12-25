@@ -89,6 +89,15 @@ def secret(value: SecretStr | None) -> str:
     return value.get_secret_value() if value is not None else ""
 
 
+def key_problems(name: str, key: str) -> list[str]:
+    """What is wrong with a secret that goes into a request's header or signature, ``name`` being its setting: a space,
+    a line break or another character that is not printable ASCII is refused there, with the key in the error, or makes
+    every signature wrong. The problem does not repeat the key."""
+    if all("!" <= char <= "~" for char in key):
+        return []
+    return [f"{name} must be printable ASCII without spaces or line breaks"]
+
+
 def database_url_invalid(name: str) -> str:
     """The text for a URL that fails in a way nothing more specific can be said about, without quoting any of it.
 

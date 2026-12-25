@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, SecretStr
 from app.kernel.infrastructure.config import (
     CoreSettings,
     Mode,
+    key_problems,
     may_be_sent,
     mode_problems,
     scheme_and_host,
@@ -75,10 +76,8 @@ def files_problems(s: FilesSettings, core: CoreSettings) -> list[str]:
         problems.append("FILES_S3_REGION must be a region name such as auto or eu-central-1")
     if (key := secret(s.files_s3_access_key_id)) and not _ACCESS_KEY.fullmatch(key):
         problems.append("FILES_S3_ACCESS_KEY_ID must be an access key ID, without spaces or slashes")
-    # It is never sent, but a pasted space or line break would make every signature wrong.
-    if not all("!" <= c <= "~" for c in secret(s.files_s3_secret_access_key)):
-        problems.append("FILES_S3_SECRET_ACCESS_KEY must be printable ASCII without spaces or line breaks")
-    return problems
+    # It is never sent, but it signs every request.
+    return problems + key_problems("FILES_S3_SECRET_ACCESS_KEY", secret(s.files_s3_secret_access_key))
 
 
 def files_reservations(s: FilesSettings) -> list[Reservation]:

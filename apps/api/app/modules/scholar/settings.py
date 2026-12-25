@@ -8,7 +8,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, SecretStr
 
-from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
+from app.kernel.infrastructure.config import CoreSettings, Mode, key_problems, mode_problems, secret
 from app.kernel.infrastructure.reservations import Reservation
 
 
@@ -48,9 +48,8 @@ def scholar_problems(s: ScholarSettings, core: CoreSettings) -> list[str]:
     know. In production the chosen index needs what makes its allowance the application's own."""
     problems = mode_problems("SCHOLAR_MODE", s.scholar_mode, core.app_env)
     key, address = secret(s.scholar_api_key), secret(s.scholar_contact_email)
-    # Both go in a header: a space or a line break would be refused there, with the value in the error.
-    if not all("!" <= c <= "~" for c in key):
-        problems.append("SCHOLAR_API_KEY must be printable ASCII without spaces or line breaks")
+    problems += key_problems("SCHOLAR_API_KEY", key)
+    # The address goes in a header too: a space or a line break would be refused there, with it in the error.
     if address and not (len(address) <= _MAX_ADDRESS_LENGTH and _ADDRESS.fullmatch(address)):
         problems.append("SCHOLAR_CONTACT_EMAIL must be one email address, such as ops@example.com")
     if s.scholar_mode is Mode.LIVE:

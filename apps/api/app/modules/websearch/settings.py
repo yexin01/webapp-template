@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, SecretStr
 
-from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
+from app.kernel.infrastructure.config import CoreSettings, Mode, key_problems, mode_problems, secret
 from app.kernel.infrastructure.reservations import Reservation
 
 
@@ -35,10 +35,7 @@ def websearch_problems(s: WebSearchSettings, core: CoreSettings) -> list[str]:
     key = secret(s.websearch_api_key)
     if s.websearch_mode in (Mode.SANDBOX, Mode.LIVE) and not key:
         problems.append("WEBSEARCH_API_KEY is required when WEBSEARCH_MODE is sandbox or live")
-    # A key goes in a header: a space or a line break would be refused there, with the key in the error.
-    elif not all("!" <= c <= "~" for c in key):
-        problems.append("WEBSEARCH_API_KEY must be printable ASCII without spaces or line breaks")
-    return problems
+    return problems + key_problems("WEBSEARCH_API_KEY", key)
 
 
 def websearch_reservations(s: WebSearchSettings) -> list[Reservation]:
