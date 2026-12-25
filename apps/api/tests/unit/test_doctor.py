@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import io
 import os
+import platform
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -343,7 +345,9 @@ def test_the_evidence_block_follows_spec_section_20_and_labels_by_mode() -> None
     )
     assert "| Date | 2026-10-30 |" in block
     assert "| Commit | abc1234 |" in block
-    assert "| Environment | APP_ENV=test |" in block
+    # The interpreter the probes ran on: CI pins a patch release, an adopter's machine and a deployment do not.
+    python = f"API Python {sys.version.split()[0]} ({platform.python_implementation()}, {sys.platform})"
+    assert f"| Environment | APP_ENV=test; {python} |" in block
     assert "| Test events sent | none" in block
     assert "| Billing | mocked | SKIPPED | NOT VERIFIED |" in block  # pack:stripe
     assert "| Database | local | PASS | PASS |" in block
