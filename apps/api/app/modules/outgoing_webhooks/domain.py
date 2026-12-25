@@ -37,12 +37,17 @@ DELIVERY_RETENTION = timedelta(days=30)
 DELIVERY_TIMEOUT_SECONDS = 10.0
 # An endpoint that did not answer is sent nothing of the server's own accord for PAUSE. One that answered, but took
 # longer than SLOW_ANSWER_SECONDS to, rests REST_PER_SECOND times as long as it took, whatever it said: it holds at
-# most a quarter of the time of the places it takes. A quicker answer ends either wait, and so does another address.
+# most a quarter of the time of the places it takes. One that answered that it wants less (THROTTLE_STATUSES) rests
+# LONGEST_REST: without that, every delivery waiting for it is sent against its limit and spends an attempt there. A
+# quicker answer of any other kind ends each wait, and so does another address.
 PAUSE = timedelta(minutes=5)
 SLOW_ANSWER_SECONDS = 1.0
 REST_PER_SECOND = 3
 # No rest after an answer is longer than this: no attempt takes longer than the time limit.
 LONGEST_REST = timedelta(seconds=REST_PER_SECOND * DELIVERY_TIMEOUT_SECONDS)
+# The statuses with which the Standard Webhooks specification asks a sender to throttle: a limit of the receiver's was
+# met, or a server in front of it is under load.
+THROTTLE_STATUSES = frozenset({429, 502, 504})
 # A delivery that has not arrived this long after it was made, or last asked for again, is given up at its next round,
 # so that one that waits for its turn behind an endpoint left alone does not wait for ever.
 GIVE_UP_AFTER = timedelta(hours=72)
@@ -270,6 +275,8 @@ def rest_after(status: int | None, took: float) -> timedelta | None:
     got no answer); None when it is not."""
     if status is None:
         return PAUSE
+    if status in THROTTLE_STATUSES:
+        return LONGEST_REST
     if took > SLOW_ANSWER_SECONDS:
         return min(timedelta(seconds=REST_PER_SECOND * took), LONGEST_REST)
     return None
