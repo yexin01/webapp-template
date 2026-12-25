@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission
@@ -131,3 +131,24 @@ class Change:
     @property
     def changed(self) -> bool:
         return self.before != self.after
+
+
+def listing_lines(listing: FlagListing) -> list[str]:
+    """What ``python -m app.cli flags list`` prints for one key: the flag, then each of its rules, times in UTC."""
+    flag = listing.flag
+    if flag is None:
+        head = f"{listing.key}  undeclared  its rules are ignored"
+    else:
+        default, public = "on" if flag.default else "off", "yes" if flag.public else "no"
+        head = f"{listing.key}  flag  default={default}  public={public}  {' '.join(flag.description.split())}"
+    return [head] + [
+        f"{listing.key}  {stored.subject}  {describe(stored.rule)}  "
+        f"set={stored.set_at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"
+        for stored in listing.rules
+    ]
+
+
+def change_line(change: Change) -> str:
+    """What ``flags set`` and ``flags clear`` print: the rule's value before and after."""
+    told = f"{change.before} -> {change.after}" if change.changed else f"unchanged: {change.after}"
+    return f"{change.key}  {change.subject}  {told}"
