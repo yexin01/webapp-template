@@ -227,6 +227,19 @@ test("sections are ## headings matched without regard to case; a fence or a deep
   assert.equal(spec.edgeCases.length, 2);
 });
 
+test("a heading loses a closing run of # after a space, and is read in time that grows with its length", () => {
+  const title = (line) => parseSpec(READY.replace("# CSV export", line), f).spec.title;
+  assert.equal(title("# Export to C#"), "Export to C#");
+  assert.equal(title("# Export   ##  "), "Export");
+  assert.equal(title("# Export # 2 #"), "Export # 2");
+  assert.equal(title("# ##"), "##");
+  const spaces = " ".repeat(100_000);
+  const started = process.cpuUsage();
+  assert.equal(title(`# a${spaces}b`), `a${spaces}b`);
+  // milliseconds of processor time; a pattern that tries every split of the spaces takes minutes
+  assert.ok(process.cpuUsage(started).user < 10_000_000, "the heading was read at once");
+});
+
 test("a section that appears twice is a problem; unknown sections and a --- line in the body are not", () => {
   const twice = `${READY}\n## Edge cases\n- Another one.\n`;
   assert.deepEqual(problemsOf(twice), ["the Edge cases section appears twice"]);
