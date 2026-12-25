@@ -884,6 +884,22 @@ def test_an_amount_written_with_spaces_is_taken_for_a_phone_number() -> None:
         ("v100:2001:db8::1", "v100:[ip]"),
         ("x2001:db8::1", "x2001:[ip]"),  # what follows the first colon: more under a mark is the cheap side
         ("addr2001:db8:1:2:3:4:5:6", "addr[ip]"),  # written out in full, joined to a word
+        # After a colon that no ASCII letter stands before: the run of the address starts at the colon.
+        ("\u8bf7\u8054\u7cfb\uff1a2001:db8::5991:f542", "\u8bf7\u8054\u7cfb\uff1a[ip]"),
+        ("\u5730\u5740:2001:db8::1", "\u5730\u5740:[ip]"),
+        ("\u201c:2001:db8::1", "\u201c:[ip]"),
+        ("\u8bf7\u8054\u7cfb::2001:db8::1", "\u8bf7\u8054\u7cfb[ip]"),  # "::2001:db8" is an address too
+        ("::ffff:192.000.002.001", "[ip]:[ip]"),  # zeros that make it no IPv6 address: its IPv4 address is whole
+        ("2001:db8::1.192.0.2.1", "[ip].192.0.2.1"),  # five numbers are no IPv4 address
+        # With a colon and more after it, which the run holds too.
+        ("2001:db8::1\uff1aIP", "[ip]\uff1aIP"),
+        ("2001:db8::1:x", "[ip]:x"),
+        ("2001:db8::1\uff1a05222551395", "[ip]\uff1a05222551395"),
+        ("2001:db8:1:2:3:4:5:6:x", "[ip]:x"),
+        ("from 2001:db8::abcd:1x there", "from [ip]:1x there"),  # the longest part that no letter follows
+        ("2001:db8::1.443", "[ip].443"),  # a port written after a point
+        ("192.0.2.1:2001:db8::5991:f542", "[ip]:[ip]"),  # the IPv4 address keeps its last number
+        ("2001:db8::1::2", "[ip]"),  # two that share a group are one mark
         # The full stops of Chinese and Japanese, ideographic and full-width, as the points of an address.
         ("from 192\u30020\u30022\u30021 to", "from [ip] to"),
         ("from 192\uff0e0\uff0e2\uff0e1 to", "from [ip] to"),
@@ -908,15 +924,39 @@ def test_an_ip_address_is_found(text: str, expected: str) -> None:
         "00:1A:2B:3C:4D:5E",  # a hardware address
         "std::abs and a::b::c::d",
         "::",
-        "2001:db8::1::2",
         "12345::1",
         "x86::add",
         "Source:10:30:45",  # a time after a label
         "Node::Add",  # a name of a program
+        # Names of a program, of which a part has the form of an address: letters alone, beside two more colons.
+        "std::fs::File",
+        "dead::beef::cafe",
+        "Class::add::beef",
+        "::abc::def",
     ],
 )
 def test_what_is_no_ip_address_is_left_alone(text: str) -> None:
     assert only(RedactionKind.IP, f"see {text} there") == f"see {text} there"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # An address takes the last group of an IPv6 address written out in full, which is none without it.
+        ("2001:db8:1:2:3:4:5:6\u3002ada@example.com", "[ip][email]"),
+        ("2001:db8:1:2:3:4:5:6\uff0eada@example.com", "[ip][email]"),
+        ("2001:db8:1:2:3:4:5:6-ada@example.com", "[ip][email]"),
+        ("ada@example.com.face:1:2:3:4:5:6:7", "[email][ip]"),  # or its first one, as the end of a host
+    ],
+)
+def test_no_part_of_an_ip_address_is_left_where_an_email_address_takes_one_of_its_groups(
+    text: str, expected: str
+) -> None:
+    assert redact(text).text == expected
+
+
+def test_a_colon_between_an_ip_address_and_a_phone_number_hides_neither() -> None:
+    assert redact("2001:db8::1\uff1a05222551395").text == "[ip]\uff1a[phone]"
 
 
 # -- Together --------------------------------------------------------------------------------------------------------
@@ -1501,6 +1541,13 @@ def spent(text: str) -> float:
         "1\u3002" * 100_000,  # an address of four parts could start at every other place
         "3\uff0e4111111111111111\u3002" * 9_000,  # a card that only one reading of the stops finds, each time
         "DE80 3704 0044 4111 1111 1111 1111 " * 5_000,  # an IBAN that ends inside a card, each time
+        "a::" * 66_000,  # names of a program, as many as fit
+        "1:2:3:4:5:6:7:" * 14_000,  # an IPv6 address could start at every group
+        "2001:db8::1:" * 16_000,
+        "1:2:3:4:5:6:7:8-a@b.cd " * 8_000,  # an address that takes the last group of an IPv6 address, each time
+        "::." * 66_000,
+        "1.1::" * 40_000,
+        "::ffff:" + "1." * 100_000,  # one dotted number after an address could start to end
     ],
     ids=lambda text: f"{text[:6]!r}x{len(text)}",
 )

@@ -27,8 +27,9 @@ never a part of a phone number.
 
 Nothing of a card or of a phone number is left because a number stands beside it, though that number passes the
 checksum with a part of it: every number that passes is a card, and those that share digits are one mark (``_cards``).
-Nor because a name or an address is joined to it: what an address mark leaves of a card it cut, or any mark of a
-phone number, is marked too (``_left_of_cut_cards``, ``_left_of_cut_numbers``). Standard library and kernel only.
+Nor because a name or an address is joined to it: what an address mark leaves of a card or of an IPv6 address it cut,
+or any mark of a phone number, is marked too (``_left_of_cut_cards``, ``_left_of_cut_v6``, ``_left_of_cut_numbers``).
+Standard library and kernel only.
 """
 
 from __future__ import annotations
@@ -103,6 +104,8 @@ def redact(text: str, kinds: Collection[RedactionKind] = ALL_KINDS) -> Redacted:
         found = [(first, last, kind) for first, last in _in_each(copies, claimed, find)]
         if found:
             claimed = sorted(claimed + found)
+        if find is _v6:  # before the cards and the phone numbers, which would take what is left of one for theirs
+            claimed = sorted(claimed + list(_left_of_cut_v6(numbers, claimed)))
         if kind is RedactionKind.CARD:  # before the phone numbers, which would take what is left of a card for one
             claimed = sorted(claimed + list(_left_of_cut_cards(numbers, claimed, find)))
     if phones:
@@ -134,6 +137,19 @@ def _in_each(copies: Sequence[str], claimed: Sequence[Claim], find: Finder) -> l
     """What ``find`` finds in what is left of each of ``copies``, which are readings of one text: matches that overlap
     are one."""
     return _joined(sorted(span for copy in copies for span in _in_what_is_left(copy, claimed, find)))
+
+
+def _left_of_cut_v6(copies: Sequence[str], claimed: Sequence[Claim]) -> Iterator[Claim]:
+    """Marks for what an email address or an IBAN left of an IPv6 address that it took a part of. An address written out
+    in full is none without its last group, which a name joined to it takes
+    (``2001:db8:1:2:3:4:5:6-ada@example.com``)."""
+    if all(kind is RedactionKind.IP for _, _, kind in claimed):
+        return
+    starts = [start for start, _, _ in claimed]
+    for first, last in _in_each(copies, (), _v6):
+        gaps, over = _across(claimed, starts, first, last)
+        if any(kind is not RedactionKind.IP for _, _, kind in over):
+            yield from _marks_on(copies[0], gaps, RedactionKind.IP)
 
 
 def _left_of_cut_cards(copies: Sequence[str], claimed: Sequence[Claim], find: Finder) -> Iterator[Claim]:
@@ -221,11 +237,11 @@ def _across(claimed: Sequence[Claim], starts: list[int], first: int, last: int) 
 
 
 def _marks_on(text: str, gaps: Sequence[Span], kind: RedactionKind) -> Iterator[Claim]:
-    """A mark of ``kind`` on each of ``gaps`` that holds a digit, without the space, dash, point or slash that joined
-    it to what was cut off."""
+    """A mark of ``kind`` on each of ``gaps`` that holds a letter or a digit (what a number has of them are digits, an
+    IPv6 address has letters too), without the space, dash, point or slash that joined it to what was cut off."""
     for since, to in gaps:
         piece = text[since:to]
-        if any(map(_digit, piece)):
+        if any(map(str.isalnum, piece)):
             start = since + len(piece) - len(piece.lstrip(" -/." + _STOP))
             yield start, since + len(piece.rstrip(" -/." + _STOP)), kind
 
@@ -529,8 +545,10 @@ def _local_start(text: str, start: int, end: int) -> int:
 # -- IP addresses ----------------------------------------------------------------------------------------------------
 
 _LONGEST_V6 = 45  # 0000:0000:0000:0000:0000:ffff:255.255.255.255
+_MOST_COLONS = 8  # ::2:3:4:5:6:7:8
 _V6_RUN = re.compile(r"(?<![0-9A-Fa-f:.])[0-9A-Fa-f:.]{2,}")
 _ZONE = re.compile(r"%[0-9A-Za-z_~-]{1,16}(?:\.[0-9A-Za-z_~-]{1,16}){0,3}")
+_DOTTED = re.compile(r"[0-9]+(?:\.[0-9]+)*")  # an IPv4 address at the end of an IPv6 one, or the number it is in
 # Four parts joined by points, that are not a part of a longer dotted number. ``_STOP`` may be one of the points or the
 # end of what stands before it, so a match is tried at every place, and those that overlap are one address.
 _V4 = re.compile(r"(?=(?<![0-9.])([0-9]{1,3}(?:[.\u3002][0-9]{1,3}){3})(?![0-9]|\.[0-9]))")
@@ -541,54 +559,79 @@ def _v6(text: str) -> Iterator[Span]:
     """IPv6 addresses, as ``ipaddress`` parses them (whether a text is an address; never which kind of address it
     is): compressed, with an IPv4 tail, with a zone. The brackets around one stay.
 
-    An ASCII letter directly after one refuses it, unlike the other kinds: the names of a program have the same form
-    (``fd::File``), and half a name under a mark helps nobody. After a word, the address is what follows the first
-    colon where that is one (``Source:2001:db8::1``, ``[IPv6:2001:db8::1]``, ``host1234:2001:db8::1``), since the
-    letters a to f and the digits of the word are in the run; or else the whole run where it is written out in full.
-    Two colons after letters alone are a name too (``std::abs``).
+    A run of hex digits, colons and points can hold more than an address: a label before it (``地址:2001:db8::1``,
+    ``host1234:2001:db8::1``) and what a colon or a point joins to it after it (``2001:db8::1:x``). So an address is a
+    part of a run that parses, that starts where the run does or after a colon, and ends where it does or before a colon
+    or a point; from each such start the longest one is taken (``_v6_end``), and those that overlap are one mark.
+
+    The names of a program have the same form. An ASCII letter directly after one refuses it, unlike the other kinds
+    (``fd::File``): half a name under a mark helps nobody. So do two colons directly beside letters alone
+    (``std::abs``, ``a::b::c``). And after a word the start of the run may be the word's (``x86::add``,
+    ``addr2001:db8::1``): the address is what follows the first colon where that is one, and the run from its start
+    only where it is written out in full (``addr2001:db8:1:2:3:4:5:6``).
     """
     for run in _V6_RUN.finditer(text):
-        start, end = run.span()
+        first, last = run.span()
+        while first < last and text[first] == ".":  # the full stop of an abbreviation before it
+            first += 1
+        colons = [at for at in range(first, last) if text[at] == ":"]
+        if len(colons) < 2:
+            continue
+        ends = [at for at in range(first, last) if text[at] in ":."] + [last]
+        after_a_word = first == run.start() and _letter(_at(text, first - 1))
+        parts = {at + 1: _v6_end(text, at + 1, last, colons, ends) for at in colons}  # those that start after a colon
+        yield from ((start, end) for start, end in parts.items() if end is not None)
+        if after_a_word and parts[colons[0] + 1] is not None:
+            continue  # what stands before the first colon is the word's, and stays
+        if (end := _v6_end(text, first, last, colons, ends, in_full=after_a_word)) is not None:
+            yield first, end
+
+
+def _v6_end(
+    text: str, start: int, last: int, colons: list[int], ends: list[int], *, in_full: bool = False
+) -> int | None:
+    """Where the longest IPv6 address that starts at ``start`` ends, with its zone, in the run that ends at ``last``:
+    None when none starts there. ``colons`` are the places of the run's colons, and ``ends`` those that an address may
+    end at. ``in_full``: only an address written out in full counts, without ``::``."""
+    if text.startswith(":::", start) or (text.startswith(":", start) and not text.startswith("::", start)):
+        return None  # nothing that starts so is an address, and a run can be colons alone
+    ninth = bisect_left(colons, start) + _MOST_COLONS  # the first colon that no address from here reaches past
+    upto = min(start + _LONGEST_V6, colons[ninth] if ninth < len(colons) else last)
+    for end in reversed(ends[bisect_left(ends, start + 2) : bisect_right(ends, upto)]):
         if _letter(text[end : end + 1]):
             continue
-        colon = text.find(":", start, end)
-        first = text[start:colon] if colon >= 0 else ""
-        if start and _letter(text[start - 1]) and text[start] != ".":
-            if colon < 0 or (text[colon + 1 : colon + 2] == ":" and not any(map(_digit, first))):
-                continue
-            if (stop := _v6_end(text, colon + 1, end)) is not None:
-                yield colon + 1, stop
-                continue
-            if "::" in text[start:end]:
-                continue
-        while start < end and text[start] == ".":  # the full stop of an abbreviation before it
-            start += 1
-        stop = _v6_end(text, start, end)
-        if stop is None and colon >= start and (len(first) > 4 or first.isalpha()):  # a word of the letters a to f
-            start = colon + 1
-            stop = _v6_end(text, start, end)
-        if stop is not None:
-            yield start, stop
+        candidate = text[start:end]
+        if (in_full and "::" in candidate) or not _is_v6(candidate):
+            continue
+        if text.startswith(".", end) and _ends_inside_a_dotted_number(text, start, end):
+            continue
+        if not any(map(_digit, candidate)) and "::" in (text[max(start - 2, 0) : start], text[end : end + 2]):
+            continue  # a name of a program
+        zone = _ZONE.match(text, end) if end == last else None
+        return zone.end() if zone else end
+    return None
 
 
-def _v6_end(text: str, start: int, end: int) -> int | None:
-    """Where the IPv6 address that starts at ``start`` and whose run ends at ``end`` ends, with its zone: None when the
-    run is no address."""
-    run_end = end
-    # The full stop or the colon of the sentence around it.
-    while end > start and text[end - 1] == ".":
-        end -= 1
-    if end - start >= 2 and text[end - 1] == ":" and text[end - 2] != ":":
-        end -= 1
-    candidate = text[start:end]
-    if not 2 <= len(candidate) <= _LONGEST_V6 or candidate.count(":") < 2 or candidate.strip(":.") == "":
-        return None
+def _ends_inside_a_dotted_number(text: str, start: int, end: int) -> bool:
+    """Whether the address ``text[start:end]``, which a point follows, would cut an IPv4 address in two: its own, where
+    more numbers follow its four (``fe80::1.192.0.2`` before ``.1``), or the one that its last group starts
+    (``::ffff:192`` before ``.000.002.001``, which ``ipaddress`` does not take as a part of an IPv6 address)."""
+    number = _DOTTED.match(text, text.rfind(":", start, end) + 1)
+    return number is not None and number.end() > end and ("." in text[start:end] or number[0].count(".") == 3)
+
+
+def _is_v6(candidate: str) -> bool:
+    # What could be no address is not parsed: one can start at every group of a long run.
+    if "::" not in candidate:
+        if candidate.count(":") != (6 if "." in candidate else 7):  # all eight groups, or six and an IPv4 address
+            return False
+    elif ":::" in candidate or candidate.count("::") > 1 or not candidate.strip(":."):
+        return False
     try:
         ipaddress.IPv6Address(candidate)
     except ValueError:
-        return None
-    zone = _ZONE.match(text, end) if end == run_end else None
-    return zone.end() if zone else end
+        return False
+    return True
 
 
 def _v4(text: str) -> Iterator[Span]:
