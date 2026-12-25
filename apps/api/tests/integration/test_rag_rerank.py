@@ -9,6 +9,7 @@ import math
 from collections.abc import Callable, Sequence
 from typing import Any
 
+import httpx
 import pytest
 
 from app.kernel.authorization import Permission
@@ -21,6 +22,7 @@ from app.kernel.errors import (
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
 from app.modules.rerank import service as rerank_service
+from app.modules.rerank.adapters import CompatibleReranker
 from app.modules.rerank.domain import SEARCH_CANDIDATES, Ranked
 from tests.conftest import Harness, superuser_query
 from tests.llm_fakes import ScriptedChatModel, says
@@ -41,7 +43,7 @@ DOCUMENTS = (
 
 class Reranker:
     """A fake reranker. It keeps what it was sent and ranks last first, unless a test gives it an error to raise, an
-    order to answer with, or something to do while it is asked."""
+    order to answer with, something to do while it is asked, or an adapter to ask in its place."""
 
     name = "fake"
     model = "fake-model"
@@ -50,6 +52,7 @@ class Reranker:
         self.error: Exception | None = None
         self.ranking: Callable[[int], tuple[Ranked, ...]] | None = None
         self.during: Callable[[], None] | None = None
+        self.instead: Any = None
         self.sent: list[tuple[str, tuple[str, ...], float | None]] = []
 
     def rerank(
@@ -60,6 +63,9 @@ class Reranker:
             self.during()
         if self.error is not None:
             raise self.error
+        if self.instead is not None:
+            ranked: tuple[Ranked, ...] = self.instead.rerank(query, documents, timeout_seconds=timeout_seconds)
+            return ranked
         count = len(documents)
         if self.ranking is not None:
             return self.ranking(count)
@@ -247,7 +253,7 @@ def test_with_the_mock_a_search_is_reranked_and_says_so(harness: Harness) -> Non
         (InvalidRequestError("CANARYERROR too long"), ("WARNING", "invalid_request")),
         (RuntimeError("CANARYERROR a fault"), ("ERROR", "fault")),
     ],
-    ids=["down or too slow", "a used-up plan", "a refused key", "a refused request", "a fault"],
+    ids=["down", "a used-up plan", "a refused key", "a refused request", "a fault"],
 )
 def test_a_reranker_that_fails_leaves_the_search_its_own_order_and_an_answer(
     make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture, error: Exception, said: tuple[str, str]
@@ -293,6 +299,34 @@ def test_a_reranker_that_lies_leaves_the_search_its_own_order_and_an_answer(
         given = searched(h)
 
     assert given == own
+    assert skipped(caplog) == [("WARNING", "dependency_unavailable")]
+    assert "CANARY" not in written(caplog)
+
+
+def test_a_provider_that_does_not_answer_in_time_is_asked_once_and_the_search_keeps_its_own_order(
+    make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
+) -> None:
+    """RRK-03, RRK-05: through an adapter itself. Its deadline ends the wait, a call that was sent is not sent again,
+    and the search answers in its own order."""
+    reranker = Reranker()
+    h = knowledge(make_harness, reranker)
+    own = own_order(h, reranker)
+    asked: list[httpx.Request] = []
+
+    def too_slow(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        raise httpx.ReadTimeout("CANARYERROR no answer in time", request=request)
+
+    adapter = CompatibleReranker(base_url="https://rerank.invalid", api_key=None, model="", timeout_seconds=10.0)
+    adapter._client = httpx.Client(base_url="https://rerank.invalid", transport=httpx.MockTransport(too_slow))
+    reranker.instead = adapter
+    caplog.clear()
+
+    with caplog.at_level(logging.DEBUG):
+        given = searched(h)
+
+    assert given == own
+    assert len(asked) == 1  # sent, and perhaps run and billed: never sent again
     assert skipped(caplog) == [("WARNING", "dependency_unavailable")]
     assert "CANARY" not in written(caplog)
 
