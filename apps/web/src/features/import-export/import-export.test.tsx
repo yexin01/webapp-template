@@ -339,7 +339,7 @@ describe("import", () => {
 
     expect(
       await within(dialog()).findByText(
-        "This file is too large to import at once: split it into parts of at most 1,000 rows each, with the row of column names in each.",
+        "This file is too large to import at once: split it into smaller files of at most 1,000 rows each, with the row of column names in each.",
       ),
     ).toBeInTheDocument();
     expect(within(dialog()).queryByText("The request body is too large.")).toBeNull();

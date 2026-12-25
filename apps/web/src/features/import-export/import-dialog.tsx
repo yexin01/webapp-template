@@ -81,7 +81,7 @@ export function ImportDialog({
     } else if (result.error instanceof ApiError && result.error.status === 413) {
       // The API says only that the body is too large: what to do about a file is said instead.
       setProblem(
-        `This file is too large to import at once: split it into parts of at most ${counted(maxRows, "row")} each, with the row of column names in each.`,
+        `This file is too large to import at once: split it into smaller files of at most ${counted(maxRows, "row")} each, with the row of column names in each.`,
       );
     } else setFailure(result.error);
   }
