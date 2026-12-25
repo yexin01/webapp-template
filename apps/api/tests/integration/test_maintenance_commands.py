@@ -190,6 +190,18 @@ def test_a_long_migration_is_not_cut_short_by_the_database_s_statement_timeout(
         assert conn.execute("SHOW statement_timeout").fetchone() == ("1s",)
 
 
+def test_a_migration_that_fails_is_named_and_the_ones_before_it_stay(scratch_url: str, tmp_path: Path) -> None:
+    """PostgreSQL's error names the statement, never the file: an operator reading a deploy log needs both."""
+    _write(tmp_path, "1_first.sql", "CREATE TABLE public.probe (id int);")
+    _write(tmp_path, "2_broken.sql", "ALTER TABLE public.probe ADD COLUMN x int; SELECT 1 / 0;")
+    with pytest.raises(psycopg.errors.DivisionByZero) as excinfo:
+        migrations.migrate(scratch_url, tmp_path)
+    assert excinfo.value.__notes__ == [
+        "While applying 2_broken.sql. The files before it are applied; `migrate --plan` lists what is left."
+    ]
+    assert migrations.plan(scratch_url, tmp_path).pending == ("2_broken.sql",)
+
+
 def test_a_migration_waiting_for_a_table_lock_gives_up(
     scratch_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

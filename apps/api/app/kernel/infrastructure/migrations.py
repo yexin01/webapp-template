@@ -509,20 +509,27 @@ def migrate(url: str, directory: Path | None = None) -> list[str]:
         if orphans := _orphans(files, ledger):
             logger.warning("%s", _orphans_warning(orphans))
         for migration in files:
-            with conn.transaction():
-                # Serializes concurrent runs; the ledger is re-read under the lock.
-                conn.execute(_NO_STATEMENT_TIMEOUT)
-                conn.execute(_LOCK)
-                if _is_applied(migration, _read_ledger(conn)):
-                    continue
-                text = migration.path.read_text(encoding="utf-8")
-                _refuse_invalid_index(migration, text, _invalid_indexes(conn))
-                conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")  # after the advisory lock
-                conn.execute(text)
-                conn.execute(
-                    "INSERT INTO public.app_schema_migrations (version, checksum) VALUES (%s, %s)",
-                    (migration.version, migration.checksum),
+            try:
+                with conn.transaction():
+                    # Serializes concurrent runs; the ledger is re-read under the lock.
+                    conn.execute(_NO_STATEMENT_TIMEOUT)
+                    conn.execute(_LOCK)
+                    if _is_applied(migration, _read_ledger(conn)):
+                        continue
+                    text = migration.path.read_text(encoding="utf-8")
+                    _refuse_invalid_index(migration, text, _invalid_indexes(conn))
+                    conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")  # after the advisory lock
+                    conn.execute(text)
+                    conn.execute(
+                        "INSERT INTO public.app_schema_migrations (version, checksum) VALUES (%s, %s)",
+                        (migration.version, migration.checksum),
+                    )
+            except psycopg.Error as error:
+                error.add_note(
+                    f"While applying {migration.path.name}. The files before it are applied; "
+                    "`migrate --plan` lists what is left."
                 )
+                raise
             applied_now.append(migration.path.name)
     return applied_now
 
