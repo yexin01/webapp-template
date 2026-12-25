@@ -191,6 +191,11 @@ test("each secret sample has the format of its provider, and each public one is 
   assert.match(value(samples, "supabase-secret"), /^sb_secret_[A-Za-z0-9_-]{22}_[A-Za-z0-9]{8}$/);
   assert.match(value(samples, "supabase-access-token"), /^sbp_[0-9a-f]{40}$/);
   assert.match(value(samples, "stripe-sk-live"), /^sk_live_[A-Za-z0-9]{24}$/);
+  assert.match(value(samples, "tvly-key"), /^tvly-[A-Za-z0-9]{32}$/);
+  assert.match(value(samples, "tvly-dev-key"), /^tvly-dev-[A-Za-z0-9]{32}$/);
+  assert.match(value(samples, "fc-key"), /^fc-[0-9a-f]{32}$/);
+  assert.match(value(samples, "tvly-23"), /^tvly-[A-Za-z0-9]{23}$/);
+  assert.match(value(samples, "fc-31"), /^fc-[0-9a-f]{31}$/);
   assert.match(value(samples, "postgres-url-upper-scheme"), /^POSTGRESQL:\/\/app_user:[A-Za-z0-9]{20}@/);
   // Just outside a rule: one character short, or one too many.
   assert.match(value(samples, "postgres-short-random"), /^postgresql:\/\/app:[A-Za-z0-9]{15}@/);
