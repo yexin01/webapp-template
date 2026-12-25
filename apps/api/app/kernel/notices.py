@@ -43,6 +43,14 @@ def _is_path(link: str) -> bool:
     return all(segment not in ("", ".", "..") for segment in segments[:-1]) and segments[-1] not in (".", "..")
 
 
+# pack:first-steps:start
+def is_app_path(path: str) -> bool:
+    """Whether ``path`` is a path of this application, never another address (SEC-14): the rule of a notice's link,
+    for the page a first step names."""
+    return _is_path(path)
+
+
+# pack:first-steps:end
 @dataclass(frozen=True, slots=True)
 class NoticeKind:
     """A sort of notice a module sends: ``name`` is ``<module>.<fact>``, and ``label`` says it to a user."""

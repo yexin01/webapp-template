@@ -186,3 +186,16 @@ SURFACE += Counter(
     personal_routes=6,
 )
 # pack:nlp:end
+# pack:first-steps:start
+SURFACE += Counter(
+    operations=4,
+    secured=4,
+    declares_401=4,
+    pairs=25,
+    declares_422=3,
+    permissions=1,
+    served=4,
+    organization_routes=2,
+    personal_routes=2,
+)
+# pack:first-steps:end

@@ -19,6 +19,7 @@ from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
+from app.kernel.first_steps import FirstStep  # pack:first-steps
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
 from app.kernel.http.idempotency import IdempotentCreates
@@ -136,6 +137,11 @@ class Contribution:
     # the app_search module asks each one the caller may read (``app.kernel.search_sources``).
     search_sources: list[SearchSource] = field(default_factory=list)
     # pack:app-search:end
+    # pack:first-steps:start
+    # What a new user or organization does first, as this module has it (STEP-01). Composition registers each step
+    # under the module's name, and the first_steps module lists them (``app.kernel.first_steps``).
+    first_steps: list[FirstStep] = field(default_factory=list)
+    # pack:first-steps:end
 
 
 class Overrides(Mapping[str, Any]):

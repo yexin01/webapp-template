@@ -151,7 +151,9 @@ needs:
   llm.md
 files:
   apps/api/app/kernel/application/tenant_writes.py
+  apps/api/app/kernel/first_steps.py <!-- pack:first-steps -->
   apps/api/app/kernel/model_tools.py
+  apps/api/app/kernel/notices.py <!-- pack:first-steps -->
   apps/api/app/kernel/pagination.py
   apps/api/app/kernel/search_sources.py <!-- pack:app-search -->
   apps/api/app/kernel/text.py
