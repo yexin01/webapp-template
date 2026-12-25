@@ -17,6 +17,7 @@ text as UTF-8, so the app reads non-ASCII text, as it would behind a server that
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
 import time
@@ -281,6 +282,59 @@ def test_no_route_answers_hostile_input_from_a_signed_in_user_with_a_server_erro
     assert len(behind_a_session) >= sum(behind for _, behind in SWEPT_AT_LEAST)
     assert sent == len(behind_a_session) * len(cases), f"only {sent} requests were sent"
     assert not problems, "\n".join(problems)
+
+
+def cursor(row: str) -> str:
+    """A pagination cursor of the shape the API mints, holding ``row`` instead of a row's time and ID."""
+    return base64.urlsafe_b64encode(row.encode()).decode().rstrip("=")
+
+
+# A cursor and a page size are the caller's to send back, and nothing says they send back what they got.
+HOSTILE_QUERIES = [
+    *(
+        f"cursor={cursor(f'{moment}|{NOTHING}')}"
+        for moment in (
+            "2026-01-01T00:00:00+23:00",  # a UTC offset no database takes
+            "0001-01-01T00:00:00+15:59",  # before the first year, in UTC
+            "9999-12-31T23:59:59.999999-15:59",
+            "2026-01-01T00:00:00",  # no offset
+            "2026-01-01",
+        )
+    ),
+    f"cursor={cursor('2026-01-01T00:00:00+00:00|not-an-id')}",
+    f"cursor={cursor('2026-01-01T00:00:00+00:00')}",
+    "cursor=%ff%fe",
+    "cursor=====",
+    "cursor=" + "A" * 201,
+    "limit=0",
+    "limit=-1",
+    "limit=101",
+    "limit=" + "9" * 30,
+    "limit=1e3",
+]
+
+
+def test_no_list_answers_a_hostile_cursor_or_page_size_with_a_server_error(
+    signed_in: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    """API-02, API-03: a cursor is checked before the database reads it, and a page size before the query."""
+    caplog.set_level(logging.ERROR)
+    reads = [(method, path) for method, path in swept_routes(signed_in) if method == "GET"]
+    session = signed_in.login(OPERATOR)
+    problems = []
+    for method, path in reads:
+        for query in HOSTILE_QUERIES:
+            caplog.clear()
+            response = signed_in.client.request(method, f"{concrete(path)}?{query}", headers=session)
+            where = f"{method} {path}?{query}"
+            if response.status_code >= 500 and path != "/api/v1/ready":
+                problems.append(f"{where}: answered {response.status_code} {response.text[:100]}")
+            problems += [f"{where}: logged {r.getMessage()} ({what_was_raised(r)})" for r in unhandled(caplog.records)]
+    assert ("GET", "/api/v1/projects") in reads
+    assert not problems, "\n".join(problems[:20])
+    for query in HOSTILE_QUERIES[:4]:  # of the right shape: the database answers them, so the sweep reaches it
+        reached = signed_in.client.get(f"/api/v1/projects?{query}", headers=session)
+        assert reached.status_code == 200, f"{query}: {reached.text}"
 
 
 def test_a_webhook_signature_of_non_ascii_bytes_is_refused_as_a_forgery(
