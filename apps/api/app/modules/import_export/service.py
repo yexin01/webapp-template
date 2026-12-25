@@ -177,7 +177,9 @@ class ImportExportService:
             self._places.release()
 
     def _count(self, what: str, ctx: TenantContext, limit: int, window: int) -> None:
-        self._rate_limiter.hit(f"import-export:{what}:{ctx.user_id}", limit, window)
+        # By the external id, as the kernel counts writes: an import that is undone also undoes the row of a user who
+        # is new, whose next request would have another id and a fresh count.
+        self._rate_limiter.hit(f"import-export:{what}:{ctx.external_user_id}", limit, window)
 
 
 def _for_row(refused: DomainError, number: int) -> DomainError:

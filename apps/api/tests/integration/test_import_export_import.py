@@ -122,7 +122,7 @@ def test_a_file_over_the_request_s_bytes_is_refused(harness: Harness) -> None:
 
 
 def test_an_import_answers_what_it_made(harness: Harness) -> None:
-    response = imported(harness, "name\r\nApollo\r\nGemini\r\n")
+    response = imported(harness, "name\r\nApollo\r\nVega\r\n")
 
     assert (response.status_code, response.json()) == (201, {"kind": "projects", "created": 2})
     assert (projects(harness), events(harness)) == (2, 2)
@@ -316,6 +316,24 @@ def test_the_eleventh_import_of_an_hour_is_refused_before_its_file_is_read(harne
     assert (refused.status_code, refused.json()["code"]) == (429, "RATE_LIMITED")
     assert 0 < int(refused.headers["retry-after"]) <= 3600
     assert projects(harness) == 10
+
+
+def test_an_import_that_is_undone_still_counts(make_harness: Callable[..., Harness]) -> None:
+    """The count is committed apart from the rows: an import refused while writing, after it made rows that were then
+    undone, has used its turn all the same."""
+    harness = make_harness({"import_export_imports_per_user_per_hour": 1})
+
+    def refuse(values: Mapping[str, Any]) -> None:
+        if values["name"] == "second":
+            raise ConflictError("A project of that name exists.")
+
+    wrapped(harness, "fragile", refuse)
+
+    assert imported(harness, "name\r\nfirst\r\nsecond\r\n", "fragile").status_code == 409
+    again = imported(harness, "name\r\nfirst\r\n")
+
+    assert again.status_code == 429, again.text
+    assert projects(harness) == 0
 
 
 @pytest.mark.parametrize("org", [None, ACME], ids=["personal", "organization"])

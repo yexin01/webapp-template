@@ -341,10 +341,12 @@ def test_each_action_is_counted_against_the_caller_s_own_limit() -> None:
     service.check(personal(), "things", "name\na\n")
     service.import_rows(personal(), "things", "name\na\n")
 
+    # The external id, which is the same whatever becomes of the request: the row of a user who is new may be written
+    # by the request that an import undoes.
     assert limiter.hits == [
-        (f"import-export:exports:{USER}", 6, 60),
-        (f"import-export:checks:{USER}", 20, 60),
-        (f"import-export:imports:{USER}", 10, 3600),
+        ("import-export:exports:user_a", 6, 60),
+        ("import-export:checks:user_a", 20, 60),
+        ("import-export:imports:user_a", 10, 3600),
     ]
 
 
