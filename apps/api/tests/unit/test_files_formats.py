@@ -1,12 +1,13 @@
-"""Text extraction of the formats that are not Office or PDF (FILE-10, T-31): the labelled parts of each, what is
-refused, and the bounds that a hostile file meets."""
+"""Text extraction of the formats that are not Office or PDF (FILE-10, FILE-11, T-31): the labelled parts of each,
+what is refused, and the bounds that a hostile file meets."""
 
 from __future__ import annotations
 
 import pytest
 
 from app.modules.files.adapters.extraction import common, extract
-from app.modules.files.domain import EPUB, Extraction, FileCode
+from app.modules.files.domain import EPUB, ODP, ODS, ODT, Extraction, FileCode
+from tests.cpu_budget import within
 from tests.files_documents import (
     ADOBE_OBFUSCATION,
     AES_ENCRYPTION,
@@ -15,8 +16,18 @@ from tests.files_documents import (
     container_xml,
     encryption_xml,
     epub,
+    frame,
+    odf,
+    odf_cell,
+    odf_content,
+    odf_manifest,
+    odf_row,
+    odp,
+    ods,
+    odt,
     package_xml,
     packaged,
+    text_p,
     xhtml,
 )
 from tests.unit.test_files_extraction import ready, refused
@@ -254,3 +265,236 @@ def test_a_zip_of_another_mimetype_is_read_as_the_office_document_it_holds() -> 
     data = archive({"mimetype": "application/zip", "ppt/presentation.xml": "<p/>"})
     result = extract(data, "application/zip")
     assert result.detected_type == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+# -- OpenDocument ----------------------------------------------------------------------------------------------------
+
+
+def test_an_opendocument_text_gives_a_part_per_heading_with_its_tables_notes_and_boxes() -> None:
+    nested = f"<text:list><text:list-item>{text_p('inner')}</text:list-item></text:list>"
+    body = (
+        "<text:h text:outline-level='1'>One</text:h>"
+        + text_p("first")
+        + f"<text:list><text:list-item>{text_p('item')}{nested}</text:list-item>"
+        + "<text:list-item><text:h text:outline-level='2'>Two</text:h></text:list-item></text:list>"
+        + f"<table:table><table:table-header-rows><table:table-row><table:table-cell>{text_p('a')}</table:table-cell>"
+        + f"<table:covered-table-cell/><table:table-cell>{text_p('b')}</table:table-cell></table:table-row>"
+        + "</table:table-header-rows></table:table>"
+        + "<text:p>with<text:note text:note-class='footnote'><text:note-citation>1</text:note-citation>"
+        + f"<text:note-body>{text_p('a footnote')}</text:note-body></text:note> a note"
+        + "<text:note text:note-class='endnote'><text:note-citation>2</text:note-citation>"
+        + f"<text:note-body>{text_p('an endnote')}</text:note-body></text:note></text:p>"
+        + f"<text:p>anchor{frame(text_p('boxed'))}</text:p>"
+        + f"<draw:custom-shape>{text_p('a shape on the page')}</draw:custom-shape>"
+    )
+    result = extract(odt(body), "application/octet-stream")
+    assert result.detected_type == ODT
+    assert result.parts == (
+        ("One", "One\nfirst\nitem\ninner"),
+        ("Two", "Two\na\tb\nwith a note\nanchor\nboxed\na shape on the page"),
+        ("Footnotes", "a footnote"),
+        ("Endnotes", "an endnote"),
+    )
+
+
+def test_white_space_in_an_opendocument_paragraph_is_read_as_the_format_means_it() -> None:
+    body = (
+        "<text:p>  a <text:span> b </text:span>\n\t   c<text:s text:c='3'/>d<text:tab/>e<text:line-break/>f </text:p>"
+    )
+    assert ready(extract(odt(body), ODT)) == {"Document": "a b c   d\te\nf"}
+
+
+def test_what_an_opendocument_text_holds_but_does_not_show_is_left_out() -> None:
+    body = (
+        f"<text:tracked-changes><text:changed-region><text:deletion>{text_p('deleted words')}</text:deletion>"
+        "</text:changed-region></text:tracked-changes>"
+        "<text:p>kept<office:annotation><dc:creator>someone</dc:creator>"
+        f"{text_p('a comment')}</office:annotation><text:change text:change-id='c1'/> text</text:p>"
+        "<text:p><draw:frame><draw:image xlink:href='Pictures/a.png'/><svg:title>a title of a picture</svg:title>"
+        "<svg:desc>a description of a picture</svg:desc></draw:frame>a picture line</text:p>"
+        "<text:table-of-content><text:table-of-content-source><text:index-title-template>Template"
+        f"</text:index-title-template></text:table-of-content-source><text:index-body>{text_p('an entry')}"
+        "</text:index-body></text:table-of-content>"
+        "<text:p>Report <text:title>Yearly</text:title></text:p>"
+    )
+    assert ready(extract(odt(body), ODT)) == {"Document": "kept text\na picture line\nan entry\nReport Yearly"}
+
+
+def test_a_count_of_spaces_that_is_no_document_s_is_cut() -> None:
+    result = extract(odt("<text:p>a<text:s text:c='99999999'/>b</text:p>"), ODT)
+    assert ready(result) == {"Document": "a" + " " * 100 + "b"}
+
+
+def test_nesting_as_deep_as_a_document_can_is_read() -> None:
+    body = "<text:p>" + "<text:span>" * 480 + "deep" + "</text:span>" * 480 + "</text:p>"
+    assert ready(extract(odt(body), ODT)) == {"Document": "deep"}
+
+
+def test_an_opendocument_spreadsheet_gives_one_part_per_sheet_with_rows_as_tab_separated_text() -> None:
+    prices = odf_row(odf_cell("Item"), odf_cell("Cost")) + odf_row(
+        odf_cell("Tea"), odf_cell("2.50", office_value_type="float", office_value="2.5")
+    )
+    result = extract(ods([("Prices", prices), ("Empty", ""), ("Notes", odf_row(odf_cell("x")))]), ODS)
+    assert result.detected_type == ODS
+    assert result.parts == (("Sheet Prices", "Item\tCost\nTea\t2.50"), ("Sheet Notes", "x"))
+
+
+def test_a_cell_without_text_reads_as_its_value_says() -> None:
+    cells = [
+        odf_cell("", office_value_type="float", office_value="1072.1100000000001"),
+        odf_cell("", office_value_type="percentage", office_value="0.25"),
+        odf_cell("", office_value_type="currency", office_value="3.0"),
+        odf_cell("", office_value_type="date", office_date_value="2026-03-04"),
+        odf_cell("", office_value_type="boolean", office_boolean_value="true"),
+        odf_cell("", office_value_type="string", office_string_value="kept"),
+        odf_cell("", office_value_type="time", office_time_value="PT09H05M00S"),
+    ]
+    result = extract(ods([("S", odf_row(*cells))]), ODS)
+    assert ready(result) == {"Sheet S": "1072.11\t25%\t3\t2026-03-04\tTRUE\tkept\tPT09H05M00S"}
+
+
+def test_a_cell_keeps_what_its_paragraphs_show_and_nothing_else() -> None:
+    cell = (
+        "<table:table-cell><office:annotation><text:p>a comment</text:p></office:annotation>"
+        "<text:p>two<text:tab/>words</text:p><text:p>and<text:line-break/>more</text:p>"
+        "<draw:frame><draw:text-box><text:p>a shape</text:p></draw:text-box></draw:frame></table:table-cell>"
+    )
+    shapes = f"<table:shapes>{frame(text_p('drawn'))}</table:shapes>"
+    result = extract(ods([("S", odf_row(cell) + shapes)]), ODS)
+    assert ready(result) == {"Sheet S": "two words and more"}
+
+
+def test_covered_cells_keep_their_column_and_give_nothing() -> None:
+    row = odf_row(
+        odf_cell("merged", table_number_columns_spanned="2"),
+        "<table:covered-table-cell><text:p>hidden</text:p></table:covered-table-cell>",
+        odf_cell("next"),
+    )
+    assert ready(extract(ods([("S", row)]), ODS)) == {"Sheet S": "merged\t\tnext"}
+
+
+def test_repeated_cells_and_rows_are_read_as_often_as_they_are_shown() -> None:
+    cells = odf_row(odf_cell("x", table_number_columns_repeated="3"))
+    far = odf_row(
+        odf_cell("y"),
+        "<table:table-cell table:number-columns-repeated='16000'/>",
+        odf_cell("z"),
+    )
+    rows = odf_row(odf_cell("r"), repeated=3)
+    nothing = odf_row("<table:table-cell table:number-columns-repeated='16384'/>", repeated=1_048_576)
+    result = extract(ods([("S", cells + far + rows + nothing)]), ODS)
+    assert ready(result) == {"Sheet S": "x\tx\tx\ny" + "\t" * 50 + "z\nr\nr\nr"}
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        odf_row(odf_cell("x"), repeated=10_000_000),
+        odf_row(odf_cell("x", table_number_columns_repeated="1000000000")),
+        odf_row(odf_cell("x" * 1_000, table_number_columns_repeated="999999"), repeated=999_999),
+    ],
+    ids=["rows", "cells", "both"],
+)
+def test_repeats_past_the_character_bound_stop_early(rows: str) -> None:
+    refused(within(5, lambda: extract(ods([("S", rows)]), ODS)), FileCode.TOO_LARGE)
+
+
+def test_an_opendocument_presentation_gives_one_part_per_slide_with_its_notes() -> None:
+    table = (
+        f"<draw:frame><table:table><table:table-row><table:table-cell>{text_p('c1')}</table:table-cell>"
+        f"<table:table-cell>{text_p('c2')}</table:table-cell></table:table-row></table:table></draw:frame>"
+    )
+    slides = [
+        frame(text_p("Title"))
+        + f"<draw:custom-shape>{text_p('Shape text')}</draw:custom-shape>"
+        + f"<presentation:notes><draw:page-thumbnail/>{frame(text_p('say this'))}</presentation:notes>",
+        f"<draw:g>{frame('<text:p>Page <text:page-number>7</text:page-number></text:p>')}</draw:g>"
+        "<office:annotation><text:p>a comment</text:p></office:annotation>",
+        table,
+        "<draw:frame/>",
+    ]
+    result = extract(odp(slides), ODP)
+    assert result.detected_type == ODP
+    assert result.parts == (
+        ("Slide 1", "Title\nShape text\nNotes:\nsay this"),
+        ("Slide 2", "Page"),
+        ("Slide 3", "c1\tc2"),
+    )
+
+
+def test_what_is_not_a_slide_in_a_presentation_is_not_read() -> None:
+    declared = (
+        "<presentation:footer-decl presentation:name='f'>a footer</presentation:footer-decl>"
+        f"<draw:page>{frame(text_p('slide words'))}</draw:page>"
+    )
+    data = odf("presentation", f"<office:presentation>{declared}</office:presentation>")
+    assert ready(extract(data, ODP)) == {"Slide 1": "slide words"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        odp([frame(text_p("x"))] * 2_001),
+        ods([(f"S{n}", odf_row(odf_cell("x"))) for n in range(2_001)]),
+    ],
+    ids=["slides", "sheets"],
+)
+def test_more_slides_or_sheets_than_a_document_has_are_too_large(data: bytes) -> None:
+    refused(extract(data, "application/octet-stream"), FileCode.TOO_LARGE)
+
+
+def test_an_opendocument_file_with_a_password_is_encrypted() -> None:
+    locked = odt(
+        text_p("x"), extra={"META-INF/manifest.xml": odf_manifest(["content.xml"]), "content.xml": b"\x01\x02"}
+    )
+    refused(extract(locked, ODT), FileCode.ENCRYPTED)
+    whole = packaged(
+        "application/vnd.oasis.opendocument.text",
+        {"META-INF/manifest.xml": odf_manifest(["encrypted-package"]), "encrypted-package": b"\x00\x01"},
+    )
+    refused(extract(whole, ODT), FileCode.ENCRYPTED)
+
+
+@pytest.mark.parametrize("name", ["Basic/Standard/Module1.xml", "Basic/", "Scripts/python/run.py"])
+def test_an_opendocument_file_with_macros_is_unsupported(name: str) -> None:
+    refused(extract(odt(text_p("x"), extra={name: "code"}), ODT), FileCode.MACROS)
+
+
+def test_an_opendocument_file_s_own_settings_are_no_macros() -> None:
+    settings = {"Configurations2/accelerator/current.xml": "x", "settings.xml": "<x/>"}
+    assert ready(extract(odt(text_p("x"), extra=settings), ODT)) == {"Document": "x"}
+
+
+@pytest.mark.parametrize(
+    ("extra", "code"),
+    [
+        ({"content.xml": "<office:document-content"}, FileCode.DAMAGED),
+        ({"content.xml": "<document-content/>"}, FileCode.DAMAGED),
+        ({"content.xml": '<!DOCTYPE x [<!ENTITY e "x">]>' + odf_content("<office:text/>")}, FileCode.UNSAFE_XML),
+        (
+            {"content.xml": odf_content("<office:text>" + "<text:p>" * 600 + "</text:p>" * 600 + "</office:text>")},
+            FileCode.DAMAGED,
+        ),
+        ({"META-INF/manifest.xml": "<manifest"}, FileCode.DAMAGED),
+    ],
+    ids=["broken content", "no body", "document type", "too deep", "broken manifest"],
+)
+def test_an_opendocument_file_whose_parts_are_broken_is_refused(extra: dict[str, str | bytes], code: FileCode) -> None:
+    refused(extract(odt(text_p("x"), extra=extra), ODT), code)
+
+
+def test_a_zip_that_says_it_is_an_opendocument_and_holds_no_content_is_damaged() -> None:
+    data = packaged("application/vnd.oasis.opendocument.text", {"word/document.xml": "<w/>"})
+    refused(extract(data, ODT), FileCode.DAMAGED)
+
+
+@pytest.mark.parametrize("kind", ["graphics", "text-template", "formula"])
+def test_an_opendocument_of_a_kind_that_is_not_read_is_unsupported(kind: str) -> None:
+    refused(extract(odf(kind, "<office:drawing/>"), "application/octet-stream"), FileCode.UNSUPPORTED_TYPE)
+
+
+@pytest.mark.parametrize("declared", ["text/plain", "application/octet-stream", ODT, "text/html"])
+def test_a_flat_opendocument_file_is_unsupported(declared: str) -> None:
+    flat = odf_content("<office:text><text:p>x</text:p></office:text>").replace("document-content", "document")
+    refused(extract(flat.encode(), declared), FileCode.UNSUPPORTED_TYPE)
+    assert ready(extract(b"<office:document>a note about a format</office:document>", "text/plain"))

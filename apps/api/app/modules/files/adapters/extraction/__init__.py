@@ -4,20 +4,37 @@ says which flavour of text it is."""
 
 from __future__ import annotations
 
+import re
+
 from app.modules.files.adapters.extraction.common import Archive, Parts, UnreadableError
 from app.modules.files.adapters.extraction.epub import read_epub
 from app.modules.files.adapters.extraction.office import read_docx, read_pptx, read_xlsx
+from app.modules.files.adapters.extraction.opendocument import read_opendocument
 from app.modules.files.adapters.extraction.pdf import read_pdf
 from app.modules.files.adapters.extraction.text import read_text
-from app.modules.files.domain import DOCX, EPUB, PPTX, XLSX, Extraction, FileCode, FileStatus, unreadable
+from app.modules.files.domain import (
+    DOCX,
+    EPUB,
+    ODP,
+    ODS,
+    ODT,
+    PPTX,
+    XLSX,
+    Extraction,
+    FileCode,
+    FileStatus,
+    unreadable,
+)
 
 _OFFICE = (
     ("word/document.xml", DOCX, read_docx),
     ("ppt/presentation.xml", PPTX, read_pptx),
     ("xl/workbook.xml", XLSX, read_xlsx),
 )
+_OPENDOCUMENT = (ODT, ODS, ODP)
 _ZIP = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # an old Office file, or a password-protected new one
+_FLAT_ROOT = re.compile(rb"<office:document[\s>]")
 _BINARY = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"\x1f\x8b", b"\x7fELF", b"RIFF", b"OggS", b"7z\xbc\xaf", b"Rar!")
 
 
@@ -26,6 +43,14 @@ def _named_kind(archive: Archive) -> str:
     if "mimetype" not in archive.names:
         return ""
     return next(archive.chunks("mimetype"), b"")[:200].decode("ascii", "replace").strip()
+
+
+def _flat_opendocument(data: bytes) -> bool:
+    """Whether the bytes are OpenDocument as one XML file (``.fodt`` and the others), which is not read."""
+    start = data[:65_536].lstrip(b"\xef\xbb\xbf \t\r\n")
+    if not start.startswith((b"<?xml", b"<office:document")):
+        return False
+    return _FLAT_ROOT.search(start) is not None and b"urn:oasis:names:tc:opendocument:xmlns:office:1.0" in start
 
 
 def extract(data: bytes, declared_type: str) -> Extraction:
@@ -39,9 +64,13 @@ def extract(data: bytes, declared_type: str) -> Extraction:
         elif data.startswith(_ZIP):
             detected = "application/zip"
             archive = Archive(data)
-            if _named_kind(archive) == EPUB:
+            kind = _named_kind(archive)
+            if kind == EPUB:
                 detected = EPUB
                 read_epub(archive, parts)
+            elif kind in _OPENDOCUMENT:
+                detected = kind
+                read_opendocument(archive, kind, parts)
             else:
                 found = next(((kind, read) for name, kind, read in _OFFICE if name in archive.names), None)
                 if found is None:
@@ -53,7 +82,7 @@ def extract(data: bytes, declared_type: str) -> Extraction:
         elif data.startswith(_OLE):
             encrypted = "EncryptedPackage".encode("utf-16-le") in data
             raise UnreadableError(FileCode.ENCRYPTED if encrypted else FileCode.UNSUPPORTED_TYPE)
-        elif data.startswith(_BINARY):
+        elif data.startswith(_BINARY) or _flat_opendocument(data):
             raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
         else:
             detected = read_text(data, declared_type, parts)
