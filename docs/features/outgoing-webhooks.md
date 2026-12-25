@@ -167,7 +167,9 @@ def verify(headers, body: bytes, secret: str, now: float | None = None):
     signatures = headers.get("webhook-signature")
     if not (message_id and signatures and timestamp.isdecimal()):
         raise ValueError("not a signed request")
-    if abs((time.time() if now is None else now) - int(timestamp)) > TOLERANCE_SECONDS:
+    sent, current = int(timestamp), time.time() if now is None else now
+    # Compared, not subtracted: the header can name a number too large for a float.
+    if not current - TOLERANCE_SECONDS <= sent <= current + TOLERANCE_SECONDS:
         raise ValueError("signed too long ago, or in the future")
     key = base64.b64decode(secret.removeprefix("whsec_"))
     signed = f"{message_id}.{timestamp}.".encode() + body
