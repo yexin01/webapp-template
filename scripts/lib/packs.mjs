@@ -515,6 +515,28 @@ export const PACKS = [
       /outgoing[_ -]?webhook|webhook_?(?:endpoint|deliver(?:y|ies))|\/webhook-endpoints\b|webhook:manage|\bWEBHOOK_MANAGE\b|public_?events?\b|\bWebhooksPanel\b/i,
   }),
   pack({
+    name: "app-search",
+    aliases: ["find", "command-palette"],
+    job: "Search over the app's own rows, from a box on every page",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module that asks every source, the contract by which a module says how its rows are found
+    // (app.kernel.search_sources), the rules every source is tested by, the search box of the header, the page
+    // /search, their tests and the guide. A module's own source is marked lines of that module.
+    owns: [
+      "apps/api/app/modules/app_search/",
+      "apps/api/app/kernel/search_sources.py",
+      "apps/api/tests/search_source_rules.py",
+      "apps/api/tests/unit/test_search_sources.py",
+      "apps/api/tests/integration/test_search_sources_pg.py",
+      "apps/api/tests/*/test_app_search_*.py",
+    ],
+    // The pack's own names, in any spelling. Never "search" or "find" alone, which every second file uses, and never
+    // the web search's permission (`websearch:run`, `WEBSEARCH_RUN`).
+    identifiers:
+      /app[_-]?search|search[_-]sources?\b|\bSearch(?:Source|Hit)s?\b|\bsearch_(?:org_)?app\b|(?<![a-z])search:run|\bSEARCH_RUN\b|\btitle_match\b|\bTitleMatch\b|\bsearch_titles\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",

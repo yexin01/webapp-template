@@ -977,6 +977,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org_id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Org App
+         * @description Find the organization's rows that the caller may read by the words of their titles, grouped by kind.
+         */
+        post: operations["search_org_app"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org_id}/webhook-endpoints": {
         parameters: {
             query?: never;
@@ -1397,6 +1417,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search App
+         * @description Find the caller's personal rows by the words of their titles, grouped by kind.
+         */
+        post: operations["search_app"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/webhook-endpoints": {
         parameters: {
             query?: never;
@@ -1626,6 +1666,90 @@ export interface components {
         AnswerRequest: {
             /** Question */
             question: string;
+        };
+        /** AppSearchGroup */
+        AppSearchGroup: {
+            /**
+             * Failed
+             * @description Whether this kind could not be searched; the other kinds still answer
+             */
+            failed: boolean;
+            /**
+             * Hits
+             * @description Titles that begin with the query first, then the newest
+             */
+            hits: components["schemas"]["AppSearchHit"][];
+            /**
+             * Kind
+             * @description What the rows are, such as projects
+             */
+            kind: string;
+            /**
+             * Label
+             * @description The kind, as a person reads it
+             */
+            label: string;
+            /**
+             * More
+             * @description Whether there are more hits of this kind than were asked for
+             */
+            more: boolean;
+        };
+        /** AppSearchHit */
+        AppSearchHit: {
+            /**
+             * Id
+             * @description The row's ID
+             */
+            id: string;
+            /**
+             * Path
+             * @description A path of this application: the page that shows the row
+             */
+            path: string;
+            /**
+             * Snippet
+             * @description More about the row, plain text of at most 300 characters; often empty
+             */
+            snippet: string;
+            /**
+             * Title
+             * @description Plain text on one line, at most 200 characters, written by whoever named the row
+             */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description When the row last changed
+             */
+            updated_at: string;
+        };
+        /** AppSearchRequest */
+        AppSearchRequest: {
+            /**
+             * Kinds
+             * @description Only these kinds, at most 20; without any, every kind the caller may read. A kind that does not exist, or that the caller may not read, has no group in the answer.
+             */
+            kinds?: string[];
+            /**
+             * Limit
+             * @description The most hits of each kind
+             * @default 5
+             */
+            limit: number;
+            /**
+             * Query
+             * @description 2 to 200 characters once control characters are removed and each run of whitespace is one space. Every word must be in a title, in any letter case.
+             */
+            query: string;
+        };
+        /** AppSearchResponse */
+        AppSearchResponse: {
+            /**
+             * Groups
+             * @description One for each kind the caller may read, in a fixed order
+             */
+            groups: components["schemas"]["AppSearchGroup"][];
         };
         /**
          * AssistantEvent
@@ -7433,6 +7557,91 @@ export interface operations {
             };
         };
     };
+    search_org_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSearchResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_org_webhook_endpoints: {
         parameters: {
             query?: never;
@@ -9422,6 +9631,79 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSearchResponse"];
                 };
             };
             /** @description Unauthorized */

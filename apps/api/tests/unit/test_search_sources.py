@@ -21,6 +21,7 @@ from app.kernel.search_sources import (
     SearchSource,
     SearchSources,
     is_app_path,
+    is_kind,
     title_match,
 )
 from app.kernel.tenancy import TenantContext
@@ -68,8 +69,14 @@ def test_a_source_names_its_kind_its_label_the_permission_that_reads_it_and_its_
     ids=repr,
 )
 def test_a_kind_is_a_lower_case_word(kind: str) -> None:
+    assert not is_kind(kind)
     with pytest.raises(ValueError, match="lower-case word"):
         source(kind=kind)
+
+
+@pytest.mark.parametrize("kind", [None, 7, b"things", ["things"]], ids=repr)
+def test_what_is_no_text_is_no_kind(kind: object) -> None:
+    assert not is_kind(kind)
 
 
 @pytest.mark.parametrize("kind", ["t", "things", "zzquick_items", "a2", "t" * 40], ids=repr)

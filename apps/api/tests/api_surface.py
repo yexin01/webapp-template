@@ -134,3 +134,16 @@ SURFACE += Counter(
     personal_routes=9,
 )
 # pack:outgoing-webhooks:end
+# pack:app-search:start
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=13,
+    declares_422=2,
+    permissions=1,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:app-search:end

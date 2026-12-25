@@ -247,6 +247,12 @@ NOT_COUNTED = {
     ("POST", "/api/v1/orgs/{org_id}/rag/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
     # pack:scrape:end
     # pack:rag:end
+    # pack:app-search:start
+    **{
+        ("POST", path): "its own limit: APP_SEARCH_SEARCHES_PER_USER_PER_MINUTE"
+        for path in ("/api/v1/search", "/api/v1/orgs/{org_id}/search")
+    },
+    # pack:app-search:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

@@ -661,6 +661,7 @@ BUILDERS = [
     "build_llm",  # pack:llm
     "build_rag",  # pack:rag
     "build_outgoing_webhooks",  # pack:outgoing-webhooks
+    "build_app_search",  # pack:app-search
 ]
 
 

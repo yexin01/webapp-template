@@ -62,8 +62,13 @@ def is_app_path(path: str) -> bool:
     return all(step not in ("", ".", "..") for step in steps[:-1]) and steps[-1] not in (".", "..")
 
 
+def is_kind(kind: object) -> bool:
+    """Whether ``kind`` can name the rows of a source: a lower-case word, as ``projects`` or ``blog_posts``."""
+    return isinstance(kind, str) and _KIND.fullmatch(kind) is not None
+
+
 def _check_kind(kind: str) -> None:
-    if not isinstance(kind, str) or not _KIND.fullmatch(kind):
+    if not is_kind(kind):
         raise ValueError(f"a search kind is a lower-case word of at most {MAX_KIND_LENGTH} characters: {kind!r}")
 
 
