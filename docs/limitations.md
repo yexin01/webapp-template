@@ -158,6 +158,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
     - a bidirectional formatting character: U+061C, U+200E, U+200F, U+202A to U+202E, and U+2066 to U+2069;
     - a character that renders as nothing: U+00AD SOFT HYPHEN, U+200B ZERO WIDTH SPACE, U+2060 WORD JOINER and U+FEFF ZERO WIDTH NO-BREAK SPACE, at the ends too;
     - U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR, at which `str.splitlines()` breaks a name. At either end they count as whitespace and are removed.
+  - A project name of which nothing can be seen (only marks that go on a letter, joiners, variation selectors, tag characters, the Hangul fillers or the blank braille pattern) is refused with `400 INVALID_REQUEST` too. A module made with `pnpm new:module` still accepts such a name.
 - `clean_name` also refuses an empty or over-long name, and NUL, with `400 INVALID_REQUEST`, for code that calls it directly. Through the API, only a name made of U+001C to U+001F reaches that length check: Python counts those characters as whitespace, and the request model does not.
 - Kept, because emoji sequences and some scripts need them: zero-width joiners and non-joiners, variation selectors, and tag characters. Other invisible format characters, such as U+206A to U+206F and U+FFF9 to U+FFFB, are kept too.
 - Names are not normalized (no NFC, which would rewrite CJK compatibility ideographs), so two names that look the same can differ.
