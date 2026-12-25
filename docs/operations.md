@@ -87,9 +87,9 @@ It does not replace a customer that still has a subscription which is not over. 
 
 When Clerk reports `user.deleted` (the user deleted their account, or you deleted them in the Clerk Dashboard), the API revokes their memberships and records the outbox event `identity.user_deleted` in the same transaction. It also marks the user (`app.users.deleted_at`, since migration `20261216000100`): from then on any token the user still holds (a session token, for its last minute) gets `401` on every route, so it reads and writes no application data (decided by the owner on 2026-12-16).
 It opens no Checkout Session either. <!-- pack:stripe -->
-An agent's access token, for up to a day, gets `401` too, on every agent tool call that resolves a context. <!-- pack:mcp -->
+An agent's access token, for up to a day, gets `401` too, on every agent tool call, resource list or read and prompt that resolves a context. <!-- pack:mcp -->
 What is answered before a context is resolved is answered as for any token, with no user data: the rate limits, for one, which still count the user's requests.
-So are the MCP methods that resolve no context, and a tool call refused for a reason of its own. <!-- pack:mcp -->
+So are the MCP methods that resolve no context, and a call refused for a reason of its own. <!-- pack:mcp -->
 The log has `identity_refused` with cause `user_deleted` for each refused request. No membership event or membership read gives the user a membership again. A user deleted before the API saw them gets a row with only their Clerk user ID and the mark. The mark deletes nothing ([data-inventory.md](data-inventory.md#adopter-decision-checklist)). The API learns of a deletion only from the Clerk webhook (one of the five events of [the endpoint](integrations.md#clerk), step D12).
 
 A delivery that failed can be replayed from the endpoint in Clerk for 30 days after it was first sent, and a `user.deleted` for only 7: then Clerk deletes its payload ([webhooks overview](https://clerk.com/docs/guides/development/webhooks/overview)). Watch the endpoint's failed deliveries more often than that.
@@ -443,9 +443,9 @@ Loggers: `app.access` and `app.errors` are the request middleware's; every other
 | --- | --- | --- | --- | --- |
 | `request` | INFO | `app.access` | `method`, `path` (the route's whole template, its `/api/v1` prefix included, or `unmatched`), `status`, `duration_ms` (until the response was sent, without the event handlers that run after it) | After every HTTP request, whatever its outcome (the access log). |
 | `unhandled_exception` | ERROR, `exc_type` | `app.errors` (the `500` middleware inside CORS, or the request middleware for an exception raised outside it); `kernel.http.problem` (Starlette's last resort, when neither saw it) | none | An exception no handler turned into a response; the client gets the `500` problem, with the CORS headers any other response to its origin carries (since 2026-12-16). The `problem` handler's line is a last resort when neither middleware saw it. |
-| `unhandled_exception` | ERROR, `exc_type` | As above | none | An MCP tool whose use case writes, with `exc_type` `ReadOnlyTransactionError` (its transactions are read-only). | <!-- pack:mcp -->
+| `unhandled_exception` | ERROR, `exc_type` | As above | none | An MCP tool, resource or prompt that writes, with `exc_type` `ReadOnlyTransactionError` (their transactions are read-only). | <!-- pack:mcp -->
 | `dependency_or_configuration_error` | WARNING | `kernel.http.problem` | `code`, `cause_type` | A `5xx` the API chose (a dependency down, a setting missing) in a route. It is also passed to `report_server_error`. |
-| `dependency_or_configuration_error` | WARNING | `modules.mcp.module` | `code`, `cause_type` | The same in an MCP tool, whose client gets it as a tool error. | <!-- pack:mcp -->
+| `dependency_or_configuration_error` | WARNING | `modules.mcp.module` | `code`, `cause_type` | The same in an MCP tool, whose client gets it as a tool error, or in a resource or a prompt, whose client gets a JSON-RPC error. | <!-- pack:mcp -->
 | `telemetry_flush_skipped` | WARNING | `app.access` | none | After a response, another request's flush was still sending; this one's events go with it. |
 | `telemetry_flush_failed` | WARNING | `app.access`; `kernel.infrastructure.observability` (`service`: `analytics`, or the name of an adapter's flush in `telemetry_flushes`) | `service` (the second only) | The flush after a response raised. |
 | `telemetry_flush_incomplete` | WARNING | `app.access` | `budget_seconds` | The flush after a response did not finish within 2 s (`TELEMETRY_FLUSH_SECONDS`). |
