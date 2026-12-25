@@ -407,6 +407,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "rerank",  # pack:rerank
             "scholar",  # pack:scholar
             "nlp",  # pack:nlp
+            "first_steps",  # pack:first-steps
             "import_export",  # pack:import-export
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
@@ -674,6 +675,7 @@ BUILDERS = [
     "build_nlp",  # pack:nlp
     "build_outgoing_webhooks",  # pack:outgoing-webhooks
     "build_app_search",  # pack:app-search
+    "build_first_steps",  # pack:first-steps
     "build_import_export",  # pack:import-export
 ]
 

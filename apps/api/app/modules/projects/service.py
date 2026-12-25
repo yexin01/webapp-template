@@ -8,6 +8,7 @@ from app.kernel.application.tenant_writes import guarded_write, require_member
 from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import DependencyUnavailableError, NotFoundError
 from app.kernel.events import Delivered
+from app.kernel.first_steps import FirstStep  # pack:first-steps
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Analytics, Transactions, Tx
 from app.kernel.row_formats import Column, Row, RowFormat  # pack:import-export
@@ -49,6 +50,19 @@ class ProjectService:
         return SearchSource("projects", "Projects", PROJECT_READ, self.search_titles, "/dashboard")
 
     # pack:app-search:end
+    # pack:first-steps:start
+    def first_step(self) -> FirstStep:
+        """A first project (STEP-01): done while ``list`` reads one in the caller's context (STEP-02)."""
+        return FirstStep(
+            key="projects.create",
+            title="Create a project",
+            description="Name your first project on the dashboard.",
+            path="/dashboard",
+            permission=PROJECT_CREATE,
+            done=lambda ctx: bool(self.list(ctx, 1, None)),
+        )
+
+    # pack:first-steps:end
     # pack:import-export:start
     def file_rows(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> tuple[Row, ...]:
         """A page of ``list``, as the rows of a file."""

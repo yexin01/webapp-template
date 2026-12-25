@@ -665,6 +665,28 @@ export const PACKS = [
       /feature_flag|feature-flags|featureflags?|\brequires_flag\b|\buseFlags?\b|\bFlagGate\b|\bFlag(?:Declarations|sOutlet|Service|Values|Listing)\b|\bflags:read\b|\bFLAGS_READ\b|\bFLAG-0\d\b|\b(?:one_read_per_request|OneReadPerRequest)\b|\bcli flags\b|`flags (?:list|set|clear)\b/i,
   }),
   pack({
+    name: "first-steps",
+    aliases: ["onboarding", "getting-started", "checklist"],
+    job: "A short list of first steps for a new user, taken from the modules",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module, the contract by which a module says what its step is (app.kernel.first_steps), the table of the
+    // lists put away, the dashboard's card and the page /first-steps, their tests and the guide. A module's own step
+    // is marked lines of that module.
+    owns: [
+      "apps/api/app/modules/first_steps/",
+      "apps/api/app/kernel/first_steps.py",
+      "apps/api/tests/*/test_first_steps_*.py",
+      "supabase/migrations/20261225000200_first_steps.sql",
+      "apps/web/src/features/first-steps/",
+      "apps/web/src/app/first-steps/",
+      "docs/features/first-steps.md",
+    ],
+    // The pack's own names (first_steps, FirstStep, firstSteps, /first-steps, "First steps", a module's first_step()).
+    // Never "first step" alone, which any instruction or the name of another module's test may say.
+    identifiers: /first[_-]?steps|firststep|\bfirst steps\b|(?:\.|def )first_step\(/i,
+  }),
+  pack({
     name: "import-export",
     aliases: ["csv", "import", "export"],
     job: "Export a module's rows as a CSV file, and import one through the module's own create",

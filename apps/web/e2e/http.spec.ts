@@ -33,6 +33,7 @@ for (const path of [
   "/rerank", // pack:rerank
   "/search", // pack:app-search
   "/feature-flags", // pack:feature-flags
+  "/first-steps", // pack:first-steps
   "/import-export", // pack:import-export
   "/integrations",
   "/files", // pack:files

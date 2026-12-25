@@ -23,5 +23,6 @@ export const PACKS: readonly string[] = [
   "app-search", // pack:app-search
   "nlp", // pack:nlp
   "feature-flags", // pack:feature-flags
+  "first-steps", // pack:first-steps
   "import-export", // pack:import-export
 ];

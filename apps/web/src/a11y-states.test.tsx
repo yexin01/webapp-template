@@ -10,6 +10,7 @@ import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { FeatureFlagsPanel, FlagGate } from "@/features/feature-flags"; // pack:feature-flags
 import { FilesPanel } from "@/features/files"; // pack:files
+import { FirstStepsCard, FirstStepsPanel } from "@/features/first-steps"; // pack:first-steps
 import { ImportExportButtons, ImportExportPanel } from "@/features/import-export"; // pack:import-export
 import { IntegrationsPanel } from "@/features/integrations";
 import { KnowledgePanel } from "@/features/knowledge"; // pack:rag
@@ -127,6 +128,10 @@ const api = vi.hoisted(() => ({
   startWebhookRedelivery: vi.fn(),
   // pack:outgoing-webhooks:end
   rerank: vi.fn(), // pack:rerank
+  // pack:first-steps:start
+  firstSteps: vi.fn(),
+  setFirstStepsDismissed: vi.fn(),
+  // pack:first-steps:end
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -625,6 +630,24 @@ const ranked: Schemas["RerankResponse"] = {
 };
 
 // pack:rerank:end
+// pack:first-steps:start
+const firstStep = (key: string, title: string, done: boolean): Schemas["FirstStepState"] => ({
+  key,
+  title,
+  description: "Where to take it, in one line.",
+  path: "/dashboard",
+  done,
+});
+const stepsToTake: Schemas["FirstStepsChecklist"] = {
+  steps: [
+    firstStep("projects.create", "Create a project", true),
+    firstStep("things.share", "Share a thing", false),
+  ],
+  complete: false,
+  dismissed: false,
+};
+
+// pack:first-steps:end
 
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
@@ -764,6 +787,12 @@ beforeEach(() => {
   });
   // pack:outgoing-webhooks:end
   api.rerank.mockReset().mockResolvedValue(ranked); // pack:rerank
+  // pack:first-steps:start
+  api.firstSteps.mockReset().mockResolvedValue(stepsToTake);
+  api.setFirstStepsDismissed
+    .mockReset()
+    .mockImplementation(async (_orgId: string | null, dismissed: boolean) => ({ dismissed }));
+  // pack:first-steps:end
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
@@ -2678,6 +2707,96 @@ describe("feature flags", () => {
 });
 
 // pack:feature-flags:end
+// pack:first-steps:start
+describe("first steps", () => {
+  const card = async () => {
+    const { container } = render(<FirstStepsCard />);
+    await screen.findByRole("region", { name: "Get started" });
+    return container;
+  };
+  const hidden = async () => {
+    const container = await card();
+    await user().click(screen.getByRole("button", { name: "Hide the first steps" }));
+    return container;
+  };
+  const panel = async (answer: Partial<Schemas["FirstStepsChecklist"]>, shows: string) => {
+    api.firstSteps.mockResolvedValue({ ...stepsToTake, ...answer });
+    const { container } = render(<FirstStepsPanel />);
+    await screen.findByText(shows);
+    return container;
+  };
+
+  scanned([
+    ["the card", card],
+    [
+      "the card, put away",
+      async () => {
+        const container = await hidden();
+        await screen.findByText(/^The first steps are hidden/);
+        return container;
+      },
+    ],
+    [
+      "the card that could not be put away",
+      async () => {
+        api.setFirstStepsDismissed.mockRejectedValue(unavailable);
+        const container = await hidden();
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the page, loading",
+      async () => {
+        api.firstSteps.mockReturnValue(never());
+        const { container } = render(<FirstStepsPanel />);
+        await screen.findByText("Loading your first steps…");
+        return container;
+      },
+    ],
+    ["the page", () => panel({}, "1 of 2 done")],
+    [
+      "the page with every step done",
+      () =>
+        panel(
+          { steps: [firstStep("projects.create", "Create a project", true)], complete: true },
+          "Every step is done.",
+        ),
+    ],
+    ["the page with no step", () => panel({ steps: [] }, "No first steps here")],
+    ["the page of a list put away", () => panel({ dismissed: true }, "Show on the dashboard again")],
+    [
+      "the list shown on the dashboard again",
+      async () => {
+        const container = await panel({ dismissed: true }, "Show on the dashboard again");
+        await user().click(screen.getByRole("button", { name: "Show on the dashboard again" }));
+        await screen.findByText("The first steps show on your dashboard again.");
+        return container;
+      },
+    ],
+    [
+      "the list that could not be shown again",
+      async () => {
+        api.setFirstStepsDismissed.mockRejectedValue(unavailable);
+        const container = await panel({ dismissed: true }, "Show on the dashboard again");
+        await user().click(screen.getByRole("button", { name: "Show on the dashboard again" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the page whose read failed",
+      async () => {
+        api.firstSteps.mockRejectedValue(unavailable);
+        const { container } = render(<FirstStepsPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:first-steps:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

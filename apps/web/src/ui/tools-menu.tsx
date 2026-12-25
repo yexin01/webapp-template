@@ -29,6 +29,7 @@ export const TOOLS: readonly Tool[] = [
   { href: "/rerank", label: "Reranking" }, // pack:rerank
   { href: "/search", label: "Search" }, // pack:app-search
   { href: "/feature-flags", label: "Feature flags" }, // pack:feature-flags
+  { href: "/first-steps", label: "First steps" }, // pack:first-steps
   { href: "/import-export", label: "Import and export" }, // pack:import-export
 ];
 

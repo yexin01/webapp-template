@@ -60,4 +60,8 @@ def build_assistant(
     )
     contribution = Contribution(routers=routers, model_tools=own, closers=[under_way.stop_all])
     contribution.search_sources.append(conversations.search_source())  # pack:app-search
+    # pack:first-steps:start
+    if runs.available:
+        contribution.first_steps.append(conversations.first_step())
+    # pack:first-steps:end
     return AssistantModule(conversations, runs, contribution)

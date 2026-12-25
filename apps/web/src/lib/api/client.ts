@@ -828,6 +828,25 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.GET("/api/v1/feature-flags", readInit(readOptions)),
       ),
     // pack:feature-flags:end
+    // pack:first-steps:start
+    /** The caller's first steps in this context, each with whether it is done, and whether they put the list away. */
+    firstSteps: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/first-steps", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/first-steps", readInit(readOptions)),
+      ),
+    /** Puts the caller's list of first steps away in this context, or shows it again (STEP-04). */
+    setFirstStepsDismissed: (orgId: string | null, dismissed: boolean) =>
+      send(
+        orgId
+          ? client.PUT("/api/v1/orgs/{org_id}/first-steps/dismissal", {
+              params: org(orgId),
+              body: { dismissed },
+            })
+          : client.PUT("/api/v1/first-steps/dismissal", { body: { dismissed } }),
+      ),
+    // pack:first-steps:end
     // pack:import-export:start
     /** The kinds of rows the caller may export or import in this context, with their columns (CSV-01). */
     rowFormats: (orgId: string | null, readOptions?: ReadOptions) =>

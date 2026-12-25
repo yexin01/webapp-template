@@ -204,6 +204,7 @@ files:
   apps/api/app/kernel/diagnostics.py
   apps/api/app/kernel/errors.py
   apps/api/app/kernel/events.py
+  apps/api/app/kernel/first_steps.py <!-- pack:first-steps -->
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
   apps/api/app/kernel/infrastructure/__init__.py

@@ -103,6 +103,7 @@ source_modules = [
   "app.kernel.public_events",  # pack:outgoing-webhooks
   "app.kernel.search_sources",  # pack:app-search
   "app.kernel.feature_flags",  # pack:feature-flags
+  "app.kernel.first_steps",  # pack:first-steps
   "app.kernel.row_formats",  # pack:import-export
 ]
 forbidden_modules = [
