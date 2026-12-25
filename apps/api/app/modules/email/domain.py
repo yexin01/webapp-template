@@ -1,7 +1,9 @@
 """Email rules: what a message may hold, who may receive it, and what Resend reports of sending domains (DEC-015).
 
 Standard library only. The limits are Resend's own
-(https://resend.com/docs/api-reference/emails/send-email, read 2026-11-04).
+(https://resend.com/docs/api-reference/emails/send-email and https://resend.com/docs/dashboard/emails/tags, read
+2026-12-25). The character rules are ours: what an HTTP header or UTF-8 cannot carry is refused here, with a
+message that says so, not met later as a provider outage.
 """
 
 from __future__ import annotations
@@ -19,19 +21,31 @@ TEST_RECIPIENT = "delivered@resend.dev"
 RESEND_TEST_DOMAIN = "resend.dev"
 
 MAX_RECIPIENTS = 50
+MAX_TAGS = 75
 MAX_IDEMPOTENCY_KEY_LENGTH = 256
 MAX_SUBJECT_LENGTH = 998  # one header line (RFC 5322)
 
-# What Resend calls a domain that may send.
+# What Resend calls a domain that may send, and one of which only a part is verified: its receiving record, or one
+# of two sending records, is not verified, so the word does not say whether sending is
+# (https://resend.com/docs/dashboard/domains/manage-domains, read 2026-12-25).
 VERIFIED = "verified"
+PARTLY_VERIFIED = frozenset({"partially_verified", "partially_failed"})
 
+# Control characters, and surrogates (half of a UTF-16 pair, which UTF-8 cannot carry): no address or name holds one.
+_UNSENDABLE = r"\x00-\x1f\x7f-\x9f\ud800-\udfff"
 # One address: a local part without spaces, brackets, quotes, commas or semicolons, "@", and a dotted domain of
-# letters, digits and hyphens. Deliberately narrower than RFC 5322: what passes here, Resend accepts.
+# letters, digits and hyphens. Deliberately narrower than RFC 5322.
 _ADDRESS = re.compile(
-    r"[^\s@<>,;\"()\[\]\\]{1,64}@(?P<domain>(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63})"
+    rf"[^\s@<>,;\"()\[\]\\{_UNSENDABLE}]{{1,64}}"
+    r"@(?P<domain>(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63})"
 )
 # "Name <address>": the form Resend accepts for a sender with a display name.
-_NAMED = re.compile(r"(?P<name>[^<>\"\r\n]*)<(?P<address>[^<>\s]+)>")
+_NAMED = re.compile(rf"(?P<name>[^<>\"{_UNSENDABLE}]*)<(?P<address>[^<>\s]+)>")
+# A subject is one header line: no control character but TAB, and no line or paragraph separator.
+_SUBJECT_BREAKS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]")
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+# The key travels in the Idempotency-Key header: visible ASCII, with spaces only between the ends (RFC 9110 §5.5).
+_IDEMPOTENCY_KEY = re.compile(rf"[!-~](?:[ -~]{{0,{MAX_IDEMPOTENCY_KEY_LENGTH - 2}}}[!-~])?")
 # Resend's rule for a tag's name and value: ASCII letters, digits, underscores and dashes, at most 256 of them.
 _TAG_PART = re.compile(r"[A-Za-z0-9_-]{1,256}")
 
@@ -76,15 +90,22 @@ def message_problems(message: EmailMessage, idempotency_key: str) -> list[str]:
     if (
         not message.subject.strip()
         or len(message.subject) > MAX_SUBJECT_LENGTH
-        or any(c in message.subject for c in "\r\n")
+        or _SUBJECT_BREAKS.search(message.subject)
     ):
         problems.append(f"the subject is one line of 1 to {MAX_SUBJECT_LENGTH} characters")
     if not message.text.strip():
         problems.append("the plain-text part is empty")
+    if any(_SURROGATE.search(part) for part in (message.subject, message.text, message.html or "")):
+        problems.append("the subject, text or HTML is not valid Unicode (it holds a lone surrogate)")
+    if len(message.tags) > MAX_TAGS:
+        problems.append(f"an email has at most {MAX_TAGS} tags")
     if any(not (_TAG_PART.fullmatch(name) and _TAG_PART.fullmatch(value)) for name, value in message.tags):
         problems.append("a tag's name and value are 1 to 256 ASCII letters, digits, underscores or dashes")
-    if not 1 <= len(idempotency_key) <= MAX_IDEMPOTENCY_KEY_LENGTH:
-        problems.append(f"the idempotency key is 1 to {MAX_IDEMPOTENCY_KEY_LENGTH} characters")
+    if not _IDEMPOTENCY_KEY.fullmatch(idempotency_key):
+        problems.append(
+            f"the idempotency key is 1 to {MAX_IDEMPOTENCY_KEY_LENGTH} visible ASCII characters, "
+            "with spaces only between them"
+        )
     return problems
 
 
@@ -123,10 +144,13 @@ class SendingDomain:
 
 @dataclass(frozen=True, slots=True)
 class DomainReport:
-    """The account's domains, or, for a key that may only send, nothing: such a key cannot list them."""
+    """The account's domains, or, for a key that may only send, nothing: such a key cannot list them.
+
+    ``truncated`` says the list was cut before its end, so a domain that is not in it may still exist."""
 
     domains: tuple[SendingDomain, ...] = ()
     sending_only_key: bool = False
+    truncated: bool = False
 
     def find(self, name: str) -> SendingDomain | None:
         wanted = name.lower()

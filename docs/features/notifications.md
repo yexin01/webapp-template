@@ -257,6 +257,7 @@ files:
   apps/api/app/modules/notifications/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_notices.py
   apps/api/tests/unit/test_text.py

@@ -28,6 +28,8 @@ _NO_RULES = "The site did not give its rules (robots.txt), so the page was not r
 _PRODUCT = re.compile(r"[A-Za-z_-]*")
 _ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
 _UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
+# The line ends of RFC 9309. ``str.splitlines`` knows more of them, and would read the rest of a comment as a rule.
+_LINE_END = re.compile(r"\r\n?|\n")
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +68,7 @@ class Rules:
 
     def allows(self, target: str) -> bool:
         """Whether the path and query of an address may be read: the longest rule that matches decides."""
-        path = _one_form(target)
+        path = _as_text(_one_form(target))
         if path == "/robots.txt":
             return True
         # The longest wins, and ``True`` sorts after ``False``: of two equally long rules the one that allows wins.
@@ -77,7 +79,8 @@ class Rules:
 def parse_robots(content: bytes, product: str, *, truncated: bool = False) -> Rules:
     """The rules for ``product``: those of the groups that name it, else those of the groups for everyone."""
     if truncated:
-        content = content[: content.rfind(b"\n") + 1]  # the last line may be half of what the site wrote
+        # The last line may be half of what the site wrote.
+        content = content[: max(content.rfind(b"\n"), content.rfind(b"\r")) + 1]
     product = product.lower()
     ours: list[_Rule] = []
     everyones: list[_Rule] = []
@@ -85,7 +88,7 @@ def parse_robots(content: bytes, product: str, *, truncated: bool = False) -> Ru
     named = False  # some group names the product, even if it has no rule
     # Whom the group being read is for: one look for each name, however many a group has.
     group_is_ours = group_is_everyones = in_rules = False
-    for line in content.decode("utf-8", errors="replace").removeprefix("\ufeff").splitlines():
+    for line in _LINE_END.split(content.decode("utf-8", errors="replace").removeprefix("\ufeff")):
         key, colon, value = line.split("#", 1)[0].partition(":")
         if not colon:
             continue
@@ -122,8 +125,8 @@ def _rule(allow: bool, pattern: str) -> _Rule | None:
         return None  # an empty rule rules nothing out, and what is not a path matches none
     pattern = _one_form(pattern)
     anchored = pattern.endswith("$")
-    pieces = tuple(pattern.removesuffix("$").split("*"))
-    return _Rule(allow, pieces, anchored, len(pattern))
+    pieces = tuple(_as_text(piece) for piece in pattern.removesuffix("$").split("*"))
+    return _Rule(allow, pieces, anchored, len("*".join(pieces)) + anchored)
 
 
 def _one_form(text: str) -> str:
@@ -134,6 +137,14 @@ def _one_form(text: str) -> str:
         return character if character in _UNRESERVED else f"%{found[1].upper()}"
 
     return quote(_ESCAPE.sub(one, text), safe="!$%&'()*+,-./:;=?@_~")
+
+
+def _as_text(text: str) -> str:
+    """``*`` and ``$`` where they are the characters themselves, escaped, as a rule writes them (RFC 9309 §2.2.3).
+
+    In an address they always are; in a rule they are wherever they are no wildcard and do not end it.
+    """
+    return text.replace("*", "%2A").replace("$", "%24")
 
 
 class Robots:

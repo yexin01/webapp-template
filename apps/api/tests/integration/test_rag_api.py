@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from dataclasses import replace  # pack:scrape
 from typing import Any
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from httpx import Response  # pack:scrape
 
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
+from app.modules.scrape.adapters import mock as mock_reader  # pack:scrape
 from app.modules.scrape.service import ScrapeService  # pack:scrape
 from tests.conftest import Harness, superuser_query
 from tests.llm_fakes import ScriptedChatModel, says
@@ -187,6 +189,20 @@ def test_a_file_with_the_content_of_a_text_is_a_duplicate(harness: Harness) -> N
     failed = document(harness, "user_alice", document_id)
     assert (failed["status"], failed["code"]) == ("failed", "duplicate")
     assert passages(harness, document_id) == []
+
+
+def test_a_long_file_with_the_content_of_a_text_is_a_duplicate(harness: Harness) -> None:
+    """A text file past 100,000 characters is read in parts, at a line's end: where the file was cut is no content."""
+    text = "\n".join(f"Rule {n}: refunds of kind {n} are paid within fourteen days." for n in range(2_500))
+    assert 100_000 < len(text) < 200_000
+    added(add_text(harness, "user_alice", "Rules", text))
+    file_id = upload(harness, "user_alice", "rules.txt", text.encode())
+
+    document_id = added(add_file(harness, "user_alice", file_id))
+
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.file_parts") == [(2,)]
+    failed = document(harness, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "duplicate")
 
 
 def test_the_same_file_twice_is_one_document(harness: Harness) -> None:
@@ -496,6 +512,57 @@ def test_a_page_is_read_added_and_found(harness: Harness) -> None:
     assert any("Headings and paragraphs" in text for text in found(harness, "user_alice", "headings and paragraphs"))
     again = add_page(harness, "user_alice", ARTICLE)
     assert (again.json()["already_added"], again.json()["document"]["id"]) == (True, created["id"])
+
+
+def test_a_page_longer_than_is_read_is_added_in_its_first_part_and_says_so(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paragraphs = "".join(f"<p>Rule {n} about refunds.</p>" for n in range(6_000))  # more than one read keeps
+    monkeypatch.setitem(mock_reader._PAGES, "/long", f"<title>Every rule</title><body>{paragraphs}</body>")
+
+    r = add_page(harness, "user_alice", "https://example.com/long")
+
+    assert (r.status_code, r.json()["truncated"]) == (201, True), r.text
+    assert add_page(harness, "user_alice", ARTICLE).json()["truncated"] is False
+
+
+def test_an_address_too_long_to_keep_after_a_redirect_leaves_the_one_asked_for(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cut to what the column holds, it would be the address of another page, or of none."""
+    read = mock_reader.MockReader.read
+
+    def redirected(reader: mock_reader.MockReader, url: str) -> object:
+        return replace(read(reader, url), final_url=f"{url}?session={'x' * 2_000}")
+
+    monkeypatch.setattr(mock_reader.MockReader, "read", redirected)
+
+    r = add_page(harness, "user_alice", ARTICLE)
+
+    assert (r.status_code, r.json()["document"]["url"]) == (201, ARTICLE), r.text
+
+
+@pytest.mark.parametrize("needs_javascript", [False, True])
+def test_a_page_cut_before_any_of_its_text_is_not_said_to_hold_none(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, needs_javascript: bool
+) -> None:
+    """A large script or picture ahead of the text, or a read that ran out of time: what the page holds is not known,
+    nor whether it needs its scripts to show it."""
+    read = mock_reader.MockReader.read
+
+    def cut(reader: mock_reader.MockReader, url: str) -> object:
+        return replace(read(reader, url), markdown="", truncated=True, needs_javascript=needs_javascript)
+
+    monkeypatch.setattr(mock_reader.MockReader, "read", cut)
+
+    r = add_page(harness, "user_alice", ARTICLE)
+
+    assert (r.status_code, r.json()["code"], r.json()["detail"]) == (
+        400,
+        "INVALID_REQUEST",
+        "None of this page's text could be read, so it cannot be added. It is too large, or reading it took too long.",
+    )
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.rag_documents") == [(0,)]
 
 
 @pytest.mark.parametrize(

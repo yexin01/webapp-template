@@ -75,9 +75,10 @@ function answer(over: Partial<Schemas["AnswerOut"]> = {}): Schemas["AnswerOut"] 
   };
 }
 
-const created = (document: Doc, already = false): Schemas["CreatedDocument"] => ({
+const created = (document: Doc, already = false, truncated = false): Schemas["CreatedDocument"] => ({
   document,
   already_added: already,
+  truncated,
 });
 
 const file = (id: string, name: string, status: Schemas["FileStatus"] = "ready"): Schemas["FileOut"] => ({
@@ -631,6 +632,15 @@ describe("adding a web page", () => {
     expect(api.addKnowledgePage).toHaveBeenCalledWith(null, { url: "https://example.com/docs" });
     expect(await screen.findByRole("heading", { level: 3, name: "Docs" })).toBeInTheDocument();
     expect(address()).toHaveValue("");
+  });
+
+  it("says when only the first part of a long page was added", async () => {
+    api.addKnowledgePage.mockResolvedValue(created(doc("d9", "Docs", { source: "url" }), false, true));
+    await choosePage();
+    await userEvent.type(address(), "https://example.com/docs");
+    await userEvent.click(screen.getByRole("button", { name: "Add page" }));
+    const said = "Added “Docs”, but only its first part: the page is longer than can be read at once.";
+    expect(await screen.findByText(line(said))).toHaveClass("notice-warning");
   });
 
   it("refuses no address, and puts what the server says beside the field", async () => {

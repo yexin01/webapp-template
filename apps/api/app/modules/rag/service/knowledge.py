@@ -8,6 +8,7 @@ before the language model is asked."""
 from __future__ import annotations
 
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
@@ -28,7 +29,16 @@ from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.kernel.text import one_line, visible
 from app.modules.files.api import FileService, FileStatus
-from app.modules.llm.api import Caller, ChatRequest, EmbeddingService, LanguageModelService, Message, StopReason
+from app.modules.llm.api import (
+    Caller,
+    ChatRequest,
+    ChatResult,
+    ContextTooLongError,
+    EmbeddingService,
+    LanguageModelService,
+    Message,
+    StopReason,
+)
 from app.modules.rag.domain import (
     ANSWER_SECONDS,
     CANDIDATES,
@@ -37,6 +47,7 @@ from app.modules.rag.domain import (
     KNOWLEDGE_ADD,
     KNOWLEDGE_DELETE,
     KNOWLEDGE_READ,
+    MAX_PASSAGE_CHARACTERS,
     MAX_PASSAGES,
     MAX_TEXT_CHARACTERS,
     MAX_TITLE_LENGTH,
@@ -51,6 +62,7 @@ from app.modules.rag.domain import (
     DocumentCode,
     DocumentSource,
     DocumentStatus,
+    Passage,
     SearchResults,
     answer_instructions,
     asked,
@@ -73,6 +85,9 @@ _NO_EMBEDDINGS = (
 )
 _NO_MODEL = "No language model is configured, so no answer can be written. Search still works."
 _UNREADABLE = "No text could be read from this file, so there is nothing to add."
+_NOTHING_READ = (  # of a page that was cut before its text was reached: whether it has any is not known
+    "None of this page's text could be read, so it cannot be added. It is too large, or reading it took too long."
+)
 _EMPTY_ANSWER = "The model gave no answer. Try again."
 _NO_TIME = "The search took so long that no time was left to write an answer. Try again."
 _TOO_SLOW = "The answer took too long to write. A narrower question may fit."
@@ -173,8 +188,9 @@ class KnowledgeService:
         return self._add(ctx, NewDocument(DocumentSource.FILE, title, status, file_id=file_id))
 
     # pack:scrape:start
-    def add_page(self, ctx: TenantContext, url: str) -> tuple[Document, bool]:
-        """Add the page at ``url``, read now, under the limits of page reading (SCR-07)."""
+    def add_page(self, ctx: TenantContext, url: str) -> tuple[Document, bool, bool]:
+        """Add the page at ``url``, read now, under the limits of page reading (SCR-07). The last value says that the
+        page is longer than is read at once, so that only its first part is added."""
         authorize(ctx, KNOWLEDGE_ADD)
         self._require_embeddings()
         if self._scrape is None:
@@ -183,6 +199,8 @@ class KnowledgeService:
             self._require_room(t, ctx)
         page = self._scrape.read(ctx, url)  # no transaction of ours is open while it waits
         text = visible(page.markdown).strip()
+        if page.truncated and not text:
+            raise InvalidRequestError(_NOTHING_READ)
         if page.needs_javascript:
             raise InvalidRequestError("This page shows almost nothing without running its scripts: it cannot be added.")
         if not text:
@@ -192,11 +210,13 @@ class KnowledgeService:
             DocumentSource.URL,
             title,
             DocumentStatus.PROCESSING,
-            url=page.final_url[:MAX_URL_LENGTH],
+            # An address too long to keep would be another page's if it were cut: the one asked for is kept then.
+            url=page.final_url if len(page.final_url) <= MAX_URL_LENGTH else url,
             source_text=text,
             content_hash=content_hash([("", text)]),
         )
-        return self._add(ctx, new)
+        document, already_added = self._add(ctx, new)
+        return document, already_added, page.truncated
 
     # pack:scrape:end
 
@@ -287,23 +307,16 @@ class KnowledgeService:
         if not near:
             return Answer(NOTHING_FOUND, (), cut=False, found=False, waiting_for_reindex=found.waiting_for_reindex)
         given = within(near)
-        boundary = secrets.token_hex(8)  # the passages cannot know it, so they cannot close their marks
-        left = self._seconds_left(started)
-        if left <= 0:
-            raise DependencyUnavailableError(_NO_TIME)
-        # No limit of its own on the answer's tokens: a model that thinks counts its thinking against it, so the
-        # configured one applies (LLM_MAX_OUTPUT_TOKENS), and the instructions ask for a brief answer.
-        request = ChatRequest(
-            system=answer_instructions(boundary),
-            messages=(Message.user(asked(question, given, boundary)),),
-            timeout_seconds=left,
-        )
         try:
-            result = self._model.generate(Caller.of(ctx, FEATURE), request)  # no transaction is open
-        except DependencyUnavailableError as error:
-            if self._seconds_left(started) >= 1:  # it failed with time to spare, so its own words are true
+            result = self._ask_model(ctx, question, given, started)
+        except ContextTooLongError:
+            # A model that reads less at once than the passages make (a small one, or a low LLM_MAX_INPUT_CHARACTERS):
+            # the question is short, so there is nothing for its asker to shorten. Once more, where fewer can be sent.
+            fewer = within(near, MAX_PASSAGE_CHARACTERS // 4)
+            if len(fewer) == len(given):
                 raise
-            raise DependencyUnavailableError(_TOO_SLOW) from error
+            given = fewer
+            result = self._ask_model(ctx, question, given, started)
         if result.stop_reason is StopReason.REFUSAL:
             return Answer(DECLINED, (), cut=False, found=True, waiting_for_reindex=found.waiting_for_reindex)
         text, cited = keep_citations(visible(result.text), len(given))
@@ -315,6 +328,28 @@ class KnowledgeService:
             found=True,
             waiting_for_reindex=found.waiting_for_reindex,
         )
+
+    def _ask_model(
+        self, ctx: TenantContext, question: str, passages: Sequence[Passage], started: datetime
+    ) -> ChatResult:
+        """The model's answer from ``passages``, in the time left of the request that began at ``started``."""
+        boundary = secrets.token_hex(8)  # the passages cannot know it, so they cannot close their marks
+        left = self._seconds_left(started)
+        if left <= 0:
+            raise DependencyUnavailableError(_NO_TIME)
+        # No limit of its own on the answer's tokens: a model that thinks counts its thinking against it, so the
+        # configured one applies (LLM_MAX_OUTPUT_TOKENS), and the instructions ask for a brief answer.
+        request = ChatRequest(
+            system=answer_instructions(boundary),
+            messages=(Message.user(asked(question, passages, boundary)),),
+            timeout_seconds=left,
+        )
+        try:
+            return self._model.generate(Caller.of(ctx, FEATURE), request)  # no transaction is open
+        except DependencyUnavailableError as error:
+            if self._seconds_left(started) >= 1:  # it failed with time to spare, so its own words are true
+                raise
+            raise DependencyUnavailableError(_TOO_SLOW) from error
 
     def _seconds_left(self, started: datetime) -> float:
         """Of the time one answer has, the search included."""

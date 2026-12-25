@@ -163,6 +163,7 @@ files:
   apps/api/app/modules/assistant/service/prompt.py
   apps/api/app/modules/assistant/service/run.py
 tests:
+  apps/api/tests/cpu_budget.py
   apps/api/tests/model_tool_rules.py
   apps/api/tests/unit/test_assistant_addresses.py
   apps/api/tests/unit/test_assistant_gate.py

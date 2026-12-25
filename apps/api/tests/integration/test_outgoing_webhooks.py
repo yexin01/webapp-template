@@ -877,6 +877,39 @@ def test_an_endpoint_that_answers_slowly_rests_three_times_as_long(
     assert [status for status, _, _ in states(harness, alice, endpoint)] == ["delivered", "delivered"]
 
 
+@pytest.mark.parametrize("answer", [429, 502, 504])
+def test_an_endpoint_that_asks_for_less_rests_and_nothing_is_spent_on_it(
+    harness: Harness, receiver: Receiver, answer: int
+) -> None:
+    """A receiver with a limit of its own answers at once, so no rest came of the time it took: every delivery that
+    waited was sent against the limit and spent an attempt on it, until none was left."""
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    receiver.statuses = [answer]
+    make_project(harness, alice, "one")
+    harness.clock.advance(seconds=1)  # the list's order is that of creation
+    make_project(harness, alice, "two")
+
+    assert len(receiver.requests) == 1
+    assert states(harness, alice, endpoint) == [("pending", "status", 1), ("pending", None, 0)]
+    assert paused_until(harness, alice) is None  # not for the page: some seconds
+
+    drain(harness, seconds=31)
+    assert len(receiver.requests) == 3
+    assert [status for status, _, _ in states(harness, alice, endpoint)] == ["delivered", "delivered"]
+
+
+def test_an_endpoint_that_refuses_one_delivery_is_sent_the_next_at_once(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    receiver.statuses = [500]
+    make_project(harness, alice, "one")
+    harness.clock.advance(seconds=1)
+    make_project(harness, alice, "two")
+
+    assert states(harness, alice, endpoint) == [("pending", "status", 1), ("delivered", None, 1)]
+
+
 def test_a_prompt_answer_takes_an_endpoint_back_from_its_rest(harness: Harness, receiver: Receiver) -> None:
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]

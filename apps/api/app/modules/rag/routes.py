@@ -121,6 +121,7 @@ class NewDocumentRequest(StrictInput):
 class CreatedDocument(BaseModel):
     document: DocumentOut
     already_added: bool  # the knowledge base held this content already: nothing was added
+    truncated: bool  # a web page too long to be read at once: only its first part is the document's
 
 
 class SearchRequest(StrictInput):
@@ -187,9 +188,10 @@ class AnswerOut(BaseModel):
         )
 
 
-def _created(ctx: TenantContext, added: tuple[Document, bool]) -> CreatedDocument:
+def _created(ctx: TenantContext, added: tuple[Document, bool], *, truncated: bool = False) -> CreatedDocument:
     document, already_added = added
-    return CreatedDocument(document=DocumentOut.from_record(ctx, document), already_added=already_added)
+    out = DocumentOut.from_record(ctx, document)
+    return CreatedDocument(document=out, already_added=already_added, truncated=truncated)
 
 
 def build_router(
@@ -402,7 +404,8 @@ def build_page_router(knowledge: KnowledgeService, auth: AuthDeps, pages: OwnThr
     Organization = Annotated[TenantContext, Depends(auth.organization)]
 
     async def add(ctx: TenantContext, url: str) -> CreatedDocument:
-        return _created(ctx, await pages.run(lambda: knowledge.add_page(ctx, url)))
+        document, already_added, truncated = await pages.run(lambda: knowledge.add_page(ctx, url))
+        return _created(ctx, (document, already_added), truncated=truncated)
 
     @router.post(
         "/rag/pages",

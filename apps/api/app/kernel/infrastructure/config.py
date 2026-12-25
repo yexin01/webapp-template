@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlsplit
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.kernel.infrastructure.db import REQUEST_THREADS
@@ -97,6 +97,8 @@ def database_url_invalid(name: str) -> str:
 
 # libpq reads a string that starts with one of these as a URL, and any other string as key=value pairs.
 _URL_PREFIXES = ("postgresql://", "postgres://")
+# In a URL libpq keeps these as part of the value they are in. (Between the pairs of a key=value string they separate.)
+_LINE_BREAK_OR_TAB = re.compile(r"[\r\n\t]")
 # A "%" that two hex digits do not follow. libpq decodes percent-escapes in every part of a URL, and in nothing else.
 _BAD_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 # libpq's scan for the user information: up to the first "@" or "/", and it is user information only if that is an "@".
@@ -154,6 +156,12 @@ def database_url_problem(name: str, url: str) -> str | None:
     what libpq returns, and the decoder's own message quotes the byte and where it is: that fault is named, and
     nothing of the decoder's message is shown.
     """
+    if url.startswith(_URL_PREFIXES) and _LINE_BREAK_OR_TAB.search(url):
+        return _not_a_valid_url(
+            name,
+            "it has a line break or a tab in it, which would become part of a value. Remove it (a value read from a "
+            "file, or pasted from a wrapped line, often carries one)",
+        )
     if url.startswith(_URL_PREFIXES) and _BAD_PERCENT_ESCAPE.search(url):
         return _not_a_valid_url(
             name,
@@ -273,6 +281,15 @@ def is_bare_hostname(value: str) -> bool:
     return re.fullmatch(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", value) is not None
 
 
+def _without_blank_values(data: object) -> object:
+    """``KEY=`` in .env means "not set", never an empty value."""
+    if isinstance(data, dict):
+        for key in list(data):
+            if isinstance(data[key], str) and not data[key].strip():
+                del data[key]
+    return data
+
+
 def mode_problems(name: str, mode: Mode, app_env: AppEnv) -> list[str]:
     """The environment rules every integration mode follows."""
     production = app_env is AppEnv.PRODUCTION
@@ -347,12 +364,7 @@ class CoreSettings(BaseSettings):
     @model_validator(mode="before")
     @classmethod
     def _empty_means_unset(cls, data: object) -> object:
-        # `KEY=` in .env means "not set", never an empty secret.
-        if isinstance(data, dict):
-            for key in list(data):
-                if isinstance(data[key], str) and not data[key].strip():
-                    del data[key]
-        return data
+        return _without_blank_values(data)
 
     @model_validator(mode="before")
     @classmethod
@@ -447,7 +459,11 @@ class DatabaseSettings(BaseSettings):
     """Only what database maintenance commands need."""
 
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+        hide_input_in_errors=True,
+        env_ignore_empty=True,
     )
 
     database_url: SecretStr | None = None
@@ -456,6 +472,21 @@ class DatabaseSettings(BaseSettings):
     # No default: destructive commands need APP_ENV set explicitly (ENV-05).
     app_env: AppEnv | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_means_unset(cls, data: object) -> object:
+        return _without_blank_values(data)
+
+
+def _database_settings() -> DatabaseSettings:
+    try:
+        return DatabaseSettings()
+    except ValidationError as exc:
+        # The only field a value can fail: the URLs are checked for what they are by their loaders. Nothing wider is
+        # caught: a .env that is not UTF-8 raises a ValueError too, and that is no fault of APP_ENV.
+        names = ", ".join(environment.value for environment in AppEnv)
+        raise ConfigError(f"Invalid configuration: APP_ENV must be one of {names}") from exc
+
 
 def require_development_environment(operation: str) -> None:
     """ENV-05: development and test commands run only when APP_ENV is explicitly local or test.
@@ -463,10 +494,7 @@ def require_development_environment(operation: str) -> None:
     An unset APP_ENV does not count as local here: a shell that holds a remote
     DATABASE_URL, but no APP_ENV, must not pass.
     """
-    try:
-        app_env = DatabaseSettings().app_env
-    except ValueError as exc:
-        raise ConfigError("Invalid configuration: APP_ENV") from exc
+    app_env = _database_settings().app_env
     if app_env is None:
         raise ConfigError(
             f"Refusing to {operation}: APP_ENV is not set. Set APP_ENV=local (or test) in .env or the environment."
@@ -481,7 +509,7 @@ def requires_restricted_login_role(app_env: AppEnv) -> bool:
 
 
 def load_database_url() -> str:
-    url = DatabaseSettings().database_url
+    url = _database_settings().database_url
     if url is None or not url.get_secret_value().strip():
         raise ConfigError("Invalid configuration: DATABASE_URL is required")
     if problem := database_url_problem("DATABASE_URL", url.get_secret_value()):
@@ -491,7 +519,7 @@ def load_database_url() -> str:
 
 def load_migration_database_url() -> str:
     """The connection for migrate, seed, reset, and api-login: MIGRATION_DATABASE_URL, else DATABASE_URL."""
-    url = DatabaseSettings().migration_database_url
+    url = _database_settings().migration_database_url
     if url is None or not url.get_secret_value().strip():
         return load_database_url()
     if problem := database_url_problem("MIGRATION_DATABASE_URL", url.get_secret_value()):

@@ -115,7 +115,8 @@ class DirectReader:
             markdown=document.markdown,
             links=document.links,
             truncated=document.truncated or page.truncated,
-            needs_javascript=document.needs_javascript,
+            # A body cut at the byte limit was not all seen: it is not known to hold no text.
+            needs_javascript=document.needs_javascript and not page.truncated,
             status=page.status,
             received=len(page.body),
         )

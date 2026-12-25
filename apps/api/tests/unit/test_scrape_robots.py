@@ -112,12 +112,39 @@ def test_an_escaped_reserved_character_is_not_the_character() -> None:
     assert allows(rules("Disallow: /a%2Fb"), "/a/b")
 
 
+@pytest.mark.parametrize(
+    ("pattern", "target"),
+    [
+        ("/path/file-with-a-%2A.html", "/path/file-with-a-*.html"),  # RFC 9309, figure 6
+        ("/path/file-with-a-%2a.html", "/path/file-with-a-%2A.html"),
+        ("/path/foo-%24", "/path/foo-$"),  # RFC 9309, figure 6
+        ("/a$b", "/a$b"),  # a "$" that does not end a rule is the character
+        ("/a$b", "/a%24b"),
+        ("/a$*.html", "/a$b.html"),
+    ],
+)
+def test_a_star_or_dollar_of_an_address_is_matched_by_its_escape(pattern: str, target: str) -> None:
+    assert not allows(rules(f"Disallow: {pattern}"), target)
+
+
+def test_an_escaped_star_or_dollar_of_a_rule_is_no_wildcard_and_no_anchor() -> None:
+    assert allows(rules("Disallow: /a-%2A.html"), "/a-x.html")
+    assert allows(rules("Disallow: /a%24"), "/a")
+
+
 def test_robots_txt_itself_is_always_allowed() -> None:
     assert allows(rules("Disallow: /"), "/robots.txt")
 
 
 def test_byte_order_mark_comments_line_ends_and_spacing_are_read_past() -> None:
     text = "\ufeff# rules\r\n  user-AGENT : *  # everyone\rDisallow:/x # not this\n"
+
+    assert not allows(text, "/x")
+
+
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85", "\x0c", "\x0b", "\x1c"])
+def test_only_carriage_returns_and_line_feeds_end_a_line(mark: str) -> None:
+    text = rules(f"Disallow: /x\n# a note{mark}Allow: /x\n")  # all of the second line is a comment
 
     assert not allows(text, "/x")
 
@@ -139,8 +166,9 @@ def test_a_pattern_of_many_stars_costs_no_more_than_its_length() -> None:
     assert time.perf_counter() - started < 2
 
 
-def test_a_file_cut_off_in_the_middle_of_a_line_leaves_that_line_out() -> None:
-    content = b"User-agent: *\nDisallow: /a\nAllow: /"  # the rest of the last rule never came
+@pytest.mark.parametrize("line_end", [b"\n", b"\r\n", b"\r"])
+def test_a_file_cut_off_in_the_middle_of_a_line_leaves_that_line_out(line_end: bytes) -> None:
+    content = line_end.join([b"User-agent: *", b"Disallow: /a", b"Allow: /"])  # the rest of the last rule never came
 
     assert not parse_robots(content, PRODUCT, truncated=True).allows("/a")
     assert parse_robots(content, PRODUCT, truncated=True).allows("/")

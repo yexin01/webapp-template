@@ -194,6 +194,14 @@ def test_a_compressed_page_is_read() -> None:
     assert page.markdown == "Compressed words of the page."
 
 
+def test_a_page_cut_at_the_byte_limit_before_its_text_is_not_said_to_need_javascript() -> None:
+    body = b"<p>Menu</p><script>" + b"a;" * 2_000 + b"</script><main><p>The text that was never received.</p></main>"
+
+    page = read(reply(body=body), max_bytes=1_000)
+
+    assert (page.truncated, page.needs_javascript) == (True, False)
+
+
 def test_a_page_that_needs_javascript_is_reported_as_that() -> None:
     page = read(reply(body=b"<body><div id=root>Loading...</div><script src=app.js></script>"))
 

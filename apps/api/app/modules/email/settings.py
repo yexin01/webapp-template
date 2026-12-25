@@ -14,8 +14,9 @@ _RESEND_KEY = re.compile(r"re_[A-Za-z0-9_]{8,}")
 # The address forms EMAIL_FROM and EMAIL_SANDBOX_RECIPIENTS take. app/modules/email/domain.py parses senders at
 # run time with the same grammar; tests/unit/test_email.py holds the two to one set of examples.
 _DOMAIN = r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
-_ADDRESS = rf"[^\s@<>,;\"()\[\]\\]{{1,64}}@{_DOMAIN}"
-_SENDER = re.compile(rf"(?:{_ADDRESS}|[^<>\"\r\n]*<{_ADDRESS}>)")
+_UNSENDABLE = r"\x00-\x1f\x7f-\x9f\ud800-\udfff"  # control characters and surrogates
+_ADDRESS = rf"[^\s@<>,;\"()\[\]\\{_UNSENDABLE}]{{1,64}}@{_DOMAIN}"
+_SENDER = re.compile(rf"(?:{_ADDRESS}|[^<>\"{_UNSENDABLE}]*<{_ADDRESS}>)")
 _RECIPIENT_ENTRY = re.compile(rf"(?:{_ADDRESS}|@{_DOMAIN})")
 # Resend's testing domain (onboarding@resend.dev): it delivers only to the Resend account's own address.
 _RESEND_TEST_DOMAIN = "resend.dev"

@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import random
 import re
-import time
 from typing import Any
 
 import pytest
 
 from app.kernel.infrastructure.observability import JsonFormatter, configure_logging
-from app.kernel.infrastructure.redaction import MAX_TEXT_LENGTH, REDACTED, TRUNCATED, redact, redact_text
+from app.kernel.infrastructure.redaction import (
+    MAX_TEXT_LENGTH,
+    REDACTED,
+    TRUNCATED,
+    redact,
+    redact_text,
+    strip_url_queries,
+)
 from app.kernel.infrastructure.sentry import scrub_breadcrumb, scrub_event  # pack:sentry
 from app.kernel.request_context import request_id_var
+from tests.cpu_budget import within
 
 JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJjYW5hcnkifQ.c2lnbmF0dXJlY2FuYXJ5"
 UNICODE_ADDRESSES = [
@@ -29,13 +37,6 @@ UNICODE_ADDRESSES = [
 ]
 SECRET = "sk_" + "live_CANARY1234567890"
 MB = 1_000_000
-
-
-def elapsed(run: Any) -> tuple[Any, float]:
-    """``run()`` and the CPU time it took, which a busy machine does not inflate as it does wall time."""
-    started = time.thread_time()
-    result = run()
-    return result, time.thread_time() - started
 
 
 @pytest.fixture
@@ -186,6 +187,124 @@ class TestPatterns:
     # pack:sentry:end
 
 
+class TestSecretsInAddressesAndHeaders:
+    """A signed storage address is a capability: whoever reads it may fetch or replace the object until it expires."""
+
+    SIGNED = (
+        "https://bucket.s3.example/files/user/1/2?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=CANARYKEY"
+        "%2F20261225%2Fauto%2Fs3&X-Amz-Date=20261225T000000Z&X-Amz-Expires=600&X-Amz-Security-Token=CANARYSESSION"
+        "&X-Amz-Signature=CANARYSIGNATURE"
+    )
+
+    def test_the_credentials_of_a_signed_storage_address_are_redacted(self) -> None:
+        redacted = redact_text(f"PUT {self.SIGNED} failed")
+        assert "CANARY" not in redacted
+        assert redacted.startswith("PUT https://bucket.s3.example/files/user/1/2?X-Amz-Algorithm=AWS4-HMAC-SHA256&")
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "https://storage.example/o?X-Goog-Credential=CANARY1&X-Goog-Signature=CANARY2",
+            "https://account.blob.example/c/o?sv=2025-01-01&sig=CANARY3",
+            "/callback?refresh_token=CANARY4&client_secret=CANARY5&apikey=CANARY6",
+            "https://app.example.com/callback#access_token=CANARY7&token_type=Bearer",
+            "https://app.example.com/callback#id_token=CANARY8",
+        ],
+    )
+    def test_other_credentials_in_a_query_or_a_fragment_are_redacted(self, text: str) -> None:
+        assert "CANARY" not in redact_text(text)
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            # Written in two halves, so that no scanner takes a synthetic value for a key.
+            "sb_secret_" + "CANARY0123456789abcdefgh",
+            "sbp_" + "0123456789abcdef0123456789abcdef01234567",
+            "re_" + "CANARY12_CANARY0123456789abcdefgh",  # pack:resend
+            "phx_" + "CANARY0123456789abcdefghijklmnop",  # pack:posthog
+            "phs_" + "CANARY0123456789abcdefghijklmnop",  # pack:posthog
+            "AIza" + "SyCANARY0123456789abcdefghijklmnopq",  # pack:llm
+            "tvly-" + "CANARY0123456789abcdefgh",  # pack:websearch
+            "fc-" + "CANARY0123456789abcdefghijklmnop",  # pack:scrape
+        ],
+    )
+    def test_a_key_of_a_provider_of_the_template_is_redacted(self, key: str) -> None:
+        assert redact_text(f"refused {key} now") == f"refused {REDACTED} now"
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "re_export_of_every_module_name",
+            "a re_read",
+            "fc-layer",
+            "phc_PublicProjectTokenIsNotASecret0123456789",  # pack:posthog
+        ],
+    )
+    def test_words_that_only_look_like_a_key_stay(self, text: str) -> None:
+        assert redact_text(f"x {text} y") == f"x {text} y"
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            "Authorization",
+            "X-Api-Key",
+            "Proxy-Authorization",
+            "X-Goog-Api-Key",  # pack:llm
+            "X-Subscription-Token",  # pack:websearch
+        ],
+    )
+    def test_a_header_that_carries_a_key_is_redacted_by_its_name(self, header: str) -> None:
+        assert redact({"headers": {header: "CANARY"}}) == {"headers": {header: REDACTED}}
+
+
+class TestQueriesAreCutFromText:
+    """An address inside a sentence loses its query and fragment: they hold what a user typed."""
+
+    @pytest.mark.parametrize(
+        ("text", "kept"),
+        [
+            ("GET /search?q=private now", "GET /search now"),
+            ("for url 'https://api.example/s?q=private&n=5'", "for url 'https://api.example/s'"),
+            ('the "https://api.example/s#private" page.', 'the "https://api.example/s" page.'),
+            ("(see https://api.example/s?q=private).", "(see https://api.example/s)."),
+            ("url=https://api.example/s?q=private,", "url=https://api.example/s,"),
+            ("failed on '/s?q=private'", "failed on '/s'"),
+            ("<https://api.example/s?q=private>", "<https://api.example/s>"),
+            ("GET /sign-up?ticket=[REDACTED] 200", "GET /sign-up 200"),
+            ("GET /s?tags=[1,2] 200", "GET /s 200"),
+            ("(see /s?q=a(b)) now", "(see /s) now"),
+            ("(in /files/(draft)?v=2) now", "(in /files/(draft)) now"),
+            ("see?https://api.example/s?q=private", "see?https://api.example/s"),
+            ("#3:https://api.example/s?q=private", "#3:https://api.example/s"),
+            ("/redirect?to=https://api.example/s?q=private", "/redirect"),
+            ("https://api.example/s?next=/home", "https://api.example/s"),
+            ("path=/search?q=private", "path=/search"),
+            ('{"url":"/search?q=private"}', '{"url":"/search"}'),
+            ("either/or? and/or#1", "either/or? and/or#1"),
+            ("is it done?", "is it done?"),
+            ("why? because #1", "why? because #1"),
+            ("https://api.example/s", "https://api.example/s"),
+        ],
+    )
+    def test_queries_and_fragments_are_cut(self, text: str, kept: str) -> None:
+        assert strip_url_queries(text) == kept
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "a://" * 10_000,
+            "a" * 40_000 + "?",
+            "/" * 20_000 + "?" * 20_000,
+            "?" * 40_000,
+            "x?" * 20_000,
+            "/" + "(" * 20_000 + "?" + ")" * 20_000,
+        ],
+        ids=["many schemes", "a long word", "slashes then marks", "marks", "short words", "many brackets"],
+    )
+    def test_cutting_them_takes_linear_time(self, text: str) -> None:
+        within(0.05, lambda: strip_url_queries(text))
+
+
 def fuzz(fragments: list[str], *, seed: int, count: int = 20_000, pieces: int = 12) -> list[str]:
     rng = random.Random(seed)
     return ["".join(rng.choices(fragments, k=rng.randint(1, pieces))) for _ in range(count)]
@@ -319,8 +438,7 @@ class TestRedactionCost:
         ],
     )
     def test_linear_time_without_the_cap(self, text: str) -> None:
-        _, seconds = elapsed(lambda: redact_text(text, max_length=len(text)))
-        assert seconds < 0.1
+        within(0.1, lambda: redact_text(text, max_length=len(text)))
 
     @pytest.mark.parametrize(
         "text",
@@ -333,8 +451,7 @@ class TestRedactionCost:
     )
     @pytest.mark.usefixtures("capped")
     def test_a_megabyte_is_redacted_in_well_under_100_ms(self, text: str) -> None:
-        redacted, seconds = elapsed(lambda: redact_text(text))
-        assert seconds < 0.1
+        redacted = within(0.1, lambda: redact_text(text))
         assert redacted.endswith(TRUNCATED)
         assert SECRET not in redacted
 
@@ -380,29 +497,35 @@ class TestRedactionCost:
 
     @pytest.mark.usefixtures("capped")
     def test_nested_values_are_capped_one_by_one(self) -> None:
-        redacted, seconds = elapsed(lambda: redact({"blob": f"{SECRET} " + "a" * MB, "list": ["b" * MB] * 3}))
-        assert seconds < 0.1
+        redacted = within(0.1, lambda: redact({"blob": f"{SECRET} " + "a" * MB, "list": ["b" * MB] * 3}))
         assert redacted["blob"] == f"{REDACTED} {TRUNCATED}"
         assert redacted["list"] == [TRUNCATED] * 3
 
     @pytest.mark.usefixtures("capped")
     def test_a_megabyte_log_message_is_capped(self) -> None:
-        record = logging.LogRecord("app", logging.ERROR, __file__, 1, "failed: %s", (f"{SECRET} " + "a" * MB,), None)
-        line, seconds = elapsed(lambda: json.loads(JsonFormatter().format(record)))
-        assert seconds < 0.1
+        args = (f"{SECRET} " + "a" * MB,)
+
+        def formatted() -> dict[str, str]:  # a record of its own each time: formatting writes on it
+            record = logging.LogRecord("app", logging.ERROR, __file__, 1, "failed: %s", args, None)
+            line: dict[str, str] = json.loads(JsonFormatter().format(record))
+            return line
+
+        line = within(0.1, formatted)
         assert line["msg"] == f"failed: {REDACTED} {TRUNCATED}"
 
     # pack:sentry:start
     @pytest.mark.usefixtures("capped")
     def test_a_sentry_event_with_megabyte_values_is_scrubbed_in_well_under_100_ms(self) -> None:
-        event = {
-            "message": "eyJ-" * (MB // 4),
-            "exception": {"values": [{"value": f"{SECRET} " + "a" * MB}]},
-            "extra": {"blob": "postgres://" * (MB // 11)},
-            "logentry": {"message": "%s", "formatted": "a@" * (MB // 2)},
-        }
-        scrubbed, seconds = elapsed(lambda: scrub_event(event, None))
-        assert seconds < 0.1
+        def event() -> dict[str, Any]:  # a new one each time: the scrubber changes the event it is given
+            return {
+                "message": "eyJ-" * (MB // 4),
+                "exception": {"values": [{"value": f"{SECRET} " + "a" * MB}]},
+                "extra": {"blob": "postgres://" * (MB // 11)},
+                "logentry": {"message": "%s", "formatted": "a@" * (MB // 2)},
+            }
+
+        texts = event()  # built before the clock starts, so that only the scrubbing is timed
+        scrubbed = within(0.1, lambda: scrub_event(copy.deepcopy(texts), None))
         assert scrubbed["exception"]["values"][0]["value"] == f"{REDACTED} {TRUNCATED}"
         assert all(len(text) <= 4096 + len(TRUNCATED) for text in (scrubbed["message"], scrubbed["extra"]["blob"]))
 

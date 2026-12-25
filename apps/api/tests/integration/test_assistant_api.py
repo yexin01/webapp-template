@@ -237,7 +237,7 @@ def test_an_answer_is_streamed_and_both_messages_are_stored(make_harness: Callab
     message_id = str(uuid4())
     response = post(harness, conversation, "  What is new?\nSecond line", message_id=message_id)
     assert response.headers["content-type"].startswith("text/event-stream")
-    assert response.headers["cache-control"] == "no-cache, no-transform"
+    assert response.headers["cache-control"] == "no-store, no-transform"  # a conversation is kept by no cache
     assert response.headers["x-accel-buffering"] == "no"
     events = events_of(response)
     assert [event["type"] for event in events] == ["started", "text", "text", "completed"]
