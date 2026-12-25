@@ -73,6 +73,13 @@ Each is true by design or by documentation and has not been observed. What would
 - **File store:** no store has been called. The S3 adapter has met a loopback stub that checks its signatures and AWS's published signing examples only. Not observed: a real upload from a browser and each provider's CORS behaviour (Supabase Storage documents no per-bucket CORS setting for its S3 endpoint, read 2026-12-22); whether each store keeps the `Content-Disposition: attachment` that a kept object carries, and whether R2 and Supabase Storage honour `response-content-disposition` and `response-content-type` in a signed address (their compatibility pages do not list them, read 2026-12-22; AWS documents both). The check on `/integrations` follows a download address and fails where the answer is not an attachment. MinIO's community repository was archived on 2026-04-25: it is for local tries only. <!-- pack:files -->
 - **File reading:** the reader's memory bound (320 MiB of address space) was set from measurements on Linux arm64 only; what reading takes on x86_64 and on Vercel was not observed. <!-- pack:files -->
 - **File reading, a PDF's character map:** the lock holds pypdf 7.3.0, which still cuts a font's whole character map at every `<` before it counts it: a crafted 24 KB PDF can make the reading process ask for about 900 MiB. Its 320 MiB limit ends it on Linux (`NOT VERIFIED` on Vercel); elsewhere only the time limit does. 7.3.1 counts first and is 15 days old from 2026-12-23 10:34 UTC (SEC-04): `pnpm api:lock --upgrade-package pypdf==7.3.1` ([measurements](../dev-docs/evidence/2026-12-23-toolkit-pypdf.md)). <!-- pack:files -->
+- **Reranking:** no adapter has met its provider or a server of one's own; every request and answer in the tests is a stub's (`NOT RUN`). Taken from the documentation (read 2026-12-25), never observed: <!-- pack:rerank -->
+  - the request fields and the header of each provider (Cohere `POST /v2/rerank`; Voyage `POST /v1/rerank`, with `truncation`; Jina `POST /v1/rerank`, with `return_documents`), the shape of each answer (`results` or `data`, `index`, `relevance_score`), and that each ranks every document where no `top_n` or `top_k` is sent; <!-- pack:rerank -->
+  - the models asked for where `RERANK_MODEL` names none (`rerank-v5.0-pro`, `rerank-3`, `jina-reranker-v3.5`), which the providers' pages named as current that day; <!-- pack:rerank -->
+  - what a status means: Cohere's `402` (the account's payment limit, read as a used-up plan) and `498` (a word it refuses, read as the caller's request); Jina's `402`, its `403 AUTHZ_RESOURCE_LIMIT_EXCEEDED` (read as a used-up plan) and its `400 INPUT_MODEL_NOT_FOUND` (read as the operator's setting: `503 NOT_CONFIGURED`); <!-- pack:rerank -->
+  - what no page says, where the reading that fails safely was taken: how Cohere answers a trial key's used-up month (under a `429` it is a rate limit: two more tries, then `503`); Voyage's status for an account it cannot charge (a `402`, should one come, is a used-up plan) and for a model it does not know (under a `400` it is the caller's request, so a wrong `RERANK_MODEL` there answers `400`, not `503 NOT_CONFIGURED`); a `Retry-After` header, which none of the three documents (one that comes is kept); <!-- pack:rerank -->
+  - a server of one's own: Infinity 0.0.78 and vLLM 0.35 by their documentation only (that they take the request of `RERANK_PROVIDER=compatible`; `--url-prefix` and `--api-key`; that vLLM refuses a text longer than its model reads). That either reads its key as a `Bearer` token, as it is sent, is on neither page. Text Embeddings Inference 1.10.1 is not covered: it names the documents `texts`. <!-- pack:rerank -->
+  - Verify: with a key, `pnpm check:setup`, then rank passages on `/rerank`, and send one longer than the model reads over HTTP. <!-- pack:rerank -->
 - **A page opened in a browser with the placeholder Clerk pair:** no page of the web app was seen in a browser without a Clerk instance (command-line checks show the handshake redirect).
 
 <!-- template-only:start -->
@@ -279,6 +286,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - After a change of the embedding model, documents are not searched until `reindex-knowledge` and `drain-outbox` have run, and reindexing spends everyone's day (`LLM_TOKENS_GLOBAL_PER_DAY`, and nobody's own allowance): a large knowledge base can use it up, and until 00:00 UTC no other call of the models is then made. With more documents than one day's budget can embed, this repeats on the following days until all are done: raise `LLM_TOKENS_GLOBAL_PER_DAY` for the change.
 - On plain PostgreSQL (not Supabase), `CREATE EXTENSION vector` needs a superuser, once.
 - No OCR, no crawling and no reading of a page again, no reranker, no folders or tags, and no conversation: each question stands alone. More: [features/rag.md](features/rag.md#what-it-does-not-do).
+  With the pack `rerank`, which is here, and a reranker set up, a search does come in a reranker's order: [features/rerank.md](features/rerank.md#in-the-knowledge-base). <!-- pack:rerank -->
 
 <!-- pack:rag:end -->
 <!-- pack:outgoing-webhooks:start -->
@@ -296,6 +304,17 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A receiver that does not check the signature can be deceived by anyone who finds its address (T-34).
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:rerank:start -->
+**Reranking**
+
+- A provider that is busy (its own `429`) answers `503 DEPENDENCY_UNAVAILABLE` after two more tries, not `429`: a `429` of the API is one of the application's own limits.
+- The time of a call is not a watchdog, and a deadline that holds whatever the provider and the resolver do is not built. Connecting to each address of the provider's name takes at most 3 s of what is left, and each later wait (to send, for the headers, for each piece of the answer) at most what was left when the attempt started, not their sum; looking the name up has no bound of the call's. So a name with several silent addresses, a slow lookup or a provider that answers in trickles can hold a call, and one of the places in flight, past `RERANK_TIMEOUT_SECONDS`: a request that goes out late is still run and may be billed, and its answer is dropped.
+- A text is cut by characters, not by tokens. What becomes of one that is still too long for the model is the provider's choice: the hosted ones cut it, and a server that refuses it makes the call a `400`.
+- A score is passed on as the provider gave it: nothing makes the scores of two providers, two models or two calls comparable, and nothing is dropped for a low one.
+- The places in flight (`RERANK_MAX_CONCURRENT_CALLS`) are per API instance; the counts of a minute and of a day hold across instances.
+- With the knowledge base, a reranker is asked only with `RERANK_MODE` `sandbox` or `live`. A reranked search is one call of the user's 2,000 a day; the page `/knowledge` does not say which order it shows, and an answer does not say which order its passages were in. <!-- pack:rag -->
+
+<!-- pack:rerank:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).

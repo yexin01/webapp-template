@@ -43,6 +43,7 @@ DEFAULT_RESERVATIONS = {
     "NLP_MAX_CONCURRENT_RUNS": 0,  # pack:nlp
     "ASSISTANT_MAX_CONCURRENT_RUNS": 0,  # pack:assistant
     "LLM_MAX_CONCURRENT_CALLS": 0,  # pack:llm
+    "RERANK_MAX_CONCURRENT_CALLS": 0,  # pack:rerank
 }
 
 

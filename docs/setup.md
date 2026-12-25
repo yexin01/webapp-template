@@ -43,6 +43,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S15 | Optional: to read real web pages, set `SCRAPE_MODE=sandbox` (no account); for pages drawn by JavaScript, create a Firecrawl key with a spending limit | `SCRAPE_MODE`, `SCRAPE_PROVIDER`, `SCRAPE_API_KEY` | [Reading web pages](#reading-web-pages) | <!-- pack:scrape -->
 | S16 | Optional: create a private bucket of an S3-compatible store, a key for it, and a CORS rule for your web app's origin | `FILES_S3_*`, `NEXT_PUBLIC_FILES_ORIGIN`, `FILES_MODE=sandbox` | [File store](#file-store) | <!-- pack:files -->
 | S17 | Optional: to send webhooks for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and a signing key | `OUTGOING_WEBHOOKS_MODE`, `OUTGOING_WEBHOOKS_SIGNING_KEY` | [Sending webhooks](#sending-webhooks) | <!-- pack:outgoing-webhooks -->
+| S18 | Optional: create a reranking provider key (Cohere, Voyage or Jina) with a spending limit, or name a server of your own | `RERANK_API_KEY`, `RERANK_PROVIDER`, `RERANK_MODE=sandbox` | [Reranking](#reranking) | <!-- pack:rerank -->
 
 ### Needed to deploy
 
@@ -71,6 +72,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D21 | If the app calls a language model, create a production key with a spending limit; else set `LLM_MODE=disabled` | [Language model production](deployment.md#language-model-production) | <!-- pack:llm -->
 | D22 | If the app searches the web, create a production key with a spending limit; else set `WEBSEARCH_MODE=disabled` | [Web search production](deployment.md#web-search-production) | <!-- pack:websearch -->
 | D23 | If the app reads web pages, set the production mode and your user agent, and for Firecrawl a production key with a spending limit; else set `SCRAPE_MODE=disabled` | [Web page reading production](deployment.md#web-page-reading-production) | <!-- pack:scrape -->
+| D24 | If the app reranks, create a production key with a spending limit; else set `RERANK_MODE=disabled` | [Reranking production](deployment.md#reranking-production) | <!-- pack:rerank -->
 
 ### Authorizations only the owner can give
 
@@ -447,6 +449,16 @@ Optional. In `mock` mode, the default, `/webhooks` records each delivery and sen
 2. Check: open `/webhooks`, add the address, choose **Send test**, and see the delivery under **Deliveries**. A failed one is tried again by `cd apps/api && uv run python -m app.cli job drain-outbox` once it is due.
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:rerank:start -->
+### Reranking
+
+Optional: without it, `RERANK_MODE=mock` orders the passages you give `/rerank` by the words they share with the question.
+
+1. **[YOU S18]** Create an account and an API key at one of [Cohere](https://docs.cohere.com/docs/rerank), [Voyage](https://docs.voyageai.com/docs/reranker) or [Jina](https://jina.ai/reranker), and **set a spending limit there**, where it has one. Then set `RERANK_PROVIDER` (`cohere`, `voyage` or `jina`), `RERANK_API_KEY` and `RERANK_MODE=sandbox` in `.env`. For a server of your own, set `RERANK_PROVIDER=compatible` and `RERANK_BASE_URL` instead ([which servers](features/rerank.md#a-server-of-your-own)).
+2. Check: **(A3)** `pnpm check:setup` asks which of two sentences answers a question, once, which costs one call; while `RERANK_MODE=sandbox`, every later run spends one too. Then rank a few passages on `/rerank`. The provider receives the question and the passages ([features/rerank.md](features/rerank.md)).
+3. With the knowledge base, each search that finds two passages or more is then one call too, and its query and those passages go to the provider: `RERANK_KNOWLEDGE=false` keeps its searches as they are ([features/rerank.md](features/rerank.md#in-the-knowledge-base)). <!-- pack:rag -->
+
+<!-- pack:rerank:end -->
 ### You are done with Part 2 when
 
 **(A3)** this command

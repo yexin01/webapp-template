@@ -49,6 +49,7 @@ const RESERVED = new Set([
   "rag", // pack:rag
   "nlp", // pack:nlp
   "notifications", // pack:notifications
+  "rerank", // pack:rerank
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe
   "webhook_deliveries", "webhook_endpoints", // pack:outgoing-webhooks

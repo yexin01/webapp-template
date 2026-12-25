@@ -29,6 +29,7 @@ from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.nlp.domain import NLP_RUN  # pack:nlp
 from app.modules.outgoing_webhooks.domain import WEBHOOK_MANAGE  # pack:outgoing-webhooks
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
+from app.modules.rerank.domain import RERANK_RUN  # pack:rerank
 from app.modules.scrape.domain import SCRAPE_RUN  # pack:scrape
 from app.modules.websearch.domain import WEB_SEARCH_RUN  # pack:websearch
 
@@ -44,6 +45,7 @@ ALL = (
     WEB_SEARCH_RUN,  # pack:websearch
     SCRAPE_RUN,  # pack:scrape
     WEBHOOK_MANAGE,  # pack:outgoing-webhooks
+    RERANK_RUN,  # pack:rerank
     NLP_RUN,  # pack:nlp
 )
 

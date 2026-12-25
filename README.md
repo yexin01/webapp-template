@@ -12,6 +12,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **Uploads** straight to an S3-compatible store, with each file's text read in the background | `files` | [Files](docs/features/files.md) | <!-- pack:files -->
 | **Notifications** inside the app: a bell, a list, each user's switches | `notifications` | [Notifications](docs/features/notifications.md) | <!-- pack:notifications -->
 | **Outgoing webhooks**: your customers register an address and are sent your app's events, signed | `outgoing-webhooks` | [Outgoing webhooks](docs/features/outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
+| **Reranking**: passages in the order of how well each answers a question, through Cohere, Voyage, Jina or a server of your own | `rerank` | [Reranking](docs/features/rerank.md) | <!-- pack:rerank -->
 | **Text tools**: a text summarized, sorted into labels, read for fields or translated by the language model, each answer checked; its email addresses and its phone, card and account numbers taken out by pattern | `nlp` | [Text tools](docs/features/nlp.md) | <!-- pack:nlp -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
@@ -77,6 +78,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
 | `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
+| `rerank` | `reranker`, `ranking` | Put passages in the order of their relevance to a question | Cohere, Voyage, Jina, or a server of your own | - | The rerank module (its port, the four adapters and the mock), the `/rerank` page and the check; with `rag`, a search's first candidates in the reranker's order | `RERANK_PROVIDER`, `RERANK_API_KEY` |
 | `nlp` | `text-tools`, `text-operations` | Summarize, classify, extract from, translate and redact a text | The llm pack's model | `llm` | The nlp module: a summary, labels, fields and a translation from the model, each answer checked, and redaction by patterns, which asks no model; `TextService` for your own modules; `/text-tools`; no table | None of its own (the llm pack's) |
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
@@ -192,6 +194,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `files`: file uploads to a store, and the text of each file <!-- pack:files -->
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->
   - `outgoing_webhooks`: your customers' addresses, and the signed events sent to them <!-- pack:outgoing-webhooks -->
+  - `rerank`: passages in the order of how well each answers a question, through Cohere, Voyage, Jina or a server of your own <!-- pack:rerank -->
   - `nlp`: a text summarized, sorted into labels, read for fields, translated or redacted <!-- pack:nlp -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.

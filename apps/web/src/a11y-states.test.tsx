@@ -10,6 +10,7 @@ import { LlmCheck, UsagePanel } from "@/features/llm"; // pack:llm
 import { WebhooksPanel } from "@/features/outgoing-webhooks"; // pack:outgoing-webhooks
 import { NotificationBell, NotificationsPanel } from "@/features/notifications"; // pack:notifications
 import { ProjectsPanel } from "@/features/projects";
+import { RerankPanel } from "@/features/rerank"; // pack:rerank
 import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
 import { ScrapePanel } from "@/features/scrape"; // pack:scrape
 import { TextToolsPanel } from "@/features/nlp"; // pack:nlp
@@ -101,6 +102,7 @@ const api = vi.hoisted(() => ({
   listWebhookDeliveries: vi.fn(),
   startWebhookRedelivery: vi.fn(),
   // pack:outgoing-webhooks:end
+  rerank: vi.fn(), // pack:rerank
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -472,6 +474,17 @@ const failedDelivery: Schemas["WebhookDelivery"] = {
 };
 
 // pack:outgoing-webhooks:end
+// pack:rerank:start
+const ranked: Schemas["RerankResponse"] = {
+  provider: "mock",
+  model: "shared-words",
+  results: [
+    { index: 1, score: 1 },
+    { index: 0, score: 0 },
+  ],
+};
+
+// pack:rerank:end
 
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
@@ -597,6 +610,7 @@ beforeEach(() => {
     previous_secret_valid_until: null,
   });
   // pack:outgoing-webhooks:end
+  api.rerank.mockReset().mockResolvedValue(ranked); // pack:rerank
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
@@ -2027,6 +2041,77 @@ describe("webhooks panel", () => {
 });
 
 // pack:outgoing-webhooks:end
+// pack:rerank:start
+describe("reranking", () => {
+  const asked = async (question: string, passages: string) => {
+    const { container } = render(<RerankPanel />);
+    if (question) await user().type(screen.getByRole("textbox", { name: "Question" }), question);
+    if (passages) {
+      await user().click(screen.getByRole("textbox", { name: "Passages, one per line" }));
+      await user().paste(passages);
+    }
+    await user().click(screen.getByRole("button", { name: "Rank the passages" }));
+    return container;
+  };
+  const passages = "Parcels leave within a day.\nA refund is paid within ten days.";
+
+  scanned([
+    ["before a ranking", async () => render(<RerankPanel />).container],
+    [
+      "ranking",
+      async () => {
+        api.rerank.mockReturnValue(never());
+        const container = await asked("refund", passages);
+        await screen.findByRole("button", { name: "Ranking…" });
+        return container;
+      },
+    ],
+    [
+      "an order, from the mock",
+      async () => {
+        const container = await asked("refund", passages);
+        await screen.findByText(/^This is the mock/);
+        return container;
+      },
+    ],
+    [
+      "no question",
+      async () => {
+        const container = await asked("", passages);
+        await screen.findByText("Enter a question.");
+        return container;
+      },
+    ],
+    [
+      "no passage",
+      async () => {
+        const container = await asked("refund", "");
+        await screen.findByText("Enter at least one passage.");
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.rerank.mockRejectedValue(unavailable);
+        const container = await asked("refund", passages);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "reranking not set up",
+      async () => {
+        api.rerank.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", null));
+        const container = await asked("refund", passages);
+        await screen.findByText(/Reranking is not set up/);
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:rerank:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

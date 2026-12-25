@@ -29,6 +29,7 @@ for (const path of [
   "/scrape", // pack:scrape
   "/text-tools", // pack:nlp
   "/webhooks", // pack:outgoing-webhooks
+  "/rerank", // pack:rerank
   "/integrations",
   "/files", // pack:files
 ]) {

@@ -48,6 +48,7 @@ const SERVER_ONLY_NAMES = [
   "SCRAPE_API_KEY", // pack:scrape
   "RESEND_API_KEY", // pack:resend
   "OUTGOING_WEBHOOKS_SIGNING_KEY", // pack:outgoing-webhooks
+  "RERANK_API_KEY", // pack:rerank
   "SENTRY_AUTH_TOKEN", // pack:sentry
   "CRON_SECRET",
 ];

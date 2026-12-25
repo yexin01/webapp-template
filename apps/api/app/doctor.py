@@ -53,6 +53,7 @@ from app.modules.files.module import describe as describe_files  # pack:files
 from app.modules.identity.module import clerk_not_configured
 from app.modules.identity.module import describe as describe_identity
 from app.modules.llm.module import describe as describe_llm  # pack:llm
+from app.modules.rerank.module import describe as describe_rerank  # pack:rerank
 from app.modules.scrape.module import describe as describe_scrape  # pack:scrape
 from app.modules.websearch.module import describe as describe_websearch  # pack:websearch
 from app.settings import Settings, load_settings
@@ -137,6 +138,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_scrape(settings),  # pack:scrape
         describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),  # pack:sentry
+        describe_rerank(settings),  # pack:rerank
     ]
 
 
@@ -350,6 +352,17 @@ def manual_steps(
     elif scrape_mode not in (None, IntegrationMode.DISABLED) and settings.scrape_provider == "firecrawl":
         steps.append("Firecrawl: watch the account's credits in its dashboard (not checkable beyond the key).")
     # pack:scrape:end
+    # pack:rerank:start
+    rerank_mode = mode(IntegrationKey.RERANK)
+    if rerank_mode is IntegrationMode.MOCK:
+        steps.append(
+            "Reranking (optional): get an API key from Cohere, Voyage or Jina, or run a reranker of your own, then "
+            "set RERANK_MODE=sandbox, RERANK_PROVIDER and RERANK_API_KEY (for a server of your own, RERANK_BASE_URL) "
+            "in .env (docs/features/rerank.md)."
+        )
+    elif rerank_mode in (IntegrationMode.SANDBOX, IntegrationMode.LIVE) and settings.rerank_provider != "compatible":
+        steps.append("Reranking: set a usage limit at the provider (not checkable by API).")
+    # pack:rerank:end
     # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:

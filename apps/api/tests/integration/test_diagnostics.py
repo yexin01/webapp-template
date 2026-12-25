@@ -50,6 +50,7 @@ SECRETS = {
     "websearch_api_key": "search-" + "k" * 30,  # pack:websearch
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
+    "rerank_api_key": "rerank-" + "k" * 30,  # pack:rerank
 }
 OPERATORS = {"diagnostics_operator_ids": "user_a,user_b"}
 SANDBOX = {
@@ -69,6 +70,7 @@ SANDBOX = {
     "analytics_mode": "sandbox",  # pack:posthog
     "posthog_project_api_key": "phc_test_only",  # pack:posthog
     "error_reporting_mode": "sandbox",  # pack:sentry
+    "rerank_mode": "sandbox",  # pack:rerank
     **SECRETS,
 }
 
@@ -183,6 +185,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "scrape": "sandbox",  # pack:scrape
         "analytics": "sandbox",  # pack:posthog
         "error_reporting": "sandbox",  # pack:sentry
+        "rerank": "sandbox",  # pack:rerank
     }
     raw = response.text
     for name, value in SECRETS.items():
@@ -215,6 +218,7 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
     skipped.append("scrape")  # pack:scrape
     skipped.append("analytics")  # pack:posthog
     skipped.append("error_reporting")  # pack:sentry
+    skipped.append("rerank")  # pack:rerank
     for key in skipped:
         body = check(h, key)
         assert body["outcome"] == "skipped", key
