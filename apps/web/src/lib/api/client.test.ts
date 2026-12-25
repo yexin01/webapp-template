@@ -1150,6 +1150,19 @@ describe("api client", () => {
   });
 
   // pack:rerank:end
+  // pack:ocr:start
+  it("asks for the state of reading scans on the personal or the organization route", async () => {
+    const answer = { enabled: true, mode: "mock", pages_used_today: 0, pages_left_today: 100 };
+    const fetchMock = mockFetch(200, answer);
+    const api = createApiClient(async () => "t");
+    await expect(api.getOcr(null)).resolves.toEqual(answer);
+    await expect(api.getOcr("org_acme")).resolves.toEqual(answer);
+    const [personal, organization] = [sentRequest(fetchMock, 0), sentRequest(fetchMock, 1)];
+    expect([personal.method, new URL(personal.url).pathname]).toEqual(["GET", "/api/v1/ocr"]);
+    expect(new URL(organization.url).pathname).toBe("/api/v1/orgs/org_acme/ocr");
+  });
+
+  // pack:ocr:end
   // pack:scholar:start
   it("gives a search and a lookup of scholarly works, which wait for an index, the longer deadline, and citations the usual one", async () => {
     const found = { results: [], provider: "mock" };
@@ -1242,6 +1255,10 @@ describe("api client", () => {
       ["rowFormats", (api, readOptions) => api.rowFormats(null, readOptions)],
       ["rowFormats of an organization", (api, readOptions) => api.rowFormats("org_1", readOptions)],
       // pack:import-export:end
+      // pack:ocr:start
+      ["getOcr", (api, readOptions) => api.getOcr(null, readOptions)],
+      ["getOcr of an organization", (api, readOptions) => api.getOcr("org_1", readOptions)],
+      // pack:ocr:end
     ];
     const api = () => createApiClient(async () => "t", { timeoutMs: 5_000 });
     /**
@@ -1544,6 +1561,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     // pack:assistant:end
     expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
     expectTypeOf<Result<"rerank">>().toEqualTypeOf<Schemas["RerankResponse"]>(); // pack:rerank
+    expectTypeOf<Result<"getOcr">>().toEqualTypeOf<Schemas["OcrStatus"]>(); // pack:ocr
     // pack:scrape:start
     expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
     expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
