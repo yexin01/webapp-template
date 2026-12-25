@@ -25,7 +25,6 @@ from app.modules.files.ports import ObjectChangedError, ObjectMissingError, Obje
 from tests.deadlines import AMPLE_SECONDS, StandingClock, socket_waits
 from tests.files_s3_stub import ACCESS_KEY, BUCKET, REGION, SECRET_KEY, Fault, S3Stub, StoredObject, s3_stub
 from tests.frozen_clock import FrozenClock
-from tests.stub_server import stub_server
 
 # -- AWS's worked examples ---------------------------------------------------------------------------------------------
 
@@ -473,7 +472,7 @@ def test_a_store_on_this_machine_is_not_reached_through_the_environments_proxy(
 ) -> None:
     """FILE-09: an ``http`` endpoint is this machine's. Through a proxy a file's bytes and its signed addresses would
     leave it in clear text."""
-    with stub_server(lambda _request: (502, {})) as proxy:
+    with s3_stub() as proxy:  # another server: whatever reaches it went through the proxy the environment names
         for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
             monkeypatch.setenv(name, proxy.url)
         for name in ("NO_PROXY", "no_proxy"):
