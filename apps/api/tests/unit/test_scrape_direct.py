@@ -4,6 +4,7 @@ is made of it (SCR-02, SCR-03, SCR-04). ``PublicHttp``'s own checks are tested i
 from __future__ import annotations
 
 import gzip
+import threading
 import time
 
 import pytest
@@ -12,6 +13,7 @@ from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.modules.scrape.adapters import page_tree
 from app.modules.scrape.adapters.direct import DirectReader
 from app.modules.scrape.adapters.robots import Robots
+from tests.deadlines import AMPLE_SECONDS, socket_waits
 from tests.public_web import Names, client, drip, redirect, reply, web_server
 
 HTML = "text/html; charset=utf-8"
@@ -23,7 +25,7 @@ def site_of(page: bytes, *, robots: bytes | None = None):
     return lambda seen: rules if seen.path == "/robots.txt" else page
 
 
-def reader(site, *, max_bytes: int = 100_000, timeout: float = 5.0) -> DirectReader:
+def reader(site, *, max_bytes: int = 100_000, timeout: float = AMPLE_SECONDS) -> DirectReader:
     http = client(Names({"site.test": ["127.0.0.1"], "other.test": ["127.0.0.1"]}), http=site)
     return DirectReader(http, Robots(http, "TestReader"), max_bytes=max_bytes, timeout_seconds=timeout)
 
@@ -209,32 +211,43 @@ def test_a_page_that_needs_javascript_is_reported_as_that() -> None:
 
 
 def test_one_deadline_covers_the_rules_the_redirects_and_the_page() -> None:
+    """Three answers of 0.25 s each: each is well within the read's 0.6 s, and only together are they over it. So the
+    page they lead to is never asked for, however busy the machine: a busy one only has the time run out sooner. That
+    page does not answer while the test runs, so a read that gives each request its own time asks for it and fails."""
+    over = threading.Event()
+
     def respond(seen):
+        if seen.path == "/last":
+            over.wait(30)
+            return reply(body=b"<p>late</p>")
         time.sleep(0.25)
         if seen.path == "/robots.txt":
             return reply(404)
-        return redirect("/next") if seen.path == "/page" else reply(body=b"<p>late</p>")
+        return redirect("/next" if seen.path == "/page" else "/last")
 
     with web_server(respond) as site:
-        started = time.perf_counter()
-        with pytest.raises(DependencyUnavailableError, match="in time"):
-            reader(site, timeout=0.6).read("http://site.test/page")
+        try:
+            with pytest.raises(DependencyUnavailableError, match="in time"):
+                reader(site, timeout=0.6).read("http://site.test/page")
+        finally:
+            over.set()
 
-    assert time.perf_counter() - started < 1.2
+    assert "/last" not in [seen.path for seen in site.requests]
 
 
-def test_a_page_that_drips_is_cut_off_by_the_deadline() -> None:
+def test_a_page_that_drips_is_cut_off_by_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits = socket_waits(monkeypatch)
+
     def respond(seen):
         if seen.path == "/robots.txt":
             return reply(404)
         return drip(reply(body=b"", length=10_000), b"x")
 
-    with web_server(respond) as site:
-        started = time.perf_counter()
-        with pytest.raises(DependencyUnavailableError, match="in time"):
-            reader(site, timeout=0.5).read("http://site.test/page")
+    with web_server(respond) as site, pytest.raises(DependencyUnavailableError, match="in time"):
+        reader(site, timeout=0.5).read("http://site.test/page")
 
-    assert time.perf_counter() - started < 1.5
+    # No wait on the socket was longer than the read's time, so none of them could outlast it.
+    assert round(max(waits, default=0.0), 6) <= 0.5
 
 
 def test_the_deadline_of_a_read_holds_for_the_reading_of_what_came_too(monkeypatch: pytest.MonkeyPatch) -> None:
