@@ -556,6 +556,34 @@ def test_a_page_is_read_added_and_found(harness: Harness) -> None:
     assert (again.json()["already_added"], again.json()["document"]["id"]) == (True, created["id"])
 
 
+def test_two_addresses_the_mock_has_no_copy_of_are_two_documents(harness: Harness) -> None:
+    """A document is found again by its text (RAG-02): the mock gives each address a page of its own."""
+    urls = ["https://example.org/pricing", "https://example.org/about", "https://example.org/pricing"]
+
+    answers = [add_page(harness, "user_alice", url).json() for url in urls]
+
+    assert [answer["already_added"] for answer in answers] == [False, False, True]
+    assert answers[0]["document"]["id"] != answers[1]["document"]["id"]
+
+
+# pack:websearch:start
+def test_what_the_web_search_finds_can_be_added_and_told_apart(harness: Harness) -> None:
+    """The mocks of web search, page reading and the models work together on a first run."""
+    r = harness.client.post("/api/v1/websearch", json={"query": "passkeys"}, headers=harness.login("user_alice"))
+    assert r.status_code == 200, r.text
+
+    answers = [add_page(harness, "user_alice", result["url"]) for result in r.json()["results"]]
+
+    assert [(a.status_code, a.json().get("already_added")) for a in answers] == [(201, False)] * 3, answers[0].text
+    documents = [a.json()["document"] for a in answers]
+    assert [d["title"] for d in documents] == ["An overview", "Questions and answers", "A closer look"]
+    r = search(harness, "user_alice", "questions and answers")
+    assert r.json()["passages"][0]["document_id"] == documents[1]["id"]
+
+
+# pack:websearch:end
+
+
 def test_a_page_longer_than_is_read_is_added_in_its_first_part_and_says_so(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:

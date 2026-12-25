@@ -1,12 +1,14 @@
-"""The mock: a few fixed pages of ``example.com``, and a sample article for any other address. It asks no one, needs
-no key and answers the same every time, so that the feature can be tried and tested without a network. Its pages do
-not quote the address they were asked for, so no page hands a model back what it asked for.
+"""The mock: a few fixed pages of the reserved example domains, and a sample page of its own for any other address. It
+asks no one, needs no key and answers the same every time, so that the feature, and what is built on it, can be tried
+and tested without a network. Its pages do not quote the address they were asked for, so no page hands a model back what
+it asked for.
 
 The address is still checked as written (SCR-01): what the product would never request is refused here too.
 """
 
 from __future__ import annotations
 
+import hashlib
 from urllib.parse import urlsplit
 
 from app.kernel.infrastructure.public_http import PublicHttp
@@ -39,20 +41,50 @@ _ARTICLE = """<!doctype html>
 </body>
 </html>"""
 
-_ANY_OTHER = (
-    '<!doctype html><html lang="en"><title>A sample page</title><main><h1>A sample page</h1>'
-    "<p>The mock has no copy of this address: it asks no one. Set SCRAPE_MODE to sandbox or live to read real "
-    "pages.</p></main>"
+
+def _page(title: str, *paragraphs: str) -> str:
+    text = "".join(f"<p>{paragraph}</p>" for paragraph in paragraphs)
+    return f'<!doctype html><html lang="en"><title>{title}</title><main><h1>{title}</h1>{text}</main>'
+
+
+_OVERVIEW = _page(
+    "An overview",
+    "The mock made this page up: it asks no one.",
+    "In short: what the subject is, what it is used for, and what to check before relying on it.",
+)
+_QUESTIONS = _page(
+    "Questions and answers",
+    "The mock made this page up: it asks no one.",
+    "Does it cost anything? That depends on who offers it, so ask before you start.",
+    "Is it hard to begin? A first try takes an afternoon.",
+)
+_CLOSER_LOOK = _page(
+    "A closer look",
+    "The mock made this page up: it asks no one.",
+    "Step by step: how it works inside, where it fails, and what the details mean for a team that runs it.",
 )
 
-_PAGES = {
+_PAGES = {  # of ``_HOSTS``, which have no other page
     "/": _ARTICLE,
     "/article": _ARTICLE,
     "/empty": "<!doctype html><title>Empty</title><body></body>",
     "/javascript": (
         "<!doctype html><title>Needs JavaScript</title><body><div id=root></div><script src=app.js></script>"
     ),
+    "/overview": _OVERVIEW,
 }
+_ELSEWHERE = {("example.org", "/questions"): _QUESTIONS, ("example.net", "/closer-look"): _CLOSER_LOOK}
+
+
+def _sample(url: str) -> str:
+    """The page of an address the mock has no copy of: another for another address, as a site's pages are, so that a
+    reader that tells pages apart by their text (a knowledge base) takes two for two. It names the address by a number
+    made from it, never in words (AST-05)."""
+    number = hashlib.sha256(url.encode()).hexdigest()[:8]
+    return _page(
+        f"A sample page, number {number}",
+        "The mock has no copy of this address: it asks no one. Set SCRAPE_MODE to sandbox or live to read real pages.",
+    )
 
 
 class MockReader:
@@ -66,7 +98,10 @@ class MockReader:
 
     def read(self, url: str) -> PageContent:
         parts = urlsplit(url)
-        html = _PAGES.get(parts.path) if parts.hostname in _HOSTS else _ANY_OTHER
+        if parts.hostname in _HOSTS:
+            html = _PAGES.get(parts.path)
+        else:
+            html = _ELSEWHERE.get((parts.hostname or "", parts.path)) or _sample(url)
         if html is None:
             raise NoPageError("The site has no page at this address.", 404)
         document = read_html(html, url)

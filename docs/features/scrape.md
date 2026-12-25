@@ -33,7 +33,9 @@ The part that keeps requests away from your own network, `PublicHttp` (`apps/api
 | `SCRAPE_PAGES_GLOBAL_PER_DAY` | `5000` | Everyone together, 1 to 1,000,000 |
 | `SCRAPE_MAX_CONCURRENT_PAGES` | `4` | Reads in flight at once per API instance, 1 to 16 |
 
-`mock` needs no account at a provider: run `pnpm dev`, open `/scrape` and read `https://example.com/article`. The mock has that article (at `/` too), an empty page (`/empty`), a page that needs JavaScript (`/javascript`), no other page of `example.com`, and one sample article for every other host.
+`mock` needs no account at a provider: run `pnpm dev`, open `/scrape` and read `https://example.com/article`. The mock has that article (at `/` too), an empty page (`/empty`), a page that needs JavaScript (`/javascript`) and an overview (`/overview`), and no other page of `example.com`. It has a page of its own at `https://example.org/questions` and at `https://example.net/closer-look` too. Every other address reads as a sample page with a number made from the address: the same address reads the same every time, and two addresses read as two pages, so that whatever tells pages apart by their text can be tried. No page quotes its address.
+
+The overview and those two pages are the three addresses the mock of [web search](websearch.md) finds: what it finds can be opened here. <!-- pack:websearch -->
 
 To read real pages, set `SCRAPE_MODE=sandbox` in `.env`: the `direct` provider needs nothing else. Set `SCRAPE_USER_AGENT` to a name of your own product, so that a site can tell who reads it. For pages that draw themselves with JavaScript:
 
@@ -182,6 +184,7 @@ tests:
   apps/api/tests/unit/test_scrape_firecrawl.py
   apps/api/tests/unit/test_scrape_markdown.py
   apps/api/tests/unit/test_scrape_markdown_safety.py
+  apps/api/tests/unit/test_scrape_mock.py
   apps/api/tests/unit/test_scrape_robots.py
   apps/api/tests/unit/test_scrape_service.py
   apps/api/tests/unit/test_scrape_sitemaps.py
