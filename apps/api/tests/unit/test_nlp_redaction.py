@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Collection, Iterator
+from itertools import combinations
 from random import Random
 
 import pytest
@@ -205,6 +206,12 @@ def test_a_phone_number_and_a_card_side_by_side_are_each_whole_when_their_digits
         ("+353 4111 1111 1111 1111", "+353 [card]", "+353 [card]"),
         # Two cards side by side are two.
         ("4111 1111 1111 1111 5555 5555 5555 4444", "[card] [card]", "[card] [card]"),
+        # A date splits what the phone finder looks at, and a time is none of its number: a card's last group before
+        # one is not a number to it.
+        ("1004 4111 1111 1111 1111 2027-01-31", "[card] 2027-01-31", "[card] 2027-01-31"),
+        # A window that passes with a part of a date too is marked with it: more under a mark is the cheap side.
+        ("1004 4111 1111 1111 1111 2026-12-25", "[card]-25", "[card]-25"),
+        ("1004 4111 1111 1111 1111 12:30", "[card] 12:30", "[card] 12:30"),
     ],
 )
 def test_no_part_of_a_card_or_of_a_phone_number_is_left_because_a_number_stands_beside_it(
@@ -232,6 +239,12 @@ def test_no_part_of_a_card_or_of_a_phone_number_is_left_because_a_number_stands_
         # A name joined to a number by a dash makes its last group a part of an address.
         ("+1 202 555 0100-ada@example.com", "[phone] [email]"),
         ("04882 057892-ada@example.com", "[phone] [email]"),
+        # What fifteen digits cut off is asked of the finder that takes it: a date splits it, and is no part of it.
+        ("+1 202 555 0153 030/23125393-2026-12-25", "[phone]-2026-12-25"),
+        ("+1 202 555 0138.2026-12-25 030/23125851", "[phone].2026-12-25 [phone]"),
+        # A run that ends in an area code again after it was taken whole for one.
+        ("34-030/23125650 030/23125492", "[phone] [phone]"),
+        ("4512664784725-030/23125650 030/23125492", "[card]-[phone] [phone]"),
     ],
 )
 def test_a_number_that_another_takes_a_part_of_is_marked_whole(text: str, expected: str) -> None:
@@ -388,6 +401,65 @@ def test_what_is_no_email_address_is_left_alone(text: str) -> None:
 )
 def test_an_address_ends_where_ascii_meets_a_script_written_without_spaces(text: str, expected: str) -> None:
     assert redact(text).text == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A local part that ends in such a script has the ASCII before it too, and the words before that are left.
+        ("zhang\u5f20\u4f1f@example.com", "[email]"),
+        ("\u90ae\u7bb1\u662fzhang\u5f20\u4f1f@example.com\u3002", "\u90ae\u7bb1\u662f[email]\u3002"),
+        # A host goes on in another script until it is whole, and where a further label follows.
+        ("user@abc\u4e2d\u6587.com", "[email]"),
+        ("ivan@\u4f8b\u5b50abc.com", "[email]"),
+        ("wang.xiao@mail\u90ae\u4ef6.example.cn", "[email]"),
+        ("ada@mail.abc\u4e2d\u6587.cn", "[email]"),
+        ("ada@\u516c\u53f8.\u4e2d\u56fdabc", "[email]abc"),
+        ("ada@example.xn--p1ai\u7684", "[email]\u7684"),
+        ("\u53d1\u7ed9ada@example.com\u548cbob@example.org\u3002", "\u53d1\u7ed9[email]\u548c[email]\u3002"),
+        # An address that starts where another ends.
+        ("ada@example.com-bob@example.com", "[email]-[email]"),
+        ("ada@example.com%20bob@example.com", "[email]%[email]"),
+        # The full stop of Chinese and Japanese in a host: after an at sign while there is no point yet, and before an
+        # ASCII letter, whatever stands hidden before it.
+        ("\u7528\u6237@\u4f8b\u5b50\u3002\u4e2d\u56fd", "[email]"),
+        ("ada@example\u3002\u200ccom", "[email]"),
+        ("ada@example\uff61com", "[email]"),
+    ],
+)
+def test_an_address_in_a_text_of_another_script_is_whole(text: str, expected: str) -> None:
+    assert redact(text).text == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A full stop between two digits ends a sentence for a number: a number after a point reads as a fraction.
+        ("\u89c13\u3002138-0013-8000", "\u89c13\u3002[phone]"),
+        ("\u8ba2\u535512\u30024111111111111111", "\u8ba2\u535512\u3002[card]"),
+        ("ada@example123\u300213800138000", "ada@example123\u300213800138000"),  # no letter follows: no host
+    ],
+)
+def test_a_full_stop_between_numbers_ends_a_sentence(text: str, expected: str) -> None:
+    assert redact(text).text == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "kinds", "expected"),
+    [
+        # A name joined to a card's last group makes it a part of an address: what is left of the card is marked.
+        ("4111 1111 1111 1111-ada@example.com", (RedactionKind.EMAIL, RedactionKind.CARD), "[card] [email]"),
+        ("4111 1111 1111 1111.ada@example.com", (RedactionKind.EMAIL, RedactionKind.CARD), "[card] [email]"),
+        ("4111 1111 1111 1111.ada@example.com", ALL_KINDS, "[card] [email]"),
+        ("4222 2222 2222 2.1.1.1", (RedactionKind.IP, RedactionKind.CARD), "[card] [ip]"),
+        ("4222 2222 2222 2::1", (RedactionKind.IP, RedactionKind.CARD), "[card] [ip]"),
+        ("4111 1111 1111 1111-ada@example.com", (RedactionKind.EMAIL,), "4111 1111 1111 [email]"),
+    ],
+)
+def test_a_card_that_an_address_takes_a_part_of_is_marked(
+    text: str, kinds: tuple[RedactionKind, ...], expected: str
+) -> None:
+    assert redact(text, kinds).text == expected
 
 
 @pytest.mark.parametrize(
@@ -755,6 +827,14 @@ def test_an_amount_written_with_spaces_is_taken_for_a_phone_number() -> None:
         ("from 192.0.2.1via a proxy", "from [ip]via a proxy"),  # a letter after it ends it
         ("padded 192.000.002.001 so", "padded [ip] so"),  # parts filled up with zeros, as some tools print them
         ("+192.0.2.1 gateway", "+[ip] gateway"),  # a line a diff added
+        ("host1234:2001:db8::1", "host1234:[ip]"),  # a label that ends in digits
+        ("srv100:2001:db8::1", "srv100:[ip]"),
+        ("v100:2001:db8::1", "v100:[ip]"),
+        ("x2001:db8::1", "x2001:[ip]"),  # what follows the first colon: more under a mark is the cheap side
+        ("addr2001:db8:1:2:3:4:5:6", "addr[ip]"),  # written out in full, joined to a word
+        # The full stops of Chinese and Japanese, ideographic and full-width, as the points of an address.
+        ("from 192\u30020\u30022\u30021 to", "from [ip] to"),
+        ("from 192\uff0e0\uff0e2\uff0e1 to", "from [ip] to"),
     ],
 )
 def test_an_ip_address_is_found(text: str, expected: str) -> None:
@@ -778,7 +858,7 @@ def test_an_ip_address_is_found(text: str, expected: str) -> None:
         "::",
         "2001:db8::1::2",
         "12345::1",
-        "x2001:db8::1",
+        "x86::add",
         "Source:10:30:45",  # a time after a label
         "Node::Add",  # a name of a program
     ],
@@ -1244,6 +1324,55 @@ def test_no_digit_of_an_iban_is_left_beside_any_number() -> None:
     assert left[:10] == []
 
 
+# What a name, an address or a host joined to a number looks like.
+JOINED = [
+    "-ada@example.com",
+    ".ada@example.com",
+    "-x.y@example.com",
+    "_ada@example.com",
+    "@example.com",
+    ".2.3.4",
+    "::1",
+]
+AFTERWARDS = ["", " 2026-12-25", " 25.12.2026", " 10:30", " 12:30:00", *JOINED]
+
+
+def subsets_with(kind: RedactionKind) -> list[tuple[RedactionKind, ...]]:
+    others = [other for other in ALL_KINDS if other is not kind]
+    return [(kind, *chosen) for size in range(len(others) + 1) for chosen in combinations(others, size)]
+
+
+@pytest.mark.parametrize(
+    "kinds", subsets_with(RedactionKind.CARD), ids=lambda kinds: "+".join(kind.value for kind in kinds)
+)
+def test_no_digit_of_a_card_is_left_whatever_is_joined_to_it_and_whatever_kinds_are_asked_for(
+    kinds: tuple[RedactionKind, ...],
+) -> None:
+    left = []
+    neighbours = [*numbers(Random(20261225))][::9]
+    for card in [*CARDS_BESIDE, "4222 2222 2222 2"]:
+        for neighbour in ["", *neighbours]:
+            before = f"{neighbour} " if neighbour else ""
+            for after in AFTERWARDS:
+                if not hidden(before, card, after, kinds):
+                    left.append(f"{before}{card}{after} -> {redact(before + card + after, kinds).text}")
+    assert left[:10] == []
+
+
+@pytest.mark.parametrize(
+    "kinds", subsets_with(RedactionKind.PHONE), ids=lambda kinds: "+".join(kind.value for kind in kinds)
+)
+def test_no_digit_of_a_phone_number_is_left_whatever_is_joined_to_it_and_whatever_kinds_are_asked_for(
+    kinds: tuple[RedactionKind, ...],
+) -> None:
+    left = []
+    for phone in [*phone_numbers(Random(20261225))][::5]:
+        for after in ["", *JOINED]:
+            if not hidden("", phone, after, kinds):
+                left.append(f"{phone}{after} -> {redact(phone + after, kinds).text}")
+    assert left[:10] == []
+
+
 # -- The work grows with the text ------------------------------------------------------------------------------------
 
 
@@ -1273,6 +1402,8 @@ def spent(text: str) -> float:
         "(" * 200_000,
         "1\u200d" * 100_000,  # a joiner after every digit
         "a@b.cd " * 28_000,  # as many matches as fit, so as many pieces for the kinds after
+        "a@b.cd-" * 28_000,  # each address starts where the one before ends
+        "x-1-030/23125650-030/23125650 " * 6_000,  # an area code at the end of a run, and at the end of the next
         "DE89 3704 0044 0532 0130 00 " * 7_000,
         "".join(map(chr, range(0x20000, 0x20000 + 200_000))),  # no character twice
         "\uff11" * 200_000,
@@ -1307,6 +1438,14 @@ def spent(text: str) -> float:
         "1 1@a.bc " * 22_000,  # a number before each at sign
         "\u90ae\u7bb1a@b.cd" * 20_000,
         "ab:cd::1 " * 22_000,
+        "@x." + "\u4e2da" * 100_000,  # a last label of many changes of script
+        "@x." + "1\u4e2d" * 100_000,
+        "@x." + "\u4e2d" * 100_000 + "1\u4e2d" * 50_000,
+        "@" + "\u4e2d\u3002" * 100_000,  # full stops after an at sign, each one looked back from
+        "\u3002" * 200_000,
+        "@a\u4e2d" * 60_000,
+        "4111 1111 1111 1111-a@b.cn " * 7_000,  # a card that an address cuts, each time
+        "4111 1111 1111 1111 1004 " * 8_000,  # a card beside a number that passes with a part of it, each time
     ],
     ids=lambda text: f"{text[:6]!r}x{len(text)}",
 )

@@ -21,12 +21,12 @@ grows with the length of the text and no faster. Where something else follows a 
 not refused for it. What is taken off a run of digits because it has the form of something else (the hour of a time,
 the minutes before a number) can make a match shorter, and is never the reason that there is none: where the rest
 is no match and the whole run is one, the whole run is taken. A date as ISO 8601 writes it is the one form that is
-never a part of a number.
+never a part of a phone number.
 
 Nothing of a card or of a phone number is left because a number stands beside it, though that number passes the
-checksum with a part of it: every number that passes is a card, those that share digits are one mark (``_cards``),
-and what a mark leaves of a phone number it cut is marked too (``_left_of_cut_numbers``). Standard library and kernel
-only.
+checksum with a part of it: every number that passes is a card, and those that share digits are one mark (``_cards``).
+Nor because a name or an address is joined to it: what an address mark leaves of a card it cut, or any mark of a
+phone number, is marked too (``_left_of_cut_cards``, ``_left_of_cut_numbers``). Standard library and kernel only.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import unicodedata
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -87,6 +87,7 @@ def redact(text: str, kinds: Collection[RedactionKind] = ALL_KINDS) -> Redacted:
     """
     text = visible(text)
     read, places = _as_read(text)
+    read, dotted = _full_stops(text, read, places)
     phones = RedactionKind.PHONE in kinds
     claimed: list[Claim] = []
     for kind, find in _PASSES:
@@ -94,9 +95,12 @@ def redact(text: str, kinds: Collection[RedactionKind] = ALL_KINDS) -> Redacted:
             continue
         if phones:
             find = _BESIDE_PHONES.get(find, find)
-        found = [(first, last, kind) for first, last in _in_what_is_left(read, claimed, find)]
+        copy = dotted if kind is RedactionKind.IP else read
+        found = [(first, last, kind) for first, last in _in_what_is_left(copy, claimed, find)]
         if found:
             claimed = sorted(claimed + found)
+        if kind is RedactionKind.CARD:  # before the phone numbers, which would take what is left of a card for one
+            claimed = sorted(claimed + list(_left_of_cut_cards(read, claimed, find)))
     if phones:
         claimed = sorted(claimed + list(_left_of_cut_numbers(read, claimed)))
     counts = dict.fromkeys(RedactionKind, 0)
@@ -122,6 +126,20 @@ def _in_what_is_left(text: str, claimed: Sequence[Claim], find: Finder) -> Itera
         at = end
 
 
+def _left_of_cut_cards(text: str, claimed: Sequence[Claim], find: Finder) -> Iterator[Claim]:
+    """Marks for what an address left of a card number it took a part of: a name joined to the card's last group by a
+    dash or a point makes that group a part of an email address (``4111 1111 1111 1111-ada@example.com``). The cards
+    that the text has once its IBANs are out are looked for, and what of one that an email or IP address cuts stands
+    under no mark gets one of its own. ``find`` is the finder of the cards.
+    """
+    ibans = [claim for claim in claimed if claim[2] is RedactionKind.IBAN]
+    starts = [start for start, _, _ in claimed]
+    for first, last in _joined(list(_in_what_is_left(text, ibans, find))):
+        gaps, over = _across(claimed, starts, first, last)
+        if any(kind in _ADDRESSES for _, _, kind in over):
+            yield from _marks_on(text, gaps, RedactionKind.CARD)
+
+
 def _left_of_cut_numbers(text: str, claimed: Sequence[Claim]) -> Iterator[Claim]:
     """Marks for what other marks left of phone numbers they took a part of.
 
@@ -137,28 +155,46 @@ def _left_of_cut_numbers(text: str, claimed: Sequence[Claim]) -> Iterator[Claim]
     )
     starts = [start for start, _, _ in claimed]
     for first, last in numbers:
-        gaps: list[Span] = []  # what of the number stands between the marks
-        cutting: list[bool] = []  # for each mark that is no phone number's: whether it is a card written as cards are
-        last_card = first  # where the last card among them starts
-        at = first
-        index = max(bisect_right(starts, first) - 1, 0)
-        while index < len(claimed) and claimed[index][0] < last:
-            start, end, kind = claimed[index]
-            index += 1
-            if end > first:
-                if kind is not RedactionKind.PHONE:
-                    cutting.append(kind is RedactionKind.CARD and _written_as_a_card(text[start:end]))
-                    last_card = start if kind is RedactionKind.CARD else last_card
-                gaps.append((at, start))
-                at = max(at, end)
-        gaps.append((at, last))
-        left = [(since, to) for since, to in gaps if any(map(_digit, text[since:to]))]
-        codes = all(cutting) and sum(_digit(c) for since, to in left for c in text[since:to]) <= 4
-        if not cutting or (codes and not any(to <= last_card and text[since] == "0" for since, to in left)):
+        gaps, over = _across(claimed, starts, first, last)
+        cutting = [claim for claim in over if claim[2] is not RedactionKind.PHONE]
+        if not cutting:
             continue
-        for since, to in left:  # without the space, the dash or the slash that joined it to what was cut off
-            piece = text[since:to]
-            yield since + len(piece) - len(piece.lstrip(" -/.")), since + len(piece.rstrip(" -/.")), RedactionKind.PHONE
+        cards = [start for start, _, kind in cutting if kind is RedactionKind.CARD]
+        last_card = cards[-1] if cards else first  # where the last card among them starts
+        codes = (
+            all(kind is RedactionKind.CARD and _written_as_a_card(text[start:end]) for start, end, kind in cutting)
+            and sum(_digit(c) for since, to in gaps for c in text[since:to]) <= 4
+            and not any(to <= last_card and text[since:to].startswith("0") for since, to in gaps)
+        )
+        if not codes:
+            yield from _marks_on(text, gaps, RedactionKind.PHONE)
+
+
+def _across(claimed: Sequence[Claim], starts: list[int], first: int, last: int) -> tuple[list[Span], list[Claim]]:
+    """The parts of ``first`` to ``last`` that no claim covers, and the claims that overlap it. ``starts`` are those
+    of ``claimed``, which are in order."""
+    gaps: list[Span] = []
+    over: list[Claim] = []
+    at = first
+    index = max(bisect_right(starts, first) - 1, 0)
+    while index < len(claimed) and claimed[index][0] < last:
+        start, end, _ = claimed[index]
+        if end > first:
+            over.append(claimed[index])
+            gaps.append((at, start))
+            at = max(at, end)
+        index += 1
+    gaps.append((at, last))
+    return gaps, over
+
+
+def _marks_on(text: str, gaps: Sequence[Span], kind: RedactionKind) -> Iterator[Claim]:
+    """A mark of ``kind`` on each of ``gaps`` that holds a digit, without the space, dash, point or slash that joined
+    it to what was cut off."""
+    for since, to in gaps:
+        piece = text[since:to]
+        if any(map(_digit, piece)):
+            yield since + len(piece) - len(piece.lstrip(" -/.")), since + len(piece.rstrip(" -/.")), kind
 
 
 def _joined(spans: Sequence[Span]) -> list[Span]:
@@ -187,11 +223,11 @@ _AS_ASCII = {
 _READ_AS_THEIR_CHARACTER = frozenset({"", "<font>", "<wide>", "<narrow>", "<small>", "<compat>", "<noBreak>"})
 # The long-vowel mark of Japanese, which stands for a dash where a number is typed in full-width digits.
 _LONG_VOWEL_MARK = re.compile(r"(?<=[0-9])\u30fc(?=[0-9])")
-# The full stop of Chinese and Japanese is a dot of a host name only where a letter of one follows it, and the
-# full-width one only before a letter or a digit (an IP address in full-width digits): elsewhere it ends a sentence.
-_END_OF_A_SENTENCE = re.compile(
-    "\u3002(?![A-Za-z\uff21-\uff3a\uff41-\uff5a])|\uff0e(?![A-Za-z0-9\uff10-\uff19\uff21-\uff3a\uff41-\uff5a])"
-)
+# The full stops of Chinese and Japanese: the ideographic one, the full-width point and the half-width form. They are
+# read as the point that a host name or an address may be written with, and where they are none, as the comma they are
+# told from: a mark that ends what stands before it.
+_FULL_STOPS = re.compile("[\u3002\uff0e\uff61]")
+_NO_POINT = "\u3001"
 
 
 class _AsRead(dict[int, int]):
@@ -227,7 +263,7 @@ def _read_as(character: str) -> int:
 def _as_read(text: str) -> tuple[str, list[int] | None]:
     """The copy the patterns read, and for each of its characters (and for its end) the place in ``text`` it came
     from: None when the two are the same length, which is nearly always."""
-    folded = _LONG_VOWEL_MARK.sub("-", _END_OF_A_SENTENCE.sub("\u3001", text).translate(_AsRead()))
+    folded = _LONG_VOWEL_MARK.sub("-", text.translate(_AsRead()))
     if "\x00" not in folded:
         return folded, None
     kept: list[str] = []
@@ -242,7 +278,44 @@ def _as_read(text: str) -> tuple[str, list[int] | None]:
     return _LONG_VOWEL_MARK.sub("-", "".join(kept)), places
 
 
-def _at(text: str, index: int) -> str:
+def _full_stops(text: str, read: str, places: list[int] | None) -> tuple[str, str]:
+    """``read``, the copy of ``text``, with each full stop of Chinese or Japanese that ends a sentence read as one
+    again, and the same copy as IPv4 addresses are looked for in it.
+
+    Such a stop is a point where an ASCII letter follows it, and after an at sign while the host has no point yet, where
+    a letter of any script follows (``用户@例子。中国``). The full-width one is a point before a digit too. For an IPv4
+    address the others are points between two digits as well (``192。0。2。1``), and for nothing else: a number after a
+    point reads as the fraction of a decimal number, and would be left. The copy has none of the characters that show
+    nothing, so none of them decides.
+    """
+    made = list(read)
+    between: list[int] = []
+    for stop in _FULL_STOPS.finditer(text):
+        index = stop.start() if places is None else bisect_left(places, stop.start())
+        after = _at(made, index + 1)
+        if _letter(after) or (stop.group() == "\uff0e" and _digit(after)):
+            continue
+        if after.isalpha() and _after_an_at_sign(made, index):
+            continue
+        made[index] = _NO_POINT
+        if _digit(_at(made, index - 1)) and _digit(after):
+            between.append(index)
+    read = "".join(made)
+    for index in between:
+        made[index] = "."
+    return read, "".join(made)
+
+
+def _after_an_at_sign(read: Sequence[str], index: int) -> bool:
+    """Whether the characters before ``index`` are the start of a host, after its at sign and with no point yet. The
+    walk back stops at the stop before, so that a text of them is walked once."""
+    at = index - 1
+    while at >= 0 and (read[at].isalnum() or read[at] in "-_"):
+        at -= 1
+    return at >= 0 and read[at] == "@"
+
+
+def _at(text: Sequence[str], index: int) -> str:
     """The character at ``index``, and nothing before the start or after the end."""
     return text[index] if 0 <= index < len(text) else ""
 
@@ -334,11 +407,18 @@ _LONGEST_LOCAL_PART = 64
 # is letters, or the ASCII form of an internationalized one (xn--). The run and the labels are taken whole and never
 # given back (``++``, ``*+``), which keeps the work linear. No quoted local part ("a b"@...), no address literal
 # (a@[192.0.2.1]) and no host without a dot.
-_EMAIL = re.compile(
-    r"(?<![\w.%+'-])(?P<local>[\w.%+'-]++)@"
+_ADDRESS = (
+    r"(?P<local>[\w.%+'-]++)@"
     r"(?:[^\W_][\w-]*+\.)+"
     r"(?:[xX][nN]--[A-Za-z0-9-]*[A-Za-z0-9]|[^\W\d_]{2,}+)"
 )
+_EMAIL = re.compile(r"(?<![\w.%+'-])" + _ADDRESS)
+# And one that starts directly where another ends, in the run of its host (``ada@example.com-bob@example.com``).
+_NEXT_EMAIL = re.compile(_ADDRESS)
+# A host after its at sign, with its last label, which may go on in another script.
+_HOST = re.compile(r"(?:[^\W_][\w-]*+\.)+(?P<last>[^\W_][\w-]*+)")
+_LETTERS = re.compile(r"[^\W\d_]*+")
+_XN = re.compile(r"[xX][nN]--[A-Za-z0-9-]*[A-Za-z0-9]")
 _NUMBER = re.compile(r"[0-9-]+")
 # The scripts written without a space between words, and Korean, whose particles are written against a word: Thai, Lao,
 # Myanmar, Khmer, Hangul, the kana, Bopomofo and the ideographs.
@@ -347,28 +427,54 @@ _UNSPACED = (
     "\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\U00020000-\U0003ffff"
 )
 _SCRIPTS_MEET = re.compile(f"(?<=[{_UNSPACED}])(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])(?=[{_UNSPACED}])")
+_IN_AN_UNSPACED_SCRIPT = re.compile(f"[{_UNSPACED}]")
 
 
 def _emails(text: str) -> Iterator[Span]:
     """Email addresses. One ends at its last label, whatever follows (an underscore, a dash, a digit), and starts at
     most 64 characters before its at sign, the most a local part has. An apostrophe is a part of one (o'brien@) and
-    not its start, where it is a quotation mark. It ends where ASCII meets a script written without spaces, as an
-    address in a Chinese, Japanese or Thai text does; one written all in such a script is found.
+    not its start, where it is a quotation mark.
+
+    In a text written without spaces (Chinese, Japanese, Thai, or Korean with its particles) the words around an
+    address are in the run of its characters: it ends where its host is whole (``_host_ends``), and starts where its
+    local part does (``_local_start``). One written all in such a script is found.
 
     A local part has no space in it. Where it is a number, the groups of digits before it are one with it
     (``020 7946 0958@example.com``): the number is one, and part of it is not left in the text."""
     at = 0
-    for piece in _SCRIPTS_MEET.split(text):
-        yield from ((at + first, at + last) for first, last in _addresses(piece))
-        at += len(piece)
+    for end in (*_host_ends(text), len(text)):
+        yield from ((at + first, at + last) for first, last in _addresses(text[at:end]))
+        at = end
+
+
+def _host_ends(text: str) -> Iterator[int]:
+    """Where an address ends because another script goes on in the last label of its host (``ada@example.comまで``):
+    where a point and a whole last label stand before the change of script, and no further ``.label`` follows.
+    Elsewhere the script is a part of the host (``user@abc中文.com``)."""
+    at = text.find("@")
+    while at >= 0:
+        if (host := _HOST.match(text, at + 1)) is not None:
+            label = host.start("last")
+            letters = _LETTERS.match(text, label)
+            for meet in _SCRIPTS_MEET.finditer(text, label, host.end()):
+                end = meet.start()
+                whole = letters is not None and label + 2 <= end <= letters.end()
+                if whole or _XN.fullmatch(text, label, end):
+                    yield end
+                    break
+                if letters is not None and end > letters.end():
+                    break
+        at = text.find("@", at + 1)
 
 
 def _addresses(text: str) -> Iterator[Span]:
     after = 0
-    for found in _EMAIL.finditer(text):
+    found = _EMAIL.search(text)
+    marks = "'"  # what a local part does not start with
+    while found is not None:
         local_end = found.end("local")
-        start = max(found.start(), local_end - _LONGEST_LOCAL_PART)
-        while text[start] == "'" and start + 1 < local_end:
+        start = max(_local_start(text, found.start(), local_end), local_end - _LONGEST_LOCAL_PART)
+        while text[start] in marks and start + 1 < local_end:
             start += 1
         if _NUMBER.fullmatch(text, start, local_end):
             while start - after >= 2 and text[start - 1] in " -" and _digit(text[start - 2]):
@@ -377,6 +483,19 @@ def _addresses(text: str) -> Iterator[Span]:
                     start -= 1
         after = found.end()
         yield start, after
+        found, marks = _NEXT_EMAIL.match(text, after), "'-._%+"  # joined to the last by one of these
+        if found is None:
+            found, marks = _EMAIL.search(text, after), "'"
+
+
+def _local_start(text: str, start: int, end: int) -> int:
+    """Where the local part starts in ``text[start:end]``, the run of its characters before an at sign. Where ASCII
+    meets a script written without spaces, what stands before is the sentence around it: the local part is what follows
+    the last such place. A run that ends in that script has the ASCII before it too (``zhang张伟@``)."""
+    meets = [meet.start() for meet in _SCRIPTS_MEET.finditer(text, start + 1, end)]
+    if meets and not _IN_AN_UNSPACED_SCRIPT.match(text, meets[-1]):
+        return meets[-1]
+    return meets[-2] if len(meets) > 1 else start
 
 
 # -- IP addresses ----------------------------------------------------------------------------------------------------
@@ -392,10 +511,11 @@ def _v6(text: str) -> Iterator[Span]:
     """IPv6 addresses, as ``ipaddress`` parses them (whether a text is an address; never which kind of address it
     is): compressed, with an IPv4 tail, with a zone. The brackets around one stay.
 
-    An ASCII letter directly before or after one refuses it, unlike the other kinds: the names of a program have
-    the same form (``fd::File``), and half a name under a mark helps nobody. But the letters a to f of a word before
-    a colon are in the run of the address (``Source:2001:db8::1``, ``[IPv6:2001:db8::1]``): they are the word's, and
-    the address starts after the colon.
+    An ASCII letter directly after one refuses it, unlike the other kinds: the names of a program have the same form
+    (``fd::File``), and half a name under a mark helps nobody. After a word, the address is what follows the first
+    colon where that is one (``Source:2001:db8::1``, ``[IPv6:2001:db8::1]``, ``host1234:2001:db8::1``), since the
+    letters a to f and the digits of the word are in the run; or else the whole run where it is written out in full.
+    Two colons after letters alone are a name too (``std::abs``).
     """
     for run in _V6_RUN.finditer(text):
         start, end = run.span()
@@ -404,13 +524,13 @@ def _v6(text: str) -> Iterator[Span]:
         colon = text.find(":", start, end)
         first = text[start:colon] if colon >= 0 else ""
         if start and _letter(text[start - 1]) and text[start] != ".":
-            # After a word only as its value. A first part of three or four characters with a digit among them can be a
-            # group (``x2001:db8::1`` is a name), and two colons after letters alone are a name too (``std::abs``).
-            if colon < 0 or (len(first) in (3, 4) and not first.isalpha()):
+            if colon < 0 or (text[colon + 1 : colon + 2] == ":" and not any(map(_digit, first))):
                 continue
-            if text[colon + 1 : colon + 2] == ":" and not any(map(_digit, first)):
+            if (stop := _v6_end(text, colon + 1, end)) is not None:
+                yield colon + 1, stop
                 continue
-            start = colon + 1
+            if "::" in text[start:end]:
+                continue
         while start < end and text[start] == ".":  # the full stop of an abbreviation before it
             start += 1
         stop = _v6_end(text, start, end)
@@ -462,6 +582,7 @@ _FIRST_GROUPS = 3  # every group of a card but its last has at least three digit
 _GROUPS = re.compile(r"(?<![0-9])[0-9]+(?:[ -][0-9]+)*")
 _BETWEEN_GROUPS = re.compile(r"[ -]")
 _DOUBLED = str.maketrans(_DIGITS, "0246813579")  # a digit, and the sum of the digits of its double
+_AHEAD = 64  # how far past a group the phone finder reads to decide about it: a date, a time, an area code
 
 
 def _cards(text: str, phones: Sequence[Span] | None = None) -> Iterator[Span]:
@@ -545,17 +666,30 @@ def _marks_of(text: str, spans: list[Span], cards: list[Span], phones: bool) -> 
     """What goes under a mark for the numbers of ``cards``: from the left the longest of those that start first, and so
     on after it, so that two cards side by side are two. Where another number that passes shares digits with such a card
     and reaches past it, the card may start or end elsewhere: then those that share digits are one mark. Not where
-    what stands after the card is a phone number, which the phone finder takes (``phones``: it is asked)."""
+    the phone finder takes every digit of them that would stay (``phones``: it is asked)."""
     apart: list[Span] = []
     for at, end in dict(cards).items():
         if not apart or at >= apart[-1][1]:
             apart.append((at, end))
     shared = _joined(cards)
-    reached = {index for at, end in shared for index in range(at, end)}
-    for (_, end), (next_start, _) in zip(apart, [*apart, (len(spans), len(spans))][1:], strict=True):
-        if end < next_start and end in reached and not (phones and _is_number(text, spans[end:next_start])):
+    block_ends = {index: end for at, end in shared for index in range(at, end)}
+    for (_, end), (following, _) in zip(apart, [*apart, (len(spans), len(spans))][1:], strict=True):
+        upto = min(following, block_ends.get(end, end))
+        if end < upto and not (phones and _all_taken(text, spans, end, upto, following)):
             return shared
     return apart
+
+
+def _all_taken(text: str, spans: list[Span], at: int, upto: int, following: int) -> bool:
+    """Whether the phone finder takes every digit of the groups ``at`` to ``upto``, which stand after what another
+    match takes (a card, a plus number). It is asked as it will be: about the text from the end of that match, to the
+    mark of group ``following`` if there is one, or as far as can change what it makes of those groups."""
+    since = spans[at - 1][1]
+    stop = spans[following][0] if following < len(spans) else len(text)
+    numbers = [
+        (since + first, since + last) for first, last in _national(text[since : min(stop, spans[upto - 1][1] + _AHEAD)])
+    ]
+    return all(any(first <= start and end <= last for first, last in numbers) for start, end in spans[at:upto])
 
 
 def _card_ends(groups: list[str], at: int) -> Iterator[int]:
@@ -608,6 +742,7 @@ _PLUS = re.compile(r"(?<![0-9])\+[0-9]+(?:(?:[ .-]?\(|\)[ .-]?| ?/ ?|[ .-])[0-9]
 # digits start, and at an opening parenthesis whatever stands before it (1(202) 555-0100).
 _NATIONAL = re.compile(r"(?:(?<![0-9])|(?=\())(?:\([0-9]{1,5}\)[ -]?|0[0-9]{1,5} ?/ ?)?[0-9]+(?:[ -][0-9]+)*")
 _SLASH_AHEAD = re.compile(r" ?/ ?[0-9]")
+_AREA_CODES = 4  # how often a run grows by the number that starts with its area code (``_of_the_run``)
 _DIGIT_GROUP = re.compile(r"[0-9]+")
 # A date as ISO 8601 writes it is no part of a phone number.
 _DATE = re.compile(r"(?<![0-9])[12][0-9]{3}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?![0-9])")
@@ -651,17 +786,29 @@ def _plus_ends(text: str, groups: list[Span], with_what_is_cut_off: bool) -> int
     for at, (since, to) in enumerate(groups):
         if digits + to - since >= _PLUS_DIGITS.stop:
             # Fifteen digits can end inside the number that follows (``+44 20 7946 0958 020 7946 0959``). Where this one
-            # was whole before its last group, and what is cut off is no number by itself, that goes with it: as far as
-            # a number without a plus would reach, to the first sign that is no space and no dash.
+            # was whole before its last group, and the phone finder would not take all of what is cut off, that goes
+            # with it: as far as a number without a plus would reach, to the first sign that is no space and no dash,
+            # and not into a date.
             stop = next(
-                (i for i in range(at + 1, len(groups)) if text[groups[i - 1][1] : groups[i][0]] not in (" ", "-")),
+                (
+                    i
+                    for i in range(at, len(groups))
+                    if _DATE.match(text, groups[i][0])
+                    or (i > at and text[groups[i - 1][1] : groups[i][0]] not in (" ", "-"))
+                ),
                 len(groups),
             )
-            if with_what_is_cut_off and before_the_last >= _WHOLE and not _is_number(text, groups[at:stop]):
+            if (
+                with_what_is_cut_off
+                and before_the_last >= _WHOLE
+                and not _all_taken(text, groups, at, stop, len(groups))
+            ):
                 end = groups[stop - 1][1]
             break
         if digits >= _WHOLE and (
-            (text[since - 1] == " " and _DATE_AHEAD.match(text, since)) or (end and "(" in text[end:since])
+            (text[since - 1] == " " and _DATE_AHEAD.match(text, since))
+            or _DATE.match(text, since)
+            or (end and "(" in text[end:since])
         ):
             break
         before_the_last, digits = digits, digits + to - since
@@ -713,8 +860,10 @@ def _of_the_run(text: str, first: int, last: int) -> tuple[list[Span], int]:
     there: it is a run of its own when the groups before it are a number (``020 7946 0958 030/1234567``), and a part
     of this run when they are not.
     """
-    code = _area_code_at_the_end(text, first, last)
-    if code is not None:
+    for _ in range(_AREA_CODES):
+        code = _area_code_at_the_end(text, first, last)
+        if code is None:
+            break
         found = list(_numbers(text, first, code[0]))
         if found:
             return found, code[0]
@@ -818,3 +967,4 @@ _PASSES: tuple[tuple[RedactionKind, Finder], ...] = (
 )
 # The finder that stands in for another when phone numbers are among the kinds asked for.
 _BESIDE_PHONES: dict[Finder, Finder] = {_cards: _cards_beside_phones}
+_ADDRESSES = frozenset({RedactionKind.EMAIL, RedactionKind.IP})
