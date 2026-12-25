@@ -55,6 +55,8 @@ _BUSY_WAIT_SECONDS = 60  # a provider that says it is busy is not asked again so
 # waited for up to LLM_ANSWER_TIMEOUT_SECONDS (120 s by default): together within the 300 s a function has (ARCH-15).
 _RUN_TIME = timedelta(seconds=40)
 _GIVE_UP_AFTER_HOURS = 72  # a document nothing has moved for so long fails, so that it can be tried again
+# What a run of the job fails at most, and the most documents it has under way for a new model at a time: a queue that
+# a day's budget cannot drain would only grow, and a document it has not taken keeps its old vectors.
 _PER_RUN = 100
 _CUTTABLE = frozenset({DocumentStatus.WAITING, DocumentStatus.PROCESSING})
 _EMBEDDABLE = frozenset({DocumentStatus.PROCESSING})
@@ -227,11 +229,12 @@ class Ingestion:
     def reindex(self) -> dict[str, int]:
         """Embed again the documents whose vectors another model made, and fail those that have waited or been
         processed for days without progress, so that they can be tried again. The new vectors count to everyone's day
-        alone; the documents of a deleted person or organization keep the old ones."""
+        alone; the documents of a deleted person or organization keep the old ones. One of them that only waits its
+        turn for a day's budget, while others get theirs, is not failed."""
         counts = {"reindexed": 0, "failed": 0}
         if (model := self._embeddings.model) is not None:
             with self._tx.as_system() as t:
-                stale = t.repo.of_other_models(model, _PER_RUN)
+                stale = t.repo.of_other_models(model, max(_PER_RUN - t.repo.embedding_again(), 0))
             for document_id in stale:
                 with self._tx.as_system() as t:  # one document a transaction: it can hold thousands of passages
                     found = t.repo.load(document_id)
@@ -262,11 +265,27 @@ class Ingestion:
                 found = t.repo.load(document.id)  # locked
                 if found is None or found[0].updated_at != document.updated_at:
                     continue  # it moved, or went, while this looked
+                if self._waits_its_turn(t, found):
+                    # A new event: the old one, put off day after day, would in the end count as failed attempts.
+                    self._go_on(t, document.id, reindex=True)
+                    continue
                 # The locked row's code: a note of a used-up budget moves no date, so the listing may not have it.
                 noted = found[0].code or DocumentCode.PROCESSING_FAILED
                 self._failed(t, found[0], DocumentCode.FILE_UNREADABLE if unreadable else noted)
                 failed += 1
         return failed
+
+    def _waits_its_turn(self, t: Tx[KnowledgeRepository], found: Stored) -> bool:
+        """Whether a document that has not moved for days is one that was searchable, is being embedded again, and
+        waits behind others for a day's budget: it has no reason to wait but that one, and vectors are being made."""
+        document = found.document
+        return (
+            document.status is DocumentStatus.PROCESSING
+            and document.ready_at is not None
+            and not found.owner_deleted
+            and document.code in (None, DocumentCode.BUDGET_EXCEEDED)
+            and t.repo.embedded_within(_GIVE_UP_AFTER_HOURS)
+        )
 
     # -- When a step does not succeed ----------------------------------------------------------------------------
 
