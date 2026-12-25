@@ -75,6 +75,44 @@ def test_the_recipe_that_reads_names_out_of_a_text_is_a_request_the_api_takes(te
     assert made.removed is not None  # the recipe asks for redaction first, so the answer says what was taken out
 
 
+def test_a_field_that_is_not_required_is_null_on_the_mock_and_a_list_is_empty(texts: TextService) -> None:
+    asked = routes.ExtractRequest.model_validate(
+        {"text": "A letter.", "fields": [{"name": "total", "type": "number"}, {"name": "people", "many": True}]}
+    )
+    made = texts.extract(CTX, asked.text, asked.as_fields())
+    assert routes.ExtractionOut.of(made).values == {"total": None, "people": []}
+    assert "`null` for a field that is not required (a list is `[]`)" in GUIDE.read_text(encoding="utf-8")
+
+
+def test_each_example_of_what_redaction_gives_is_what_it_gives() -> None:
+    examples = re.findall(r"`([^`]+)` gives `([^`]+)`", GUIDE.read_text(encoding="utf-8"))
+    assert len(examples) > 5
+    assert [(text, given) for text, given in examples if domain.redact(text).text != given] == []
+
+
+def test_the_numbers_without_a_plus_are_as_long_as_the_guide_says() -> None:
+    said = "at least two groups with 9 digits or more in all, or an unbroken number of 10 to 12 digits"
+    assert said in GUIDE.read_text(encoding="utf-8")
+    found = {  # whether each is taken for a phone number
+        "020 794 60": False,  # two groups of eight digits
+        "020 794 609": True,
+        "12 13 14 15 16 17 18 19 20 21 22 23": True,  # groups have no most
+        "015112345": False,  # nine digits unbroken
+        "0151123456": True,
+        "015112345678": True,
+        "0151123456789": False,  # thirteen
+    }
+    assert {text: domain.redact(text).text == "[phone]" for text in found} == found
+
+
+def test_a_summary_of_the_longest_text_can_take_as_many_parts_as_the_guide_says(texts: TextService) -> None:
+    """A part ends where a paragraph does: short paragraphs between paragraphs as long as a part leave half of the
+    parts almost empty."""
+    pair = "x\n\n" + "y" * model.SUMMARY_PART_CHARACTERS + "\n\n"
+    worst = pair * (model.MAX_SUMMARIZE_CHARACTERS // len(pair)) + "x"
+    assert f"to {texts.summarize(CTX, worst).parts} parts" in GUIDE.read_text(encoding="utf-8")
+
+
 def test_the_python_the_guide_shows_runs_against_the_service(texts: TextService) -> None:
     """TXT-06: another module's calls, as the guide writes them. The mock names the first label and fills a model of
     the caller's own with the simplest value of each type; redaction alone needs no service."""
@@ -120,6 +158,12 @@ def test_the_numbers_the_guide_gives_are_the_codes() -> None:
     summary_parts = -(-model.MAX_SUMMARIZE_CHARACTERS // model.SUMMARY_PART_CHARACTERS)
     translation_parts = -(-model.MAX_TRANSLATE_CHARACTERS // model.TRANSLATION_PART_CHARACTERS)
     a_word_more = model.output_tokens_for(1) - model.output_tokens_for(0)
+    # A part closes when the next paragraph does not fit, so two parts side by side hold more than one part does.
+    most_parts = 2 * (model.MAX_SUMMARIZE_CHARACTERS // (model.SUMMARY_PART_CHARACTERS + 1)) + 1
+    of_a_part = model.most_characters_for(model.part_words_for(model.SummaryLength.LONG.words, summary_parts))
+    more = len(
+        domain.split_into_parts("\n\n".join(["x" * of_a_part] * most_parts), model.SUMMARY_PART_CHARACTERS).parts
+    )
     said = [
         f"1 to {model.MAX_SUMMARIZE_CHARACTERS:,} characters to summarize or to redact, "
         f"{model.MAX_TRANSLATE_CHARACTERS:,} to translate, {model.MAX_CLASSIFY_CHARACTERS:,} to classify or to "
@@ -138,8 +182,9 @@ def test_the_numbers_the_guide_gives_are_the_codes() -> None:
         f"a summary has at most {model.MOST_CHARACTERS_A_WORD} characters for each word that was asked for",
         f"| Summarize | Under {model.OWN_SUMMARY_CHARACTERS} characters | 0 |",
         f"| Summarize | Up to {model.SUMMARY_PART_CHARACTERS:,} characters | 1 |",
-        f"| Summarize | {model.MAX_SUMMARIZE_CHARACTERS:,} characters | {summary_parts + 1}: one for each of "
-        f"{summary_parts} parts",
+        f"| Summarize | {model.MAX_SUMMARIZE_CHARACTERS:,} characters | {summary_parts + 1} to {most_parts + 1}: "
+        f"one for each of {summary_parts} to {most_parts} parts",
+        f"Up to {more} more when those summaries are together longer than {model.SUMMARY_PART_CHARACTERS:,}",
         f"| Classify, extract | Up to {model.MAX_CLASSIFY_CHARACTERS:,} characters | 1 |",
         f"| Translate | Up to {model.TRANSLATION_PART_CHARACTERS:,} characters | 1 |",
         f"| Translate | {model.MAX_TRANSLATE_CHARACTERS:,} characters | {translation_parts}, or more",
