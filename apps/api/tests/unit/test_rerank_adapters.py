@@ -890,9 +890,7 @@ def log_output(caplog: pytest.LogCaptureFixture) -> Callable[[], str]:
 
 
 @pytest.mark.parametrize("provider", RERANKERS)
-def test_a_refusal_that_is_one_string_is_not_written_as_its_code(
-    provider: str, log_output: Callable[[], str]
-) -> None:
+def test_a_refusal_that_is_one_string_is_not_written_as_its_code(provider: str, log_output: Callable[[], str]) -> None:
     """RRK-05: a body that is one JSON string in capitals can be a text of the call. A code is read where a provider
     documents one, and nowhere else."""
     built = answering(provider, lambda _r: httpx.Response(400, json="CANARYQUERY"))
