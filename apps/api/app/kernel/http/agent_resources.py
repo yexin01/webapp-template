@@ -31,6 +31,7 @@ KIND_PATTERN = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 RESERVED_KIND = "orgs"  # what an organization's URI starts with
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _MIME_TYPE = re.compile(r"[a-z]+/[a-z0-9.+-]{1,100}")
+_BOUNDED_FORMATS = frozenset({"uuid", "date", "date-time", "time"})  # a string format that bounds its length
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,7 +196,7 @@ def _requirement_and_scope_problems(requirement: object, scopes: tuple[str, ...]
 
 
 def _argument_problems(model: type[StrictInput], where: str) -> list[str]:
-    """MCP's prompt arguments are strings, named as the model's fields are."""
+    """MCP's prompt arguments are strings, named as the model's fields are, and each has a bound."""
     problems = [
         f"{where}: the argument {name!r} has an alias; an argument is named by its field"
         for name, field in model.model_fields.items()
@@ -207,4 +208,9 @@ def _argument_problems(model: type[StrictInput], where: str) -> list[str]:
         branches = [branch for branch in schema.get("anyOf", [schema]) if branch.get("type") != "null"]
         if not branches or any(branch.get("type") != "string" for branch in branches):
             problems.append(f"{where}: the argument {name!r} is not a string")
+        elif not all(
+            branch.keys() & {"maxLength", "enum", "const"} or branch.get("format") in _BOUNDED_FORMATS
+            for branch in branches
+        ):
+            problems.append(f"{where}: the argument {name!r} has no bound: a max_length, a choice, an ID or a date")
     return problems

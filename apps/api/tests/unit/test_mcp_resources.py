@@ -160,7 +160,7 @@ class AboutNote(StrictInput):
 
 
 class NoteOrg(StrictInput):
-    org_id: str | None = None
+    org_id: str | None = Field(default=None, max_length=80)
 
 
 def about_widget(args: AboutWidget) -> PromptText:

@@ -149,6 +149,10 @@ class Worded(StrictInput):
     note: Annotated[str, Field(max_length=200)] = ""
 
 
+class Unbounded(StrictInput):
+    note: str | None = None
+
+
 def nothing(_args: Any) -> PromptText:
     return PromptText("Nothing.")
 
@@ -165,6 +169,7 @@ def nothing(_args: Any) -> PromptText:
         ({"input": Listed}, "widget_ids"),
         ({"input": Aliased}, "widget_id"),
         ({"input": NumberedOrganization}, "org_id"),
+        ({"input": Unbounded, "attaches": (), "render": nothing}, "'note' has no bound"),
         ({"attaches": ("gadgets",)}, "attaches 'gadgets'"),
     ],
 )
