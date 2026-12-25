@@ -159,6 +159,17 @@ class ToolChoice(StrEnum):
     REQUIRED = "required"
 
 
+class Effort(StrEnum):
+    """How much a model spends on an answer, its thinking above all: more costs more and takes longer. A model may know
+    fewer levels, or none."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
 @dataclass(frozen=True, slots=True)
 class ChatRequest:
     """A conversation to continue. ``messages`` starts and ends with a user message.
@@ -167,6 +178,10 @@ class ChatRequest:
     told to try, so a caller validates what comes back (``LanguageModelService.generate_object`` does).
     ``max_output_tokens`` left out means the configured limit, which also caps a higher one; it counts what a
     reasoning model thinks, too.
+
+    ``effort`` left out means the configured one (``LLM_EFFORT``), and with none there the model's own. Anthropic's
+    adapter sends it; the others leave it out. Keep one level through a conversation: with another the provider may
+    not read back what it had cached.
 
     ``timeout_seconds`` is the caller's own limit for the whole call, retries included, and for ``generate_object`` the
     second question too. Left out means the configured one (``LLM_ANSWER_TIMEOUT_SECONDS``), which also caps a longer
@@ -179,6 +194,7 @@ class ChatRequest:
     tool_choice: ToolChoice = ToolChoice.AUTO
     output_schema: Mapping[str, Any] | None = None
     max_output_tokens: int | None = None
+    effort: Effort | None = None
     temperature: float | None = None
     timeout_seconds: float | None = None
 

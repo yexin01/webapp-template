@@ -9,7 +9,8 @@ from typing import Any
 import pytest
 
 from app.kernel.infrastructure.config import REPO_ROOT, ConfigError
-from app.modules.llm.domain import NOT_CONFIGURED
+from app.modules.llm.domain import NOT_CONFIGURED, Effort
+from app.modules.llm.module import describe
 from app.modules.llm.settings import LLMProviderName, LLMSettings, embedding_settings, llm_reservations
 from tests.conftest import make_settings
 
@@ -60,6 +61,35 @@ def test_the_defaults_of_a_call() -> None:
 )
 def test_bounds(name: str, value: int) -> None:
     assert name in refused(**{name: value}).lower()
+
+
+# ------------------------------------------------------------------------------------------------ effort (LLM-16)
+
+
+def test_no_effort_is_named_until_someone_sets_it() -> None:
+    """Each model has a level of its own, and an older one takes none."""
+    assert LLMSettings().llm_effort is None
+    assert not any("Effort" in detail for detail in describe(make_settings(**sandbox())).details)
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
+def test_an_effort_is_one_of_the_levels_of_the_api(effort: str) -> None:
+    settings = make_settings(**sandbox(llm_effort=effort))
+    assert settings.llm_effort == Effort(effort)
+    assert f"Effort: {effort}" in describe(settings).details
+
+
+def test_an_effort_nobody_knows_is_refused() -> None:
+    assert "llm_effort" in refused(**sandbox(llm_effort="maximum")).lower()
+
+
+@pytest.mark.parametrize("mode", ["mock", "sandbox"])
+@pytest.mark.parametrize("provider", [p for p in PROVIDERS if p != "anthropic"])
+def test_an_effort_that_no_adapter_would_send_is_refused(provider: str, mode: str) -> None:
+    """It would change nothing, without a word."""
+    said = refused(**sandbox(llm_mode=mode, llm_provider=provider, llm_base_url=URL, llm_effort="low"))
+    assert "LLM_EFFORT" in said
+    make_settings(llm_mode="disabled", llm_provider=provider, llm_effort="low")  # nothing is read
 
 
 def test_calls_in_flight_hold_no_request_thread() -> None:

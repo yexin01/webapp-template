@@ -388,13 +388,14 @@ Anthropic, OpenAI, Gemini, Mistral, or any server that speaks OpenAI's chat comp
 | `LLM_MODE` | api | `disabled` is valid in every environment and needs no key or model. `mock` and `sandbox` are refused in production |
 | `LLM_PROVIDER` | api | `anthropic`, `openai`, `gemini`, `mistral` or `openai_compatible` |
 | `LLM_API_KEY` | api | Set a spending limit at the provider. An `openai_compatible` server may need none |
-| `LLM_MODEL` | api | A model ID your key can access |
+| `LLM_MODEL` | api | A model ID your key can access ([Claude models](features/llm.md#claude-models)) |
+| `LLM_EFFORT` | api | `anthropic` only: how much the model thinks, from `low` to `max`. Empty leaves each model its own level |
 | `LLM_BASE_URL` | api | Required for `openai_compatible`; for the others, in place of the provider's own address |
 | `LLM_EMBEDDING_PROVIDER`, `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_API_KEY`, `LLM_EMBEDDING_BASE_URL` | api | Where vectors come from; empty takes the chat provider's where it offers them ([features/llm.md](features/llm.md#settings)) |
 | `LLM_TOKENS_PER_USER_PER_DAY`, `LLM_TOKENS_GLOBAL_PER_DAY` | api | The budgets of a day, in UTC |
 | `LLM_TIMEOUT_SECONDS`, `LLM_ANSWER_TIMEOUT_SECONDS`, `LLM_CHECKS_PER_USER_PER_MINUTE`, and the other limits | api | Limits, in [`.env.example`](../.env.example) |
 
-The check retrieves the model's metadata and generates no tokens. With a server of your own (`openai_compatible`) an OK check proves the address and the model, not always the key: a server may show its models to anyone, as OpenRouter's public list does. With `LLM_MODE=disabled` it answers `200 {"ok": false, "provider": "none", "error_code": "not_configured"}` without touching a rate limiter, and the web card says the check is turned off.
+The check retrieves the model's metadata and generates no tokens, so it can pass for a model that the account is refused, such as Claude Opus 5.6 without data retention ([Claude models](features/llm.md#claude-models)). With a server of your own (`openai_compatible`) an OK check proves the address and the model, not always the key: a server may show its models to anyone, as OpenRouter's public list does. With `LLM_MODE=disabled` it answers `200 {"ok": false, "provider": "none", "error_code": "not_configured"}` without touching a rate limiter, and the web card says the check is turned off.
 
 It is an operator tool, like the Integrations page, and for the same reason: every account would spend one daily budget (`LLM_CHECKS_GLOBAL_PER_DAY`). `POST /api/v1/llm/check` follows the [diagnostics policy](#the-integrations-page): a caller who may not use diagnostics gets the `404` the diagnostics routes give, and the refused call uses no limit. That includes every caller in production while `DIAGNOSTICS_ENABLED` is not `true`. The dashboard card appears for the same callers.
 

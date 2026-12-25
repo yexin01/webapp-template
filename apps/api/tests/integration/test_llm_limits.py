@@ -16,6 +16,7 @@ from app.modules.llm.api import (
     Caller,
     ChatRequest,
     ContextTooLongError,
+    Effort,
     Message,
     ProviderContent,
     Role,
@@ -189,6 +190,12 @@ def test_an_answers_length_is_the_limit_or_less(make_harness: Any, asked: int | 
     service.generate(someone(), ChatRequest(ASK.messages, max_output_tokens=asked))
     list(service.stream(someone(), ChatRequest(ASK.messages, max_output_tokens=asked)))
     assert [request.max_output_tokens for request in model.requests] == [sent, sent]
+
+
+def test_the_configured_effort_reaches_the_model(make_harness: Any) -> None:
+    _h, service, model = service_of(make_harness, {"llm_effort": "low"})
+    service.generate(someone(), ASK)
+    assert [request.effort for request in model.requests] == [Effort.LOW]
 
 
 def test_a_stream_holds_its_place_until_it_is_read_or_closed(make_harness: Any) -> None:

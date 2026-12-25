@@ -21,6 +21,7 @@ from app.modules.llm.api import (
     ChatRequest,
     ChatResult,
     Completed,
+    Effort,
     EmbeddingService,
     LanguageModelService,
     Message,
@@ -83,6 +84,29 @@ class TestTheService:
         assert "".join(piece.text for piece in pieces if isinstance(piece, TextDelta)) == "one two three"
         assert isinstance(last, Completed)
         assert (last.result.text, last.result.usage) == ("one two three", Usage(7, 3))
+
+    @pytest.mark.parametrize(
+        ("configured", "asked", "sent"),
+        [
+            (None, None, None),
+            (Effort.LOW, None, Effort.LOW),
+            (Effort.LOW, Effort.HIGH, Effort.HIGH),
+            (None, Effort.HIGH, Effort.HIGH),
+        ],
+        ids=["neither", "the setting", "the request before the setting", "the request alone"],
+    )
+    def test_a_request_that_names_no_effort_gets_the_configured_one(
+        self, configured: Effort | None, asked: Effort | None, sent: Effort | None
+    ) -> None:
+        """LLM-16: in every way of asking, the second question for an object included."""
+        good = City(name="Lutetia", country="FR", population=1, twin=None, tags=["a", "b"]).model_dump_json()
+        model = ScriptedChatModel(says("one"), says("two"), says("not json"), says(good))
+        service = LanguageModelService(model, effort=configured)
+        request = replace(asking("a city"), effort=asked)
+        service.generate(CALLER, request)
+        list(service.stream(CALLER, request))
+        service.generate_object(CALLER, request, City)
+        assert [received.effort for received in model.requests] == [sent] * 4
 
     def test_an_answer_that_fits_the_schema_is_an_object(self) -> None:
         answer = {"name": "Milano", "country": "IT", "population": 1_400_000, "twin": None, "tags": ["a", "b"]}

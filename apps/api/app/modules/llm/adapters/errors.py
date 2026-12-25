@@ -95,9 +95,15 @@ _NAMES = {
     r"|function_?calling_?config(?:\.mode)?",
     "max_tokens": r"max_tokens",  # the older name: a server that does not take it gets the newer one
     "stream_options": r"stream_options",
+    # Before the schema, which Anthropic takes in the same field: a refusal of the whole field means the effort first,
+    # without which the answer is still asked for in the same way.
+    "effort": r"output_config\.effort|output_config(?!\.)|effort",
     "schema": r"response[_ ]?format|response_?schema|output_config|text\.format|json_schema",
 }
 OF_THE_REQUEST = frozenset({"schema"})
+# Parts that any message about them refuses, however it is worded. A schema is then asked for in words. An effort is
+# always one of the API's levels, so what is wrong with it is that this model or endpoint does not take it.
+_IN_ANY_WAY = OF_THE_REQUEST | {"effort"}
 # Whole phrases of a provider's documentation that refuse a part without starting with its name.
 _PHRASES = {
     "tool_choice": ("tool_choice forces tool use",),  # Anthropic, with thinking
@@ -253,11 +259,11 @@ def refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:
     code = error.code in _UNSUPPORTED_CODES
     ranged = not code and _OUT_OF_RANGE.search(said) is not None
     for part, names in _NAMES.items():
-        if part not in carried or (ranged and part not in OF_THE_REQUEST):
+        if part not in carried or (ranged and part not in _IN_ANY_WAY):
             continue
         if param:
             if re.match(rf"(?:{names})(?![a-z0-9_])", param) and (
-                part in OF_THE_REQUEST or code or re.search(_NOT_TAKEN, said)
+                part in _IN_ANY_WAY or code or re.search(_NOT_TAKEN, said)
             ):
                 return part
         elif _starts_by_refusing(said, part, names):
@@ -286,7 +292,7 @@ def _starts_by_refusing(said: str, part: str, names: str) -> bool:
     """Whether a message without a ``param`` refuses ``part``: it starts with the part's name and says it is not
     taken, starts by saying so and names the part, or holds a documented phrase."""
     name = rf"['\"`]?(?:{names})(?![a-z0-9_])"
-    if part in OF_THE_REQUEST and re.match(name, said):  # a schema refused in any way is asked for in words
+    if part in _IN_ANY_WAY and re.match(name, said):
         return True
     return bool(
         re.match(rf"{name}[\w.\[\]]*['\"`]?[\s:,].{{0,120}}?{_NOT_TAKEN}", said, re.S)

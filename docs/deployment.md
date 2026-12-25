@@ -102,6 +102,7 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 |---|---|---|---|---|
 | `LLM_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
 | `LLM_PROVIDER`, `LLM_MODEL` | api | config | With `sandbox` | With `live` |
+| `LLM_EFFORT` | api | config | Optional, with `LLM_PROVIDER=anthropic` only | The same |
 | `LLM_API_KEY` | api | secret | With `sandbox` | With `live` |
 | `LLM_BASE_URL` | api | config | Required for `openai_compatible`, else optional | The same |
 | `LLM_EMBEDDING_PROVIDER`, `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_BASE_URL` | api | config | Optional: where vectors come from | The same |

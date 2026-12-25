@@ -90,6 +90,9 @@ def events_of(*chunks: bytes, **options: Any) -> list[tuple[str, str]]:
 _VLLM_OVERFLOW = (
     "'max_tokens' or 'max_completion_tokens' is too large: 4096. This model's maximum context length is 8192 tokens"
 )
+# What Anthropic answers an account without data retention that asks for a model which needs it (its page on data
+# retention, read 2026-12-26).
+_NO_RETENTION = "In order to access this model, your organization or workspace must have data retention enabled."
 # Characters of two, three and four bytes, and an escaped surrogate pair.
 _TEXT = '{"text":"h\u00e9 \u6f22 \U0001f600 \\ud83d\\ude00"}'
 
@@ -305,6 +308,7 @@ class TestRefusals:
             (403, {"error": {"type": "permission_error"}}, ProviderRejectedError),
             (404, {"error": {"type": "not_found_error", "message": "model: nope"}}, ProviderRejectedError),
             (400, {"error": {"type": "invalid_request_error", "message": "messages: bad"}}, ProviderRejectedError),
+            (400, {"error": {"type": "invalid_request_error", "message": _NO_RETENTION}}, ProviderRejectedError),
             (400, {"error": {"message": "prompt is too long: 9 tokens > 5 maximum"}}, ContextTooLongError),
             (400, {"error": {"code": "context_length_exceeded", "message": ""}}, ContextTooLongError),
             (400, {"object": "error", "message": "Prompt too long", "code": "3059"}, ContextTooLongError),

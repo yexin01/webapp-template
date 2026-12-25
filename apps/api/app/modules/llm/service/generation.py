@@ -21,6 +21,7 @@ from app.modules.llm.domain import (
     ChatResult,
     Completed,
     Counted,
+    Effort,
     Message,
     ModelEvent,
     StopReason,
@@ -59,8 +60,9 @@ class LanguageModelService:
     Before the model is called (LLM-17): ``ContextTooLongError`` for more than ``max_input_characters``, then
     ``RateLimitedError`` while every place of ``places`` is taken or past the caller's calls of the minute, then
     ``BudgetExceededError`` when the day's tokens are used up. A call that asks for no ``max_output_tokens``, or for
-    more than the limit, gets the limit. Every call that reached the provider is counted (``usage``, LLM-15): by what
-    the provider said it used, and one that ends without saying by the time it ran too (``service.usage``)."""
+    more than the limit, gets the limit; one that names no ``effort`` gets the service's. Every call that reached the
+    provider is counted (``usage``, LLM-15): by what the provider said it used, and one that ends without saying by the
+    time it ran too (``service.usage``)."""
 
     def __init__(
         self,
@@ -71,10 +73,12 @@ class LanguageModelService:
         places: Places | None = None,
         max_input_characters: int | None = None,
         max_output_tokens: int | None = None,
+        effort: Effort | None = None,
         usage: UsageMeter | None = None,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._model = model
+        self._effort = effort
         self._usage = usage
         self._monotonic = monotonic
         self._limits = CallLimits(
@@ -102,7 +106,7 @@ class LanguageModelService:
     def generate(self, caller: Caller, request: ChatRequest) -> ChatResult:
         """The whole answer."""
         model = self._configured()
-        request = self._limits.bounded(request, model.provider, model.model)
+        request = self._as_sent(request, model)
         release = self._limits.enter(caller)
         try:
             count = partial(self._count, self._sending(caller, model, request))
@@ -132,7 +136,7 @@ class LanguageModelService:
         and is **not counted**: a garbage collector runs on whatever thread allocates, the event loop's included, so
         nothing is asked of the database there."""
         model = self._configured()
-        request = self._limits.bounded(request, model.provider, model.model)
+        request = self._as_sent(request, model)
         release = self._limits.enter(caller)
         try:
             count = partial(self._count, self._sending(caller, model, request))
@@ -177,6 +181,11 @@ class LanguageModelService:
             return schema.model_validate_json(_json_of(self.generate(caller, repaired).text))
         except ValidationError as error:
             raise DependencyUnavailableError(_UNUSABLE) from error
+
+    def _as_sent(self, request: ChatRequest, model: ChatModel) -> ChatRequest:
+        """``request`` within the limits, and with what the service sets where it names nothing."""
+        request = self._limits.bounded(request, model.provider, model.model)
+        return replace(request, effort=request.effort or self._effort)
 
     def _sending(self, caller: Caller, model: ChatModel, request: ChatRequest) -> _Sent:
         characters = sent_characters(request, model.provider, model.model)
