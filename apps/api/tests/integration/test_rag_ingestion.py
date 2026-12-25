@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
@@ -27,7 +27,14 @@ from app.modules.files.api import FileCode, FileFailed
 from app.modules.files.domain import Extraction, FileStatus
 from app.modules.files.service import FileService
 from app.modules.identity.domain import ExternalMembership
-from app.modules.llm.domain import BusyError, Caller, ContextTooLongError, Usage
+from app.modules.llm.domain import (
+    BusyError,
+    Caller,
+    ContextTooLongError,
+    EmbeddingPurpose,
+    Embeddings,
+    Usage,
+)
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import Document, DocumentAdded, DocumentCode, PassagesStored
 from app.modules.rag.service import ingestion
@@ -825,16 +832,32 @@ def test_the_job_gives_up_what_waits_for_a_budget_when_nothing_has_gone_through_
     ]
 
 
+class OneRequestEach(Embedder):
+    """A new model whose quota is gone after one request for each of the documents "First" and "Second". Which request
+    is whose is read from its texts: the two documents' events may be handled side by side, in either order."""
+
+    def __init__(self) -> None:
+        super().__init__("mock-embedding-2")
+        self._served: set[str] = set()
+        self._lock = threading.Lock()
+
+    def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
+        if purpose is not EmbeddingPurpose.QUERY:
+            title = "First" if "First" in texts[0] else "Second"
+            with self._lock:
+                if title in self._served:
+                    raise BudgetExceededError(3600)
+                self._served.add(title)
+        return super().embed(texts, purpose)
+
+
 def test_keeping_a_document_waiting_is_not_taken_for_a_vector_made(make_harness: Callable[..., Harness]) -> None:
     """Two documents get a part of their vectors, a day apart, and then nothing more is ever embedded: neither may
     keep the other waiting by the job having kept it (RAG-03, RAG-06)."""
     h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
     for title in ("First", "Second"):
         added(add_text(h, "user_alice", title, TEXT.replace("Paragraph", title)))
-    new = Embedder("mock-embedding-2")
-    # One request's vectors for each, and then the provider's quota is gone for good.
-    new.failures = {n: BudgetExceededError(3600) for n in range(1, 200) if n not in (1, 3)}
-    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    h = make_harness(settings_overrides=JOBS, embedding_model=OneRequestEach())
     assert run_job(h) == {"reindexed": 2, "failed": 0}
     drain(h)
     half = "SELECT count(*)::int FROM app.rag_chunks WHERE embedding IS NOT NULL GROUP BY document_id"
