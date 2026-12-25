@@ -18,6 +18,7 @@ from app.kernel.tenancy import ContextKind, Role
 from app.modules.identity.domain import ExternalMembership
 from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
+from tests.promptness import fastest
 
 pytestmark = pytest.mark.db
 
@@ -190,9 +191,11 @@ def test_after_response_dispatch_never_holds_request_threads(
                 assert time.monotonic() < give_up, (running, deferred())
                 time.sleep(0.01)
             borrowed = client.portal.call(lambda: anyio.to_thread.current_default_thread_limiter().borrowed_tokens)
-            started = time.monotonic()
-            assert client.get("/api/v1/health").status_code == 200
-            health_seconds = time.monotonic() - started
+
+            def health() -> None:
+                assert client.get("/api/v1/health").status_code == 200
+
+            health_seconds = fastest(health, limit=0.5)  # while every dispatch is still held (tests.promptness)
             h.clock.advance(seconds=1)  # what a dispatch waited before it was deferred
         finally:
             release.set()

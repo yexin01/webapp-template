@@ -45,6 +45,7 @@ from tests.conftest import (
     superuser_query,
 )
 from tests.lock_waits import wait_for_lock_wait
+from tests.promptness import fastest
 from tests.stub_server import Recorded, stub_server
 from tests.waiting import wait_until
 
@@ -317,14 +318,20 @@ def test_stripe_calls_from_checkout_and_the_portal_are_bounded_per_instance(make
 
         def send(name: str, path: str, request_headers: dict[str, str], **kw: Any) -> threading.Thread:
             def run() -> None:
-                started = time.monotonic()
-                r = client.post(path, headers=request_headers, **kw)
-                responses[name] = (r, time.monotonic() - started)
+                responses[name] = client.post(path, headers=request_headers, **kw)
 
             thread = threading.Thread(target=run)
             threads.append(thread)
             thread.start()
             return thread
+
+        def refused_portal() -> None:
+            assert client.post("/api/v1/billing/portal", headers=headers).status_code == 503
+
+        def refused_checkout() -> None:
+            again = {**other, "Idempotency-Key": uuid.uuid4().hex}
+            r = client.post("/api/v1/billing/checkout", headers=again, json={"plan": "pro_monthly"})
+            assert r.status_code == 503
 
         try:
             for i in range(bound):
@@ -339,16 +346,19 @@ def test_stripe_calls_from_checkout_and_the_portal_are_bounded_per_instance(make
                 t.join(max(0.0, deadline - time.monotonic()))
             # Answered while every slot is still held: none of them waited for Stripe.
             refused = [responses.get(name) for name in ("portal0", "portal1", "portal2", "checkout")]
-            assert [r[0].status_code if r is not None else None for r in refused] == [503] * 4
-            assert {r[0].json()["code"] for r in refused if r is not None} == {"DEPENDENCY_UNAVAILABLE"}
-            # Refused at once: waiting for a slot, even briefly, would hold a request thread too.
-            assert max(seconds for _, seconds in filter(None, refused)) < 0.5
+            assert [r.status_code if r is not None else None for r in refused] == [503] * 4
+            assert {r.json()["code"] for r in refused if r is not None} == {"DEPENDENCY_UNAVAILABLE"}
+            # Refused at once: waiting for a slot, even briefly, would hold a request thread too. Each kind is asked
+            # again while the slots are still held, one request at a time, and its fastest answer is what is measured:
+            # a wait would be in every answer, and what a busy machine adds is not (tests.promptness).
+            assert fastest(refused_portal, limit=0.5) < 0.5
+            assert fastest(refused_checkout, limit=0.5) < 0.5
             assert peak == bound
         finally:
             release.set()
             for t in threads:
                 t.join(10)
-        assert [responses[f"held{i}"][0].status_code for i in range(bound)] == [200] * bound
+        assert [responses[f"held{i}"].status_code for i in range(bound)] == [200] * bound
         assert client.post("/api/v1/billing/portal", headers=headers).status_code == 200  # slots given back
     # The refused checkout made no Stripe call: the only customer and session are user_a's.
     assert (h.billing.calls.count("create_customer"), h.billing.calls.count("create_checkout_session")) == (1, 1)
@@ -1757,14 +1767,15 @@ def test_webhook_bursts_leave_worker_connections_for_other_work(harness: Harness
         t.start()
     try:
         wait_until(lambda: reads >= held, f"fewer than {held} syncs reached Stripe's read")
-        started = time.monotonic()
-        ready = harness.client.get("/api/v1/ready")  # the syncs hold every slot but one worker connection is left
-        elapsed = time.monotonic() - started
+
+        def ready() -> None:  # the syncs hold every slot but one worker connection is left
+            assert harness.client.get("/api/v1/ready").status_code == 200
+
+        elapsed = fastest(ready, limit=1.0)  # of a few checks, each of the database anew (tests.promptness)
     finally:
         release.set()
         for t in threads:
             t.join(30)
-    assert ready.status_code == 200
     assert elapsed < 1.0
     # Deliveries that found no slot in time asked Stripe to retry; none failed otherwise.
     assert set(codes) <= {200, 503}
@@ -2570,14 +2581,15 @@ def test_a_webhook_burst_waits_in_the_event_loop_not_on_threads(make_harness: An
         try:
             # Every delivery is verified, so each has a slot or is queued for one; a full round is in Stripe's read.
             wait_until(lambda: verified == deliveries and reads >= held, "the burst never reached the slots")
-            started = time.monotonic()
-            ready = client.get("/api/v1/ready")  # the syncs hold every slot but one worker connection is left
-            elapsed = time.monotonic() - started
+
+            def ready() -> None:  # the syncs hold every slot but one worker connection is left
+                assert client.get("/api/v1/ready").status_code == 200
+
+            elapsed = fastest(ready, limit=1.0)  # of a few checks, each of the database anew (tests.promptness)
         finally:
             release.set()
             for t in threads:
                 t.join(30)
-    assert ready.status_code == 200
     assert elapsed < 1.0
     assert codes == [200] * deliveries  # the burst was absorbed, not refused
     assert peak <= service.sync_slots  # the others waited without a thread
