@@ -1093,3 +1093,11 @@ test("--help prints the usage and exits 0", () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage: node scripts\/check-packs\.mjs \[--root <dir>\] \[--pack <name>\]… \[--absent <names>\]/);
 });
+
+// llms.txt is how an agent finds a feature's page: each pack has a line of its own, which its removal takes.
+test("llms.txt has a line for every pack of the catalogue, which goes with the pack", () => {
+  const rel = "llms.txt";
+  const marked = linePacks(readFileSync(path.join(repoRoot, rel), "utf8"), rel);
+  const named = new Set(marked.flatMap((packs) => [...packs]));
+  assert.deepEqual(PACKS.filter((p) => p.name !== "template" && !named.has(p.name)).map((p) => p.name), []);
+});
