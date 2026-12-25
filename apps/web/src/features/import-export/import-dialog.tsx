@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ChangeEvent, type SyntheticEvent } from "react";
 
-import { submissionKeys, type Schemas } from "@/lib/api/client";
+import type { Schemas, SubmissionKeys } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
@@ -27,12 +27,18 @@ export function ImportDialog({
   orgId,
   format,
   maxRows,
+  keys,
   onImported,
   onClose,
 }: {
   orgId: string | null;
   format: Format;
   maxRows: number;
+  /**
+   * One Idempotency-Key per file, kept by the caller while the dialog is closed: pressed again after a failure (a
+   * timeout, say), the same file sends the same key, so an import that did reach the API is not made twice (API-05).
+   */
+  keys: SubmissionKeys;
   onImported: (created: number) => void;
   onClose: () => void;
 }) {
@@ -44,9 +50,6 @@ export function ImportDialog({
   // What is wrong with the file itself, before the API reads it: its encoding or its size.
   const [problem, setProblem] = useState<string | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
-  // One Idempotency-Key per file: pressed again after a failure (a timeout, say), the same file sends the same key, so
-  // an import that did reach the API is not made twice (API-05).
-  const [keys] = useState(() => submissionKeys());
 
   useEffect(() => {
     // A second run in Strict Mode finds the dialog open already.

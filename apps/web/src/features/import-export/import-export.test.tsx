@@ -305,6 +305,32 @@ describe("import", () => {
     expect(second![3]).toBe(first![3]);
   });
 
+  it("keeps the key of a file that may have been imported, when the dialog is opened again", async () => {
+    api.importRows
+      .mockRejectedValueOnce(new ApiError(504, "TIMEOUT", "The request took too long.", null))
+      .mockResolvedValue({ kind: "projects", created: 2 });
+    const actor = await chosen();
+    await actor.click(await within(dialog()).findByRole("button", { name: "Import 2 rows" }));
+    await within(dialog()).findByText("The request took too long.");
+
+    // Closed and opened again, with the same file: the API may have made the rows of the first press.
+    await actor.click(within(dialog()).getByRole("button", { name: "Close" }));
+    await actor.click(screen.getByRole("button", { name: "Import CSV: Projects" }));
+    await actor.upload(chooser(), csv("name\r\nApollo\r\nVega\r\n"));
+    await actor.click(await within(dialog()).findByRole("button", { name: "Import 2 rows" }));
+    await screen.findByText("Imported 2 rows.");
+
+    // The same file once more, after it was imported: a second import, with a key of its own.
+    await actor.click(screen.getByRole("button", { name: "Import CSV: Projects" }));
+    await actor.upload(chooser(), csv("name\r\nApollo\r\nVega\r\n"));
+    await actor.click(await within(dialog()).findByRole("button", { name: "Import 2 rows" }));
+    await waitFor(() => expect(api.importRows).toHaveBeenCalledTimes(3));
+
+    const [first, second, third] = api.importRows.mock.calls.map((call) => call[3] as string);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  });
+
   it("forgets the last file's report when another is chosen", async () => {
     api.checkImport
       .mockResolvedValueOnce(ready({ error_count: 1, errors: [{ row: 2, column: "name", message: "No." }] }))

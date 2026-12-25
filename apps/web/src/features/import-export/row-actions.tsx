@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-import type { Schemas } from "@/lib/api/client";
+import { submissionKeys, type Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
 import { ErrorState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
@@ -38,6 +38,8 @@ export function RowActions({
   const [said, setSaid] = useState("");
   const [failure, setFailure] = useState<unknown>(null);
   const [importing, setImporting] = useState(false);
+  // Kept while the dialog is closed, so that the same file sends the same key again (import-dialog.tsx).
+  const [keys] = useState(() => submissionKeys());
   const download = useAction((cursor: string | null) => api.exportRows(orgId, format.kind, cursor));
 
   async function save(cursor: string | null) {
@@ -110,6 +112,7 @@ export function RowActions({
           orgId={orgId}
           format={format}
           maxRows={maxImportRows}
+          keys={keys}
           onImported={(created) => {
             setSaid(`Imported ${counted(created, "row")}.`);
             onImported?.();
