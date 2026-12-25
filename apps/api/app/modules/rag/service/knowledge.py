@@ -8,6 +8,7 @@ before the language model is asked."""
 from __future__ import annotations
 
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
@@ -323,7 +324,9 @@ class KnowledgeService:
             waiting_for_reindex=found.waiting_for_reindex,
         )
 
-    def _ask_model(self, ctx: TenantContext, question: str, passages: list[Passage], started: datetime) -> ChatResult:
+    def _ask_model(
+        self, ctx: TenantContext, question: str, passages: Sequence[Passage], started: datetime
+    ) -> ChatResult:
         """The model's answer from ``passages``, in the time left of the request that began at ``started``."""
         boundary = secrets.token_hex(8)  # the passages cannot know it, so they cannot close their marks
         left = self._seconds_left(started)
