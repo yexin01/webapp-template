@@ -9,7 +9,6 @@ from __future__ import annotations
 import gzip
 import hashlib
 import logging
-import time
 import tracemalloc
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -19,10 +18,11 @@ import httpx
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, ProviderRejectedError
-from app.modules.files.adapters import sigv4
+from app.modules.files.adapters import s3, sigv4
 from app.modules.files.adapters.s3 import S3FileStore
 from app.modules.files.domain import safe_disposition
 from app.modules.files.ports import ObjectChangedError, ObjectMissingError, ObjectTooLargeError
+from tests.deadlines import AMPLE_SECONDS, StandingClock, socket_waits
 from tests.files_s3_stub import ACCESS_KEY, BUCKET, REGION, SECRET_KEY, Fault, S3Stub, StoredObject, s3_stub
 from tests.frozen_clock import FrozenClock
 
@@ -118,6 +118,8 @@ def test_uri_encoding_keeps_only_the_unreserved_characters() -> None:
 
 KEY = "files/user/6f1c/9a2b/0123456789abcdef0123456789abcdef"
 SOURCE = "staging/user/6f1c/9a2b"
+# How long an answer that is to come too late is held back: longer than any stall of a machine.
+LATE_SECONDS = 30.0
 
 
 _OPENED: list[S3FileStore] = []
@@ -139,8 +141,8 @@ def store(stub: S3Stub, **overrides: object) -> S3FileStore:
         "access_key_id": ACCESS_KEY,
         "secret_access_key": SECRET_KEY,
         "clock": FrozenClock(datetime.now(UTC)),
-        "timeout_seconds": 5.0,
-        "read_timeout_seconds": 5.0,
+        "timeout_seconds": AMPLE_SECONDS,
+        "read_timeout_seconds": AMPLE_SECONDS,
         "sleep": lambda seconds: None,
     }
     _OPENED.append(S3FileStore(**{**values, **overrides}))  # type: ignore[arg-type]
@@ -149,7 +151,7 @@ def store(stub: S3Stub, **overrides: object) -> S3FileStore:
 
 def put(url: str, data: bytes, headers: dict[str, str]) -> httpx.Response:
     """What a browser does with an upload address: the headers given, and the length it computes itself."""
-    return httpx.put(url, content=data, headers=headers)
+    return httpx.put(url, content=data, headers=headers, timeout=AMPLE_SECONDS)
 
 
 def test_an_upload_address_takes_exactly_the_declared_bytes_and_type(stub: S3Stub) -> None:
@@ -182,12 +184,12 @@ def test_a_download_address_downloads_and_never_displays(stub: S3Stub) -> None:
     """FILE-07: attachment, a safe name and a neutral type, whatever was uploaded."""
     stub.objects[KEY] = StoredObject(b"<script>alert(1)</script>", "text/html")
     signed = store(stub).download_url(KEY, disposition=safe_disposition("page.html"), expires_in=60)
-    answered = httpx.get(signed.url)
+    answered = httpx.get(signed.url, timeout=AMPLE_SECONDS)
     assert (answered.status_code, answered.content) == (200, b"<script>alert(1)</script>")
     assert answered.headers["content-type"] == "application/octet-stream"
     assert answered.headers["content-disposition"] == "attachment; filename=\"page.html\"; filename*=UTF-8''page.html"
     # The response overrides are signed: changing them breaks the address.
-    assert httpx.get(signed.url.replace("octet-stream", "html")).status_code == 403
+    assert httpx.get(signed.url.replace("octet-stream", "html"), timeout=AMPLE_SECONDS).status_code == 403
 
 
 def test_the_kept_copy_is_a_download_even_where_an_address_cannot_say_so(stub: S3Stub) -> None:
@@ -197,7 +199,7 @@ def test_the_kept_copy_is_a_download_even_where_an_address_cannot_say_so(stub: S
     stub.objects[SOURCE] = StoredObject(b"<script>alert(1)</script>", "text/html")
     files.copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="application/octet-stream")
     signed = files.download_url(KEY, disposition=safe_disposition("page.html"), expires_in=60)
-    answered = httpx.get(signed.url)
+    answered = httpx.get(signed.url, timeout=AMPLE_SECONDS)
     assert answered.headers["content-disposition"] == "attachment"  # no name: that stays in the signed address
     assert answered.headers["content-type"] == "application/octet-stream"
     assert files.served_disposition(signed) == "attachment"
@@ -258,7 +260,7 @@ def test_the_copy_carries_the_checked_type_and_no_other_header_of_the_upload(stu
     files = store(stub)
     upload = files.upload_url(SOURCE, media_type="text/plain", size=5, expires_in=600)
     headers = {**dict(upload.headers), "Content-Encoding": "gzip"}
-    assert httpx.put(upload.url, content=b"hello", headers=headers).status_code == 200
+    assert httpx.put(upload.url, content=b"hello", headers=headers, timeout=AMPLE_SECONDS).status_code == 200
     assert stub.objects[SOURCE].content_encoding == "gzip"
     files.copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
     assert (stub.objects[KEY].media_type, stub.objects[KEY].content_encoding) == ("text/plain", None)
@@ -309,12 +311,27 @@ def test_an_answer_of_the_store_is_never_unpacked_and_never_read_without_end(
 
 
 @pytest.mark.parametrize(("method", "status"), [("DELETE", 403), ("PUT", 200)], ids=["an error", "a copy's answer"])
-def test_an_answer_that_trickles_is_given_up_on_at_the_deadline(stub: S3Stub, method: str, status: int) -> None:
-    """A timeout between two bytes never passes; the deadline of the call does."""
+def test_an_answer_that_trickles_is_given_up_on_at_the_deadline(
+    stub: S3Stub, method: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A timeout between two bytes never passes; the deadline of the call does. The adapter's clock moves only as the
+    answer is taken: each byte of it "takes" 25 of the call's 60 seconds, so the third is the last one."""
+    clock = StandingClock()
+    monkeypatch.setattr(s3, "time", clock)
+    iter_raw = httpx.Response.iter_raw
+    taken: list[bytes] = []
+
+    def byte_by_byte(response: httpx.Response, chunk_size: int | None = None) -> Iterator[bytes]:
+        for byte in iter_raw(response, chunk_size=1):
+            clock.advance(25)
+            taken.append(byte)
+            yield byte
+
+    monkeypatch.setattr(httpx.Response, "iter_raw", byte_by_byte)
     stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
     answer = b"<CopyObjectResult></CopyObjectResult>"
     stub.faults.append(Fault(method, status=status, body=answer, drip=0.1, times=9))
-    files = store(stub, timeout_seconds=0.5, read_timeout_seconds=0.5)
+    files = store(stub, timeout_seconds=60, read_timeout_seconds=60)
     etag = stub.objects[SOURCE].etag
 
     def call() -> None:
@@ -323,10 +340,9 @@ def test_an_answer_that_trickles_is_given_up_on_at_the_deadline(stub: S3Stub, me
         else:
             files.copy(SOURCE, KEY, etag=etag, media_type="text/plain")
 
-    started = time.monotonic()
     with pytest.raises(DependencyUnavailableError):
         call()
-    assert time.monotonic() - started < 2.5
+    assert b"".join(taken) == answer[:3]
 
 
 def test_read_returns_the_bytes_up_to_the_limit(stub: S3Stub) -> None:
@@ -404,12 +420,21 @@ def test_a_clock_that_is_off_is_reported_as_such(stub: S3Stub) -> None:
     assert len(stub.requests) == 1
 
 
-def test_a_store_that_answers_slowly_is_given_up_on_at_the_deadline(stub: S3Stub) -> None:
-    stub.faults.append(Fault("HEAD", status=0, delay=1.0, times=9))
-    started = time.monotonic()
+def test_a_store_that_answers_slowly_is_given_up_on_at_the_deadline(
+    stub: S3Stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The answer comes long after the call's time, and nothing is waited for longer than that time. The first attempt
+    uses it all up, so there is no second one."""
+    waits = socket_waits(monkeypatch)
+    sleeps: list[float] = []
+    stub.faults.append(Fault("HEAD", status=0, delay=LATE_SECONDS, times=9))
+
     with pytest.raises(DependencyUnavailableError):
-        store(stub, timeout_seconds=0.3).stat(KEY)
-    assert time.monotonic() - started < 0.9
+        store(stub, timeout_seconds=0.3, sleep=sleeps.append).stat(KEY)
+
+    assert waits
+    assert round(max(waits), 6) <= 0.3
+    assert sleeps == []
 
 
 def test_a_store_that_cannot_be_reached_is_unavailable() -> None:
