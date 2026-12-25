@@ -20,7 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 from app.kernel.web_address import canonical_host, web_address
 
 # Anyone signed in may search: a search reads nothing of a tenant, and its cost is bounded by limits.
@@ -52,8 +52,9 @@ class Freshness(StrEnum):
 
 def normalize_query(text: str) -> str:
     """``text`` as it is searched: without the characters that hide or reorder text (``kernel.text.visible``),
-    composed (NFC), each run of whitespace one space."""
-    return " ".join(unicodedata.normalize("NFC", visible(text)).split())
+    composed (NFC), each run of whitespace one space. "" when nothing of it can be seen."""
+    query = " ".join(unicodedata.normalize("NFC", visible(text)).split())
+    return query if shows_something(query) else ""
 
 
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -169,7 +170,7 @@ def plain_text(value: object, limit: int) -> str:
 
     HTML tags, comments and scripts go, entities are read, and then what hides or reorders text goes
     (``kernel.text.one_line``), so that writing it as an entity does not keep it. What reads like an entity after that
-    stays as it is: the pages show text only.
+    stays as it is: the pages show text only. Text of which nothing can be seen is "".
     """
     if not isinstance(value, str):
         return ""
@@ -182,7 +183,7 @@ def plain_text(value: object, limit: int) -> str:
     # An entity with a number of thousands of digits, which Python refuses to read, stays as text.
     with contextlib.suppress(ValueError):
         text = html.unescape(text)
-    return one_line(text, limit)
+    return one_line(text, limit)  # "" for a text of which nothing can be seen
 
 
 def parse_published(value: object) -> datetime | None:

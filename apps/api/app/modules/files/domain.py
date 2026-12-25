@@ -20,7 +20,7 @@ from app.kernel.errors import InvalidRequestError
 from app.kernel.events import DomainEvent
 from app.kernel.notices import NoticeKind
 from app.kernel.tenancy import ContextKind, Role, TenantContext
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 
 FILE_READ = Permission("file:read", personal=True, org_roles=ALL_ROLES)
 FILE_CREATE = Permission("file:create", personal=True, org_roles=ALL_ROLES)
@@ -218,7 +218,8 @@ def clean_name(name: str) -> str:
     """The name to store, without surrounding whitespace. ``InvalidRequestError`` (400) refuses one that is empty,
     longer than 255 characters, a path, or holds a control character, a bidirectional formatting character, a lone
     surrogate, or anything else that ``app.kernel.text.visible`` would take out: a name a person types is refused, not
-    cleaned. The message never quotes the name (FILE-09)."""
+    cleaned. So is one of which nothing can be seen (a combining mark alone, the blank braille pattern): its row in a
+    list would have nothing to read or to click. The message never quotes the name (FILE-09)."""
     clean = name.strip()
     if not clean or clean in (".", ".."):
         raise InvalidRequestError("A file needs a name.")
@@ -230,6 +231,8 @@ def clean_name(name: str) -> str:
         raise InvalidRequestError("A file name has no control or bidirectional formatting characters.")
     if visible(clean) != clean:
         raise InvalidRequestError("A file name has no invisible characters or line separators.")
+    if not shows_something(clean):
+        raise InvalidRequestError("A file needs a name that can be seen.")
     return clean
 
 

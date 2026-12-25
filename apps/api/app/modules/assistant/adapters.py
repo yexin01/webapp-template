@@ -52,7 +52,7 @@ def _encoded(part: Part) -> dict[str, Any]:
             return {"type": "text", "text": text}
         case Call(call_id, name, label, arguments):
             return {"type": "call", "call_id": call_id, "name": name, "label": label, "arguments": dict(arguments)}
-        case Result(call_id, name, content, is_error, untrusted, links, documents):
+        case Result(call_id, name, content, is_error, untrusted, links, documents, also):
             return {
                 "type": "result",
                 "call_id": call_id,
@@ -62,6 +62,7 @@ def _encoded(part: Part) -> dict[str, Any]:
                 "untrusted": untrusted,
                 "links": list(links),
                 "documents": list(documents),
+                "also": list(also),
             }
 
 
@@ -80,6 +81,7 @@ def _decoded(part: dict[str, Any]) -> Part:
                 part["untrusted"],
                 tuple(part["links"]),
                 tuple(part.get("documents", ())),  # stored by a version that kept none
+                tuple(part.get("also", ())),  # likewise
             )
         case other:
             raise ValueError(f"unknown part of a stored message: {other!r}")

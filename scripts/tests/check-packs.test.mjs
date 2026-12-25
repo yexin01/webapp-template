@@ -133,6 +133,23 @@ test("a file type that cannot hold markers needs the file owned or allowed; a bi
   assert.deepEqual(run(dir, [stripe({ owns: ["assets/site.svg"] })], { allow: [allowing("notes/")] }), []);
 });
 
+test("a path that names a pack is owned by it, whatever the file holds: a removal deletes paths", (t) => {
+  // An asset has no text that could name the pack, and a module of the pack may never write its name.
+  const dir = repo(t, { "public/stripe-badge.png": "\0png", "src/stripe-client/index.ts": "export const a = 1;\n", "src/pay/stripe.ts": "export {};\n" });
+  assert.deepEqual(where(run(dir, [stripe({ owns: ["src/pay/"] })])), [
+    ["public/stripe-badge.png", 1, "stripe"],
+    ["src/stripe-client/index.ts", 1, "stripe"],
+  ]);
+  assert.match(run(dir, [stripe({ owns: ["src/pay/"] })])[0].message, /^the path names the pack, and no pack that goes with it owns it/);
+  assert.deepEqual(run(dir, [stripe({ owns: ["src/pay/", "public/stripe-badge.png", "src/stripe-client/"] })]), []);
+  // In a tree without the pack, such a file is what the removal left behind.
+  assert.deepEqual(where(run(dir, [stripe()], { absent: ["stripe"] })).map(([file]) => file), [
+    "public/stripe-badge.png",
+    "src/pay/stripe.ts",
+    "src/stripe-client/index.ts",
+  ]);
+});
+
 test("an owned path that matches no tracked file is a problem; a folder, a glob and a file that exist are not", (t) => {
   const missing = repo(t, { "src/app.ts": "const a = 1;\n" });
   const problems = run(missing, [stripe({ owns: ["src/billing/", "src/pay/*.ts", "src/pay.ts"] })]);

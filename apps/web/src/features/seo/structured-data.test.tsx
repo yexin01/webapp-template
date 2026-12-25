@@ -4,6 +4,8 @@ import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { accessibilityFindings } from "@/ui/axe.testing";
+
 import { loadSeo, randomText, seeded } from "./site.testing";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -117,6 +119,19 @@ describe("StructuredData", () => {
     const { StructuredData } = await loadSeo();
     const { container } = render(<StructuredData data={data} />);
     expect(blocks(container)).toHaveLength(0);
+  });
+
+  it("gives a reader nothing to trip over: the page it is served in has no accessibility finding", async () => {
+    const { StructuredData } = await loadSeo();
+    const page = document.body.appendChild(document.createElement("main"));
+    page.innerHTML = renderToString(
+      <>
+        <h1>A page</h1>
+        <StructuredData data={data} />
+      </>,
+    );
+    expect(await accessibilityFindings(page)).toEqual([]);
+    page.remove();
   });
 
   // Why the component waits for the server's element: if React stops doing this, the workaround can go.

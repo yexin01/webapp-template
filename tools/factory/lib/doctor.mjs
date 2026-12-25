@@ -247,7 +247,7 @@ function checkRepo({ home, env, info }) {
     stagesCheck = fail(id("stages"), stagesName, checkoutMissing);
   } else if (read === null) {
     stagesCheck = fail(id("stages"), stagesName, init);
-  } else if (read.config === undefined || read.problems.some((problem) => problem.startsWith("stages"))) {
+  } else if (read.config === undefined || read.problems.some((problem) => /^(?:config|stages)[.:]/.test(problem))) {
     stagesCheck = fail(id("stages"), stagesName, "correct the configuration first (see the check of the configuration)");
   } else {
     const missing = Object.values(read.config.stages).filter((rel) => !isFolder(path.join(checkout, ...rel.split("/"))));

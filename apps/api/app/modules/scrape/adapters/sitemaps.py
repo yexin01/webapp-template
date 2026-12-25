@@ -67,7 +67,7 @@ class SiteReader:
             html = start.body.decode("utf-8", errors="replace")  # only the addresses are read from it
             document = read_html(html, start.url, deadline=deadline)
             found, left_out = self._own((link.url for link in document.links), host, deadline)
-            more = more or left_out or document.truncated
+            more = more or left_out or document.truncated or start.truncated
             source = PageSource.LINKS
         return SitePages(url, source, tuple(found), more)
 
@@ -81,6 +81,7 @@ class SiteReader:
         seen = set(waiting)
         pages: dict[str, None] = {}
         read, more = 0, False
+        short = False  # a sitemap was longer than what is read of one: it names more than was found in it
         while waiting and len(pages) <= MAX_SITE_PAGES and not more:
             if read == MAX_SITEMAPS or time.monotonic() >= deadline:
                 return list(pages)[:MAX_SITE_PAGES], True
@@ -93,7 +94,9 @@ class SiteReader:
                 break
             except DomainError:
                 continue  # a sitemap that cannot be read, or that leads to another host, names nothing
-            addresses, others = _locations(_unpacked(page.body, self._reader.max_bytes))
+            document, cut = _unpacked(page.body, self._reader.max_bytes)
+            short = short or cut or page.truncated
+            addresses, others = _locations(document)
             own, more = self._own(addresses, host, deadline)
             pages.update(dict.fromkeys(own))
             for other in self._own(others, host, deadline)[0]:
@@ -101,7 +104,7 @@ class SiteReader:
                     seen.add(other)
                     waiting.append(other)
         # Past the deadline some addresses may have been passed over, so the list is not known to be whole.
-        more = more or len(pages) > MAX_SITE_PAGES or time.monotonic() >= deadline
+        more = more or short or len(pages) > MAX_SITE_PAGES or time.monotonic() >= deadline
         return list(pages)[:MAX_SITE_PAGES], more
 
     def _own(self, addresses: Iterable[str], host: str | None, deadline: float) -> tuple[list[str], bool]:
@@ -122,14 +125,16 @@ class SiteReader:
         return list(kept), False
 
 
-def _unpacked(body: bytes, limit: int) -> bytes:
-    """A sitemap sent as a ``.gz`` file, unpacked, no further than ``limit`` bytes."""
+def _unpacked(body: bytes, limit: int) -> tuple[bytes, bool]:
+    """A sitemap sent as a ``.gz`` file, unpacked, no further than ``limit`` bytes; and whether it was cut there."""
     if not body.startswith(b"\x1f\x8b"):
-        return body
+        return body, False
+    unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
     try:
-        return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(body, limit)
+        document = unpacker.decompress(body, limit)
     except zlib.error:
-        return b""
+        return b"", False
+    return document, not unpacker.eof
 
 
 class _NotASitemapError(Exception):

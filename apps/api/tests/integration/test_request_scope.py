@@ -522,9 +522,10 @@ def test_a_thread_waiting_to_reopen_counts_as_a_connection_waiter(db: str) -> No
     (``Database``): another caller then finds one fewer, and past the budget the block fails at once, without
     waiting for a place."""
     database = Database(
-        db, api_pool_size=2, worker_pool_size=2, connect_timeout=3, statement_timeout_ms=5000, request_threads=3
+        db, api_pool_size=2, worker_pool_size=2, connect_timeout=30, statement_timeout_ms=5000, request_threads=3
     )
     assert database.waiters_limit == 1
+    # A refusal that is not "at once" takes the connect timeout: 30 s, far past any pause of a busy machine.
     refused: list[str] = []
 
     def unscoped_call() -> None:  # a thread of its own: no request scope
@@ -537,7 +538,7 @@ def test_a_thread_waiting_to_reopen_counts_as_a_connection_waiter(db: str) -> No
     def wait_for_a_place() -> None:  # while this thread "waits" for its place, another caller is refused at once
         other = threading.Thread(target=unscoped_call)
         other.start()
-        other.join(5)
+        other.join(60)
 
     try:
         with scoped(database, on_reopen=lambda: wait_for_a_place) as token:
@@ -560,7 +561,7 @@ def test_a_thread_waiting_to_reopen_counts_as_a_connection_waiter(db: str) -> No
 
         try:
             waiter.start()
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 60
             while pool.get_stats().get("requests_waiting", 0) < 1:
                 assert time.monotonic() < deadline, "the unscoped call never waited for a connection"
                 time.sleep(0.01)
@@ -569,13 +570,13 @@ def test_a_thread_waiting_to_reopen_counts_as_a_connection_waiter(db: str) -> No
                 started = time.monotonic()
                 with pytest.raises(DependencyUnavailableError):
                     insert(database, "user_past_the_budget")
-                assert time.monotonic() - started < 1  # at once, not after the connect timeout
+                assert time.monotonic() - started < 15  # at once, not after the connect timeout
                 assert calls == ["take back"]  # it never waited for a place
                 _finish(database, token)
         finally:
             for conn in held:
                 pool.putconn(conn)
-            waiter.join(10)
+            waiter.join(60)
         assert committed(db, "user_past_the_budget") == []
     finally:
         database.close()

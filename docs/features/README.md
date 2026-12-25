@@ -11,7 +11,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | Rate limits, daily budgets, creates that can be repeated safely | core | | `kernel.rate_limiter.hit(...)`, `kernel.limit_writes(auth)`, `kernel.idempotent_creates` | [API conventions](../architecture.md#api-conventions) |
 | Requests to an address that a user, a model or a document named, kept off your own network | core | | `PublicHttp(user_agent).get(url, ...)` | [Requesting an address somebody else named](../architecture.md#requesting-an-address-somebody-else-named) |
 | A page that shows every integration's state and tests it live | core | `/integrations` | an `IntegrationProbe` in the module's `Contribution` | [Checking an integration](../integrations.md#checking-an-integration) |
-| Subscriptions, a customer portal and a paywall, with Stripe | pack `stripe` | `/billing`, `/pro` | `BillingService.require_feature(ctx, feature)`, `<Paywall>` | [Stripe](../integrations.md#stripe) | <!-- pack:stripe -->
+| Subscriptions, a customer portal and a paywall, with Stripe | pack `stripe` | `/billing`, `/pro` | `BillingService.require_feature(ctx, feature)` (`app.modules.billing.api`), `<Paywall>` | [Stripe](../integrations.md#stripe) | <!-- pack:stripe -->
 | Error monitoring, with Sentry | pack `sentry` | | the `ErrorReporter` port, `reportError()` | [Sentry](../integrations.md#sentry) | <!-- pack:sentry -->
 | Product analytics, with PostHog | pack `posthog` | | the `Analytics` port, `track()` | [PostHog](../integrations.md#posthog) | <!-- pack:posthog -->
 | Transactional email, with Resend | pack `resend` | | `EmailService.send(message, idempotency_key=...)` | [Resend](../integrations.md#resend) | <!-- pack:resend -->
@@ -19,7 +19,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | A knowledge base: documents in, passages and cited answers out, on PostgreSQL with pgvector | pack `rag` | `/knowledge` | `KnowledgeService.search(ctx, query)`, `.answer(ctx, question)` | [A knowledge base](rag.md) | <!-- pack:rag -->
 | Web search, with Tavily, Brave or Exa | pack `websearch` | `/web-search`, `POST /api/v1/websearch` | `WebSearchService.search(ctx, WebSearch(query=...))` | [Web search](websearch.md) | <!-- pack:websearch -->
 | A web page a user names, as Markdown, and the pages of a site, with `direct` fetching or Firecrawl | pack `scrape` | `/scrape` | `ScrapeService.read(ctx, url)` | [Reading web pages](scrape.md) | <!-- pack:scrape -->
-| File uploads to an S3-compatible store, and each file's text | pack `files` | `/files`, `POST /api/v1/files` | `FileService.read_text(file_id)`, the events `FileReady`, `FileFailed` and `FileDeleted` | [Files](files.md) | <!-- pack:files -->
+| File uploads to an S3-compatible store, and each file's text | pack `files` | `/files`, `POST /api/v1/files` | `FileService.get(ctx, file_id)` for a caller's file; `read_text(file_id)` checks no rights, so compare the owner it returns; the events `FileReady`, `FileFailed` and `FileDeleted` | [Files](files.md) | <!-- pack:files -->
 | Read-only access for AI agents outside the app, over MCP | pack `mcp` | `POST /api/v1/mcp` | an `AgentTool` in the module's `Contribution` | [MCP clients](../integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
 | A chat that answers from what the user may read, with read-only tools, as the answer is written | pack `assistant` | `/assistant`, `/api/v1/assistant/conversations` | `RunService.prepare` and `events`; a `ModelTool` in the module's `Contribution` | [Assistant](assistant.md) | <!-- pack:assistant -->
 | Notifications inside the app: a bell, a list, read and unread, preferences | pack `notifications` | the header bell, `/notifications` | `kernel.notifier.notify(Notice(...))` from a handler or a job | [Notifications](notifications.md) | <!-- pack:notifications -->
@@ -203,7 +203,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    pnpm --silent pack:show <name> <path>      # one shared file's regions, with their text
    ```
 
-   Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm contracts` and `pnpm verify`.
+   Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm format`, `(cd apps/api && uv run ruff check --fix app tests)` (merged imports may not be in order), `pnpm contracts` and `pnpm verify`.
 
 3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. These commands copy a block's files from a clone of this repository:
 
@@ -259,6 +259,7 @@ A feature's files rely on a few things that sit around them. An app made from th
 | A provider's `mock` and `sandbox` modes are refused in production, and `live` outside it | `mode_problems` (`kernel/infrastructure/config.py`) | Refuse to start. A mock in production answers real people with made-up data |
 | No secret of the server is in the browser's bundle | Only `NEXT_PUBLIC_*` variables are built into it; `scripts/check-bundle-secrets.mjs` searches the bundle for the values of the secrets it names, so add a new one there, and for the shapes of providers' keys | Give no secret a name that starts with `NEXT_PUBLIC_`, and read it in server code only |
 | A user's writes are bounded per minute | `kernel.limit_writes(auth)` on a router (`WRITES_PER_USER_PER_MINUTE`) | Limit `POST`, `PUT`, `PATCH` and `DELETE` per user |
+| The rate limiter's old counters are deleted | The `prune-expired` job, daily at 05:00 UTC (`app/bootstrap.py`, `vercel.json`), which calls `RateLimiter.prune` (`kernel/application/rate_limit.py`) | Delete them on a schedule. Each window a limit was used in is a row, nothing else removes one, and the table only grows |
 | Every query made for a user names its owner, and the database enforces that too | A `TenantContext` in every such call; row-level security, forced, on every table of a user or an organization | Keep both the owner in the `WHERE` and the policy: the policy is what holds when a query forgets |
 
 The two handlers, for an app that has none:

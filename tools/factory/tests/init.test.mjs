@@ -1094,3 +1094,13 @@ test("a CLI that a git hook started registers the checkout it was given, not the
   assert.equal(git(checkout, "remote"), "factory");
   assert.deepEqual(snapshot(other), before);
 });
+
+test("a configuration file that holds no object is refused with what is wrong, not an unexpected error", async (t) => {
+  const { home, checkout, name, env } = registerFixture(t);
+  for (const text of ["null", "[]", '"text"']) {
+    writeFileSync(repoLayout(home, name).config, text);
+    const r = await runCli(["init", checkout], { env });
+    assert.equal(r.code, 1, `${text}: ${r.stderr}`);
+    assert.match(r.stderr, /config: must be an object/);
+  }
+});

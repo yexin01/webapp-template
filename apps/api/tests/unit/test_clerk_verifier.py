@@ -32,6 +32,7 @@ from app.modules.identity.adapters.clerk import ClerkTokenVerifier, JwksKeySet
 from app.modules.identity.domain import is_valid_external_user_id
 from app.modules.identity.module import _verifier
 from tests.conftest import make_settings
+from tests.promptness import fastest
 from tests.unit.test_config import pk
 
 ISSUER = "https://example-app.clerk.accounts.dev"
@@ -998,15 +999,22 @@ def refused_wait_limits(caplog: pytest.LogCaptureFixture) -> list[Any]:
     return [vars(r)["limit"] for r in caplog.records if r.getMessage() == "clerk_jwks_waiters_exhausted"]
 
 
-def verify_timed(verifier: ClerkTokenVerifier, session_token: str) -> tuple[str, float]:
-    """The outcome of verifying a token, and how many seconds it took."""
-    started = time.monotonic()
+def outcome_of(verifier: ClerkTokenVerifier, session_token: str) -> str:
+    """How verifying a token ended: "verified", or the name of what it raised."""
     try:
         verifier.verify(session_token)
-        outcome = "verified"
     except (AuthenticationError, DependencyUnavailableError) as exc:
-        outcome = type(exc).__name__
-    return outcome, time.monotonic() - started
+        return type(exc).__name__
+    return "verified"
+
+
+def seconds_to_verify(verifier: ClerkTokenVerifier, session_token: str) -> float:
+    """What a token that verifies takes at its fastest, of a few times one after the other (tests.promptness)."""
+
+    def verify() -> None:
+        assert verifier.verify(session_token).external_user_id == "user_123"
+
+    return fastest(verify, limit=0.5)
 
 
 def test_jwks_unreachable_fails_closed(keys: tuple[Any, str]) -> None:
@@ -1097,9 +1105,7 @@ def test_a_jwks_brownout_never_blocks_a_cached_key(keys: tuple[Any, str]) -> Non
         time.sleep(0.01)
     assert published.fetches == 2  # one fetch in flight
 
-    started = time.monotonic()
-    assert verifier.verify(good).external_user_id == "user_123"
-    assert time.monotonic() - started < 0.5  # not queued behind the hanging fetch
+    assert seconds_to_verify(verifier, good) < 0.5  # not queued behind the hanging fetch
 
     published.gate.set()
     for attacker in attackers:
@@ -1138,13 +1144,14 @@ def test_only_a_few_requests_wait_for_a_key_set_fetch_in_flight(
     fetches = published.fetches
     published.gate = threading.Event()  # the endpoint hangs
     outcomes: list[str] = []
-    refusal_seconds: list[float] = []
+    again: list[str] = []
 
     def unknown_kid(n: int) -> None:
-        outcome, seconds = verify_timed(verifier, token(keys[0], kid=f"unknown-{n}"))
-        if outcome == "DependencyUnavailableError":
-            refusal_seconds.append(seconds)
-        outcomes.append(outcome)
+        outcomes.append(outcome_of(verifier, token(keys[0], kid=f"unknown-{n}")))
+
+    def refused_again() -> None:  # one more, while the fetch is in flight and every place to wait is taken
+        again.append(outcome_of(verifier, token(keys[0], kid=f"unknown-again-{len(again)}")))
+        assert again[-1] == "DependencyUnavailableError"
 
     fetcher = threading.Thread(target=unknown_kid, args=(0,))
     callers = [threading.Thread(target=unknown_kid, args=(n,)) for n in range(1, 13)]
@@ -1162,15 +1169,14 @@ def test_only_a_few_requests_wait_for_a_key_set_fetch_in_flight(
         while len(outcomes) < refused and time.monotonic() < deadline:
             time.sleep(0.01)
         assert outcomes == ["DependencyUnavailableError"] * refused  # while the fetch is in flight
-        assert max(refusal_seconds) < 0.5  # each at once, not after a wait
+        # At once, not after a wait: one at a time, and the fastest of a few is what is measured (tests.promptness).
+        assert fastest(refused_again, limit=0.5) < 0.5
         deadline = time.monotonic() + 5
         while sum(caller.is_alive() for caller in callers) > waiters and time.monotonic() < deadline:
             time.sleep(0.01)  # a refused caller may not have exited yet
         assert sum(caller.is_alive() for caller in callers) == waiters
 
-        started = time.monotonic()
-        assert verifier.verify(good).external_user_id == "user_123"
-        assert time.monotonic() - started < 0.5
+        assert seconds_to_verify(verifier, good) < 0.5
     finally:
         published.gate.set()
         for thread in (fetcher, *callers):
@@ -1179,7 +1185,7 @@ def test_only_a_few_requests_wait_for_a_key_set_fetch_in_flight(
     assert verifier._key_set._waiting == 0  # every waiter gave its place back
     # The fetch succeeded without the made-up keys: the fetcher and the waiters are signed out.
     assert sorted(outcomes) == ["AuthenticationError"] * (1 + waiters) + ["DependencyUnavailableError"] * refused
-    assert refused_wait_limits(caplog) == [waiters] * refused
+    assert refused_wait_limits(caplog) == [waiters] * (refused + len(again))  # each refusal is logged
 
 
 @pytest.mark.parametrize("key_set", ["none yet", "expired"])
@@ -1202,15 +1208,17 @@ def test_a_flood_without_a_usable_key_set_parks_only_a_few_request_threads(
     fetches = published.fetches
     published.gate = threading.Event()  # the fetch takes a moment, as a network round trip does
     outcomes: list[str] = []
-    refusal_seconds: list[float] = []
+    again: list[str] = []
     lock = threading.Lock()
 
     def request() -> None:
-        outcome, seconds = verify_timed(verifier, good)
+        outcome = outcome_of(verifier, good)
         with lock:
-            if outcome == "DependencyUnavailableError":
-                refusal_seconds.append(seconds)
             outcomes.append(outcome)
+
+    def refused_again() -> None:  # one more, while the fetch is in flight and every place to wait is taken
+        again.append(outcome_of(verifier, good))
+        assert again[-1] == "DependencyUnavailableError"
 
     requests = [threading.Thread(target=request) for _ in range(REQUEST_THREADS)]
     waiters = 16  # the documented bound, not read from the code under test
@@ -1228,7 +1236,8 @@ def test_a_flood_without_a_usable_key_set_parks_only_a_few_request_threads(
         assert published.fetches == fetches + 1  # one fetch in flight
         assert verifier._key_set._waiting == waiters
         assert outcomes == ["DependencyUnavailableError"] * refused  # while the fetch is in flight
-        assert max(refusal_seconds) < 0.5  # each at once, not after a wait
+        # At once, not after a wait: one at a time, and the fastest of a few is what is measured (tests.promptness).
+        assert fastest(refused_again, limit=0.5) < 0.5
         deadline = time.monotonic() + 5
         while sum(thread.is_alive() for thread in requests) > 1 + waiters and time.monotonic() < deadline:
             time.sleep(0.01)  # a refused request may not have exited yet
@@ -1240,7 +1249,7 @@ def test_a_flood_without_a_usable_key_set_parks_only_a_few_request_threads(
     assert published.fetches == fetches + 1  # the waiters use its result instead of fetching again
     assert verifier._key_set._waiting == 0  # every waiter gave its place back
     assert sorted(outcomes) == ["DependencyUnavailableError"] * refused + ["verified"] * (1 + waiters)
-    assert refused_wait_limits(caplog) == [waiters] * refused
+    assert refused_wait_limits(caplog) == [waiters] * (refused + len(again))  # each refusal is logged
 
 
 @pytest.mark.parametrize("key_set", ["none yet", "expired"])
@@ -1273,10 +1282,14 @@ def test_during_an_outage_no_request_waits_for_a_key_set_fetch_in_flight(
     published.gate = threading.Event()  # ... once its round trip ends
     fetches = published.fetches
     outcomes: dict[str, str] = {}
-    seconds: dict[str, float] = {}
+    again: list[str] = []
 
     def request(name: str) -> None:
-        outcomes[name], seconds[name] = verify_timed(verifier, good)
+        outcomes[name] = outcome_of(verifier, good)
+
+    def refused_again() -> None:  # one more arrival, while the retry is still in flight
+        again.append(outcome_of(verifier, good))
+        assert again[-1] == "DependencyUnavailableError"
 
     retry = threading.Thread(target=request, args=("retry",))
     arrival = threading.Thread(target=request, args=("arrival",))
@@ -1290,7 +1303,8 @@ def test_during_an_outage_no_request_waits_for_a_key_set_fetch_in_flight(
         arrival.join(5)
         assert not arrival.is_alive()  # answered while the retry is still in flight
         assert outcomes == {"arrival": "DependencyUnavailableError"}
-        assert seconds["arrival"] < 0.5  # at once, not after a wait
+        # At once, not after a wait: one at a time, and the fastest of a few is what is measured (tests.promptness).
+        assert fastest(refused_again, limit=0.5) < 0.5
     finally:
         published.gate.set()
         for thread in (retry, arrival):
@@ -1298,7 +1312,7 @@ def test_during_an_outage_no_request_waits_for_a_key_set_fetch_in_flight(
     assert outcomes == {"arrival": "DependencyUnavailableError", "retry": "verified"}
     assert published.fetches == fetches + 1
     assert verifier._key_set._waiting == 0
-    assert refused_wait_limits(caplog) == [0]
+    assert refused_wait_limits(caplog) == [0] * (1 + len(again))  # each refusal is logged
 
 
 @pytest.mark.parametrize("idle", [30.0, 600.0])
@@ -1326,7 +1340,7 @@ def test_a_failed_attempt_30_s_old_is_not_an_outage(
     lock = threading.Lock()
 
     def request() -> None:
-        outcome, _ = verify_timed(verifier, good)
+        outcome = outcome_of(verifier, good)
         with lock:
             outcomes.append(outcome)
 
@@ -1465,9 +1479,7 @@ def test_the_refresh_ahead_of_expiry_never_makes_a_request_wait(keys: tuple[Any,
     clock.now += clerk._JWKS_REFRESH_AHEAD_SECONDS
     published.document = {"keys": [jwk(keys[0], "kid1"), jwk(added, "kid2")]}
     published.gate = threading.Event()  # the endpoint is slow
-    started = time.monotonic()
-    assert verifier.verify(good).external_user_id == "user_123"
-    assert time.monotonic() - started < 0.5  # served from the cached set while the refresh runs
+    assert seconds_to_verify(verifier, good) < 0.5  # served from the cached set while the refresh runs
     deadline = time.monotonic() + 5
     while published.fetches < 2 and time.monotonic() < deadline:
         time.sleep(0.01)

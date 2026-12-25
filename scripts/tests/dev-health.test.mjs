@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { lastErrorLine, waitForHealth } from "../lib/dev-health.mjs";
+import { databaseAnswers, lastErrorLine, READY_URL, waitForHealth } from "../lib/dev-health.mjs";
 
 /** A clock that advances only when the test sleeps. */
 function clock() {
@@ -111,4 +111,23 @@ test("lastErrorLine finds the exception line of a traceback and of uvicorn's own
   assert.equal(lastErrorLine("INFO:     Started server process [1]\n"), null);
   assert.equal(lastErrorLine(""), null);
   assert.ok(lastErrorLine(`ConfigError: ${"x".repeat(1000)}`).length <= 300);
+});
+
+test("databaseAnswers is false only when the API says it is not ready", async () => {
+  const asked = [];
+  const answering = (status) => async (url) => {
+    asked.push(url);
+    return { status };
+  };
+  assert.equal(await databaseAnswers({ fetchImpl: answering(503) }), false);
+  assert.equal(await databaseAnswers({ fetchImpl: answering(200) }), true);
+  assert.deepEqual(asked, [READY_URL, READY_URL]);
+  assert.equal(
+    await databaseAnswers({
+      fetchImpl: async () => {
+        throw new Error("ECONNRESET");
+      },
+    }),
+    true,
+  );
 });

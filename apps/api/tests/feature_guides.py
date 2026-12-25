@@ -11,6 +11,8 @@ import builtins
 import json
 import posixpath
 import re
+import shutil
+import subprocess
 import sys
 import tomllib
 from collections.abc import Iterable, Iterator
@@ -48,6 +50,24 @@ MODULE_NAME = re.compile(r"app(\.\w+)+")
 TEST_OR_MODULE = re.compile(r"apps/api/(app|tests)/.*\.py|apps/web/.*\.(test|testing)\.tsx?")
 UNIT_TEST = re.compile(r"(?:apps/api/)?(?:tests/)?unit/(test_\w+\.py)")
 PACK_MARKER = re.compile(r"\s*<!-- pack:[a-z0-9-]+ -->\s*$")
+
+
+def source_files(folder: Path, pattern: str) -> list[Path]:
+    """``folder.rglob(pattern)`` without hidden files: on a volume that keeps no extended attributes, a Mac writes
+    ``._name``, which is no source, beside each file it writes."""
+    return [path for path in folder.rglob(pattern) if not path.name.startswith(".")]
+
+
+def no_checkout(root: Path) -> str | None:
+    """Why git cannot say which files ``root`` holds, or None when it can. A tree unpacked from an archive has no
+    repository, and one unpacked inside another has a repository that tracks nothing of it."""
+    git = shutil.which("git")
+    if git is None:
+        return "git is not installed"
+    listed = subprocess.run([git, "ls-files", "-z"], cwd=root, capture_output=True, timeout=60)  # noqa: S603
+    if listed.returncode != 0 or not listed.stdout:
+        return f"git tracks no file under {root}: which files a pack owns is read from a git checkout"
+    return None
 
 
 def parse(block: str) -> Entries:
@@ -614,7 +634,7 @@ def wiring_problems(root: Path, guide: str, listed: set[str]) -> list[str]:
         return []
     spans = [(span, code_of(span)) for span in CODE_SPAN.findall(FENCE.sub("", section[0]))]
     pack = root / "apps/api/app/modules" / guide.removesuffix(".md").replace("-", "_")
-    paths = [path.relative_to(root).as_posix() for path in pack.rglob("*.py")]
+    paths = [path.relative_to(root).as_posix() for path in source_files(pack, "*.py")]
     paths += [path for path in listed if path.startswith("apps/api/") and (root / path).is_file()]
     definitions = Definitions(root, paths)
     made = {

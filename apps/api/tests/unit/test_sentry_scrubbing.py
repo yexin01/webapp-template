@@ -10,6 +10,7 @@ import logging
 from typing import Any
 
 import sentry_sdk
+from sentry_sdk.data_collection import _resolve_data_collection
 from sentry_sdk.envelope import Envelope
 from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.transport import Transport
@@ -72,6 +73,30 @@ def test_sentry_event_scrubbed() -> None:
         assert canary not in scrubbed
 
 
+def test_an_address_in_a_message_keeps_no_query_string_and_no_provider_id() -> None:
+    """OBS-02, OBS-04: an HTTP client's exception quotes the whole URL it failed on, whose query holds what a user typed
+    (a search) and whose path may hold a provider's ID."""
+    url = "https://api.example.com/v1/users/user_2abcdefghij123/search?q=CANARY+CONDITION#CANARYFRAGMENT"
+    message = f"Client error '429 Too Many Requests' for url '{url}'"
+    cleaned = "https://api.example.com/v1/users/{id}/search'"
+    event = scrub_event(
+        {
+            "exception": {"values": [{"type": "HTTPStatusError", "value": message}]},
+            "message": message,
+            "logentry": {"message": "%s", "formatted": message},
+            "extra": {"last_url": url},
+        },
+        None,
+    )
+    crumb = scrub_breadcrumb({"message": message}, None)
+    sent = json.dumps([event, crumb])
+    assert "CANARY" not in sent
+    assert "user_2abc" not in sent
+    assert event["exception"]["values"][0]["value"] == f"Client error '429 Too Many Requests' for url '{cleaned}"
+    assert event["message"] == event["logentry"]["formatted"] == crumb["message"]
+    assert event["extra"] == {"last_url": "https://api.example.com/v1/users/{id}/search"}
+
+
 def test_logged_error_reaches_sentry_scrubbed() -> None:
     """OBS-02: an ERROR log becomes an event whose filled-in message carries the log's arguments."""
     transport = _EventCapture()
@@ -102,6 +127,28 @@ def test_sentry_event_carries_the_request_id() -> None:
     finally:
         request_id_var.reset(token)
     assert event["tags"] == {"handler": "x", "request_id": "req-1234567890"}
+
+
+def test_every_kind_of_data_the_sdk_can_collect_is_off() -> None:
+    """Held whole, as the SDK resolves it: a release that adds a kind of data, collected unless the options say
+    otherwise, fails here. Source lines of the application's own code are the one thing sent (``frame_context_lines``).
+    """
+    settings = make_settings(error_reporting_mode="sandbox", sentry_dsn="https://public@o0.ingest.example/0")
+    off = {"mode": "off"}
+    assert _resolve_data_collection(sentry_options(settings)) == {
+        "provided_by_user": True,
+        "user_info": False,
+        "cookies": off,
+        "http_headers": {"request": off},
+        "http_bodies": [],
+        "url_query_params": off,
+        "graphql": {"document": False, "variables": False},
+        "gen_ai": {"inputs": False, "outputs": False},
+        "database_query_data": False,
+        "queues": False,
+        "stack_frame_variables": False,
+        "frame_context_lines": 5,
+    }
 
 
 def test_sentry_collects_no_personal_or_request_data() -> None:

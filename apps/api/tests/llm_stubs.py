@@ -17,6 +17,9 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar
 
+import httpx
+import pytest
+
 from app.modules.llm.adapters import (
     AnthropicProvider,
     GeminiProvider,
@@ -24,8 +27,11 @@ from app.modules.llm.adapters import (
     OpenAICompatibleProvider,
     OpenAIProvider,
 )
+from app.modules.llm.adapters import http as llm_http
 from app.modules.llm.adapters.http import ServerSentEvent
 from app.modules.llm.domain import ChatResult
+from tests.cpu_budget import within
+from tests.deadlines import StandingClock
 from tests.stub_server import Recorded
 
 KEY = "llm-key-not-real-" + "k" * 12
@@ -34,34 +40,58 @@ MODEL = "model-x"
 # A piece of a streamed answer, and how many of them make about the largest answer that is read.
 PIECE = "x" * 1024
 PIECES = 16_000
-# The most CPU time that putting so many together may take: well above what it takes (under a second), for a slow or
-# busy machine, and well below what copying the whole for every piece takes (five seconds and more).
+# The most CPU time that putting so many together may take, in seconds of the machine the limits were measured on
+# (``tests.cpu_budget``): well above what it takes (under a second), and well below what copying the whole for every
+# piece takes (five seconds and more).
 WITHIN = 3.0
 # The limits of a call and of a check where a test proves nothing about time: a busy machine must not reach them. A test
 # of a limit passes its own.
 AMPLE_SECONDS = 60.0
 
 
-def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> tuple[ChatResult, float]:
-    """What ``model`` makes of the events of a stream, with no network in between, and the CPU time that took: for a
-    test that the work grows as the text does and no faster."""
+def every_piece_takes_an_hour(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """From now on the adapters' clock moves an hour with every piece of a body that is read, so that a deadline
+    passes with no wait, and a busy machine changes nothing. What comes back gets an entry for each body that was
+    read to its end."""
+    clock = StandingClock()
+    monkeypatch.setattr(llm_http, "time", clock)
+    pieces_of = llm_http.raw_chunks
+    ended: list[bool] = []
+
+    def slow(response: httpx.Response) -> Iterator[bytes]:
+        for piece in pieces_of(response):
+            clock.advance(3600.0)
+            yield piece
+        ended.append(True)
+
+    monkeypatch.setattr(llm_http, "raw_chunks", slow)
+    return ended
+
+
+def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> ChatResult:
+    """What ``model`` makes of the events of a stream, with no network in between, once that took no more CPU time
+    than ``WITHIN``: for a test that the work grows as the text does and no faster."""
     sent = [ServerSentEvent("", data if isinstance(data, str) else json.dumps(data)) for data in events]
-    started = time.thread_time()
-    *_, completed = model._events(iter(sent))
-    return completed.result, time.thread_time() - started
+
+    def read() -> ChatResult:
+        *_, completed = model._events(iter(sent))
+        result: ChatResult = completed.result
+        return result
+
+    return within(WITHIN, read)
 
 
 @dataclass(frozen=True)
 class Reply:
     """One response: ``body`` as JSON (or ``text`` as it is), or ``chunks`` written one by one, where a number is a
-    pause in seconds, after which the connection closes. ``truncated`` announces more bytes than are sent, so the
+    pause in seconds and a function is called (to hold the rest back), after which the connection closes. ``truncated`` announces more bytes than are sent, so the
     client loses the connection in the middle of the body. ``hang_up`` closes it once the request is read, with no
     answer at all."""
 
     status: int = 200
     body: Any = None
     text: str | None = None
-    chunks: Sequence[bytes | float] | None = None
+    chunks: Sequence[bytes | float | Callable[[], object]] | None = None
     headers: Mapping[str, str] = field(default_factory=dict)
     truncated: bool = False
     hang_up: bool = False
@@ -124,6 +154,8 @@ def provider_stub(*replies: Respond) -> Iterator[Stub]:
                 if isinstance(chunk, bytes):
                     self.wfile.write(chunk)
                     self.wfile.flush()
+                elif callable(chunk):
+                    chunk()
                 else:
                     time.sleep(chunk)
 

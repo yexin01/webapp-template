@@ -62,9 +62,12 @@ def _error_code(body: bytes) -> str | None:
     return found.group(1).decode() if found else None
 
 
-def _failure(status: int, code: str | None) -> tuple[Exception, bool]:
-    """The error for a request the store did not do, and whether a repeat could help."""
-    if code == "NoSuchKey" or (status == 404 and code is None):
+def _failure(status: int, code: str | None, *, head: bool = False) -> tuple[Exception, bool]:
+    """The error for a request the store did not do, and whether a repeat could help. ``head``: the answer to a HEAD,
+    which has no body to name its error in."""
+    # A missing object is the one the store names (NoSuchKey), and deleting one succeeds. A bare 404 to anything but a
+    # HEAD comes from elsewhere (a wrong endpoint path, a proxy): taken for gone, a deletion would be forgotten.
+    if code == "NoSuchKey" or (head and status == 404 and code is None):
         return ObjectMissingError(), False
     if status == 412 or code == "PreconditionFailed":
         return ObjectChangedError(), False
@@ -74,6 +77,8 @@ def _failure(status: int, code: str | None) -> tuple[Exception, bool]:
         message = "The file store refused the request: this server's clock is off (RequestTimeTooSkewed). Correct it."
     elif code == "NoSuchBucket":
         message = "The file store has no such bucket: check FILES_S3_BUCKET."
+    elif status == 404 and code is None:
+        message = "The file store answered 404 without naming a missing object: check FILES_S3_ENDPOINT."
     elif 300 <= status < 400:
         message = "The file store answered with a redirect: check FILES_S3_ENDPOINT and FILES_S3_REGION."
     else:
@@ -287,7 +292,7 @@ class S3FileStore:
                     status, code = response.status_code, _error_code(_answer(response, deadline))
                 finally:
                     response.close()
-                failure, again = _failure(status, code)
+                failure, again = _failure(status, code, head=method == "HEAD")
                 if not isinstance(failure, ObjectMissingError | ObjectChangedError):
                     logger.warning(
                         "files_store_request_failed",

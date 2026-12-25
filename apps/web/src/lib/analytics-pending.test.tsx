@@ -6,7 +6,12 @@
  */
 import { act, render } from "@testing-library/react";
 
-import { installPostHogTransport, transmitted, type SentEvent } from "./posthog-transport.testing";
+import {
+  installPostHogTransport,
+  transmitted,
+  transmittedOnce,
+  type SentEvent,
+} from "./posthog-transport.testing";
 
 const auth = vi.hoisted(() => ({ isLoaded: true, userId: "user_b" as string | null }));
 /** Settles the lookup of the internal user ID (/me) when the test says so. */
@@ -54,15 +59,7 @@ async function expectNothingTransmitted() {
   expect(sent).toEqual([]);
 }
 
-/** What was transmitted once `done` holds, however slowly a loaded machine runs the SDK. */
-async function until(done: (events: SentEvent[]) => boolean) {
-  let result = await transmitted(sent);
-  for (let attempt = 0; attempt < 50 && !done(result.events); attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    result = await transmitted(sent);
-  }
-  return result;
-}
+const until = (done: (events: SentEvent[]) => boolean) => transmittedOnce(sent, done);
 
 beforeEach(() => {
   auth.isLoaded = true;

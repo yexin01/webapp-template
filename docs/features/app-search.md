@@ -233,6 +233,7 @@ files:
   apps/api/app/modules/app_search/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_app_search_domain.py
   apps/api/tests/unit/test_app_search_service.py

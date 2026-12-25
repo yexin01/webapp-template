@@ -33,8 +33,17 @@ export function copyRepo(prefix, { linkNodeModules = true } = {}) {
   return dir;
 }
 
-/** The copy's own virtual environment: `uv run` syncs whichever environment it is given. */
-export const copyEnv = (dir) => ({ ...process.env, UV_PROJECT_ENVIRONMENT: path.join(dir, "apps/api/.venv"), TEMPLATE_ROOT: dir });
+/**
+ * The environment of the programs run in a copy: its own virtual environment (`uv run` syncs whichever one it is
+ * given), and pnpm's own messages, which `pnpm -s` above the caller would pass down as silence (npm_config_reporter),
+ * leaving a failed step with nothing to say.
+ */
+export function copyEnv(dir) {
+  const env = { ...process.env, UV_PROJECT_ENVIRONMENT: path.join(dir, "apps/api/.venv"), TEMPLATE_ROOT: dir };
+  delete env.npm_config_reporter;
+  delete env.npm_config_loglevel;
+  return env;
+}
 
 /**
  * The copy's git sees only the copy's ignore rules: no global or system config, and no default global ignore file
@@ -60,8 +69,10 @@ export function runIn(dir, cwd, cmd, args, label, failures, extraEnv = {}) {
     maxBuffer: 256 * 1024 * 1024,
   });
   if (result.status !== 0) {
-    const output = `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`;
-    failures.push(`${label} failed:\n${output.slice(-3000)}`);
+    const output = `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`.slice(-3000);
+    // A program that was killed, or that printed nothing, would otherwise fail without saying how.
+    const ended = result.signal ? `killed by ${result.signal}` : output ? "" : `no output, exit status ${result.status}`;
+    failures.push(`${label} failed:\n${[output, ended].filter(Boolean).join("\n")}`);
   }
   // Plain text: in CI the runners color their result lines, which the counts below read.
   return { ...result, stdout: plainText(result.stdout ?? "") };

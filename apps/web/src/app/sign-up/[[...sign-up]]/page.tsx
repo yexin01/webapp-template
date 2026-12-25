@@ -1,5 +1,5 @@
-import { SignUp } from "@clerk/nextjs";
 import { pageMetadata } from "@/features/seo"; // pack:seo
+import { ClerkForm } from "../../sign-in/clerk-form";
 
 export const metadata = { title: "Sign up" };
 // pack:seo:start
@@ -11,9 +11,5 @@ Object.assign(
 // pack:seo:end
 
 export default function SignUpPage() {
-  return (
-    <div className="auth-page">
-      <SignUp />
-    </div>
-  );
+  return <ClerkForm form="sign-up" />;
 }

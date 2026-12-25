@@ -11,7 +11,7 @@ nothing: theirs is the shape of a route that only reads the database (the caller
 
 import logging
 from collections.abc import Sequence
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, ClassVar, Self
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -235,9 +235,10 @@ class ScholarCitedWork(StrictInput):
     id: str = Field(min_length=1, max_length=MAX_ID_LENGTH)
     doi: str | None = Field(default=None, max_length=MAX_DOI_LENGTH)
     title: str = Field(default="", max_length=MAX_TITLE_LENGTH)
-    # Their number is checked below, before one of them is read: a bound in the schema ("maxItems") is one the
-    # contract check cannot compare.
-    authors: list[ScholarCitedAuthor] = Field(default_factory=list, description=f"At most {MAX_AUTHORS}")
+    # Their number is checked below, before one of them is read; ``max_length`` puts the bound in the schema too.
+    authors: list[ScholarCitedAuthor] = Field(
+        default_factory=list, max_length=MAX_AUTHORS, description=f"At most {MAX_AUTHORS}"
+    )
     authors_left_out: int = Field(default=0, ge=0, le=MAX_COUNT)
     last_author: ScholarCitedAuthor | None = None
     year: int | None = Field(default=None, ge=MIN_YEAR, le=MAX_YEAR)
@@ -286,9 +287,13 @@ class ScholarCitedWork(StrictInput):
 
 
 class ScholarCitationsRequest(StrictInput):
+    # What 50 works with 50 authors each hold, every member sent, rounded up (16,252 at those bounds).
+    max_items: ClassVar[int] = 17_000
+
     # Their number is checked below, before one of them is read (see ScholarCitedWork.authors).
     works: list[ScholarCitedWork] = Field(
-        description=f"1 to {MAX_CITED_WORKS} works, as a search or a lookup returned them, in the order to cite them"
+        max_length=MAX_CITED_WORKS,
+        description=f"1 to {MAX_CITED_WORKS} works, as a search or a lookup returned them, in the order to cite them",
     )
     style: CitationStyle = Field(description="bibtex, ris, csl-json or apa (APA, 7th edition)")
 

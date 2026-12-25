@@ -25,6 +25,12 @@ describe("the global error boundary", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  // The layout's metadata goes with the layout, so the page names itself (WCAG 2.4.2).
+  it("has a title of its own", () => {
+    render(<GlobalError error={failure()} retry={vi.fn()} />, { container: document });
+    expect(document.title).toBe("Something went wrong");
+  });
+
   it("never shows the error's own message", () => {
     render(<GlobalError error={failure()} retry={vi.fn()} />, { container: document });
     expect(document.body).not.toHaveTextContent("db.internal");

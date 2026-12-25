@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import random
 import time
 from collections.abc import Callable
@@ -109,7 +110,13 @@ class FirecrawlReader:
         )
 
     def check_url(self, url: str) -> str:
-        return self._http.normalize_url(url)
+        """The address as it will be requested. One Firecrawl would answer from data brokers is refused here, before the
+        read counts against anyone's limits."""
+        address = self._http.normalize_url(url)
+        host = urlsplit(address).hostname or ""
+        if any(host == site or host.endswith(f".{site}") for site in _ANSWERED_BY_DATA_BROKERS):
+            raise InvalidRequestError(_NOT_READ)
+        return address
 
     def close(self) -> None:
         self._client.close()
@@ -128,7 +135,8 @@ class FirecrawlReader:
             raise _refusal(status, body)
         data = _json(body).get("data")
         remaining = data.get("remainingCredits") if isinstance(data, dict) else None
-        return remaining if isinstance(remaining, int) else None
+        # Its schema says a number, and a fraction of a credit is nothing to report.
+        return int(remaining) if isinstance(remaining, int | float) and math.isfinite(remaining) else None
 
     def read(self, url: str) -> PageContent:
         deadline = time.monotonic() + self._timeout
@@ -172,10 +180,7 @@ class FirecrawlReader:
 
     def _require_readable(self, url: str, deadline: float) -> str:
         """The address as it is requested, after the checks of ``PublicHttp`` and the site's rules."""
-        host = urlsplit(self._http.normalize_url(url)).hostname or ""
-        if any(host == site or host.endswith(f".{site}") for site in _ANSWERED_BY_DATA_BROKERS):
-            raise InvalidRequestError(_NOT_READ)
-        address = self._http.verify_public(url, deadline_seconds=deadline - time.monotonic())
+        address = self._http.verify_public(self.check_url(url), deadline_seconds=deadline - time.monotonic())
         self._robots.require_allowed(address, deadline_seconds=deadline - time.monotonic())
         return address
 

@@ -133,11 +133,11 @@ const normalize = (license) => ALIASES.get(license.trim()) ?? license.trim();
 function allowedExpression(expression, allowed = ALLOWED, allowedWith = ALLOWED_WITH) {
   const aliased = ALIASES.get(expression.trim());
   if (aliased) return allowed.has(aliased);
-  // Classifier lists are joined with " OR " by python_licenses.py; map each part.
+  // python_licenses.py joins classifier lists with " AND "; map each part between the operators.
   const tokens = expression
-    .split(" OR ")
+    .split(/ (AND|OR) /)
     .map(normalize)
-    .join(" OR ")
+    .join(" ")
     .replace(/[()]/g, " $& ")
     .trim()
     .split(/\s+/)
@@ -193,6 +193,8 @@ function selfTest() {
     ["(Apache-2.0 AND MIT)", true],
     ["Apache-2.0 OR BSD-3-Clause", true],
     ["BSD License OR Apache Software License", true],
+    ["BSD License AND Apache Software License", true],
+    ["BSD License AND GNU General Public License v3 (GPLv3)", false],
     ["MIT License", true],
     ["Apache-2.0 WITH LLVM-exception", true],
     ["(Apache-2.0 WITH LLVM-exception) OR MIT", true],

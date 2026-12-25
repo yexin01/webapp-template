@@ -199,6 +199,44 @@ def test_the_contract_base_check_flags_each_way_the_wiring_breaks(change: Change
     assert contract_base_problems(workflow) == [problem]
 
 
+def ci_python() -> str:
+    """The release `pnpm verify` calls CI's (scripts/lib/verify.mjs), which `pnpm api:sync` installs."""
+    found = re.search(
+        r'^export const CI_PYTHON = "(\d+\.\d+\.\d+)";$',
+        (REPO_ROOT / "scripts" / "lib" / "verify.mjs").read_text(),
+        re.M,
+    )
+    assert found, "scripts/lib/verify.mjs no longer names CI_PYTHON"
+    return found[1]
+
+
+def unpinned_python(workflow: dict[str, Any], release: str) -> list[str]:
+    """Jobs that install uv without naming the release. Without it uv takes the runner's system Python, another
+    patch release, whose standard library can answer differently (`ipaddress`, `urllib.parse`). The deployment check
+    is left to choose as the platform does, which reads major.minor only."""
+    return sorted(
+        name
+        for name, job in workflow["jobs"].items()
+        for step in job.get("steps", [])
+        if step.get("uses", "").startswith("astral-sh/setup-uv@")
+        and name != "deploy-config"
+        and step.get("with", {}).get("python-version") != release
+    )
+
+
+@pytest.mark.parametrize("path", workflow_files(), ids=lambda p: p.name)
+def test_every_job_that_runs_the_api_names_the_python_release_developers_get(path: Path) -> None:
+    assert unpinned_python(load(path.name), ci_python()) == []
+
+
+def test_the_python_release_is_one_of_the_version_file_and_the_check_sees_a_job_without_it() -> None:
+    assert ci_python().startswith((REPO_ROOT / "apps" / "api" / ".python-version").read_text().strip() + ".")
+    workflow = copy.deepcopy(load("ci.yml"))
+    uv = next(step for step in workflow["jobs"]["api"]["steps"] if "setup-uv" in step.get("uses", ""))
+    del uv["with"]["python-version"]
+    assert unpinned_python(workflow, ci_python()) == ["api"]
+
+
 def test_python_dependencies_install_from_a_lock_that_must_be_current() -> None:
     """`uv sync --frozen` (or UV_FROZEN) installs what uv.lock says after pyproject.toml has moved on, and CI
     passes; `--locked` fails the job. Each job that installs the API's dependencies says so."""

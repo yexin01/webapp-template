@@ -103,6 +103,43 @@ def test_organization_deleted_removes_its_membership_rows(two_users: Harness) ->
     assert [row for row in superuser_query(h.database_url, MEMBERSHIPS) if row[1] == "org_x"] == []
 
 
+@pytest.mark.parametrize("first", ["the refresh", "the deletion"])
+def test_a_refresh_that_meets_the_organizations_deletion_leaves_no_membership_in_it(
+    two_users: Harness, first: str
+) -> None:
+    """A read of the provider taken before the deletion still lists the organization. Whichever of the two writes
+    first, the other one waits for it: a deletion that did not wait would not see the row a refresh had inserted and
+    not yet committed, and that row would stay in a deleted organization."""
+    h = two_users
+    h.container.identity.resolver.personal(VerifiedIdentity("user_c"))
+    uid = user_id(h, "user_c")
+    listed, stamp = [ExternalMembership("org_x", Role.MEMBER)], h.clock.now() + timedelta(seconds=1)
+    transactions = h.container.identity.resolver._tx
+    done = threading.Event()
+
+    def other() -> None:
+        with transactions.as_system() as t:
+            if first == "the refresh":
+                t.repo.mark_org_deleted("org_x")
+            else:
+                t.repo.replace_user_memberships(uid, listed, stamp)
+        done.set()
+
+    with psycopg.connect(h.database_url) as open_transaction:
+        repo = PgIdentityRepository(open_transaction)
+        if first == "the refresh":
+            assert repo.replace_user_memberships(uid, listed, stamp)
+        else:
+            repo.mark_org_deleted("org_x")
+        thread = threading.Thread(target=other)
+        thread.start()
+        wait_for_lock_wait(h.database_url, or_until=done)  # until the other one waits, or has finished
+        open_transaction.commit()
+        thread.join(15)
+    assert done.is_set()
+    assert [row for row in superuser_query(h.database_url, MEMBERSHIPS) if row[1] == "org_x"] == []
+
+
 # -- Role changes and removals are applied within the bound (TEN-07) ---------------------------
 
 
@@ -195,3 +232,34 @@ def test_a_membership_event_provisions_the_user_it_names(make_harness: Callable[
     event = {"public_user_data": {"user_id": "user_new"}, "organization": {"id": "org_n"}, "role": "org:admin"}
     assert clerk_send(h, "organizationMembership.created", event).json()["status"] == "processed"
     assert superuser_query(h.database_url, MEMBERSHIPS) == [("user_new", "org_n", "admin")]
+
+
+# -- A webhook names Clerk identifiers only ----------------------------------------------------
+
+# Longer than the column allows, a path within the Backend API's address, another kind of identifier, a NUL.
+NOT_A_USER = ["user_" + "a" * 300, "../organizations", "org_abc", "user_a\x00b"]
+NOT_AN_ORGANIZATION = ["org_" + "a" * 300, "../organizations", "user_abc", "org_a\x00b"]
+
+
+@pytest.mark.parametrize("external_user_id", NOT_A_USER, ids=["too-long", "path", "other-kind", "nul"])
+def test_a_membership_event_that_names_no_clerk_user_is_ignored(
+    make_harness: Callable[..., Harness], external_user_id: str
+) -> None:
+    """A session token's subject has to be a user ID; an event's user does too, before it is stored or becomes part of
+    an address of the Backend API. One that is not is set aside (200, so the sender does not retry it for ever)."""
+    h: Harness = make_harness(identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
+    event = {"public_user_data": {"user_id": external_user_id}, "organization": {"id": "org_n"}}
+    response = clerk_send(h, "organizationMembership.created", event)
+    assert (response.status_code, response.json().get("status")) == (200, "ignored")
+    assert superuser_query(h.database_url, "SELECT count(*) FROM app.users") == [(0,)]
+    assert h.directory.calls == 0
+
+
+@pytest.mark.parametrize("external_org_id", NOT_AN_ORGANIZATION, ids=["too-long", "path", "other-kind", "nul"])
+def test_an_organization_deletion_that_names_no_clerk_organization_is_ignored(
+    make_harness: Callable[..., Harness], external_org_id: str
+) -> None:
+    h: Harness = make_harness(identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
+    response = clerk_send(h, "organization.deleted", {"id": external_org_id, "deleted": True})
+    assert (response.status_code, response.json().get("status")) == (200, "ignored")
+    assert superuser_query(h.database_url, "SELECT count(*) FROM app.organizations") == [(0,)]

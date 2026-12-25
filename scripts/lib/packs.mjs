@@ -461,6 +461,7 @@ export const PACKS = [
       "apps/api/tests/integration/test_notifications.py",
       "apps/api/tests/integration/test_notifications_rls.py",
       "supabase/migrations/20261222000500_notifications.sql",
+      "supabase/migrations/20261224070100_notifications_read_age_index.sql",
       "apps/web/src/features/notifications/",
       "apps/web/src/app/notifications/",
       "docs/features/notifications.md",

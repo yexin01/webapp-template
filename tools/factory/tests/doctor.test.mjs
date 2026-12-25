@@ -537,6 +537,14 @@ test("a configuration with problems fails with them, and one that cannot be read
   assert.equal(unreadable.status, "fail");
   assert.match(unreadable.fix, /is not valid JSON/);
 
+  // a file that holds no object at all: the checks still run, and say so
+  for (const value of [[], null, "text"]) {
+    writeJsonAtomic(file, value);
+    const checks = f.run();
+    assert.match(pick(checks, `repo:${f.name}:config`).fix, /config: must be an object/, JSON.stringify(value));
+    assert.equal(pick(checks, `repo:${f.name}:stages`).status, "fail");
+  }
+
   writeJsonAtomic(file, config);
   assert.equal(pick(f.run(), `repo:${f.name}:config`).status, "ok");
 });
