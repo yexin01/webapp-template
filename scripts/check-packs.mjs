@@ -19,11 +19,11 @@
  *   2  in SQL, a marker sits between statements: after a line ending in `;`, a comment, a blank line or the file start;
  *   3  every `owns` entry matches at least one tracked path;
  *   4  a pack's identifiers appear only in the files it owns, in ALLOW, and inside its own markers (a match in another
- *      pack's region is a match outside its own); the lines of pyproject.toml's `dependencies` list that name one of
- *      the pack's `python` packages are covered, and a marker on such a line is a problem (the removal would not find
- *      it). The files, regions, dependency lines and JSON entries of a pack that `requires` it, directly or not, may
- *      name them too: removing it removes that pack as well, so nothing is left. Nothing else is relaxed, and not
- *      --absent;
+ *      pack's region is a match outside its own), and no other file's path holds one, whatever the file holds; the lines
+ *      of pyproject.toml's `dependencies` list that name one of the pack's `python` packages are covered, and a marker
+ *      on such a line is a problem (the removal would not find it). The files, regions, dependency lines and JSON
+ *      entries of a pack that `requires` it, directly or not, may name them too: removing it removes that pack as well,
+ *      so nothing is left. Nothing else is relaxed, and not --absent;
  *   5  every .env.example variable that matches a pack carries `pack=<that pack>` in its tag line;
  *   6  a JSON file with a match is one of the pack's `edits` (or the package.json of one of its `npm` dirs), and then it
  *      is checked after the edits: the pack's edits and npm removals are applied to the parsed file in memory, and every
@@ -393,6 +393,18 @@ export function footprintReport(root, options = {}) {
   let markerCount = 0;
   for (const rel of files) {
     const allowed = allowance(allow, rel);
+    // A path that names a pack goes with that pack or stays behind, whatever the file holds (rule 4, and --absent).
+    if (!allowed.all && !ownedBy(rel, templateOwns)) {
+      for (const [packs, message, owners] of [
+        [live, "the path names the pack, and no pack that goes with it owns it: add it to the pack's owns, or rename it", (pack) => [pack, ...lendersOf.get(pack.name)]],
+        [gone, "the path names a pack the tree does not keep: the removal should have deleted it (add it to the pack's owns)", (pack) => [pack]],
+      ]) {
+        for (const pack of packs) {
+          if (!pack.identifiers?.test(rel) || allowed.packs.has(pack.name) || owners(pack).some((owner) => ownedBy(rel, owner.owns))) continue;
+          add(rel, 1, pack.name, message);
+        }
+      }
+    }
     const text = readText(root, rel);
     if (text === null) continue;
     const syntax = syntaxFor(rel);

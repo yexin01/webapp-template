@@ -658,7 +658,7 @@ The footprint check and the selection runs are the template's own tooling: an ap
   1. a marker does not parse, or a comment holds a marker's text that does not parse as one (a typo);
   2. a marker in SQL does not sit between statements;
   3. an `owns` entry matches no tracked path;
-  4. a pack's identifiers appear outside the files it owns, the allowlist and its own markers, and outside the files, regions, dependency lines and JSON entries of the packs that require it (a match inside any other pack's region is outside);
+  4. a pack's identifiers appear outside the files it owns, the allowlist and its own markers, and outside the files, regions, dependency lines and JSON entries of the packs that require it (a match inside any other pack's region is outside), or a file's path names a pack and no pack that goes with it owns the file;
   5. a variable of `.env.example` that matches a pack has no `pack=<that pack>` in its tag line;
   6. a JSON file matches a pack and is not one of its edits, or a match is left once the edits are applied;
   7. an allowlist entry has no reason, or matches no tracked file.
