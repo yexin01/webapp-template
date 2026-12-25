@@ -240,6 +240,31 @@ class PgKernelStore:
         )
         return int(row["hits"]) if row else 0
 
+    # pack:ocr:start
+    def add_to_counter(self, bucket_key: str, window_start: datetime, amount: int, limit: int | None) -> int | None:
+        # One statement: a concurrent add waits for this one's commit and checks its limit against the committed sum.
+        row = self._one(
+            """
+            INSERT INTO app.rate_limit_counters AS c (bucket_key, window_start, hits)
+            SELECT %(key)s, %(window)s, greatest(%(amount)s::int, 0)
+            WHERE %(limit)s::int IS NULL OR %(amount)s::int <= %(limit)s::int
+            ON CONFLICT (bucket_key, window_start) DO UPDATE SET hits = greatest(c.hits + %(amount)s::int, 0)
+              WHERE %(limit)s::int IS NULL OR c.hits + %(amount)s::int <= %(limit)s::int
+            RETURNING hits
+            """,
+            {"key": bucket_key, "window": window_start, "amount": amount, "limit": limit},
+        )
+        return int(row["hits"]) if row else None
+
+    def read_counter(self, bucket_key: str, window_start: datetime) -> int:
+        row = self._one(
+            "SELECT hits FROM app.rate_limit_counters WHERE bucket_key = %s AND window_start = %s",
+            (bucket_key, window_start),
+        )
+        return int(row["hits"]) if row else 0
+
+    # pack:ocr:end
+
     def prune_counters(self, older_than: datetime, limit: int) -> int:
         with self._conn.cursor() as cur:
             cur.execute(

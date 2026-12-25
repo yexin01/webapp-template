@@ -31,6 +31,35 @@ class RateLimiter:
         if count > limit:
             raise RateLimitedError(retry_after_seconds=start + window_seconds - epoch)
 
+    # pack:ocr:start
+    def take(self, bucket: str, amount: int, limit: int, window_seconds: int) -> datetime:
+        """Count ``amount`` at once, all of it or none: ``RateLimitedError``, and nothing counted, where the window
+        would hold more than ``limit``. Returns the window it was counted in, for ``settle``. Committed in its own
+        worker transaction, as ``hit`` is."""
+        epoch = int(self._clock.now().timestamp())
+        start = epoch - epoch % window_seconds
+        window = datetime.fromtimestamp(start, UTC)
+        with self._tx.as_system() as t:
+            counted = t.repo.add_to_counter(bucket, window, amount, limit)
+        if counted is None:
+            raise RateLimitedError(retry_after_seconds=start + window_seconds - epoch)
+        return window
+
+    def settle(self, bucket: str, window_start: datetime, delta: int) -> None:
+        """Correct what ``take`` counted, in its window: what was not used is given back (``delta`` below 0), what was
+        used more is added, past the limit too."""
+        if delta:
+            with self._tx.as_system() as t:
+                t.repo.add_to_counter(bucket, window_start, delta, None)
+
+    def used(self, bucket: str, window_seconds: int) -> int:
+        """What the current window of ``bucket`` holds."""
+        epoch = int(self._clock.now().timestamp())
+        with self._tx.as_system() as t:
+            return t.repo.read_counter(bucket, datetime.fromtimestamp(epoch - epoch % window_seconds, UTC))
+
+    # pack:ocr:end
+
     def prune(self, time_budget_seconds: float) -> int:
         """Delete windows older than two days (longer than any configured window), in batches."""
         cutoff = self._clock.now() - _RETENTION
