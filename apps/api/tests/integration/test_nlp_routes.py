@@ -17,7 +17,15 @@ from app.kernel.errors import DependencyUnavailableError
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
 from app.modules.llm.api import ChatRequest, ChatResult, StopReason
-from app.modules.nlp.domain import LANGUAGES, OUT_OF_TIME, REFUSED, SUMMARY_NOW, TRANSLATION_NOW, UNUSABLE
+from app.modules.nlp.domain import (
+    LANGUAGES,
+    OUT_OF_TIME,
+    REFUSED,
+    SUMMARY_NOW,
+    TRANSLATION_NOW,
+    UNFINISHED,
+    UNUSABLE,
+)
 from tests.conftest import Harness
 from tests.llm_fakes import ScriptedChatModel, Step, says
 from tests.openapi_contract import Contract
@@ -436,14 +444,25 @@ def test_a_text_longer_than_the_model_reads_is_the_models_400(make_harness: Call
 def test_an_answer_that_fails_the_check_twice_is_a_503_that_returns_nothing_of_it(
     make_harness: Callable[..., Harness], operation: str
 ) -> None:
-    """TXT-04, TXT-06: asked once more, then the pack's error; whole or an error."""
+    """TXT-04, TXT-06: asked once more, then the pack's error; whole or an error. A translation that was cut is not
+    asked for again, since a model would shorten it: it is the error at once."""
     unusable = says("ocelot-answer", StopReason.MAX_TOKENS)
     model = ScriptedChatModel(unusable, unusable)
     h = make_harness(chat_model=model)
     failed = run(h, member(h), operation)
     assert problem(failed) == (503, "DEPENDENCY_UNAVAILABLE")
-    assert failed.json()["detail"] == UNUSABLE
+    assert failed.json()["detail"] == (UNFINISHED if operation == "translate" else UNUSABLE)
     assert "ocelot" not in failed.text
+    assert len(model.requests) == (1 if operation == "translate" else 2)
+
+
+def test_an_empty_translation_is_asked_for_once_more_and_then_is_a_503(make_harness: Callable[..., Harness]) -> None:
+    """TXT-04: what is wrong with it is not its length, so a second try can mend it."""
+    model = ScriptedChatModel(says(""), says(""))
+    h = make_harness(chat_model=model)
+    failed = run(h, member(h), "translate")
+    assert problem(failed) == (503, "DEPENDENCY_UNAVAILABLE")
+    assert failed.json()["detail"] == UNUSABLE
     assert len(model.requests) == 2
 
 
