@@ -21,11 +21,12 @@ export function Workspace() {
   const clerkUnavailable = useClerkUnavailable();
 
   if (!isLoaded) {
-    // A Clerk that never loads gets a page reload instead of loading forever (§16.4).
+    // A Clerk that never loads gets a page reload instead of loading forever (§16.4). Either state stands in for the
+    // page until the organization is known, so it carries the page's one h1 (FE-01).
     return clerkUnavailable ? (
-      <ErrorState error={ApiError.authUnavailable()} onRetry={reloadPage} />
+      <ErrorState error={ApiError.authUnavailable()} onRetry={reloadPage} heading />
     ) : (
-      <LoadingState label="Loading workspace…" />
+      <LoadingState label="Loading workspace…" heading />
     );
   }
 

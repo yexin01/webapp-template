@@ -17,6 +17,10 @@ export default function GlobalError({
 
   return (
     <html lang="en">
+      <head>
+        {/* The layout and its metadata are gone, and this file cannot export any: React's title element. */}
+        <title>Something went wrong</title>
+      </head>
       <body>
         <main style={{ padding: "2rem", fontFamily: "system-ui, sans-serif" }}>
           <h1>Something went wrong</h1>

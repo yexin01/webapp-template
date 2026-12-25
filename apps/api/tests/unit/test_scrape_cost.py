@@ -5,16 +5,14 @@ Text from a site reaches these functions as it is, and no deadline is looked at 
 string method. So a step that reads the rest of the text once for every piece of it keeps a worker busy for minutes,
 past every deadline.
 
-Each case is about 1 MB of one piece repeated. At that size such a step takes minutes; the bound, in processor time of
-this thread alone, leaves a slow or busy machine several times what the work takes.
+Each case is about 1 MB of one piece repeated. At that size such a step takes minutes; the bound is processor time of
+this thread alone, in seconds of the machine it was measured on (``tests.cpu_budget``), several times what the work
+takes there.
 """
 
 from __future__ import annotations
 
-import time
-from collections.abc import Callable
 from functools import partial
-from typing import Any
 
 import pytest
 
@@ -23,6 +21,7 @@ from app.modules.scrape.adapters.markdown import fenced_text, read_html
 from app.modules.scrape.adapters.robots import parse_robots
 from app.modules.scrape.adapters.sitemaps import SiteReader
 from app.modules.scrape.domain import MAX_MARKDOWN, count_words, cut_markdown
+from tests.cpu_budget import within
 
 SIZE = 1_000_000
 BOUND = 20.0
@@ -45,34 +44,30 @@ def repeated(piece: str, size: int = SIZE) -> str:
     return (piece * (size // len(piece) + 1))[:size]
 
 
-def seconds(run: Callable[[], Any]) -> float:
-    started = time.thread_time()
-    run()
-    return time.thread_time() - started
-
-
 @pytest.mark.parametrize("place", PLACES)
 @pytest.mark.parametrize("piece", PIECES, ids=ascii)
 def test_reading_a_page_of_one_piece_repeated(piece: str, place: str) -> None:
     html = PLACES[place].format(repeated(piece))
 
-    assert seconds(lambda: read_html(html, URL)) < BOUND
+    within(BOUND, lambda: read_html(html, URL))
 
 
 @pytest.mark.parametrize("piece", ["<!--", "<!", "<a ", "</", "<a b='"], ids=ascii)
 def test_reading_what_is_still_open_when_the_page_ends(piece: str) -> None:
     """Shorter than what the converter gives up on, so that the parser itself has to close it."""
-    assert seconds(lambda: read_html(repeated(piece, 499_000), URL)) < BOUND
+    html = repeated(piece, 499_000)
+
+    within(BOUND, lambda: read_html(html, URL))
 
 
 @pytest.mark.parametrize("piece", PIECES, ids=ascii)
 def test_a_text_file_its_cut_and_its_words(piece: str) -> None:
     text = repeated(piece)
 
-    assert seconds(lambda: fenced_text(text)) < BOUND
+    within(BOUND, lambda: fenced_text(text))
     # Cut wherever the whole is one line, and count what is left.
-    assert seconds(lambda: count_words(cut_markdown(text, MAX_MARKDOWN))) < BOUND
-    assert seconds(lambda: cut_markdown(text, SIZE - 1)) < BOUND
+    within(BOUND, lambda: count_words(cut_markdown(text, MAX_MARKDOWN)))
+    within(BOUND, lambda: cut_markdown(text, SIZE - 1))
 
 
 def read_rules(rules: str, path: str) -> None:
@@ -85,7 +80,7 @@ def test_a_site_s_rules_of_one_piece_repeated(piece: str) -> None:
     path = "/" + repeats[:2_000]
 
     for rules in (repeats, f"User-agent: *\nDisallow: /{repeats}\nAllow: /{repeats}$\n"):
-        assert seconds(partial(read_rules, rules, path)) < BOUND
+        within(BOUND, partial(read_rules, rules, path))
 
 
 @pytest.mark.parametrize(
@@ -101,7 +96,7 @@ def test_a_site_s_rules_of_one_piece_repeated(piece: str) -> None:
     ids=["names-then-rules", "groups", "rules-of-stars", "one-rule-of-stars", "sitemaps"],
 )
 def test_a_site_s_rules_of_many_lines(rules: str) -> None:
-    assert seconds(partial(read_rules, rules, "/" + "a" * 2_000)) < BOUND
+    within(BOUND, partial(read_rules, rules, "/" + "a" * 2_000))
 
 
 class OneSite:
@@ -139,6 +134,5 @@ class OneSite:
     ],
 )
 def test_the_pages_a_sitemap_names(sitemap: bytes) -> None:
-    lister = SiteReader(OneSite(sitemap))  # type: ignore[arg-type]
-
-    assert seconds(lambda: lister.list_pages("http://site.test/")) < BOUND
+    # A reader of its own for each attempt: it keeps what it read of a site.
+    within(BOUND, lambda: SiteReader(OneSite(sitemap)).list_pages("http://site.test/"))  # type: ignore[arg-type]

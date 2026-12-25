@@ -92,6 +92,41 @@ CHECKS = {
             ("app.check_unforced", "row-level security not forced"),
         ],
     ),
+    # A view runs with its owner's rights unless it is security_invoker, and a materialized view or a foreign table
+    # has no row-level security at all: granted to a runtime role, each would show every tenant's rows.
+    "relations row-level security cannot filter": Check(
+        query="""
+            SELECT c.oid::regclass::text,
+                   CASE c.relkind WHEN 'v' THEN 'view without security_invoker'
+                                  WHEN 'm' THEN 'materialized view' ELSE 'foreign table' END
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'app' AND c.relkind IN ('v', 'm', 'f')
+              AND NOT (c.relkind = 'v' AND EXISTS (  -- true, on, 1 and the other spellings of a boolean
+                SELECT 1 FROM unnest(c.reloptions) AS o(setting)
+                WHERE split_part(o.setting, '=', 1) = 'security_invoker' AND split_part(o.setting, '=', 2)::boolean
+              ))
+              AND EXISTS (
+                SELECT 1 FROM unnest(ARRAY['app_api', 'app_worker', 'app_login']) AS r(name)
+                WHERE has_table_privilege(r.name, c.oid, 'SELECT,INSERT,UPDATE,DELETE')
+                   OR has_any_column_privilege(r.name, c.oid, 'SELECT,INSERT,UPDATE')
+              )
+            ORDER BY 1
+        """,
+        breaking="""
+            CREATE VIEW app.check_owner_view AS SELECT id FROM app.projects;
+            CREATE VIEW app.check_invoker_view WITH (security_invoker = on) AS SELECT id FROM app.projects;
+            CREATE VIEW app.check_ungranted_view AS SELECT id FROM app.projects;
+            CREATE VIEW app.check_column_view AS SELECT id, org_id FROM app.projects;
+            CREATE MATERIALIZED VIEW app.check_copy AS SELECT id FROM app.projects;
+            GRANT SELECT ON app.check_owner_view, app.check_invoker_view, app.check_copy TO app_api;
+            GRANT SELECT (org_id) ON app.check_column_view TO app_worker;
+        """,
+        reported=[
+            ("app.check_column_view", "view without security_invoker"),
+            ("app.check_copy", "materialized view"),
+            ("app.check_owner_view", "view without security_invoker"),
+        ],
+    ),
     # A SECURITY DEFINER function runs with its owner's rights: it must not look names up through the caller's
     # search_path, must not be open to every role on the server, and its owner must not bypass row-level security.
     # No runtime role may act as its owner either: the owner can replace what the function does, or drop it.

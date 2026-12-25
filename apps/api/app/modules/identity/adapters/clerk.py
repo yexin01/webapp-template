@@ -516,16 +516,19 @@ class ClerkMembershipDirectory:
                 )
             except httpx.HTTPError as exc:
                 raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from exc
-            if response.status_code == 404:
-                return []
+            if response.status_code == 404 and _is_clerk_error(response):
+                return []  # Clerk knows no such user
             if response.status_code >= 400:
                 logger.warning("clerk_directory_error", extra={"status_code": response.status_code})
-                # A refused secret key fails every request alike: an outage here, named by the probe's key check.
-                cause = ClerkRejected(response.status_code) if response.status_code in (401, 403) else None
+                # A refused secret key, or an address that is not the Backend API, fails every request alike: an outage
+                # here, named by the probe's key check.
+                cause = ClerkRejected(response.status_code) if response.status_code in (401, 403, 404) else None
                 raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from cause
             try:
                 body = response.json()
                 items: Any = body.get("data") if isinstance(body, dict) else body
+                if not isinstance(items, list):  # "" and {} iterate as "no memberships", and every row would go
+                    raise ValueError("no list of memberships")
                 page = [_membership(item) for item in items]
             except (ValueError, TypeError, AttributeError) as exc:
                 # A malformed answer is an outage: never a 500, and never a
@@ -620,6 +623,16 @@ def signing_keys_of(document: object) -> tuple[SigningKey, ...]:
         kid = key.get("kid")
         found.append(SigningKey(kid if isinstance(kid, str) and kid else None, modulus))
     return tuple(found)
+
+
+def _is_clerk_error(response: httpx.Response) -> bool:
+    """Whether the answer is the Backend API's error document (``{"errors": [...]}``). A 404 without one comes from a
+    wrong address or something in between, which would answer it for every user."""
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and isinstance(body.get("errors"), list)
 
 
 def _membership(item: Any) -> ExternalMembership:

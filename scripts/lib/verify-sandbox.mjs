@@ -13,7 +13,8 @@ import { parseArgs } from "node:util";
 import { clerkKeyState } from "./clerk.mjs";
 import { effectiveEnv, readDotenv } from "./env.mjs";
 import { FAIL, PASS, SKIPPED, formatDuration, renderTable, runCommand, summarizeOutput } from "./steps.mjs";
-import { UsageError, databaseEndpoint, gather, systemProbe } from "./verify.mjs";
+import { UsageError, gather, systemProbe } from "./verify.mjs";
+import { databaseEndpoint } from "./verify.mjs"; // pack:stripe
 
 export const BLOCKED = "BLOCKED";
 // The parts, in the order they run. One per line: a pack's part goes with the pack.
@@ -185,8 +186,9 @@ export async function planParts({ root, env, hasDotenv, options, probe }) {
   const e2e = {
     id: "e2e",
     name: "Sandbox end-to-end",
-    command: "E2E_SANDBOX=1 pnpm test:e2e",
-    args: ["test:e2e"],
+    command: "E2E_SANDBOX=1 pnpm test:e2e --forbid-only",
+    // A focused test would leave the rest out of a run that still says PASS.
+    args: ["test:e2e", "--forbid-only"],
     mode: `sandbox (${instance.join("; ")})`,
   };
   const target = endpointOf(env.DATABASE_URL ?? "");
@@ -272,7 +274,7 @@ export function evidenceBlock({
     "| Requirements | DEC-006 (sandbox verification), TEST-04 (integration verification) |",
     `| Date | ${meta.date} |`,
     `| Commit | ${meta.commit} (${tree}) |`,
-    `| Environment | ${appEnv ? `APP_ENV=${appEnv}; ` : ""}Node ${meta.node}; the root .env of this machine |`,
+    `| Environment | ${appEnv ? `APP_ENV=${appEnv}; ` : ""}Node ${meta.node}${meta.python ? `; API Python ${meta.python}` : ""}; the root .env of this machine |`,
     "| Command | `pnpm verify:sandbox` |",
     `| Providers contacted | ${contacted.join("; ") || "none"} |`,
     `| Test events sent | ${sendTestEvents ? testEventsSent() : "none (run with --send-test-events to send them)"} |`,

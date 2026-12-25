@@ -46,7 +46,7 @@ The personal paths start with `/api/v1/assistant`, an organization's with `/api/
 |---|---|
 | `GET …/conversations?limit=&cursor=` | `{items, next_cursor, can: {use}, available}`, newest first |
 | `POST …/conversations` (`Idempotency-Key` optional) | `201` and the conversation; no body |
-| `GET …/conversations/{id}` | `{id, title, created_at, updated_at}`; the title is the first line of the first message |
+| `GET …/conversations/{id}` | `{id, title, created_at, updated_at}`; the title is the first line of the first message in which something can be seen, cut at 100 characters |
 | `DELETE …/conversations/{id}` | `204`; its messages go with it |
 | `GET …/conversations/{id}/messages?limit=&cursor=` | `{items, next_cursor, can: {use}}`, newest first |
 | `POST …/conversations/{id}/messages` | `{"id": <UUID you choose>, "text": <1 to 20,000 characters>}`; the answer as `text/event-stream` |
@@ -101,19 +101,18 @@ What refuses a message is an ordinary error before the stream begins:
 | `429` | `RATE_LIMITED`, `BUDGET_EXCEEDED` | Too many messages or answers at once, or the model's budget; `Retry-After` |
 | `503` | `NOT_CONFIGURED`, `DEPENDENCY_UNAVAILABLE` | No model; the model's provider does not answer |
 
-Send the same `id` again when you do not know whether the message arrived: it is never answered twice (`409`). A refusal before the model's first answer removes the message, so the same `id` works then. A caller that goes away stops the run; what was said is kept, as `cancelled`.
+Send the same `id` again when you do not know whether the message arrived: it is never answered twice (`409`). A refusal before the model's first answer removes the message, so the same `id` works then. A caller that goes away stops the run; what was said is kept, as `cancelled`. The run notices at the model's next piece of text, or between its steps and tools: a model that thinks for long before it writes is still asked (and billed) until then or until the call's time is up, and a new message in the conversation gets `409` meanwhile.
 
 ### From another module, or a job
 
-The same loop, without HTTP. The caller reads the events to the end:
+The same loop, without HTTP. A module of yours imports `apps/api/app/modules/assistant/api.py` and nothing else of the assistant (`tests/architecture/test_modules.py` holds it to that): `ConversationService`, `RunService`, the `PreparedRun` between them, the events of a run, and the `Conversation` and `StoredMessage` they give. The caller reads the events to the end:
 
 ```python
 import threading
 from uuid import uuid4
 
 from app.kernel.tenancy import TenantContext
-from app.modules.assistant.domain import RunCompleted, RunFailed
-from app.modules.assistant.service import ConversationService, RunService
+from app.modules.assistant.api import ConversationService, RunCompleted, RunFailed, RunService
 
 
 def ask(conversations: ConversationService, runs: RunService, ctx: TenantContext, question: str) -> str:
@@ -157,6 +156,7 @@ files:
   apps/api/app/kernel/text.py
   apps/api/app/kernel/web_address.py
   apps/api/app/modules/assistant/__init__.py
+  apps/api/app/modules/assistant/api.py
   apps/api/app/modules/assistant/domain/__init__.py
   apps/api/app/modules/assistant/domain/addresses.py
   apps/api/app/modules/assistant/ports.py
@@ -167,6 +167,7 @@ files:
   apps/api/app/modules/assistant/service/prompt.py
   apps/api/app/modules/assistant/service/run.py
 tests:
+  apps/api/tests/cpu_budget.py
   apps/api/tests/model_tool_rules.py
   apps/api/tests/unit/test_assistant_addresses.py
   apps/api/tests/unit/test_assistant_gate.py
@@ -197,10 +198,10 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/assistant/routes.py` | `AuthDeps`, `requires`, `errors`, the idempotency dependencies, the page cursors, FastAPI with `starlette` and `anyio` | Your router: `run = runs.prepare(ctx, conversation_id, message_id, text)`, then `runs.events(run, stop)` read on a thread of its own into a queue that the response sends as server-sent events, with pings and a deadline. `stop` is a `threading.Event`: set it when the client goes, and for every run at shutdown. If the thread never starts, call `runs.abandon(run)`, or its place stays taken and its two messages stay |
+| `modules/assistant/routes.py` | `AuthDeps`, `requires`, `errors`, the idempotency dependencies, the page cursors, FastAPI with `starlette` and `anyio` | Your router: `run = runs.prepare(ctx, conversation_id, message_id, text)`, then `runs.events(run, stop)` read on a thread of its own into a queue that the response sends as server-sent events, with pings and a deadline. `stop` is a `threading.Event`: set it when the client goes, and for every run at shutdown. If the thread never starts, call `runs.abandon(run)`, or its place stays taken and its two messages stay. The other routes call `ConversationService` (`list`, `create`, `get`, `delete`, `messages`); both lists answer `can.use`, and the list of conversations `available` (`runs.available`), which the page of this pack offers by |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | `modules/assistant/module.py` | `Kernel`, `Contribution`, `AuthDeps` | `ConversationService(tx, clock, run_seconds)` and `RunService(tx, language_model, lambda: [*your_tools], limiter, clock, RunLimits(max_steps=…, run_seconds=…, runs_per_minute=…, max_concurrent=…, instructions=…))`, where `language_model` is the `LanguageModelService` of the `llm` list, [with its meter and limits](llm.md#take-it-elsewhere): one built from a model alone lets the assistant spend with no budget of a day |
-| `modules/assistant/adapters.py` with `supabase/migrations/20261222000300_assistant.sql` | psycopg, `keyset_filter` of `kernel/infrastructure/tenant_sql.py`, the template's roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` giving an object with `repo` (the methods of `ConversationRepository` in `ports.py`), `lock_my_role(org_id)` and `audit(entry)`. Each row's owner is checked in every query and by row-level security |
+| `modules/assistant/adapters.py` with `supabase/migrations/20261222000300_assistant.sql` | psycopg, `keyset_filter` of `kernel/infrastructure/tenant_sql.py`, the template's roles, `app.ctx_*()` functions and the tables `app.users`, `app.organizations` and `app.organization_memberships` | `tx.as_tenant(ctx)` giving an object with `repo` (the methods of `ConversationRepository` in `ports.py`), `lock_my_role(org_id)` and `audit(entry)`. Each row's owner is checked in every query and by row-level security |
 | `modules/assistant/settings.py` | `CoreSettings`, `Reservation` | Your configuration with the same `assistant_*` fields |
 | `modules/assistant/tools.py` (the tool that tells the time) | `StrictInput` through `kernel/http/schemas.py` | Copy it, and import `StrictInput` from `app.kernel.strict_input` |
 | `modules/*/tools.py`, of the other modules | Each is over the service of its own module | Nothing, unless you take that module: its guide says what to give. `modules/projects/tools.py` is an example over the template's projects |
@@ -234,8 +235,8 @@ Around the files, do what the index lists under [What the template does around e
 
 1. A send is refused, in order, for the permission, an empty text, no model, an unknown conversation, a repeated ID or a running answer, no free place, the user's rate. Then the question and an answer marked `running` are stored.
 2. The run is on a thread of its own, which feeds a queue that the response reads, so a slow model holds no request thread and no database transaction.
-3. Each step sends the model the instructions (among them what the chat shows, and that of this user and their data it says only what the conversation and the tools hold, while a general question it may answer from what it knows) and the newest turns that fit in about 100,000 characters (tool results cut to 2,000 characters in storage), with the tools this user is offered. The model answers in words, or asks for tools.
-4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters (the tools of the packs keep theirs under that, so that nothing is lost there: a long file is given a portion at a time) and, when someone else wrote it (`untrusted`), handed to the model between marks with a boundary chosen for the run. A tool that says which documents its result came from has their titles cleaned, stored with the result and sent with `tool_finished`; they are not sent to the model again.
+3. Each step sends the model the instructions (among them what the chat shows, and that of this user and their data it says only what the conversation and the tools hold, while a general question it may answer from what it knows) and the newest turns that fit in about 100,000 characters (tool results cut to 2,000 characters in storage), without the turns that were declined, with the tools this user is offered. The model answers in words, or asks for tools.
+4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters (the tools of the packs keep theirs under that, so that nothing is lost there: a long file is given a portion at a time) and, unless the tool says that nobody else wrote it (`untrusted=False`), handed to the model between marks with a boundary chosen for the run. A tool that says which documents its result came from has their titles cleaned, stored with the result and sent with `tool_finished`; they are not sent to the model again.
 5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written, and the run's place given back, before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
 
 The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended, while the tab is shown, and at once when it is shown again; if the API removes it meanwhile, it leaves the page with its question.
@@ -246,6 +247,8 @@ A message shows on the thread as soon as it is sent. If sending it fails and the
 
 A tool that declares `opens` gets an address only if the user wrote it in the conversation, or an earlier result of the conversation contained it, and only when the model could not have put it there: an address, a host, a path or a parameter value the model wrote itself is not learned from a result that repeats it. It is passed to the tool in one form (`kernel/web_address.py`) without the fragment. So text from outside cannot make the model send what it has read away in an address of its own making. A user writes `example.com/pricing` and it counts; a result needs the `http(s)://`.
 
+A search result's `url` or any other value that is nothing but an address, the destination of a Markdown link and `<…>` are read to their last character, so `…/Washington,_D.C.` opens as it is. In running text an address ends at a space and at a bracket that closes around it, so a link's `)` ends it whatever follows. There a final `.` or `!` may be the sentence's, and a script written without spaces goes on at once, after `。` or a closing quotation mark or with the next word. Such a text reads two ways: both may be opened and the shorter is shown; no other reading is made of it. Latin letters that follow a bare address at once are part of it.
+
 What this cannot catch:
 
 - Which of the addresses shown the model opens says a little to their owner, at most `ASSISTANT_MAX_STEPS` times a run.
@@ -253,8 +256,9 @@ What this cannot catch:
 - A page, or a tool that composes addresses from words, that encodes what it was sent into the addresses it shows.
 - A tool that hands the model's own host back in another spelling: with a variation selector after a digit, or an IPv6 address next to punctuation echoed in its short form.
 - An address the user writes is opened, even one an answer asked them to write.
-- Honest addresses are sometimes refused (`site:example.com` in a search); pasting the address works.
+- Honest addresses are sometimes refused (`site:example.com` in a search; a domain without `https://` that Japanese or Chinese text touches, as in `example.comを見て`); writing the address whole, with its scheme, works.
 - Of a long conversation only the newest addresses are read again (`MAX_REPLAYED_ADDRESSES`, 1,000, among the newest `REPLAYED_USER_CHARS`, 200,000, characters of the user's messages): an older one can be opened once it is written again. The model gets that sentence with the refusal.
+- Of one result, the first 200 addresses that end within what the model is given (20,000 characters) are learned, with at most 200 other readings of them; a longer result is read no further (`MAX_STORED_LINKS`, `MAX_RESULT_CHARS`).
 - In a conversation where the model has written a great deal into its calls, past 200,000 characters or 3,000 different words (about 600 in a script other than Latin), an address that a result shows for the first time is no longer opened; one the user writes still is. A new conversation starts from nothing. (`MAX_WRITTEN_CHARS` and `MAX_WRITTEN_WORDS`; `domain/addresses.py` says how they count.)
 - The answer's text may hold a link the model composed. The page follows it only on a click and shows where it leads: the whole host, however long, beside any text that hides it.
 
@@ -269,9 +273,12 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A second message while an answer is written (two tabs) | `409`; the page keeps the words, shows the other answer and waits for it | `test_a_send_while_an_answer_is_written_is_refused`; panel: "refuses a second message" |
 | A refusal before the model's first answer | An ordinary error; nothing is left behind, the same ID works | `test_what_refuses_the_first_answer_is_an_ordinary_error_and_leaves_nothing_behind` |
 | A conversation too long for the model | Sent once more, shortened | `test_a_conversation_too_long_for_the_model_is_shortened_once` |
+| A question that the model or its provider declines (a refusal, a content filter) | The answer says so. The turn stays in the conversation the user reads and is not sent to the model again: sent again it would be declined again, and every later question with it | `test_a_turn_the_model_declined_is_not_sent_again`; history: `test_a_declined_turn_is_left_out_whole_and_takes_nothing_of_what_fits` |
 | The model keeps calling tools, or the same call keeps failing | The last step, or the third failure, offers no tools | `test_the_last_step_offers_no_tools_and_ends_the_run`, `test_the_same_failing_call_a_third_time_ends_the_tools` |
 | An answer longer than the time allowed | `failed time_up`, stored. Each call of the model is given only the time that is left | `test_an_answer_that_takes_longer_than_allowed_ends_and_is_stored`, `test_each_call_of_the_model_gets_the_time_that_is_left`; stream: `test_a_run_past_the_deadline_is_ended_and_told_to_stop` |
+| A message of which nothing can be seen: a lone joiner or direction mark, a blank Braille pattern, an accent without a letter | `400`; nothing is stored or sent. An answer like that is `failed empty_answer` | `test_a_message_of_only_what_does_not_show_is_refused`, `test_an_answer_of_which_nothing_can_be_seen_is_an_empty_one` |
 | A last step that writes nothing | `failed empty_answer`, stored | `test_a_last_step_that_writes_nothing_is_no_finished_reply` |
+| A model's text cut anywhere between two pieces: inside a flag's tags, before an emoji's selector, inside a line end | Shown and stored as the whole text would be. Nothing that shows is held back | history: `test_any_stream_reads_as_its_whole_text_does`; `test_a_flag_that_arrives_in_pieces_is_shown_and_stored_whole` |
 | A very long conversation, or a model that writes very much | Reading them for addresses has a bound: see [above](#which-addresses-a-tool-may-open) | history: `test_only_the_newest_addresses_of_a_conversation_are_read`, `test_only_the_newest_messages_of_the_user_are_read_for_addresses`; addresses: `test_past_the_words_it_reads_the_model_has_written_too_much` |
 | The server dies during a run | Shown `interrupted` when the run is older than two times `ASSISTANT_RUN_SECONDS` plus one minute (5 minutes as shipped). Until then a new message in that conversation gets `409`; from then on nothing is blocked | `test_a_run_whose_server_died_is_shown_interrupted_and_blocks_nothing` |
 | A caller who goes away; the page left | The run stops, what was said is kept | `test_a_client_that_disconnects_stops_the_run`; panel: "stops when the page is left" |
@@ -294,6 +301,8 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A very long answer | Parsed in time that grows with its length; the view moves only while the reader is at its end | Markdown: "work that grows no faster than the text"; panel: "shows a very long answer whole" |
 | HTML, images, `javascript:`, user names in an address | Stay text | Markdown: "makes no link of"; panel: "keeps a javascript: link of an answer as text" |
 | A link whose text hides where it leads, a long or look-alike host | The real address beside it, the host never cut, in punycode | Markdown: "is never cut inside its origin", "shows a look-alike host"; panel: "shows the whole host" |
+| An address with text right after it: a link before `’s`, another link or Japanese text; a bare address before `。` or the next word of Japanese, Chinese, Korean or Thai | Read as the address. An address in its own letters (`…/wiki/日本`) still opens | addresses: `test_what_follows_a_link_at_once_is_no_part_of_its_address`, `test_what_a_sentence_of_another_script_goes_on_with_is_no_part_of_an_address`, `test_an_address_written_in_its_own_letters_is_still_read_whole`, `test_an_address_in_other_letters_teaches_no_shorter_one_that_nobody_wrote` |
+| An address that ends in punctuation (`…/Washington,_D.C.`, `…/Yahoo!`), in a result or pasted by the user | Opened as it is. In a sentence, where the mark may be the sentence's, both readings open and the one without it is shown | addresses: `test_a_value_that_is_nothing_but_an_address_is_read_to_its_last_character`, `test_the_destination_of_a_link_is_read_to_its_last_character`, `test_an_address_a_user_pasted_may_be_opened_as_it_was_pasted`, `test_punctuation_put_after_an_address_the_model_wrote_does_not_get_it_learned` |
 | A page tells the model to open an address it composed | Not opened | `test_an_address_a_page_tells_the_model_to_compose_is_not_opened` |
 | Text that tries to close its `<tool-data>` block, or characters that show nothing | It cannot; they are removed | history: `test_a_result_that_holds_the_marks_cannot_close_its_block`; `test_nothing_that_does_not_show_is_stored_sent_or_shown` |
 | Titles with line breaks or hidden characters, blank, repeated, too many or too long | Each on one line, cleaned, the first of equal ones; 20 at most, of 200 characters, never cut off from a character's marks | gate: `test_a_result_comes_with_the_titles_of_its_documents_as_they_may_be_shown`, `test_only_so_many_titles_are_kept_and_each_only_so_long`, `test_a_title_is_not_cut_between_a_character_and_what_belongs_to_it` |
@@ -311,9 +320,9 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 
 ## Extend it
 
-- **Another tool:** in your module's `tools.py`, a function that returns `ModelTool`s, as `apps/api/app/modules/projects/tools.py` does, and `model_tools=build_model_tools(service)` in the module's `Contribution`. `pnpm new:module` writes both. The rules, and `opens` for a tool that requests an address: [Adding a tool for the assistant](../architecture.md#adding-a-tool-for-the-assistant). A tool only reads, never repeats an argument in its result (test it with `assert_never_repeats_arguments`, `tests/model_tool_rules.py`), and says `untrusted=True` when someone else wrote the text. One whose result comes from documents names them with `documents=`, a function of what `run` returned that gives their titles, best first (`documents=lambda found: [passage.title for passage in found.passages]`), and the chat shows them with the answer.
+- **Another tool:** in your module's `tools.py`, a function that returns `ModelTool`s, as `apps/api/app/modules/projects/tools.py` does, and `model_tools=build_model_tools(service)` in the module's `Contribution`. `pnpm new:module` writes both. The rules, and `opens` for a tool that requests an address: [Adding a tool for the assistant](../architecture.md#adding-a-tool-for-the-assistant). A tool only reads, never repeats an argument in its result (test it with `assert_never_repeats_arguments`, `tests/model_tool_rules.py`), and leaves `untrusted` true (the default) unless nothing in its result is anyone's writing. One whose result comes from documents names them with `documents=`, a function of what `run` returned that gives their titles, best first (`documents=lambda found: [passage.title for passage in found.passages]`), and the chat shows them with the answer.
 - **Change what the model is told:** `ASSISTANT_INSTRUCTIONS` adds to the built-in rules; those are `_INSTRUCTIONS` in `service/prompt.py`. Keep the sentences about tools and their data: they are part of the defence against text that carries instructions.
-- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `RunService.prepare` before the message is stored.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, a field of `RunLimits` that `module.py` fills from it, and the check in `RunService.prepare` before the message is stored.
 - **A tool that changes something** needs the user's confirmation first, which the assistant does not have: build that before adding such a tool.
 
 ## Limits and cost

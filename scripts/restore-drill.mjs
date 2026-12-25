@@ -6,11 +6,11 @@
  * server: a throwaway container from the same image, with no network, that
  * has never run a migration. Roles are cluster-wide and not part of a
  * database dump, so the drill first creates the runtime roles exactly as the
- * migrations do (ROLES_SQL), then restores the way that also works where the
+ * migrations do (ROLE_BLOCKS), then restores the way that also works where the
  * restoring role is not a superuser (Supabase's postgres): without owners
  * (pg_restore --no-owner, so the restoring role owns everything), then
- * supabase/restore/post-restore.sql, which hands the SECURITY DEFINER function
- * back to app_membership_lock. app_login's password is not in a dump: run
+ * supabase/restore/post-restore.sql, which hands each SECURITY DEFINER function
+ * back to the role that must own it. app_login's password is not in a dump: run
  * `pnpm db:api-login` against the restored database.
  * It verifies per-table row counts and content checksums, row-level-security
  * flags, owners, privileges, policies, role attributes, and the migration
@@ -42,9 +42,8 @@ const DUMP = "/tmp/restore-drill.dump";
 const TARGET = `restore-drill-${process.pid}-${randomBytes(4).toString("hex")}`;
 const READY_TIMEOUT_MS = 60_000;
 
-// Mirrors the role blocks of supabase/migrations/20261014000001_core_schema.sql,
-// 20261030000010_app_login_role.sql, and 20261212000100_narrower_runtime_privileges.sql.
-// Keep them in step; the _roles fingerprint below fails the drill if the
+// Mirrors the role blocks of the migrations. tests/integration/test_restore_procedure.py (in apps/api) fails when
+// a migration creates a role that is missing here; the _roles fingerprint below fails the drill if the
 // attributes or memberships drift from what the migrations produce.
 const ROLES_SQL = `
 DO $$
@@ -75,6 +74,23 @@ BEGIN
 END
 $$;
 `;
+/** The roles the fingerprint compares, and the blocks that create them. */
+const ROLE_NAMES = ["app_api", "app_worker", "app_login", "app_membership_lock"];
+const ROLE_BLOCKS = [ROLES_SQL];
+// pack:files:start
+// The role that owns the trigger function which queues a deleted file's object.
+ROLE_NAMES.push("app_file_queue");
+ROLE_BLOCKS.push(`
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_file_queue') THEN
+    CREATE ROLE app_file_queue NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;
+  END IF;
+  EXECUTE format('GRANT app_file_queue TO %I', current_user);
+END
+$$;
+`);
+// pack:files:end
 
 // Steps run asynchronously, so a signal is handled when it arrives: it aborts
 // the running step (killing that docker CLI process) and skips the rest,
@@ -200,7 +216,7 @@ async function fingerprint(exec) {
       "WHERE a.roleid = r.oid), " +
       "(SELECT string_agg(g.rolname, '+' ORDER BY g.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid " +
       "WHERE a.member = r.oid)), ',' ORDER BY r.rolname) FROM pg_roles r " +
-      "WHERE r.rolname IN ('app_api', 'app_worker', 'app_login', 'app_membership_lock')",
+      `WHERE r.rolname IN (${ROLE_NAMES.map((name) => `'${name}'`).join(", ")})`,
   );
   result._migrations = await psql(
     exec,
@@ -273,7 +289,7 @@ try {
   await target(["sh", "-c", `cat > ${DUMP}`], { input: await source(["cat", DUMP], { binary: true }) });
 
   elapsed = timer();
-  await psql(target, ROLES_SQL);
+  for (const block of ROLE_BLOCKS) await psql(target, block);
   // The procedure for any target, including one where the restoring role is not a superuser: no owners
   // (everything belongs to the restoring role, as it does at the source), then the hand-over of the one function
   // that must belong to app_membership_lock. Both in a transaction each, and either failing stops the drill.

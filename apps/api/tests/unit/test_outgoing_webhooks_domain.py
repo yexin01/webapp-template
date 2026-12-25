@@ -207,6 +207,10 @@ def test_only_an_administrator_manages_webhooks_in_an_organization() -> None:
         (200, 10.4, timedelta(seconds=30)),  # no longer than the longest an attempt may take, three times
         (None, 0.0, timedelta(minutes=5)),  # no answer: however soon that was known
         (None, 10.0, timedelta(minutes=5)),
+        (429, 0.1, timedelta(seconds=30)),  # asked to send less, however soon it said so
+        (502, 0.1, timedelta(seconds=30)),
+        (504, 9.0, timedelta(seconds=30)),
+        (503, 0.1, None),  # the specification names it only for Retry-After, which is not read
     ],
 )
 def test_how_long_an_endpoint_is_left_alone(status: int | None, took: float, rest: timedelta | None) -> None:

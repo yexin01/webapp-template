@@ -107,6 +107,7 @@ def test_what_the_request_leaves_out_has_the_documented_defaults(make_harness: C
         {"query": ""},
         {"query": "   \t\n "},
         {"query": "\u200b\u2060"},
+        {"query": "\u200d"},  # a joiner with nothing to join shows nothing
         {"query": "x" * 401},
         {"query": "x" * 4001},
         {"query": "ok", "count": 0},

@@ -31,7 +31,7 @@ from app.modules.assistant.domain import (
     Result,
     document_titles,
 )
-from app.modules.assistant.domain.addresses import Addresses, urls_in
+from app.modules.assistant.domain.addresses import Addresses, found_in, opened
 from app.modules.llm.api import ToolCall
 
 logger = logging.getLogger(__name__)
@@ -155,12 +155,17 @@ class ToolGate:
         # Before anything is learned from the result: a tool that cannot say its documents failed.
         documents = () if tool.documents is None else document_titles(tool.documents(value))
         # Before the cut, so that an address cut through is not read as another one.
-        links = list(dict.fromkeys(urls_in(content, end=MAX_RESULT_CHARS)))[:MAX_STORED_LINKS]
-        learned = tuple(self._addresses.learn_from_result(links))
+        found = found_in(content, end=MAX_RESULT_CHARS, most=MAX_STORED_LINKS)
+        learned = self._addresses.learn_from_result(found)
+        shown = {opened(url) for url in found}
+        links = tuple(url for url in learned if url in shown)
+        also = tuple(url for url in learned if url not in shown)[:MAX_STORED_LINKS]
         if len(content) > MAX_RESULT_CHARS:
             content = content[:MAX_RESULT_CHARS] + NOTE_RESULT_CUT.format(limit=MAX_RESULT_CHARS)
-        result = Result(call.id, tool.name, content, untrusted=tool.untrusted, links=learned, documents=documents)
-        return Outcome(result, learned[:MAX_SOURCES])
+        result = Result(
+            call.id, tool.name, content, untrusted=tool.untrusted, links=links, documents=documents, also=also
+        )
+        return Outcome(result, links[:MAX_SOURCES])
 
     def _refused(self, call: ToolCall, why: str, tool: ModelTool | None = None) -> Result:
         untrusted = tool is not None and tool.untrusted

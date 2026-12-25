@@ -222,10 +222,12 @@ describe("workspace", () => {
       const reloadPage = vi.fn();
       vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, reload: reloadPage });
       render(<Workspace />);
-      expect(screen.getByText("Loading workspace…")).toBeInTheDocument();
+      // Both states stand in for the page, so each carries its one h1 (FE-01).
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Loading workspace…");
 
       act(() => vi.advanceTimersByTime(CLERK_LOAD_BACKSTOP_MS));
       expect(screen.getByRole("alert")).toHaveTextContent("Sign-in unavailable");
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Sign-in unavailable");
       act(() => screen.getByRole("button", { name: "Try again" }).click());
       expect(reloadPage).toHaveBeenCalledOnce();
       expect(server.entitlementCalls).toBe(0); // pack:stripe

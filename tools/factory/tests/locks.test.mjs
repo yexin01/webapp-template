@@ -656,14 +656,18 @@ test("of several processes that ask at the same moment, exactly one gets the loc
   const home = homeIn(t);
   const root = path.dirname(home);
   const go = path.join(root, "go");
+  const all = path.join(root, "all-answered");
   const script = `
     import { existsSync } from "node:fs";
     const { acquireLock } = await import(${JSON.stringify(LOCKS_MODULE)});
-    while (!existsSync(${JSON.stringify(go)})) await new Promise((resolve) => setTimeout(resolve, 2));
+    const appears = async (file) => { while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 2)); };
+    await appears(${JSON.stringify(go)});
     try {
       await acquireLock({ home: ${JSON.stringify(home)}, name: "heavy", purpose: "child " + process.pid });
       console.log("acquired");
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      // it holds on until every other one has had its answer: one that starts late on a busy machine would else find
+      // the winner gone, take its lock over as a stale one, and be a second "acquired"
+      await appears(${JSON.stringify(all)});
     } catch (error) {
       console.log(error.name);
     }
@@ -678,6 +682,8 @@ test("of several processes that ask at the same moment, exactly one gets the loc
   });
   await new Promise((resolve) => setTimeout(resolve, 300)); // let every child reach its wait
   writeFileSync(go, "");
+  await until(() => children.every((child) => child.output.includes("\n")), 60_000); // only a hang takes this long
+  writeFileSync(all, "");
   await Promise.all(children.map((child) => child.finished));
   const results = children.map((child) => child.output.trim()).sort();
   assert.deepEqual(results, ["LockBusyError", "LockBusyError", "LockBusyError", "LockBusyError", "LockBusyError", "acquired"]);

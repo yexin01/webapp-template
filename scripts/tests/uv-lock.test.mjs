@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { CI_PYTHON } from "../lib/verify.mjs";
 
 const repo = path.resolve(import.meta.dirname, "../..");
 const scripts = JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")).scripts;
@@ -12,9 +13,9 @@ const hasUv = spawnSync("uv", ["--version"]).status === 0;
 /** The arguments of the `uv` command in a package.json script such as "cd apps/api && uv sync --locked". */
 const uvArguments = (script) => script.split("&&").map((part) => part.trim()).find((part) => part.startsWith("uv "))?.split(/\s+/).slice(1);
 
-test("bootstrap installs the Python packages through api:sync, and api:sync asserts the lock", () => {
+test("bootstrap installs the Python packages through api:sync, which asserts the lock and takes CI's Python", () => {
   assert.match(scripts.bootstrap, /\bpnpm api:sync\b/);
-  assert.deepEqual(uvArguments(scripts["api:sync"]), ["sync", "--locked"]);
+  assert.deepEqual(uvArguments(scripts["api:sync"]), ["sync", "--locked", "--python", CI_PYTHON]);
 });
 
 // uv's "run `uv lock`" has to run in apps/api, where pyproject.toml is; from the repository root it finds none.

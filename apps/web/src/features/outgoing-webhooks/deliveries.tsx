@@ -166,7 +166,7 @@ export function Deliveries({
       {first.loading && <LoadingState label="Loading deliveries…" />}
       {first.error !== undefined && <ErrorState error={first.error} onRetry={panel.startOver} />}
       {first.data && items.length === 0 && (
-        <p className="muted">Nothing was sent yet. Send a test to see one.</p>
+        <p className="muted">Nothing was sent yet.{canSend && " Send a test to see one."}</p>
       )}
       {items.length > 0 && (
         <ul className={styles.deliveries} aria-labelledby={`${id}-title`}>

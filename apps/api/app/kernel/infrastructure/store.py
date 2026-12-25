@@ -287,12 +287,14 @@ class PgKernelStore:
         # satisfies, or false alone. So PostgreSQL 17 reads each part of the index it needs from its start and stops
         # at the first event not yet due: a claim that finds nothing due reads a few index pages instead of every
         # pending event (tests/integration/test_outbox_claim_order.py).
+        #
+        # The claim is a materialized CTE, which is run once. As a sub-select of ``IN (...)`` it may be run once for
+        # each row of the table, and ``SKIP LOCKED`` then hands every run the next event: more than ``limit`` were
+        # leased, and only the first handled (the planner does so for a table its statistics show as empty).
         rows = self._all(
             """
-            UPDATE app.outbox o
-            SET status = 'processing', attempts = o.attempts + 1, locked_until = %(lease_end)s
-            WHERE o.id IN (
-              SELECT id FROM app.outbox
+            WITH due AS MATERIALIZED (
+              SELECT id AS due_id FROM app.outbox
               WHERE status = 'pending' AND (attempts > 0) = ANY(%(retried)s::boolean[])
                 AND available_at <= %(due_by)s AND attempts < %(max_attempts)s
                 AND (%(ids)s::uuid[] IS NULL OR id = ANY(%(ids)s::uuid[]))
@@ -302,6 +304,10 @@ class PgKernelStore:
               LIMIT %(limit)s
               FOR UPDATE SKIP LOCKED
             )
+            UPDATE app.outbox o
+            SET status = 'processing', attempts = o.attempts + 1, locked_until = %(lease_end)s
+            FROM due
+            WHERE o.id = due.due_id
             RETURNING o.id, o.event_type, o.payload, o.occurred_at, o.attempts, o.available_at
             """,
             {
@@ -391,14 +397,16 @@ class PgKernelStore:
         with self._conn.cursor() as cur:
             cur.execute(
                 """
-                UPDATE app.outbox SET status = 'dead',
-                  last_error = 'no attempts left: OUTBOX_MAX_ATTEMPTS is lower than the attempts already made'
-                WHERE id IN (
+                WITH exhausted AS MATERIALIZED (
                   SELECT id FROM app.outbox
                   WHERE status = 'pending' AND attempts >= %s
                   LIMIT %s
                   FOR UPDATE SKIP LOCKED
                 )
+                UPDATE app.outbox o SET status = 'dead',
+                  last_error = 'no attempts left: OUTBOX_MAX_ATTEMPTS is lower than the attempts already made'
+                FROM exhausted
+                WHERE o.id = exhausted.id
                 """,
                 (max_attempts, limit),
             )

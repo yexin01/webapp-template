@@ -25,9 +25,10 @@ from app.kernel.http import request_scope as request_scope_module
 from app.kernel.http.request_scope import AfterResponseDispatch
 from tests.conftest import Harness, superuser_query
 
-# How long a handler that hangs waits at most, and how long a test waits for what should happen at once.
-HANG_SECONDS = 20
-WAIT_SECONDS = 10
+# How long a handler that hangs waits at most, and how long a test waits for what should happen. Both only end a broken
+# test, so they are far past any pause of a busy machine.
+HANG_SECONDS = 120
+WAIT_SECONDS = 60
 
 # An event as a request records it: its ID and its class, or its type's name.
 Recorded = tuple[UUID, type[DomainEvent] | str]

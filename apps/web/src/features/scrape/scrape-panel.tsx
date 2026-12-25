@@ -177,15 +177,22 @@ function Reader({ orgId }: { orgId: string | null }) {
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
+/** A page that was cut before any of its text was reached is not a page without text. */
+const NONE_READ = "None of the page's text could be read.";
+
 /** What a screen reader is told of a page that was read: the state that applies, not only a number. */
 function pageSummary(page: Schemas["WebPage"]): string {
   if (page.needs_javascript) return "This page needs JavaScript, so no text was read.";
-  if (!page.markdown) return "The page has no text.";
+  if (!page.markdown) return page.truncated ? NONE_READ : "The page has no text.";
   return `Read ${count(page.words, "word")}${page.truncated ? ", the first part only" : ""}.`;
 }
 
+/** A list that was cut before any page was found is not a site without pages. */
+const NONE_FOUND = "No page was found in what could be read";
+
 function listSummary({ pages, source, truncated }: Schemas["SitePageList"]): string {
-  if (truncated && pages.length > 0) {
+  if (truncated && pages.length === 0) return `${NONE_FOUND}.`;
+  if (truncated) {
     return `Listed the first ${count(pages.length, source === "links" ? "link" : "page")} only.`;
   }
   return `Found ${count(pages.length, "page")}.`;
@@ -237,10 +244,13 @@ function PageRead({ page, headingRef }: { page: Schemas["WebPage"]; headingRef: 
           {page.description}
         </p>
       )}
-      {page.truncated && (
+      {page.truncated && page.markdown && (
         <p className="notice notice-warning">
           The page is longer than what is read: this is its first part only.
         </p>
+      )}
+      {page.truncated && !page.markdown && (
+        <p className="notice notice-warning">{NONE_READ} It is too large, or reading it took too long.</p>
       )}
       {page.needs_javascript && (
         <p className="notice notice-warning">
@@ -248,7 +258,9 @@ function PageRead({ page, headingRef }: { page: Schemas["WebPage"]; headingRef: 
           provider loads pages in a browser: whoever runs this app can set SCRAPE_PROVIDER=firecrawl.
         </p>
       )}
-      {!page.markdown && !page.needs_javascript && <p className="muted">The page has no text.</p>}
+      {!page.markdown && !page.needs_javascript && !page.truncated && (
+        <p className="muted">The page has no text.</p>
+      )}
       {page.markdown && (
         <>
           <h3 id={textId}>Text (Markdown)</h3>
@@ -308,8 +320,10 @@ function SitePages({
         <bdi>{found.url}</bdi>
       </p>
       {found.pages.length === 0 ? (
-        <p className="muted">
-          The site names no pages, and the page at this address links to none of its own.
+        <p className={found.truncated ? "notice notice-warning" : "muted"}>
+          {found.truncated
+            ? `${NONE_FOUND}, and not all of the site was read.`
+            : "The site names no pages, and the page at this address links to none of its own."}
         </p>
       ) : (
         <>

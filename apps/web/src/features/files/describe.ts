@@ -8,7 +8,8 @@ const UNITS = ["B", "kB", "MB", "GB"];
 export function formatBytes(bytes: number): string {
   let value = bytes;
   let unit = 0;
-  while (value >= 1000 && unit < UNITS.length - 1) {
+  // Asked of the rounded value: 999,500 bytes are "1 MB", not "1000 kB".
+  while (Math.round(value) >= 1000 && unit < UNITS.length - 1) {
     value /= 1000;
     unit += 1;
   }

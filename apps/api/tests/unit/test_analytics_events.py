@@ -159,6 +159,14 @@ def test_none_of_the_kernels_own_properties_is_named_like_personal_data() -> Non
             assert PERSONAL_DATA_WORDS.isdisjoint(prop.split("_")), (event, prop)
 
 
+def test_the_kernels_own_events_pass_the_rules_a_modules_events_are_held_to() -> None:
+    """So a module that copies one of them is not refused at startup: ``ok`` is a property of two letters."""
+    AnalyticsEvents(base={}).register(ANALYTICS_ALLOWLIST)
+    registry = AnalyticsEvents()
+    registry.register({"report_checked": frozenset({"ok", "id"})})
+    assert registry.properties("report_checked") == frozenset({"ok", "id"})
+
+
 def test_a_second_registration_of_the_same_name_is_refused() -> None:
     registry = AnalyticsEvents()
     registry.register(NOTE)

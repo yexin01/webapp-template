@@ -193,3 +193,42 @@ def test_only_the_placeholder_host_is_refused_on_a_preview() -> None:
     is no placeholder, and it is accepted."""
     proof = "pk_test_" + base64.b64encode(b"proof-dec-001.clerk.invalid$").decode()
     assert problems_of(**PREVIEW, clerk_publishable_key=proof, clerk_secret_key=REAL_SECRET) == ""
+
+
+# -- CLERK_API_URL: where the secret key is sent ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://api.clerk.com",  # the secret key in the clear
+        "http://10.0.0.5:8080",
+        "http://clerk-proxy.internal",
+        "egress.example.com",  # no scheme
+        "https://api.clerk.com/v1",  # every path then has /v1 twice: each read answers 404
+        "https://api.clerk.com?x=1",
+        "https://CANARY:secret@api.clerk.com",
+    ],
+)
+@pytest.mark.parametrize("app_env", ["local", "test", "preview", "production"])
+def test_the_secret_key_is_sent_to_an_https_origin_only(url: str, app_env: str) -> None:
+    """CLERK_SECRET_KEY goes to CLERK_API_URL on every membership read: never in the clear over a network, and never
+    under a path, which would answer 404 for every user."""
+    found = problems_of(app_env=app_env, clerk_api_url=url)
+    assert "CLERK_API_URL must be an https origin" in found
+    assert "CANARY" not in found
+    assert url not in found
+
+
+@pytest.mark.parametrize("url", ["https://api.clerk.com", "https://api.clerk.com/", "https://egress.example.com:8443"])
+@pytest.mark.parametrize("app_env", ["local", "test", "preview", "production"])
+def test_an_https_origin_is_accepted(url: str, app_env: str) -> None:
+    assert "CLERK_API_URL" not in problems_of(app_env=app_env, clerk_api_url=url)
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:9", "http://[::1]:9", "http://localhost:4010"])
+def test_a_stub_on_this_machine_may_be_plain_http_outside_production(url: str) -> None:
+    """Tests and the DEC-001 proof (which runs as a preview) point the API at a loopback port."""
+    for app_env in ("local", "test", "preview"):
+        assert "CLERK_API_URL" not in problems_of(app_env=app_env, clerk_api_url=url)
+    assert "CLERK_API_URL must be an https origin" in problems_of(app_env="production", clerk_api_url=url)

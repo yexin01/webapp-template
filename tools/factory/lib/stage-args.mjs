@@ -133,10 +133,11 @@ const planFiles = (plan) => [...new Set((plan?.tasks ?? []).flatMap((task) => (A
  * extension), such as `apps/web/src/orders.ts`. A span with a space, an absolute path, a URL and a path that climbs
  * out with `..` are not paths of the repository.
  */
-function pathsNamedIn(text) {
+export function pathsNamedIn(text) {
   const found = new Set();
   for (const [, span] of text.matchAll(/`([^`\n]+)`/g)) {
-    const candidate = span.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+    // the look-behind starts the trailing slashes at the first of a run only: without it, a long run is scanned once from each of its slashes
+    const candidate = span.trim().replace(/^\.\//, "").replace(/(?<!\/)\/+$/, "");
     const looksLikePath = candidate.includes("/") || /\.[A-Za-z0-9]+$/.test(candidate);
     const outside = candidate.startsWith("/") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(candidate) || candidate.split("/").includes("..");
     if (looksLikePath && !outside && !/\s/.test(candidate)) found.add(candidate);

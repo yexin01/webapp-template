@@ -5,7 +5,8 @@ import { FactoryError, UsageError, command, emit } from "../cli.mjs";
 import { loadRepoConfig, validateRepoConfig } from "../config.mjs";
 import { FrontMatterError } from "../frontmatter.mjs";
 import { parseSpec, scanIntake } from "../intake.mjs";
-import { factoryHome, safeName } from "../paths.mjs";
+import { factoryHome } from "../paths.mjs";
+import { repoNameAt } from "../repos.mjs";
 
 /** `spec` without the file's text, which the JSON output leaves out. */
 const withoutText = ({ text, ...rest }) => rest;
@@ -15,11 +16,13 @@ const count = (n, noun, plural = `${noun}s`) => `${n} ${n === 1 ? noun : plural}
 /**
  * The folder `target` stands for. A folder with a `.git` entry (a folder or a file) is a checkout, and its intake
  * folder is the one its configuration names (under the owner's checkout, a committed one wins over the data
- * directory's; see loadRepoConfig, which refuses a worktree). Any other folder is the intake folder itself.
+ * directory's, which is kept under the name the checkout is registered with; see loadRepoConfig, which refuses a
+ * worktree). Any other folder is the intake folder itself.
  */
 function intakeFolder(target, env) {
   if (!existsSync(path.join(target, ".git"))) return target;
-  const { config } = loadRepoConfig({ home: factoryHome(env), name: safeName(path.basename(target)), root: target });
+  const home = factoryHome(env);
+  const { config } = loadRepoConfig({ home, name: repoNameAt(home, target), root: target });
   // Loading does not validate, and this setting decides which folder is read: it must stay inside the checkout.
   const bad = validateRepoConfig(config).filter((problem) => /^(config|stages|stages\.intake):/.test(problem));
   if (bad.length > 0) {

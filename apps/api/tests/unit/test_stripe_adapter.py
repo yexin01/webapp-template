@@ -649,13 +649,30 @@ def _listing(*configs: dict[str, Any]) -> dict[str, Any]:
     return {"object": "list", "url": "/v1/billing_portal/configurations", "has_more": False, "data": list(configs)}
 
 
+def _as_stripe_answers(request: Recorded, *configs: dict[str, Any]) -> tuple[int, Any]:
+    """The listing as Stripe sends it: the products of subscription_update are left out unless the request asks to
+    expand them (https://docs.stripe.com/api/customer_portal/configurations/object)."""
+    query = parse_qs(urlsplit(request.path).query)
+    expanded = [value for key, values in query.items() if key.startswith("expand") for value in values]
+    if "data.features.subscription_update.products" in expanded:
+        return 200, _listing(*configs)
+    stripped = [json.loads(json.dumps(config)) for config in configs]
+    for config in stripped:
+        config["features"]["subscription_update"].pop("products", None)
+    return 200, _listing(*stripped)
+
+
 class TestPortalConfiguration:
     def test_the_default_configuration_is_read_with_nothing_written(self) -> None:
-        with stub_server(lambda req: (200, _listing(_portal()))) as stub:
+        with stub_server(lambda req: _as_stripe_answers(req, _portal())) as stub:
             portal = provider(stub.url).describe_portal()
         [request] = stub.requests
         assert (request.method, urlsplit(request.path).path) == ("GET", "/v1/billing_portal/configurations")
-        assert parse_qs(urlsplit(request.path).query) == {"is_default": ["true"], "limit": ["1"]}
+        assert parse_qs(urlsplit(request.path).query) == {
+            "is_default": ["true"],
+            "limit": ["1"],
+            "expand[0]": ["data.features.subscription_update.products"],
+        }
         assert portal == PortalConfiguration(
             active=True,
             payment_method_update=True,

@@ -179,4 +179,4 @@ class SitePages:
     url: str
     source: PageSource
     pages: tuple[str, ...]
-    truncated: bool  # the site names more pages than are listed
+    truncated: bool  # there may be more: the site names more than are listed, or not all of it was read
