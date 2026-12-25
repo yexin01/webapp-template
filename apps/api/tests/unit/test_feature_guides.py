@@ -23,19 +23,30 @@ a global of the web test setup.
 from __future__ import annotations
 
 import json
+import os
 import re
 import stat
 import subprocess
 import textwrap
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from tests.feature_guides import block_of, check, parse, unlisted
+from tests.feature_guides import (
+    block_of,
+    check,
+    no_checkout,
+    parse,
+    source_files,
+    unlisted,
+)
 
 REPO = Path(__file__).resolve().parents[4]
 GUIDES = REPO / "docs" / "features"
+# GUIDES holds no folder, so the search for pages below it finds its own alone.
+PAGES = sorted(page.name for page in source_files(GUIDES, "*.md"))
 
 # Pages of docs/features/ that give no block, each with why. A page that has a block is not listed here, and a name
 # whose page is not there (a pack that was removed, or is not merged yet) is nothing to check.
@@ -46,7 +57,7 @@ WITHOUT_BLOCK = {
 }
 
 
-@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md")))
+@pytest.mark.parametrize("guide", PAGES)
 def test_what_a_guide_says_to_copy_is_whole(guide: str) -> None:
     assert check(REPO, guide, WITHOUT_BLOCK) == []
 
@@ -65,9 +76,11 @@ def pack_files() -> dict[str, list[str]]:
     return found
 
 
-@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md") if page.name not in WITHOUT_BLOCK))
+@pytest.mark.parametrize("guide", [page for page in PAGES if page not in WITHOUT_BLOCK])
 def test_every_module_and_test_of_the_pack_is_listed_or_named(guide: str) -> None:
     """A test dropped from a list, or a module that is run or loaded by its name alone, is noticed."""
+    if reason := no_checkout(REPO):
+        pytest.skip(reason)
     owned = pack_files()[guide.removesuffix(".md")]
     assert unlisted(REPO, guide, owned) == []
 
@@ -92,7 +105,7 @@ TEMPLATE_LINES = re.compile(
 )
 
 
-@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md") if page.name not in TEMPLATE_PAGES))
+@pytest.mark.parametrize("guide", [page for page in PAGES if page not in TEMPLATE_PAGES])
 def test_a_guide_in_an_initialized_app_names_nothing_that_the_app_lacks(guide: str) -> None:
     """``TEMPLATE_PAGES`` go with the template; in every other page, what only the template has stands on lines marked
     ``pack:template``, which ``init-template`` removes."""
@@ -100,7 +113,7 @@ def test_a_guide_in_an_initialized_app_names_nothing_that_the_app_lacks(guide: s
     assert [line[:100] for line in kept.splitlines() if any(said in line for said in TEMPLATE_ONLY)] == []
 
 
-@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md") if page.name not in WITHOUT_BLOCK))
+@pytest.mark.parametrize("guide", [page for page in PAGES if page not in WITHOUT_BLOCK])
 def test_a_guide_says_that_the_routes_one_writes_answer_the_refusals(guide: str) -> None:
     """A feature refuses by raising ``DomainError``: routes that do not answer it say 500 to every refusal."""
     rows = [line for line in (GUIDES / guide).read_text(encoding="utf-8").splitlines() if line.startswith("|")]
@@ -169,6 +182,37 @@ def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_p
     ):
         for path in own[heading]:
             assert (root / path.removeprefix(part)).is_file(), path
+
+
+# -- A tree that is not a checkout ----------------------------------------------------------------------------------
+
+
+def test_which_files_a_pack_owns_is_asked_of_git_only_where_git_can_say(tmp_path: Path) -> None:
+    """A tree unpacked from an archive has no repository, and one unpacked inside another has one that tracks nothing
+    of it: the check of what each pack owns is skipped there with that reason, not failed by git's."""
+    unpacked, parent = tmp_path / "unpacked", tmp_path / "parent"
+    for folder in (unpacked, parent / "unpacked"):
+        folder.mkdir(parents=True)
+        (folder / "a.py").write_text("", encoding="utf-8")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    run = partial(subprocess.run, check=True, capture_output=True, env=env)
+    run(["git", "init", "--quiet"], cwd=parent)
+
+    with patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(tmp_path)}):
+        assert "git" in (no_checkout(unpacked) or "")
+        assert "git" in (no_checkout(parent / "unpacked") or "")
+        run(["git", "init", "--quiet"], cwd=unpacked)
+        run(["git", "add", "--all"], cwd=unpacked)
+        assert no_checkout(unpacked) is None
+
+
+def test_a_hidden_file_is_no_guide_and_no_module(tmp_path: Path) -> None:
+    """On a volume that keeps no extended attributes, a Mac writes ``._name`` beside each file it writes."""
+    for name in ("pack.md", "._pack.md", "routes.py", "._routes.py"):
+        (tmp_path / name).write_bytes(b"\x00\x05\x16\x07" if name.startswith(".") else b"")
+
+    assert [path.name for path in source_files(tmp_path, "*.md")] == ["pack.md"]
+    assert [path.name for path in source_files(tmp_path, "*.py")] == ["routes.py"]
 
 
 def tree(root: Path, block: str, files: dict[str, str], guide: str = "pack.md") -> Path:
