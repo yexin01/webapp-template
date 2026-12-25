@@ -24,6 +24,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.kernel.infrastructure.db import REQUEST_THREADS
 
+# Where a key or a caller's words may be sent, for the settings that name a provider's address: a settings file may
+# import this module and no other of the infrastructure's.
+from app.kernel.infrastructure.provider_address import is_this_machine as is_this_machine
+from app.kernel.infrastructure.provider_address import may_be_sent as may_be_sent
+from app.kernel.infrastructure.provider_address import scheme_and_host as scheme_and_host
+
 # Both pools together leave request threads for threads waiting for a connection and
 # for bounded blocking work, such as a module's calls to its provider.
 POOLS_MAX_TOTAL = REQUEST_THREADS - 10

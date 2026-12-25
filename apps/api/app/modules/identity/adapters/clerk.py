@@ -16,7 +16,6 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeGuard
-from urllib.parse import urlsplit
 
 import httpx
 import jwt
@@ -31,6 +30,7 @@ from app.kernel.errors import (
     ProviderRejectedError,
     WebhookSignatureError,
 )
+from app.kernel.infrastructure.provider_address import trust_env_for
 from app.kernel.tenancy import VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership, is_valid_external_user_id, role_from_external
 from app.modules.identity.ports import (
@@ -492,7 +492,7 @@ class ClerkMembershipDirectory:
             headers={"Authorization": f"Bearer {secret_key}"},
             timeout=timeout_seconds,
             transport=transport,
-            trust_env=urlsplit(api_url).scheme == "https",
+            trust_env=trust_env_for(api_url),
         )
         self._clock = clock
         self._unavailable_until = float("-inf")

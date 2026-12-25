@@ -210,6 +210,8 @@ files:
   apps/api/app/kernel/events.py
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
@@ -233,6 +235,7 @@ tests:
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
   apps/api/tests/unit/test_rerank_adapters.py
   apps/api/tests/unit/test_rerank_domain.py
   apps/api/tests/unit/test_rerank_service.py
@@ -250,7 +253,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/rerank/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `rerank_mode` (`mock`, `sandbox`, `live`, `disabled`), `rerank_provider`, `rerank_api_key: SecretStr \| None`, `rerank_model`, `rerank_base_url`, the timeout, the cut and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, without a key in `sandbox` or `live` (a server of your own may have none) and without the address of such a server. Refuse a key that is not printable ASCII without spaces (it goes into a header, and the error would quote it) and an address for which `may_be_sent(url)` of `adapters/http.py` says no |
+| `modules/rerank/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `rerank_mode` (`mock`, `sandbox`, `live`, `disabled`), `rerank_provider`, `rerank_api_key: SecretStr \| None`, `rerank_model`, `rerank_base_url`, the timeout, the cut and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, without a key in `sandbox` or `live` (a server of your own may have none) and without the address of such a server. Refuse a key that is not printable ASCII without spaces (it goes into a header, and the error would quote it) and an address for which `may_be_sent(url, plain_http=…)` of `kernel/infrastructure/provider_address.py` says no (`plain_http` true in local and test only) |
 | `modules/rerank/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `reranker = CohereReranker(api_key=key, model="rerank-v5.0-pro", timeout_seconds=10.0)` (or `VoyageReranker`, `JinaReranker`, `CompatibleReranker(base_url=…, api_key=None, model="", timeout_seconds=10.0)`, `MockReranker()`, `None` for `disabled`), then `RerankService(reranker, limiter, max_document_characters=4000, calls_per_user_per_minute=60, calls_per_user_per_day=2000, calls_global_per_day=20000, max_concurrent_calls=4)`. Call `reranker.close()` at shutdown (`MockReranker` and `None` have none) |
 | `modules/rerank/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and `await OwnThreads(4).run(lambda: service.rerank(ctx, body.query, body.documents, body.top_n))`. `rerank` checks and cleans what it is given itself; the checks of the request model make a refusal a `422` that names the field |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |

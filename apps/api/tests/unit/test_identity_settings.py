@@ -208,6 +208,8 @@ def test_only_the_placeholder_host_is_refused_on_a_preview() -> None:
         "https://api.clerk.com/v1",  # every path then has /v1 twice: each read answers 404
         "https://api.clerk.com?x=1",
         "https://CANARY:secret@api.clerk.com",
+        "http://[::ffff:127.0.0.1]:9",  # an IPv4 address written as an IPv6 one: some releases call it loopback
+        "https://10.0.0.256",  # no address, though it has the shape of one
     ],
 )
 @pytest.mark.parametrize("app_env", ["local", "test", "preview", "production"])

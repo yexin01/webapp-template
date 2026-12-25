@@ -208,6 +208,7 @@ files:
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
   apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
   apps/api/app/kernel/infrastructure/tenant_sql.py
   apps/api/app/kernel/jobs.py
   apps/api/app/kernel/notices.py
@@ -252,6 +253,7 @@ tests:
   apps/api/tests/unit/test_files_probe.py
   apps/api/tests/unit/test_files_s3.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
   apps/api/tests/unit/test_text.py
 packages:
   anyio
@@ -274,7 +276,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/files/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without the endpoint, bucket and keys in `sandbox` or `live`. Refuse a `FILES_S3_ENDPOINT` that is not `https` (`http` only to `localhost`, `127.0.0.1` or `::1`) or holds credentials, a query or a fragment: the files and their signed addresses would cross the network in the clear. Refuse a bucket, region or key ID with a slash or a space: each is part of an address |
+| `modules/files/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without the endpoint, bucket and keys in `sandbox` or `live`. Refuse a `FILES_S3_ENDPOINT` that is not `https` (`http` only to this machine: `localhost`, `127.0.0.0/8` or `::1`) or holds credentials, a query or a fragment: the files and their signed addresses would cross the network in the clear. Refuse a bucket, region or key ID with a slash or a space: each is part of an address |
 | `modules/files/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps`, `API_PREFIX` | `store = S3FileStore(endpoint=…, region=…, bucket=…, access_key_id=…, secret_access_key=…, clock=clock)` (`LocalFileStore(directory=…, public_url=…, clock=clock)` for `mock`, with `public_url` the address the browser reaches its route at; `DisabledFileStore()` for `disabled`, and then `available=False` to `FileService`), then `FileService(tx, store, ChildProcessExtractor(timeout_seconds=…), limiter, clock, FileLimits(…), NoopNotifier(kinds))`. `NoopNotifier`, of `app/kernel/notices.py`, tells nobody; it takes `kinds = NoticeKinds()` with `kinds.register([FILE_FAILED_NOTICE])`. Hand in your own `notify(Notice)` instead to tell an uploader of a file that cannot be read. Run `service.sweep` once a day and close the S3 store at shutdown |
 | `modules/files/routes.py` | `AuthDeps`, `errors`, the idempotency dependencies, the page cursors, `request_context`, FastAPI and `anyio` | Your router. A completion waits for the store, so run it on `OwnThreads`, as `build_completion_router` does. For `mock` the router also takes the upload, up to `FILES_MAX_BYTES`, and serves the download: the `PUT` and the `GET` on the address `LocalFileStore` signs |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |

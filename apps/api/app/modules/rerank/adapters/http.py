@@ -17,9 +17,8 @@ of failure. An adapter only says how its provider words a request, an answer and
 - **The answer** (RRK-04) is read up to ``MAX_RESPONSE_BYTES``, never unpacked, and must be an order of the documents
   that were sent (``domain.checked``): otherwise it is the provider's failure.
 - **The address** is ``https``, or ``http`` to this machine: the key, the query and the documents are never sent in
-  the clear over a network. Which host is this machine is decided here and not by the interpreter (``may_be_sent``),
-  and the environment's proxy is never asked to carry an ``http`` call there. No redirect is followed: it would carry
-  them to another host.
+  the clear over a network (``kernel.infrastructure.provider_address``), and the environment's proxy is never asked
+  to carry an ``http`` call there. No redirect is followed: it would carry them to another host.
 
 Nothing here logs an address, a body or a header: they hold the key, the query and the documents (RRK-05). A log line
 names the provider, the status and the provider's short error code. An error says nothing of the provider's words.
@@ -27,7 +26,6 @@ names the provider, the status and the provider's short error code. An error say
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import random
@@ -38,7 +36,6 @@ from dataclasses import dataclass
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -49,6 +46,7 @@ from app.kernel.errors import (
     InvalidRequestError,
     ProviderRejectedError,
 )
+from app.kernel.infrastructure.provider_address import may_be_sent, trust_env_for
 from app.modules.rerank.domain import NotAnOrderError, Ranked, checked
 
 logger = logging.getLogger(__name__)
@@ -71,9 +69,6 @@ REFUSED = "The reranker refused the request. Try a shorter query or shorter docu
 PLAN_USED_UP = "The reranker's plan is used up. Try again later."
 UNAVAILABLE = "The reranker is temporarily unavailable. Try again shortly."
 _PLAN_USED_UP_WAIT_SECONDS = 3_600
-# This machine, as an address: every address of 127.0.0.0/8, and ::1 alone.
-_LOOPBACK_V4 = ipaddress.IPv4Network("127.0.0.0/8")
-_LOOPBACK_V6 = ipaddress.IPv6Address("::1")
 
 
 def equal_jitter(delay: float) -> float:
@@ -101,75 +96,6 @@ def asked_wait(headers: Mapping[str, str]) -> float | None:
         return max(date.timestamp() - time.time(), 0.0)
     except (TypeError, ValueError, OverflowError):
         return None
-
-
-def may_be_sent(url: str) -> bool:
-    """Whether a key and a caller's text may be sent to ``url``: ``https`` anywhere, ``http`` only to this machine.
-
-    The settings hold the same rule of their own (``settings.py``): they may import nothing of this package
-    (docs/architecture.md, Module anatomy). A test holds the two to the same answers.
-    """
-    found = _scheme_and_host(url)
-    if found is None:
-        return False
-    scheme, host = found
-    return scheme == "https" or (scheme == "http" and _is_this_machine(host))
-
-
-def _scheme_and_host(url: str) -> tuple[str, str] | None:
-    """The scheme and the host of ``url``, in lower case, when it is written in printable ASCII without a space, has
-    no query and no fragment, and its authority is nothing but a host and an optional port; ``None`` for any other
-    address.
-
-    The characters are checked before the address is parsed, and the authority is compared with the host and the port
-    that were read from it, so that the answer does not depend on what an interpreter makes of a malformed address:
-    ``urlsplit`` drops a tab and a line break from inside one, drops a space before it since Python 3.11.4 only, and
-    ``http://[::1].example.com`` has the host ``::1`` to Python 3.12.7 and is no address at all to 3.12.13. Here each
-    is none on every release. Credentials, a port that is no plain number and an empty port are refused the same way.
-    A name in another script is written in its ASCII form (``xn--``).
-    """
-    if not all("!" <= char <= "~" for char in url) or "?" in url or "#" in url:
-        return None
-    try:
-        parts = urlsplit(url)
-        port = parts.port  # reading it refuses a port out of range
-    except ValueError:
-        return None
-    host = parts.hostname or ""
-    written = f"[{host}]" if ":" in host else host
-    if not host or parts.netloc.lower() != (written if port is None else f"{written}:{port}"):
-        return None
-    # A host in brackets is an IPv6 address and one of four numbers an IPv4 one, or the client refuses the address
-    # when it is built. Whether a text parses as an address is the same on every release.
-    labels = host.split(".")
-    try:
-        if ":" in host:
-            ipaddress.IPv6Address(host)
-        elif len(labels) == 4 and all(label.isdigit() for label in labels):
-            ipaddress.IPv4Address(host)
-    except ValueError:
-        return None
-    return parts.scheme, host
-
-
-def _is_this_machine(host: str) -> bool:
-    """Whether ``host``, in lower case and without the brackets of an IPv6 address, is this machine.
-
-    Decided here, not by the interpreter: the name ``localhost``, an IPv4 address of ``127.0.0.0/8``, or ``::1``.
-    Nothing else: not a name that resolves to this machine, not ``localhost.`` or ``127.0.0.1.`` with a trailing dot,
-    not ``::1`` with a zone, and not an IPv4 address written as an IPv6 one (``::ffff:127.0.0.1``). Of that last form
-    ``is_loopback`` says False before Python 3.12.4 and True since, and one setting must not be taken by one
-    interpreter and refused by another.
-    """
-    if host == "localhost":
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:  # a name: what it resolves to is not asked
-        return False
-    if isinstance(address, ipaddress.IPv6Address):
-        return address == _LOOPBACK_V6
-    return address in _LOOPBACK_V4
 
 
 @dataclass(frozen=True)
@@ -250,11 +176,11 @@ class HttpReranker:
         headers = {"Accept-Encoding": "identity", "Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        # An ``http`` address is this machine's (``may_be_sent``): a proxy from the environment would carry the key,
-        # the query and the documents over the network in clear text. An ``https`` one keeps it: a proxy only tunnels
-        # those.
-        https = base_url.lower().startswith("https:")
-        self._client = httpx.Client(base_url=base_url, headers=headers, follow_redirects=False, trust_env=https)
+        # An ``http`` address is this machine's: a proxy from the environment would carry the key, the query and the
+        # documents over the network in clear text (``trust_env_for``).
+        self._client = httpx.Client(
+            base_url=base_url, headers=headers, follow_redirects=False, trust_env=trust_env_for(base_url)
+        )
 
     def close(self) -> None:
         self._client.close()

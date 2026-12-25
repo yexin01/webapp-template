@@ -3,7 +3,6 @@ model, where a call may be sent, and what the composition root closes. Nothing h
 
 from __future__ import annotations
 
-import inspect
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,14 +10,12 @@ import pytest
 
 from app.kernel.diagnostics import IntegrationKey, IntegrationMode
 from app.kernel.infrastructure.config import AppEnv, ConfigError, Mode
-from app.modules.rerank import settings as rerank_settings
 from app.modules.rerank.adapters import CohereReranker, CompatibleReranker, JinaReranker, MockReranker, VoyageReranker
-from app.modules.rerank.adapters import http as adapter_http
 from app.modules.rerank.module import RerankModule, build_rerank, describe
 from app.modules.rerank.settings import RerankSettings, rerank_problems, rerank_reservations
 from app.settings import request_thread_reservations
 from tests.conftest import make_settings
-from tests.unit.test_rerank_adapters import REFUSED_ADDRESSES, TAKEN_ADDRESSES
+from tests.unit.test_provider_address import REFUSED_ADDRESSES, TAKEN_ADDRESSES
 
 KEY = "test-key-not-a-real-one"
 OWN_SERVER = "http://127.0.0.1:7997"
@@ -180,7 +177,7 @@ def test_the_defaults_are_the_bounds_the_specification_names() -> None:
 
 class TestTheAddress:
     """RRK-01: RERANK_BASE_URL is ``https``, except to this machine while APP_ENV is local or test. The settings and
-    the adapters hold the same rule, each its own copy (a settings file imports nothing of its module)."""
+    the adapters hold the one rule of ``kernel.infrastructure.provider_address`` (tests/unit/test_provider_address.py)."""
 
     @pytest.mark.parametrize("url", REFUSED_ADDRESSES.values(), ids=REFUSED_ADDRESSES)
     @pytest.mark.parametrize("provider", ["compatible", "cohere"])
@@ -209,21 +206,6 @@ class TestTheAddress:
     def test_an_address_the_adapters_take_is_taken_at_startup(self, url: str) -> None:
         settings = make_settings(rerank_mode="sandbox", rerank_provider="compatible", rerank_base_url=url)
         build(settings).contribution.closers[0]()
-
-    @pytest.mark.parametrize("url", [*TAKEN_ADDRESSES, *REFUSED_ADDRESSES.values()])
-    def test_the_settings_and_the_adapters_read_an_address_alike(self, url: str) -> None:
-        assert rerank_settings._scheme_and_host(url) == adapter_http._scheme_and_host(url)
-        assert rerank_settings._is_provider_address(url, AppEnv.TEST) is adapter_http.may_be_sent(url)
-
-    def test_the_two_copies_of_the_rule_are_the_same_text(self) -> None:
-        """One that drifts would take at startup what the adapter refuses, or the other way round."""
-        for name in ("_scheme_and_host", "_is_this_machine"):
-            ours, theirs = getattr(rerank_settings, name), getattr(adapter_http, name)
-            assert inspect.getsource(ours) == inspect.getsource(theirs), name
-        assert (rerank_settings._LOOPBACK_V4, rerank_settings._LOOPBACK_V6) == (
-            adapter_http._LOOPBACK_V4,
-            adapter_http._LOOPBACK_V6,
-        )
 
     @pytest.mark.parametrize(
         ("app_env", "taken"),

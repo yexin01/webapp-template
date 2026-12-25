@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import base64
 import binascii
-import ipaddress
 import re
 from typing import Annotated
-from urllib.parse import urlsplit
 
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
@@ -21,6 +19,7 @@ from app.kernel.infrastructure.config import (
     VercelEnv,
     http_origin,
     is_bare_hostname,
+    may_be_sent,
     secret,
 )
 from app.kernel.infrastructure.reservations import Reservation
@@ -179,20 +178,7 @@ def _is_backend_api_address(url: str, app_env: AppEnv) -> bool:
     A stub on this machine may be plain http: tests, and the DEC-001 proof, which runs as a preview.
     """
     origin = http_origin(url)
-    if origin is None:
-        return False
-    if origin.startswith("https://"):
-        return True
-    return app_env is not AppEnv.PRODUCTION and _is_loopback(urlsplit(origin).hostname or "")
-
-
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:  # a name: what it resolves to is not asked
-        return False
+    return origin is not None and may_be_sent(origin, plain_http=app_env is not AppEnv.PRODUCTION)
 
 
 def normalize_pem(value: str) -> str:
