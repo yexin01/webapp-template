@@ -130,6 +130,12 @@ def test_the_public_values_are_those_of_the_public_flags_by_key_in_order() -> No
     assert list(values.items()) == [("projects.new_board", True), ("reports.export", True)]
 
 
+def test_a_flag_that_is_not_public_is_answered_on_the_server_and_left_out_of_the_public_values() -> None:
+    flags = service(Rules(on_for_everyone(ENGINE.key)), ENGINE, EXPORT)
+    assert flags.enabled(context(), ENGINE) is True
+    assert flags.public_values(context()) == {"reports.export": True}
+
+
 def test_with_no_public_flag_the_public_values_read_nothing() -> None:
     rules = Rules()
     assert service(rules, ENGINE).public_values(context()) == {}

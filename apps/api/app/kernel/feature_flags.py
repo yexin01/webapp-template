@@ -41,7 +41,7 @@ class Flags(Protocol):
     """Whether flags are on for the caller of a request."""
 
     def enabled(self, ctx: TenantContext, flag: FeatureFlag) -> bool:
-        """Whether ``flag`` is on for the caller ``ctx``. Ask before opening a transaction of your own."""
+        """Whether ``flag`` is on for the caller ``ctx``. Ask before opening a database block of your own."""
         ...
 
     def public_values(self, ctx: TenantContext) -> dict[str, bool]:

@@ -69,7 +69,7 @@ class Sections:
 
 In the module's `module.py`, build it with `Sections(kernel.flags)`. Give `of` the context of the request, so that the answer is the caller's.
 
-- A request reads the rules once for its caller, however much it asks. Ask before you open a transaction of your own: the first question of a request reads in a transaction of its own, and inside yours, in a module's route, that fails.
+- A request reads the rules once for its caller, however much it asks. Ask before you open a database block of your own (`as_tenant`): the first question of a request reads in a block of its own, and in a module's route a block inside another fails.
 - A job or an event handler has no request: build the context from the IDs you stored with the work, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`), and ask as above.
 
 ### 3. Close a route
@@ -319,7 +319,7 @@ Tests are under `apps/api/tests/`. Those marked "web" are in `apps/web/src/featu
 
 - **A flag of another module:** the steps above, with the module's own name in the key.
 - **A subject of your own** (a role, say): a column in a new migration with its row-level security, its place in `resolve`, and an option of the command. See first whether it is [not a flag](#what-a-flag-is-not).
-- **A page for operators:** `FlagService.set_rule` and `clear_rule` make the two changes and write their audit entries. Put them behind a check of your own that only operators pass.
+- **A page for operators:** `FlagService.set_rule` and `clear_rule` make the two changes and write their audit entries, which name no user: for a page, name the person in `_audit` (`service.py`). Put its routes behind a check of your own that only operators pass.
 
 ## Limits and cost
 

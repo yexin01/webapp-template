@@ -366,7 +366,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A share counts users, not organizations: two members of one organization can get different answers from it. A rule for the organization gives them the same answer, unless a member has a rule of their own.
 - A flag answers for a signed-in caller only: the port takes the caller's context and the web app asks nothing while signed out, so a public page cannot be gated by one.
 - A web page keeps the values it read until it is loaded again, or the signed-in user or the organization changes. A route closed by the flag follows a changed rule from the next request.
-- In a module's route, ask a flag before opening a transaction of your own: the first question of a request reads the rules in a transaction of its own, which fails inside another.
+- In a module's route, ask a flag before opening a database block of your own: the first question of a request reads the rules in a block of its own, which fails inside another.
 - Not run: a browser signed in against Clerk, and a deployment. The page and the gate were checked with component tests in jsdom, with axe on the page's states.
 
 <!-- pack:feature-flags:end -->

@@ -36,13 +36,13 @@ from app.kernel.infrastructure.config import (
 from app.kernel.infrastructure.db import DATABASE_UNAVAILABLE
 from app.settings import load_settings
 
-_NOT_LOCAL = "The database is not local. Re-run with --allow-remote only with explicit owner authorization."
-
 
 def _database_url(args: argparse.Namespace) -> str:
     url = load_migration_database_url()
     if not migrations.is_local_database(url) and not getattr(args, "allow_remote", False):
-        raise migrations.UnsafeTargetError(_NOT_LOCAL)
+        raise migrations.UnsafeTargetError(
+            "The database is not local. Re-run with --allow-remote only with explicit owner authorization."
+        )
     return url
 
 
@@ -205,7 +205,9 @@ def cmd_flags(args: argparse.Namespace) -> int:
     from app.modules.feature_flags.domain import change_line, listing_lines
 
     if not migrations.is_local_database(load_database_url()) and not args.allow_remote:
-        raise migrations.UnsafeTargetError(_NOT_LOCAL)
+        raise migrations.UnsafeTargetError(
+            "The database is not local. Re-run with --allow-remote only with explicit owner authorization."
+        )
     container = bootstrap()
     try:
         service = container.feature_flags.service
