@@ -21,6 +21,7 @@ from app.kernel.errors import (
     NotConfiguredError,
     ProviderRejectedError,
 )
+from app.kernel.http import request_scope
 from app.kernel.tenancy import Role
 from app.modules.files.adapters.extractor import ChildProcessExtractor
 from app.modules.files.api import FileCode, FileFailed
@@ -928,6 +929,9 @@ def test_the_job_takes_on_no_more_than_it_has_not_finished(
 ) -> None:
     """What the job has not reached keeps its vectors: they are what a search finds if the model is changed back."""
     monkeypatch.setattr(ingestion, "_PER_RUN", 3)
+    # One event at a time: a budget is looked at before a call and counted after it, so events handled side by side
+    # could each get the day's one call, and then nothing would be left unfinished.
+    monkeypatch.setattr(request_scope, "SLOW_PLACES", 1)
     h, _ = another_model_and_a_budget_of_one_call_a_day(make_harness, 7)
 
     a_day_passes(h)
