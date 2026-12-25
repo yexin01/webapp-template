@@ -70,6 +70,11 @@ def extract(data: bytes, declared_type: str) -> Extraction:
         elif data.startswith(_ZIP):
             detected = "application/zip"
             archive = Archive(data)
+            office = next(((kind, read) for name, kind, read in _OFFICE if name in archive.names), None)
+            # Whatever the archive says it is: an entry that names another kind would otherwise let Office macros in.
+            if any(name.lower().endswith("vbaproject.bin") for name in archive.names):
+                detected = office[0] if office else detected
+                raise UnreadableError(FileCode.MACROS)
             kind = _named_kind(archive)
             if kind == EPUB:
                 detected = EPUB
@@ -77,13 +82,10 @@ def extract(data: bytes, declared_type: str) -> Extraction:
             elif kind in _OPENDOCUMENT:
                 detected = kind
                 read_opendocument(archive, kind, parts)
+            elif office is None:
+                raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
             else:
-                found = next(((kind, read) for name, kind, read in _OFFICE if name in archive.names), None)
-                if found is None:
-                    raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
-                detected, read = found
-                if any(name.lower().endswith("vbaproject.bin") for name in archive.names):
-                    raise UnreadableError(FileCode.MACROS)
+                detected, read = office
                 read(archive, parts)
         elif data.removeprefix(codecs.BOM_UTF8).startswith(b"{\\rtf"):
             detected = RTF

@@ -58,7 +58,7 @@ def read_epub(archive: Archive, parts: Parts) -> None:
             raise UnreadableError(FileCode.ENCRYPTED)
     number = 0
     for path in documents:
-        text, heading = html_text(_document_text(archive, path))
+        text, heading = html_text(_document_text(archive, path), title=False, xhtml=True)
         if shows_something(text):
             number += 1
             parts.add(heading or f"Chapter {number}", text)

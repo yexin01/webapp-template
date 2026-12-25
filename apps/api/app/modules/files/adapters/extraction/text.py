@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import re
+from html import escape
 from html.parser import HTMLParser
 
 from app.kernel.text import one_line
@@ -18,6 +19,9 @@ _MARKS = (  # UTF-32 before UTF-16: its mark begins with UTF-16's
     (codecs.BOM_UTF16_BE, "utf-16"),
 )
 _CHARSET = re.compile(rb"<meta[^>]{0,200}?charset\s*=\s*[\"']?\s*([A-Za-z0-9._-]{1,40})", re.IGNORECASE)
+# Codecs that decode no charset: they would turn plain bytes into other text, and two of them take as long as the square
+# of the input.
+_NOT_CHARSETS = frozenset({"idna", "punycode", "raw-unicode-escape", "undefined", "unicode-escape"})
 # What a declared type says about text, once the bytes say it is text.
 _FLAVOURS = {
     "text/csv": "text/csv",
@@ -29,6 +33,8 @@ _FLAVOURS = {
 }
 _PIECE = 1 << 20
 _SKIPPED = frozenset({"script", "style", "template"})
+_READINGS = frozenset({"rt", "rp"})  # the reading written over a word of XHTML (ruby), and its brackets
+_CDATA = "<![CDATA["
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _BLOCKS = frozenset(
     [
@@ -85,13 +91,47 @@ def read_text(data: bytes, declared_type: str, parts: Parts) -> str:
     return _FLAVOURS.get(declared_type, "text/plain")
 
 
-def html_text(text: str) -> tuple[str, str]:
+def html_text(text: str, *, title: bool = True, xhtml: bool = False) -> tuple[str, str]:
     """The visible text of a page, and the words of its first heading ("" when it has none): HTML files, the chapters
-    of an EPUB and the bodies of an email are read by it."""
-    reader = _Html()
-    reader.feed(text)
+    of an EPUB and the bodies of an email are read by it. ``title`` says whether the page's ``<title>`` is among its
+    words. ``xhtml`` reads the page as the XHTML an EPUB holds: CDATA sections as their text, a prefixed name as its
+    local name, and the readings written over words (ruby) left out."""
+    reader = _Html(title=title, xhtml=xhtml)
+    reader.feed(_unwrapped_cdata(text) if xhtml else text)
     reader.close()
     return "\n".join(reader.lines), reader.heading
+
+
+def _unwrapped_cdata(text: str) -> str:
+    """``text`` with each CDATA section written as the text it holds, which a parser of HTML does not read. A comment
+    holds no section. One pass: each search starts where the last one ended, and the first that finds no end stops."""
+    pieces: list[str] = []
+    copied = position = 0  # how far the text is in ``pieces``, and how far it has been looked at
+    while (start := text.find("<!", position)) >= 0:
+        if text.startswith("<!--", start):
+            if (end := text.find("-->", start + 4)) < 0:
+                break
+            position = end + 3
+        elif text.startswith(_CDATA, start):
+            if (end := text.find("]]>", start + len(_CDATA))) < 0:
+                break
+            pieces += (text[copied:start], escape(text[start + len(_CDATA) : end], quote=False))
+            copied = position = end + 3
+        else:
+            position = start + 2
+    if not pieces:
+        return text  # no section: the text itself, which may be large, is not copied
+    pieces.append(text[copied:])
+    return "".join(pieces)
+
+
+def charset_codec(name: str) -> str | None:
+    """The codec that reads the charset called ``name``: None where there is none, and for one that is no charset."""
+    try:
+        codec = codecs.lookup(name).name
+    except (LookupError, ValueError):
+        return None
+    return None if codec in _NOT_CHARSETS else codec
 
 
 def decode_text(data: bytes) -> str:
@@ -135,9 +175,9 @@ def decode_otherwise(data: bytes) -> str:
     """Not all UTF-8: as an HTML page declares; as UTF-8 with the bad bytes marked, if more of it reads as UTF-8 than
     does not (a stray byte, a character cut off at the end); else as Windows-1252, which most of what is left is."""
     declared = _CHARSET.search(data[:4096])
-    if declared:
+    if declared and (codec := charset_codec(declared.group(1).decode())):
         try:
-            return data.decode(declared.group(1).decode())
+            return data.decode(codec)
         except (LookupError, UnicodeDecodeError, ValueError):
             pass
     return data.decode("utf-8" if _mostly_utf8(data) else "cp1252", errors="replace")
@@ -157,9 +197,10 @@ def _mostly_utf8(data: bytes) -> bool:
 
 
 class _Html(HTMLParser):
-    """The visible text of a page: a line per block, a tab between table cells, preformatted text kept."""
+    """The visible text of a page: a line per block, a tab between table cells, preformatted text kept. ``title`` and
+    ``xhtml`` are those of ``html_text``."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, title: bool, xhtml: bool) -> None:
         super().__init__(convert_charrefs=True)
         self.lines: list[str] = []
         self._line: list[str] = []
@@ -168,32 +209,58 @@ class _Html(HTMLParser):
         self._preformatted = 0
         self.heading = ""  # the first heading that shows something
         self._heading: list[str] | None = None  # the words of the one being read
+        self._titled, self._xhtml = title, xhtml
+        self._title: list[str] | None = None  # the words of a title that is left out, until it ends
+        self._reading = False  # within the reading over a word, which ends with its ruby or its block at the latest
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._xhtml:
+            tag = tag.rpartition(":")[2]
+            if tag in _READINGS:
+                self._reading = True
+                return
+        if tag == "title" and not self._titled:
+            self._title = []
+            return
+        if tag == "body":
+            self._title = None  # a title that was never ended ends here
         if tag in _SKIPPED:
             self._skipped += 1
         elif tag in ("td", "th"):
             if self._has_text:
                 self._line.append("\t")
         elif tag in _BLOCKS:
+            self._reading = False
             self._flush()
             self._preformatted += tag == "pre"
         if tag in _HEADINGS and not self.heading and not self._skipped:
             self._heading = []
 
     def handle_endtag(self, tag: str) -> None:
+        if self._xhtml:
+            tag = tag.rpartition(":")[2]
+            if tag in _READINGS or tag == "ruby":
+                self._reading = False
+                return
+        if tag == "title" and not self._titled:
+            self._title = None
+            return
         if tag in _SKIPPED:
             self._skipped = max(self._skipped - 1, 0)
         elif tag == "pre" and self._preformatted:
             self._flush()
             self._preformatted -= 1
         elif tag in _BLOCKS:
+            self._reading = False
             self._flush()
         if tag in _HEADINGS and self._heading is not None:
             self.heading, self._heading = one_line("".join(self._heading), MAX_LABEL_CHARACTERS), None
 
     def handle_data(self, data: str) -> None:
-        if self._skipped:
+        if self._skipped or self._reading:
+            return
+        if self._title is not None:
+            self._title.append(data)
             return
         if self._heading is not None:
             self._heading.append(data)
@@ -210,6 +277,9 @@ class _Html(HTMLParser):
 
     def close(self) -> None:
         super().close()
+        if self._title:  # it never ended: what it held may be the page's words, so it is read after all
+            words, self._title = "".join(self._title), None
+            self.handle_data(words)
         self._flush()
 
     def _append(self, piece: str) -> None:

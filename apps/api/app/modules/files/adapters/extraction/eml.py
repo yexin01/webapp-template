@@ -18,7 +18,7 @@ from typing import Any
 
 from app.kernel.text import one_line, shows_something
 from app.modules.files.adapters.extraction.common import MAX_LABEL_CHARACTERS, Parts, UnreadableError
-from app.modules.files.adapters.extraction.text import decode_otherwise, html_text
+from app.modules.files.adapters.extraction.text import charset_codec, decode_otherwise, html_text
 from app.modules.files.domain import FileCode
 
 _MAX_LINES = 2_000_000  # the parser keeps a text's lines apart while it reads, at a cost per line
@@ -33,9 +33,6 @@ _TEXT_TYPES = ("text/plain", "text/html")
 _ENCLOSED = ("message/rfc822", "message/global")
 _PKCS7 = ("application/pkcs7-mime", "application/x-pkcs7-mime")
 _SEALED = ("enveloped-data", "authenveloped-data")  # the kinds of PKCS #7 that only a key opens
-# Codecs that decode no charset: they would turn plain bytes into other text, and two of them take as long as the square
-# of the input.
-_NOT_CHARSETS = frozenset({"idna", "punycode", "raw-unicode-escape", "undefined", "unicode-escape"})
 _ENCODED_WORD = re.compile(r"=\?([^?\s]{1,75}+)\?([bBqQ])\?([^?\s]*+)\?=")
 
 
@@ -46,7 +43,8 @@ class _AsWritten(Compat32):
     def header_source_parse(self, sourcelines: list[str]) -> tuple[str, str]:
         name, value = super().header_source_parse(sourcelines)
         limit = _MAX_CONTENT_HEADER if name.lower().startswith("content-") else _MAX_HEADER
-        return name, value[:limit]
+        # Without the white space around it: older 3.12 releases read "base64 " as no transfer encoding.
+        return name, value.strip(" \t\r\n")[:limit]
 
     def header_fetch_parse(self, name: str, value: str) -> str:
         return value
@@ -62,6 +60,14 @@ class _Part(Message):
         if payload.depth > _MAX_DEPTH:
             raise UnreadableError(FileCode.TOO_LARGE)
         super().attach(payload)
+
+    def get_param(self, param: str, failobj: Any = None, header: str = "content-type", unquote: bool = True) -> Any:
+        """As the library reads a parameter, ``failobj`` for one it cannot: a file that writes one in both forms of
+        RFC 2231 (``filename*=`` and ``filename*0=``) stops the library with a ``TypeError``."""
+        try:
+            return super().get_param(param, failobj, header, unquote)
+        except TypeError:
+            return failobj
 
 
 def _parse(data: bytes) -> Message:
@@ -91,12 +97,9 @@ class _Charsets:
         if charset not in self._codecs:
             if len(self._codecs) > _MAX_CHARSETS:
                 return None
-            try:
-                self._codecs[charset] = codecs.lookup(charset).name
-            except (LookupError, ValueError):
-                self._codecs[charset] = None
+            self._codecs[charset] = charset_codec(charset)
         codec = self._codecs[charset]
-        if codec is None or codec in _NOT_CHARSETS:
+        if codec is None:
             return None
         try:
             return data.decode(codec)
@@ -183,7 +186,7 @@ def _bodies(part: Message, content: _Content, *, root: bool = False, related: bo
     # A multipart whose boundary the file never writes is read as the text it is.
     if (kind in _TEXT_TYPES or part.get_content_maintype() == "multipart") and disposition != "attachment":
         text = _body_text(part, content.charsets)
-        form, text = ("html", html_text(text)[0]) if kind == "text/html" else ("plain", text)
+        form, text = ("html", html_text(text, title=False)[0]) if kind == "text/html" else ("plain", text)
         return [(form, text)] if shows_something(text) else []  # looked at here only, however deep the part lies
     if not (related and part.get("content-id") and disposition != "attachment"):  # not a picture the body shows
         content.attach(part)

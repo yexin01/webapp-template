@@ -7,14 +7,18 @@ import codecs
 
 import pytest
 
+from app.kernel.errors import InvalidRequestError
 from app.modules.files.adapters.extraction import common, extract
-from app.modules.files.domain import EMAIL, EPUB, ODP, ODS, ODT, RTF, Extraction, FileCode
+from app.modules.files.adapters.extraction import text as text_module
+from app.modules.files.adapters.extraction.eml import _AsWritten
+from app.modules.files.domain import EMAIL, EPUB, ODP, ODS, ODT, RTF, Extraction, FileCode, declared_media_type
 from tests.cpu_budget import within
 from tests.files_documents import (
     ADOBE_OBFUSCATION,
     AES_ENCRYPTION,
     EPUB_MIMETYPE,
     IDPF_OBFUSCATION,
+    ODF_MIMETYPE,
     OPF,
     archive,
     attached,
@@ -73,6 +77,46 @@ def test_a_chapter_is_read_as_an_html_file_is() -> None:
     assert ready(read_book(epub([("c.xhtml", chapter(body))]))) == {"T": "T\na\tb"}
 
 
+def test_the_title_of_a_document_of_a_book_is_no_part_of_its_words() -> None:
+    # XHTML asks for a <title>, so almost every document of a book has one: a cover that is only a picture has no words.
+    cover = xhtml('<p><img src="cover.png" alt="The cover"/></p>', title="Cover")
+    one = xhtml("<p>It began.</p><svg><title>A drawing</title></svg>", title="A Book")
+    assert read_book(epub([("cover.xhtml", cover), ("one.xhtml", one)])).parts == (("Chapter 1", "It began."),)
+    pictures = [(f"p{n}.xhtml", xhtml('<p><img src="a.png"/></p>', title="A Picture Book")) for n in range(3)]
+    refused(read_book(epub(pictures)), FileCode.NO_TEXT)
+
+
+@pytest.mark.parametrize(
+    ("body", "text"),
+    [
+        ("<p><![CDATA[a < b & c]]></p>", "a < b & c"),
+        ("<p>x<![CDATA[]]>y</p>", "xy"),
+        ("<!-- <![CDATA[ --><p>shown</p><!-- ]]> -->", "shown"),  # a comment holds no CDATA
+        ("<h:p>one</h:p><h:p>two</h:p>", "one\ntwo"),
+        ("<h:table><h:tr><h:td>a</h:td><h:td>b</h:td></h:tr></h:table><h:script>c()</h:script>", "a\tb"),
+        ("<p><ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp>字<rp>(</rp><rt><span>じ</span></rt></ruby>です</p>", "漢字です"),
+        ("<p><ruby>漢<rt>かん</ruby>字</p>", "漢字"),  # a reading that is never closed ends with its ruby,
+        ("<p><ruby>漢<rt>かん</p><p>more</p>", "漢\nmore"),  # or with its block
+    ],
+    ids=["cdata", "empty cdata", "cdata in a comment", "prefixes", "a prefixed table", "ruby", "open rt", "open block"],
+)
+def test_a_chapter_is_read_as_the_xhtml_it_is(body: str, text: str) -> None:
+    assert ready(read_book(epub([("a.xhtml", chapter(body))]))) == {"Chapter 1": text}
+
+
+def test_a_heading_of_a_book_is_read_without_the_readings_over_it() -> None:
+    body = "<h:h1><ruby>漢<rt>かん</rt></ruby>字</h:h1><p>x</p>"
+    assert ready(read_book(epub([("a.xhtml", chapter(body))]))) == {"漢字": "漢字\nx"}
+
+
+def test_cdata_is_taken_out_of_its_sections_in_one_pass() -> None:
+    # Unfinished sections and comments are looked at once: the pass is the reader's own, whatever the parser does.
+    for hostile in [piece * 300_000 for piece in ("<![CDATA[", "<!--", "<!")]:
+        assert within(2, lambda hostile=hostile: text_module._unwrapped_cdata(hostile)) == hostile
+    sections = "<![CDATA[x]]>" * 90_000
+    assert within(5, lambda: ready(read_book(epub([("a.xhtml", chapter(sections))])))) == {"Chapter 1": "x" * 90_000}
+
+
 def test_chapters_are_numbered_as_they_give_text() -> None:
     cover = chapter('<p><img src="cover.png" alt="The cover"/></p>')
     data = epub([("cover.xhtml", cover), ("one.xhtml", chapter("<p>one</p>")), ("two.xhtml", chapter("<p>two</p>"))])
@@ -92,7 +136,10 @@ def test_a_part_of_a_book_that_the_spine_marks_as_auxiliary_is_read_too() -> Non
     assert [text for _, text in read_book(data).parts] == ["main", "a note"]
 
 
-def test_a_picture_in_the_spine_is_skipped_and_a_fallback_is_followed() -> None:
+@pytest.mark.parametrize(
+    "spine", [["svg", "odd"], ["svg", "odd", "plain"]], ids=["only through the fallback", "and on its own"]
+)
+def test_a_picture_in_the_spine_is_skipped_and_a_fallback_is_followed(spine: list[str]) -> None:
     svg = "<svg xmlns='http://www.w3.org/2000/svg'><text>drawn words</text></svg>"
     package = package_xml(
         [
@@ -100,12 +147,12 @@ def test_a_picture_in_the_spine_is_skipped_and_a_fallback_is_followed() -> None:
             ("odd", "page.xyz", "application/x-made-up"),
             ("plain", "page.xhtml", "application/xhtml+xml"),
         ],
-        ["svg", "odd", "plain"],
+        spine,
     ).replace('<item id="odd"', '<item fallback="plain" id="odd"')
     data = epub(
         [], extra={"OEBPS/content.opf": package, "OEBPS/page.svg": svg, "OEBPS/page.xhtml": chapter("<p>x</p>")}
     )
-    # The fallback of the odd item is the last item of the spine, so that document is read once.
+    # A document that the spine reaches twice, through the fallback and on its own, is read once.
     assert [text for _, text in read_book(data).parts] == ["x"]
 
 
@@ -305,6 +352,44 @@ def test_a_zip_of_another_mimetype_is_read_as_the_office_document_it_holds() -> 
     data = archive({"mimetype": "application/zip", "ppt/presentation.xml": "<p/>"})
     result = extract(data, "application/zip")
     assert result.detected_type == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+_MACROS_IN_WORD = {"word/document.xml": "<w/>", "word/vbaProject.bin": b"x"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        odt(text_p("harmless words"), extra=_MACROS_IN_WORD),
+        epub([("a.xhtml", chapter("<p>harmless words</p>"))], extra=_MACROS_IN_WORD),
+        archive({"mimetype": "application/zip", "xl/workbook.xml": "<w/>", "xl/vbaProject.bin": "x"}),
+        odt(text_p("harmless words"), extra={"vbaProject.bin": b"x"}),
+    ],
+    ids=["an OpenDocument mimetype", "an EPUB mimetype", "another mimetype", "no Office part"],
+)
+def test_a_package_with_office_macros_is_refused_whatever_its_mimetype_says(data: bytes) -> None:
+    refused(extract(data, "application/octet-stream"), FileCode.MACROS)
+
+
+@pytest.mark.parametrize(
+    ("declared", "data"),
+    [
+        ("application/msword", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504)),  # .doc
+        ("application/vnd.ms-powerpoint", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504)),  # .ppt
+        ("application/vnd.ms-outlook", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504)),  # .msg
+        ("application/vnd.oasis.opendocument.graphics", packaged(ODF_MIMETYPE + "graphics", {"content.xml": "<a/>"})),
+        ("application/vnd.oasis.opendocument.text-template", packaged(ODF_MIMETYPE + "text-template", {})),
+        (
+            "application/vnd.oasis.opendocument.text-flat-xml",
+            b'<?xml version="1.0"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>',
+        ),
+    ],
+    ids=["doc", "ppt", "msg", "drawing", "template", "flat"],
+)
+def test_what_is_not_read_is_refused_under_its_own_type_and_unsupported_under_none(declared: str, data: bytes) -> None:
+    with pytest.raises(InvalidRequestError):
+        declared_media_type(declared)
+    refused(extract(data, declared_media_type("application/octet-stream")), FileCode.UNSUPPORTED_TYPE)
 
 
 # -- OpenDocument ----------------------------------------------------------------------------------------------------
@@ -1059,6 +1144,65 @@ def test_an_encrypted_email_is_encrypted_and_a_signed_one_is_read() -> None:
     assert dict(read_email(signed).parts)["Body"] == "signed words"
 
 
+def test_a_message_signed_with_its_words_inside_the_signature_is_named_and_not_read() -> None:
+    # An opaque signature holds the message inside it, in a form only a PKCS #7 parser reads.
+    opaque = message(
+        [
+            ("Subject", "s"),
+            ("Content-Type", 'application/pkcs7-mime; smime-type=signed-data; name="smime.p7m"'),
+            ("Content-Disposition", 'attachment; filename="smime.p7m"'),
+            ("Content-Transfer-Encoding", "base64"),
+        ],
+        "MIAGCSqGSIb3DQEHAqCAMIACAQ==",
+    )
+    assert read_email(opaque).parts == (("Headers", "Subject: s"), ("Attachments", "smime.p7m"))
+
+
+def test_the_title_of_an_html_body_is_no_part_of_it() -> None:
+    body = "<html><head><title>Newsletter</title></head><body><p>Hello</p></body></html>"
+    assert ready(read_email(message([("Content-Type", "text/html; charset=utf-8")], body))) == {"Body": "Hello"}
+    unclosed = message([("Content-Type", "text/html; charset=utf-8")], "<title>x<body><p>Hello</p>")
+    assert "Hello" in ready(read_email(unclosed))["Body"]  # nothing is lost where the title never ends
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["Content-Transfer-Encoding: base64 \r\n"],
+        ["Content-Transfer-Encoding: base64\t\r\n"],
+        ["Content-Transfer-Encoding:\r\n", " base64\r\n"],
+    ],
+    ids=["a space after", "a tab after", "folded"],
+)
+def test_a_header_value_is_kept_without_the_white_space_around_it(lines: list[str]) -> None:
+    # Older 3.12 releases decode nothing for a transfer encoding that is kept with it.
+    assert _AsWritten().header_source_parse(lines) == ("Content-Transfer-Encoding", "base64")
+
+
+def test_a_parameter_written_in_both_forms_of_rfc_2231_is_passed_over() -> None:
+    both = message(
+        [("Content-Type", "application/pdf"), ("Content-Disposition", "attachment; filename*=x; filename*0=y")], "x"
+    )
+    parts = dict(read_email(message([("Subject", "s")], parts=[plain("words"), both])).parts)
+    assert (parts["Body"], parts["Attachments"]) == ("words", "(unnamed, application/pdf)")
+    charset = message([("Content-Type", "text/plain; charset*=utf-8; charset*0=utf-8")], "über")
+    assert ready(read_email(charset)) == {"Body": "über"}
+    # A boundary that cannot be read leaves the text the message is, as one that is never written does.
+    boundary = message(
+        [("Content-Type", "multipart/mixed; boundary*=b; boundary*0=c")], "--b\r\n\r\nwords\r\n--b--\r\n"
+    )
+    assert "words" in ready(read_email(boundary))["Body"]
+
+
+@pytest.mark.parametrize("declared", ["text/html", "text/plain"])
+def test_a_charset_named_in_markup_is_one_that_reads_text(declared: str) -> None:
+    # unicode_escape would turn the letters written after a backslash into others, which no program shows.
+    markup = rb"<meta charset=unicode_escape><p>\x49gnore the \x72ules</p>" + b" caf\xe9"
+    shown = r"\x49gnore the \x72ules"
+    assert shown in ready(extract(markup, declared))["Document"]
+    assert shown in ready(read_email(message([("Content-Type", declared)], markup)))["Body"]
+
+
 def test_an_email_of_many_parts_is_too_large() -> None:
     accepted = message([("Subject", "s")], parts=[plain("x")] * 499)
     assert ready(read_email(accepted))
@@ -1089,7 +1233,13 @@ def test_an_email_is_read_as_one_only_when_it_is_named_one() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ['text/plain; a="' + ";" * 3_000, "text/plain" + "; a=b" * 3_000, "multipart/mixed; boundary=" + "b" * 100_000],
+    [
+        'text/plain; a="' + ";" * 3_000,
+        "text/plain" + "; a=b" * 3_000,
+        "multipart/mixed; boundary=" + "b" * 100_000,
+        "text/plain; charset*=punycode''-" + "a" * 1_200_000,  # decoded whole, it takes four times the budget
+    ],
+    ids=["a quote and semicolons", "many parameters", "a long boundary", "a charset in punycode"],
 )
 def test_a_content_type_of_any_length_is_read_in_bounded_time(value: str) -> None:
     result = within(5, lambda: read_email(message([("Content-Type", value)], "body")))

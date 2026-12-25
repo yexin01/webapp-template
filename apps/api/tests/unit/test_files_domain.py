@@ -263,7 +263,7 @@ def test_the_characters_of_an_extraction_are_those_of_its_parts() -> None:
     ids=["a name", "a long name", "hidden characters and two lines"],
 )
 def test_the_body_of_a_notice_is_the_name_on_one_line_and_the_reason(name: str, shown: str) -> None:
-    assert why_unreadable(name, FileCode.ENCRYPTED) == f"{shown}: it is protected by a password."
+    assert why_unreadable(name, FileCode.ENCRYPTED) == f"{shown}: it is encrypted or protected."
 
 
 def test_a_code_without_words_is_told_as_a_failure() -> None:

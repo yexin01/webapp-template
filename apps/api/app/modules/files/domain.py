@@ -111,7 +111,7 @@ REASONS: Mapping[FileCode, str] = MappingProxyType(
     {
         FileCode.NO_TEXT: "it holds no text (a scanned or empty document)",
         FileCode.UNSUPPORTED_TYPE: "this kind of file cannot be read",
-        FileCode.ENCRYPTED: "it is protected by a password",
+        FileCode.ENCRYPTED: "it is encrypted or protected",
         FileCode.MACROS: "it holds macros",
         FileCode.DAMAGED: "it is damaged",
         FileCode.TOO_LARGE: "it is too large",
