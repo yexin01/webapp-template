@@ -32,7 +32,10 @@ function read(key: string, fetchFlags: Fetch) {
   tell({ key });
   fetchFlags(current.signal).then(
     ({ flags }) => !current.signal.aborted && tell({ key, values: flags }),
-    (error: unknown) => !current.signal.aborted && tell({ key, error }),
+    (error: unknown) => {
+      // A failure is not kept once nothing shows it (see subscribe), also one that arrives after the last part left.
+      if (!current.signal.aborted) tell(listeners.size === 0 ? NOTHING : { key, error });
+    },
   );
 }
 
@@ -50,9 +53,10 @@ const serverSnapshot = () => NOTHING;
 
 /**
  * The flags of the current context. `values` is undefined until the answer is there, and stays so when the request
- * failed (`error`): nothing tries again by itself, and `reload` reads again for every part that asks. Nothing is asked
- * when signed out, or before Clerk has named the user and the organization. An answer is kept until the context
- * changes: a change made to a rule shows after the page is loaded again.
+ * failed (`error`): nothing tries again by itself, and `reload` reads again for every part that asks. A failure is
+ * forgotten once no part that asks is left on the screen, so that the next one reads again. Nothing is asked when
+ * signed out, or before Clerk has named the user and the organization. An answer is kept until the context changes:
+ * a change made to a rule shows after the page is loaded again.
  */
 export function useFlags(): { values: FlagValues | undefined; error: unknown; reload: () => void } {
   const { isLoaded: userKnown, userId } = useAuth();

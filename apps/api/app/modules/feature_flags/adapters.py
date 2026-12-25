@@ -1,7 +1,8 @@
 """PostgreSQL adapter for the flags' rules.
 
 Row-level security limits what each role reaches; the filters on the subject here are a second, independent guard
-for a request's read. All SQL uses bound parameters only.
+for a request's read, and what narrows the read of work without a request, which runs as the worker. All SQL uses bound
+parameters only.
 """
 
 from __future__ import annotations

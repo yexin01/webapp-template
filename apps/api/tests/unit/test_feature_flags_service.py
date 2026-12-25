@@ -32,6 +32,7 @@ class Rules:
     def __init__(self, *rules: Rule) -> None:
         self.rules = list(rules)
         self.reads: list[tuple[UUID, UUID | None]] = []
+        self.roles: list[str] = []  # the database role of the block each read was made in
 
     def visible_rules(self, user_id: UUID, org_id: UUID | None) -> list[Rule]:
         self.reads.append((user_id, org_id))
@@ -44,13 +45,19 @@ class Block:
 
 
 class Tenant:
-    """``Transactions`` whose tenant blocks hold the fake repository."""
+    """``Transactions`` whose tenant and system blocks hold the fake repository."""
 
     def __init__(self, repo: Rules) -> None:
         self.repo = repo
 
     @contextmanager
     def as_tenant(self, ctx: TenantContext) -> Iterator[Block]:
+        self.repo.roles.append("app_api")
+        yield Block(self.repo)
+
+    @contextmanager
+    def as_system(self) -> Iterator[Block]:
+        self.repo.roles.append("app_worker")
         yield Block(self.repo)
 
 
@@ -111,10 +118,24 @@ def test_outside_a_request_each_question_reads_the_rules() -> None:
     assert len(rules.reads) == 2
 
 
+def test_work_without_a_request_asks_for_a_user_and_an_organization_by_their_ids() -> None:
+    rules = Rules(Rule(BOARD.key, ACME, None, True, None))
+    flags = service(rules, BOARD)
+
+    with one_read_per_request():  # nothing is kept: each question reads, and as the worker
+        answers = [flags.enabled_for(BOARD, user_id=ALICE, org_id=org) for org in (ACME, None, ACME)]
+
+    assert answers == [True, False, True]
+    assert rules.reads == [(ALICE, ACME), (ALICE, None), (ALICE, ACME)]
+    assert rules.roles == ["app_worker"] * 3
+
+
 def test_a_flag_that_no_module_declares_cannot_be_asked_for() -> None:
     rules = Rules(on_for_everyone(ENGINE.key))
     with pytest.raises(RuntimeError, match="feature_flags"):
         service(rules, BOARD).enabled(context(), ENGINE)
+    with pytest.raises(RuntimeError, match="feature_flags"):
+        service(rules, BOARD).enabled_for(ENGINE, user_id=ALICE, org_id=None)
     assert rules.reads == []
 
 

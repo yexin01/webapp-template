@@ -1,8 +1,9 @@
 """Whether a flag is on for a caller (the ``Flags`` port and the routes' use case), and the changes the operator's
 command makes (FLAG-02 to FLAG-05).
 
-A request's answers come from one read of the rules it may see (``read_once``), as the API's role. The command reads
-and changes rules as the worker, and writes each change to the audit log in the same transaction (ADM-01).
+A request's answers come from one read of the rules it may see (``read_once``), as the API's role. Work that has no
+request (``enabled_for``) reads as the worker, once for each question. The command reads and changes rules as the
+worker, and writes each change to the audit log in the same transaction (ADM-01).
 """
 
 from __future__ import annotations
@@ -34,12 +35,14 @@ class FlagService:
         self._declarations = declarations
 
     def enabled(self, ctx: TenantContext, flag: FeatureFlag) -> bool:
-        declared = self._declarations.get(flag.key)
-        if declared is None:
-            raise RuntimeError(
-                f"feature flag {flag.key!r} is not declared: list it in the Contribution.feature_flags of its module"
-            )
+        declared = self._declared(flag)
         return resolve(declared, self._rules(ctx), user_id=ctx.user_id, org_id=ctx.org_id)
+
+    def enabled_for(self, flag: FeatureFlag, *, user_id: UUID, org_id: UUID | None) -> bool:
+        declared = self._declared(flag)
+        with self._tx.as_system() as t:
+            rules = t.repo.visible_rules(user_id, org_id)
+        return resolve(declared, rules, user_id=user_id, org_id=org_id)
 
     def public_values(self, ctx: TenantContext) -> dict[str, bool]:
         public = [flag for flag in self._declarations.all() if flag.public]
@@ -52,6 +55,14 @@ class FlagService:
         """The routes' use case: the caller's value of each public flag, and nothing else (FLAG-05)."""
         authorize(ctx, FLAGS_READ)
         return self.public_values(ctx)
+
+    def _declared(self, flag: FeatureFlag) -> FeatureFlag:
+        declared = self._declarations.get(flag.key)
+        if declared is None:
+            raise RuntimeError(
+                f"feature flag {flag.key!r} is not declared: list it in the Contribution.feature_flags of its module"
+            )
+        return declared
 
     def _rules(self, ctx: TenantContext) -> Sequence[Rule]:
         return read_once((ctx.user_id, ctx.org_id), lambda: self._read(ctx))

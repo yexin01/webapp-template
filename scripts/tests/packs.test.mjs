@@ -88,7 +88,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
       ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
       ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
-      ["feature-flags", ["flags"], "Turn a feature on for one user, one organization or a share of users", "None: the app's own database"],
+      ["feature-flags", ["flags", "toggles"], "Turn a feature on for one user, one organization or a share of users", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );

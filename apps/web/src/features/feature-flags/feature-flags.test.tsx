@@ -44,11 +44,12 @@ function Value() {
   return <p>{useFlag("projects.new_board") ? "value on" : "value off"}</p>;
 }
 
-/** A request the test answers when it chooses to. */
+/** A request the test answers, or fails, when it chooses to. */
 function later() {
   let resolve!: (answer: Schemas["FlagValues"]) => void;
-  const promise = new Promise<Schemas["FlagValues"]>((done) => (resolve = done));
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<Schemas["FlagValues"]>((done, fail) => ((resolve = done), (reject = fail)));
+  return { promise, resolve, reject };
 }
 
 /** The signal of the nth request. */
@@ -196,6 +197,20 @@ describe("useFlag and FlagGate", () => {
 
     render(<Board />);
     expect(screen.getByText("New board")).toBeInTheDocument();
+    expect(api.featureFlags).toHaveBeenCalledTimes(2);
+  });
+
+  it("keep no failure that comes after every part that asked has left the screen", async () => {
+    const answer = later();
+    api.featureFlags.mockReturnValueOnce(answer.promise);
+    const first = render(<Board />);
+    await act(async () => {});
+    first.unmount();
+    await act(async () => answer.reject(UNAVAILABLE));
+
+    render(<Board />);
+
+    await screen.findByText("New board");
     expect(api.featureFlags).toHaveBeenCalledTimes(2);
   });
 });

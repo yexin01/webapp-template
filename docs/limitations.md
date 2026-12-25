@@ -364,7 +364,9 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - Only the operator's command changes a rule: no page and no route does. The command connects as the API does and writes as the worker role, so whoever holds that connection's credentials can change every flag (T-35).
 - A flag is on or off. There are no variants, no rules by role, plan or another attribute of a user, no schedule, and nothing is counted, so a rollout measures nothing.
 - A share counts users, not organizations: two members of one organization can get different answers from it. A rule for the organization gives them the same answer, unless a member has a rule of their own.
-- A flag answers for a signed-in caller only: the port takes the caller's context and the web app asks nothing while signed out, so a public page cannot be gated by one.
+- A flag answers for a user only: the port takes the caller's context, or, for work without a request, a user's ID and an organization's, and the web app asks nothing while signed out, so a public page cannot be gated by one.
+- `enabled_for` answers from the two IDs it is given: it checks no membership, so an organization's rule acts for its work even after the person who asked for it has left.
+- A closed route is not a secret: without a session it answers `401`, and a body that cannot be read or another method is answered before any check, so a caller can tell that the path exists.
 - A web page keeps the values it read until it is loaded again, or the signed-in user or the organization changes. A route closed by the flag follows a changed rule from the next request.
 - In a module's route, ask a flag before opening a database block of your own: the first question of a request reads the rules in a block of its own, which fails inside another.
 - Not run: a browser signed in against Clerk, and a deployment. The page and the gate were checked with component tests in jsdom, with axe on the page's states.

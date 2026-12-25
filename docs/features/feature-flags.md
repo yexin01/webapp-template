@@ -1,13 +1,13 @@
 # Feature flags
 
-Turn a feature on for one user, for one organization or for a growing share of users, and off again, without a deployment. Pack `feature-flags` (alias `flags`), requirements FLAG-01 to FLAG-06 (§10.14 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+Turn a feature on for one user, for one organization or for a growing share of users, and off again, without a deployment. Pack `feature-flags` (aliases `flags`, `toggles`), requirements FLAG-01 to FLAG-06 (§10.14 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 **A flag is not a permission, and hiding something in the browser protects nothing.** A flag says whether a part of the product is shown or open; `requires(...)` and `authorize(...)` still say who may use it ([what a flag is not](#what-a-flag-is-not)).
 
 ## What it does
 
 - A module declares its flags, each with a default and whether the browser may see it.
-- The server decides for each caller: `kernel.flags.enabled(ctx, FLAG)` in a service, and `kernel.requires_flag` closes a route while a flag is off.
+- The server decides for each caller: `kernel.flags.enabled(ctx, FLAG)` in a service, `kernel.flags.enabled_for(...)` in a job or an event handler, and `requires_flag` closes a route while a flag is off.
 - The web app reads the values of the public flags, and `FlagGate` or `useFlag` shows or hides a part of a page.
 - A page, `/feature-flags`, in the Tools menu, lists the caller's values. It changes nothing.
 - A command, `python -m app.cli flags`, lists, sets and clears the rules, and writes each change to the audit log.
@@ -34,14 +34,20 @@ A share is of users, by their ID in the app, not of organizations: at 10 percent
 
 Declare it in a module of yours; this page uses the projects module. The key is the module's folder name, a dot, and a name of lower-case letters, digits and underscores that begins with a letter, 80 characters at most. The app does not start with a key that breaks this, with one declared twice, or with more than 200 flags.
 
-```python declare
+In the module's `domain.py`, beside its permissions:
+
+```python domain
 from app.kernel.feature_flags import FeatureFlag
-from app.kernel.wiring import Contribution
 
-# In the module's domain.py, beside its permissions.
 PREVIEW = FeatureFlag("projects.preview", "A preview of next week, on the projects page.", public=True)
+```
 
-# In its module.py, give the Contribution that it already returns this argument too.
+In its `module.py`, give the `Contribution` that it already returns this argument too:
+
+```python module
+from app.kernel.wiring import Contribution
+from app.modules.projects.domain import PREVIEW
+
 contribution = Contribution(feature_flags=[PREVIEW])
 ```
 
@@ -70,44 +76,78 @@ class Sections:
 In the module's `module.py`, build it with `Sections(kernel.flags)`. Give `of` the context of the request, so that the answer is the caller's.
 
 - A request reads the rules once for its caller, however much it asks. Ask before you open a database block of your own (`as_tenant`): the first question of a request reads in a block of its own, and in a module's route a block inside another fails.
-- A job or an event handler has no request: build the context from the IDs you stored with the work, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`), and ask as above.
+
+### Ask from a job or an event handler
+
+A job or an event handler has no request, and no context. It asks `flags.enabled_for(FLAG, user_id=..., org_id=...)` with the IDs the work was stored with: the event `ProjectCreated`, for one, carries `user_id` and `org_id`. `org_id` is the organization the work is for, or `None` for a person's own work: an organization's rule acts for its `org_id` and never with `None`. In the module's `service.py`:
+
+```python job
+from uuid import UUID
+
+from app.kernel.events import Delivered
+from app.kernel.feature_flags import Flags
+from app.modules.projects.domain import PREVIEW, ProjectCreated
+
+
+class Boards:
+    """Gives each new project the preview's board, where the preview is on."""
+
+    def __init__(self, flags: Flags) -> None:
+        self._flags = flags
+        self.made: list[UUID] = []
+
+    def project_created(self, delivered: Delivered[ProjectCreated]) -> None:
+        event = delivered.event
+        if self._flags.enabled_for(PREVIEW, user_id=event.user_id, org_id=event.org_id):
+            self.made.append(event.project_id)  # your own work goes here
+```
+
+In the module's `module.py`, build it with `Boards(kernel.flags)` and give the `Contribution` the subscription `Subscription(ProjectCreated, "projects.boards", boards.project_created)`, beside the ones it has.
+
+The answer comes from the two IDs alone, so give only IDs that were stored with the work: nothing checks that the person is still a member of the organization, and its rule acts either way. Each call reads the rules anew, in a transaction of its own: ask before you open one, or it takes a second connection.
 
 ### 3. Close a route
 
+In the module's `routes.py`:
+
 ```python route
 # No "from __future__ import annotations" in this file: FastAPI must read "Personal" below as what it names.
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
 from app.kernel.authorization import authorize
+from app.kernel.feature_flags import Flags
 from app.kernel.http.auth import AuthDeps, requires
+from app.kernel.http.feature_flags import requires_flag
 from app.kernel.http.schemas import errors
 from app.kernel.tenancy import TenantContext
-from app.kernel.wiring import Kernel
 from app.modules.projects.domain import PREVIEW, PROJECT_READ
 
 
-def preview_router(auth: AuthDeps, kernel: Kernel) -> APIRouter:
-    router = APIRouter(dependencies=[Depends(auth.authenticate), Depends(kernel.request_transaction, scope="function")])
+def preview_router(auth: AuthDeps, request_transaction: Any, flags: Flags) -> APIRouter:
+    router = APIRouter(dependencies=[Depends(auth.authenticate), Depends(request_transaction, scope="function")])
     Personal = Annotated[TenantContext, Depends(auth.personal)]
 
     @router.get(
         "/projects-preview",
         responses=errors(401, 403, 404, 503),
-        dependencies=[requires(PROJECT_READ), kernel.requires_flag(PREVIEW, auth.personal)],
+        dependencies=[requires(PROJECT_READ), requires_flag(PREVIEW, flags=flags, context=auth.personal)],
     )
-    def preview(ctx: Personal) -> dict[str, str]:
+    def get_projects_preview(ctx: Personal) -> dict[str, str]:
+        """A preview of next week's board, while the flag is on for the caller."""
         authorize(ctx, PROJECT_READ)
         return {"next_week": "A board for your projects."}
 
     return router
 ```
 
-Add `preview_router(auth, kernel)` to the `routers` of the module's `Contribution`, then run `pnpm contracts`.
+Add `preview_router(auth, kernel.request_transaction, kernel.flags)` to the `routers` of the module's `Contribution`, then run `pnpm contracts`. (A routes file may not import `Kernel`; `kernel.requires_flag(flag, context)` is the same dependency, for a `module.py` that builds it.) As for every new operation, `pnpm verify` also wants a request of it that succeeds in the signed-in sweep of `tests/integration/test_contract_conformance.py`, with the flag turned on there, and a test that answers each status it declares ([Adding a feature](../architecture.md#adding-a-feature)).
 
 - `requires_flag` goes beside `requires(...)`, never instead of it: the use case still checks the permission. A caller the permission refuses is refused, and recorded, as if there were no flag.
-- While the flag is off, anyone else is answered as for a path that does not exist, a `404`, and nothing of the route runs. Name `404` in the route's `errors(...)`.
+- While the flag is off, a signed-in caller whom the permission allows is answered as for a path that does not exist, a `404`, and nothing of the route runs. Name `404` in the route's `errors(...)`.
+- A flag does not keep a path secret. Without a session a closed route answers `401`, and before any check FastAPI answers a body it cannot read (`400` or `422`) and a method the path does not have (`405`), as it does for every route. A path that does not exist answers `404` to all of these.
+- **It closes that one route and nothing else.** A use case that can be reached another way (another route, a tool a model calls, a job or an event handler) is not closed there: ask the flag in the service that every way in goes through.
 - Give it the context dependency of the route: `auth.organization` on a path with `{org_id}`, where the organization's rules then apply, and `auth.personal` on any other. With the wrong one of the two, without `requires`, or on a route that declares `Access.OPERATOR`, the request fails (`500`) before the flag is read, so the first test of the route finds the mistake.
 
 ### 4. Hide a part of a page
@@ -133,7 +173,8 @@ export function NextWeek() {
 - `useFlag` is `false`, and `FlagGate` shows its `fallback`, while the answer is not there, when reading it failed, and for a flag that is not public or not declared.
 - All the components that ask share one request, for the user and the organization that are current. An answer is kept while the person moves between the app's pages, until one of the two changes: after you change a rule, load the page again.
 - `useFlags()` gives the values, the error and `reload`, for a page that wants to say that reading failed, as the `/feature-flags` page does.
-- **This protects nothing.** The code of a hidden part is still in the files the browser is given, and anyone can send the requests it would send. What must not happen while a flag is off is refused by the server: `requires_flag` on the route, or `enabled` in the service.
+- A failure is kept while a part that asked stays on the screen, and `reload` asks again. Once every such part has left the screen, the next one asks again.
+- **This protects nothing.** The code of a hidden part is still in the files the browser is given, and anyone can send the requests it would send. What must not happen while a flag is off is refused by the server: `requires_flag` on the route, or `enabled` (`enabled_for` in work without a request) in the service.
 
 ### Roll it out
 
@@ -160,7 +201,7 @@ The command connects as the API does and needs its settings (`DATABASE_URL` and 
 Once everyone has the feature:
 
 1. In the web app, take `FlagGate` and `useFlag` out, no later than step 2: a page that asks for a flag the API no longer declares hides that part from everyone.
-2. In the API, take out `requires_flag`, the calls of `enabled`, `feature_flags=[PREVIEW]` and `PREVIEW`.
+2. In the API, take out `requires_flag`, the calls of `enabled` and `enabled_for`, `feature_flags=[PREVIEW]` and `PREVIEW`.
 3. Once both are deployed, delete the flag's rules, which nothing reads for it now:
 
 ```bash removal
@@ -275,8 +316,8 @@ Around the files, do what the index lists under [What the template does around e
 ## How it works
 
 1. When the app is composed, the flags of every module's `Contribution.feature_flags` are checked and registered (`FlagDeclarations`, in `app/kernel/feature_flags.py`).
-2. A rule is a row of `app.feature_flag_rules`: a key; a user, an organization or neither; on or off; and, for everyone's rule, a share. One rule for a key and a subject. Row-level security is forced: a request (role `app_api`) reads everyone's rules, its caller's own and those of the organization of its context while the caller is a member of it, and writes none. The command changes rules as `app_worker`.
-3. The first question of a request reads every rule that could apply to the caller, of every key, and the request keeps them for that user and organization. The next request reads again.
+2. A rule is a row of `app.feature_flag_rules`: a key; a user, an organization or neither; on or off; and, for everyone's rule, a share. One rule for a key and a subject. Row-level security is forced: a request (role `app_api`) reads everyone's rules, its caller's own and those of the organization of its context while the caller is a member of it, and writes none. The command changes rules as `app_worker`, and `enabled_for` reads them as it, filtered by the user and the organization it was given.
+3. The first question of a request reads every rule that could apply to the caller, of every key, and the request keeps them for that user and organization. The next request reads again. `enabled_for` keeps nothing: each question reads.
 4. `resolve` (`domain.py`) picks the rule that answers. A user's place is the first eight bytes of SHA-256 over the key, a zero byte and the user's ID, as a number modulo 10,000.
 5. `requires_flag` runs after the route's session and context. It looks at the route's permission without recording it: a caller it refuses goes on to the use case, which refuses and records them. Anyone else, while the flag is off, gets the not-found error with the text of a path that does not exist.
 6. When a user or an organization is deleted, a trigger removes their rules as identity marks them deleted, and the foreign key does when the row itself is removed.
@@ -296,11 +337,13 @@ Tests are under `apps/api/tests/`. Those marked "web" are in `apps/web/src/featu
 | A change of the hashing | It would move users in and out of every share, so places are held by numbers worked out by hand | `unit/test_feature_flags_domain.py`: `test_a_users_place_is_fixed_by_the_key_and_the_users_id` |
 | A key with another module's name, badly formed, too long, declared twice, or a 201st flag | The app does not start | `unit/test_feature_flags_contract.py`: `test_a_key_that_is_not_the_modules_name_a_dot_and_a_lower_case_name_stops_startup`, `test_a_key_of_80_characters_is_declared_and_one_of_81_stops_startup`, `test_a_key_declared_twice_stops_startup`, `test_an_application_declares_at_most_200_flags` |
 | Code asks for a flag that no module declares | An error, never a silent `False` | `unit/test_feature_flags_service.py`: `test_a_flag_that_no_module_declares_cannot_be_asked_for` |
+| A job or an event handler, doing work of an organization or of a person | `enabled_for` answers from the stored IDs: the organization's rule acts for its work, whether or not the person is still its member | `unit/test_feature_flags_service.py`: `test_work_without_a_request_asks_for_a_user_and_an_organization_by_their_ids`; `integration/test_feature_flags_guide.py`: `test_the_handler_of_the_guide_asks_for_the_user_and_the_organization_of_the_work` |
 | Many questions in one request | One read of the rules | `unit/test_feature_flags_service.py`: `test_a_request_reads_the_rules_once_however_many_flags_it_asks_for`; `integration/test_feature_flags_requires_flag.py`: `test_the_rules_are_read_once_however_many_questions_a_request_asks` |
 | A rule changes | The next request sees it | `integration/test_feature_flags_api.py`: `test_a_rule_that_changes_acts_on_the_next_request` |
 | A rule changes while a request runs | The request keeps what it read; a handler of its events, which runs after the response, reads anew | `integration/test_feature_flags_api.py`: `test_a_request_keeps_what_it_read_and_the_handler_of_its_event_reads_anew` |
 | What the browser is sent | Public flags and their values only | `integration/test_feature_flags_api.py`: `test_the_answer_is_the_callers_value_of_each_public_flag_and_nothing_else` |
 | A route closed by a flag that is off | Answered as a path that does not exist, and nothing of it runs | `integration/test_feature_flags_requires_flag.py`: `test_a_route_closed_by_a_flag_that_is_off_is_answered_as_a_path_that_does_not_exist`, `test_a_route_that_is_off_runs_nothing` |
+| Without a session, with a body that cannot be read, or with another method, on a route that is off | Answered as on any route (`401`, `400`, `422`, `405`), so a flag does not hide that a path exists | `integration/test_feature_flags_requires_flag.py`: `test_a_closed_route_does_not_hide_that_its_path_exists` |
 | A request without a session | `401`, before the flag is read | `integration/test_feature_flags_requires_flag.py`: `test_a_request_without_a_session_is_refused_before_the_flag_is_read` |
 | A caller the permission refuses | `403` and recorded, whether the flag is on or off | `integration/test_feature_flags_requires_flag.py`: `test_a_caller_the_permission_refuses_is_refused_and_recorded_as_without_a_flag` |
 | A flag that is on, for a caller without the permission | Still refused | `integration/test_feature_flags_requires_flag.py`: `test_the_flag_never_grants_what_the_permission_does_not` |
@@ -314,6 +357,7 @@ Tests are under `apps/api/tests/`. Those marked "web" are in `apps/web/src/featu
 | A flag removed while its rules remain | Listed as `undeclared`, ignored, and cleared only with `--undeclared` | `integration/test_feature_flags_command.py`: `test_the_rules_of_a_flag_that_was_removed_are_listed_and_cleared_only_as_such` |
 | A database that is not on this machine | Refused without `--allow-remote`, and its password is not printed | `integration/test_feature_flags_command.py`: `test_a_database_that_is_not_local_needs_allow_remote` |
 | The web app while the answer is not there, after a failure, or for a flag not in the answer | The flag is off | web: "are off while the answer is not there, and follow it", "are off for a flag that is %s", "are off when the request failed, and nothing asks again by itself" |
+| A failure that arrives after every part that asked has left the screen | It is not kept: the next part that asks reads again | web: "keep no failure that comes after every part that asked has left the screen" |
 | The organization changes | The flags are asked again; a late answer of the one before changes nothing | web: "ask again when the context changes, and show nothing of the one before", "abort a request of the context before, and take no late answer of it" |
 
 ## Extend it
@@ -324,7 +368,7 @@ Tests are under `apps/api/tests/`. Those marked "web" are in `apps/web/src/featu
 
 ## Limits and cost
 
-A request that asks for a flag makes one more `SELECT`, of everyone's rules and of the caller's and their organization's; one that asks for none reads nothing. An app declares at most 200 flags. The web app asks when the user or the organization changes, not on a timer. No provider is called, and nothing costs money.
+A request that asks for a flag makes one more `SELECT`, of everyone's rules and of the caller's and their organization's; one that asks for none reads nothing. Each `enabled_for` makes one. An app declares at most 200 flags. The web app asks when the user or the organization changes, not on a timer. No provider is called, and nothing costs money.
 
 ## What it does not do
 

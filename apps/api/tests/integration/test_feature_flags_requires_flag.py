@@ -122,6 +122,34 @@ def test_a_request_without_a_session_is_refused_before_the_flag_is_read(h: Harne
         assert get(h, path, user=None).status_code == 401
 
 
+def test_a_closed_route_does_not_hide_that_its_path_exists(h: Harness) -> None:
+    """What the guide says under "Close a route": without a session it answers 401, and FastAPI answers a body it cannot
+    read, and a method the path does not have, before any check. A path that does not exist answers 404 to each."""
+    auth, requires_flag = h.container.identity.auth, h.container.kernel.requires_flag
+    router = APIRouter(dependencies=[Depends(auth.authenticate)])
+
+    @router.post("/closed-post", dependencies=[requires(READ), requires_flag(FLAG, auth.personal)])
+    def closed_post(body: dict[str, str], ctx: Annotated[TenantContext, Depends(auth.personal)]) -> dict[str, bool]:
+        authorize(ctx, READ)
+        return {"done": True}
+
+    h.client.app.include_router(router, prefix=API_PREFIX)  # type: ignore[attr-defined]
+    as_json = {"Content-Type": "application/json"}
+    readable: dict[str, Any] = {"json": {"name": "x"}, "headers": h.login("user_admin")}
+    assert h.client.post(f"{API_PREFIX}/closed-post", **readable).status_code == 404  # closed, the flag being off
+
+    requests: list[tuple[str, str, dict[str, Any], int]] = [
+        ("POST", "/closed-post", {"json": {"name": "x"}}, 401),  # no session
+        ("POST", "/closed-post", {"content": b'{"name":', "headers": as_json}, 422),
+        ("POST", "/closed-post", {"content": b'{"name": "\xff"}', "headers": as_json}, 400),
+        ("DELETE", "/closed-post", {}, 405),
+    ]
+    for method, path, request, status in requests:
+        closed = h.client.request(method, f"{API_PREFIX}{path}", **request)
+        missing = h.client.request(method, f"{API_PREFIX}/no-such-path", **request)
+        assert (closed.status_code, missing.status_code) == (status, 404), (method, request)
+
+
 def test_a_caller_who_is_no_member_of_the_organization_is_told_so_before_the_flag(h: Harness) -> None:
     turn(h, on=True)
     response = get(h, "/orgs/org_a/probe", user="user_outsider")

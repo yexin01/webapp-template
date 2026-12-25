@@ -6,6 +6,7 @@ from __future__ import annotations
 import threading
 from contextvars import copy_context
 from typing import cast
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -106,6 +107,10 @@ class Recording:
         self.asked.append((ctx, asked))
         return True
 
+    def enabled_for(self, asked: FeatureFlag, *, user_id: UUID, org_id: UUID | None) -> bool:
+        self.asked.append((asked, user_id, org_id))
+        return True
+
     def public_values(self, ctx: TenantContext) -> dict[str, bool]:
         self.asked.append(ctx)
         return {"projects.a": True}
@@ -118,6 +123,9 @@ def test_the_outlet_answers_from_what_is_connected_to_it() -> None:
         outlet.enabled(ctx, flag("projects.a"))
     with pytest.raises(RuntimeError, match="connect"):
         outlet.public_values(ctx)
+    someone = uuid4()
+    with pytest.raises(RuntimeError, match="connect"):
+        outlet.enabled_for(flag("projects.a"), user_id=someone, org_id=None)
 
     service = Recording()
     connected: Flags = outlet  # the outlet is itself the port that modules are handed
@@ -125,7 +133,8 @@ def test_the_outlet_answers_from_what_is_connected_to_it() -> None:
 
     assert connected.enabled(ctx, flag("projects.a")) is True
     assert connected.public_values(ctx) == {"projects.a": True}
-    assert service.asked == [(ctx, flag("projects.a")), ctx]
+    assert connected.enabled_for(flag("projects.a"), user_id=someone, org_id=None) is True
+    assert service.asked == [(ctx, flag("projects.a")), ctx, (flag("projects.a"), someone, None)]
 
 
 class Reads:

@@ -616,7 +616,7 @@ export const PACKS = [
   }),
   pack({
     name: "feature-flags",
-    aliases: ["flags"],
+    aliases: ["flags", "toggles"],
     job: "Turn a feature on for one user, one organization or a share of users",
     provider: "None: the app's own database",
     keys: "None",

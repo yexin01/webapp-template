@@ -1,7 +1,8 @@
 """Feature flags (FLAG-01, FLAG-02, FLAG-04): what a module declares, what code asks, and the one read of a request.
 
 A module declares its flags in ``Contribution.feature_flags`` and asks ``Kernel.flags`` whether one is on for the
-caller of a request. The rules that turn a flag on or off are stored and read by the feature_flags module; a route is
+caller of a request (``enabled``), or, in work that has no request, for the user and the organization the work is for
+(``enabled_for``). The rules that turn a flag on or off are stored and read by the feature_flags module; a route is
 closed while a flag is off with ``Kernel.requires_flag`` (``app.kernel.http.feature_flags``). A flag is never a
 permission (FLAG-06). The rules of a declaration are here, not in that module, so that a module that breaks one fails
 in every app, when it is composed. Without the pack there are no flags.
@@ -16,6 +17,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol, cast
+from uuid import UUID
 
 from app.kernel.tenancy import TenantContext
 
@@ -38,10 +40,16 @@ class FeatureFlag:
 
 
 class Flags(Protocol):
-    """Whether flags are on for the caller of a request."""
+    """Whether flags are on for the caller of a request, or for the user that work without one is for."""
 
     def enabled(self, ctx: TenantContext, flag: FeatureFlag) -> bool:
         """Whether ``flag`` is on for the caller ``ctx``. Ask before opening a database block of your own."""
+        ...
+
+    def enabled_for(self, flag: FeatureFlag, *, user_id: UUID, org_id: UUID | None) -> bool:
+        """Whether ``flag`` is on for work that has no request, such as a job or an event handler: for the user
+        ``user_id`` in the organization ``org_id``, or, with None, for that user's own work. The answer comes from the
+        two IDs alone (a membership is not checked), so give only those the work was stored with."""
         ...
 
     def public_values(self, ctx: TenantContext) -> dict[str, bool]:
@@ -93,6 +101,9 @@ class FlagsOutlet:
 
     def enabled(self, ctx: TenantContext, flag: FeatureFlag) -> bool:
         return self._connected().enabled(ctx, flag)
+
+    def enabled_for(self, flag: FeatureFlag, *, user_id: UUID, org_id: UUID | None) -> bool:
+        return self._connected().enabled_for(flag, user_id=user_id, org_id=org_id)
 
     def public_values(self, ctx: TenantContext) -> dict[str, bool]:
         return self._connected().public_values(ctx)
