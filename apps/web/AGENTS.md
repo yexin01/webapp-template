@@ -13,6 +13,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Route files in `src/app` are Server Components that render static content and mount feature client components. API data loads in the browser (`useApi`, `useResource`). In `src/app` there is no Route Handler (`route.ts`), no Server Action (`"use server"`), and no server-side Clerk (`auth()`, anything from `@clerk/nextjs/server`); nothing that makes a route render per request: `cookies()`, `headers()`, `draftMode()`, `connection()`, `export const dynamic` or `revalidate`, `"use cache"`, `unstable_noStore`, or a page that reads its `searchParams` prop (a client component may call `useSearchParams()` inside a `<Suspense>` boundary). The proxy, `src/proxy.ts`, is outside `src/app` and keeps using Clerk's server API.
 
 `src/rendering-baseline.test.ts` fails when `src/app` breaks this. Fetching on the server is a deliberate change: it needs an ADR and an edit to that test in the same change ([ADR-0004 §6](../../dev-docs/adr/0004-cycle-1-adopted-decisions.md), [docs/architecture.md](../../docs/architecture.md#frontend)).
+A page a signed-out visitor may open says what it is for search engines with `pageMetadata` (`@/features/seo`); `src/app/seo-pages.test.ts` fails until it does ([docs/features/seo.md](../../docs/features/seo.md)). <!-- pack:seo -->
 
 ## Loading data and running actions
 
