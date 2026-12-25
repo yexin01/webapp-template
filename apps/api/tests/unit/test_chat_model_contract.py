@@ -204,6 +204,24 @@ def test_arguments_that_are_no_object_are_marked_and_never_guessed(dialect: Dial
 
 @every_adapter
 @both_ways
+def test_arguments_nested_past_what_python_recurses_are_read(dialect: Dialect, stream: bool) -> None:
+    """A model can be asked to write such arguments. Reading them must not fail: an answer that fails to be read is one
+    the provider billed and nobody was given."""
+    depth = 1_500  # Python stops at 1,000 calls; the JSON reader goes on to about 10,000
+    answer = Answer(calls=(Call("get_weather", '{"a":' * depth + "1" + "}" * depth),), stop="tool_use")
+    with provider_stub(dialect.reply(answer, stream=stream)) as stub:
+        try:
+            [call] = ask(dialect.model(stub.url), request_of(tools=(WEATHER,)), stream=stream).tool_calls
+        except RecursionError:  # pytest takes minutes to print the frames of one
+            pytest.fail("reading the arguments recursed past Python's limit", pytrace=False)
+    value: Any = call.arguments
+    for _ in range(depth):
+        value = value["a"]
+    assert (call.name, call.malformed, value) == ("get_weather", False, 1)
+
+
+@every_adapter
+@both_ways
 def test_an_answer_with_nothing_in_it(dialect: Dialect, stream: bool) -> None:
     with provider_stub(dialect.reply(Answer(), stream=stream)) as stub:
         result = ask(dialect.model(stub.url), request_of(), stream=stream)

@@ -43,14 +43,10 @@ def whole_characters(text: str) -> str:
 
 
 def cleaned(value: Any) -> Any:
-    """``value`` (JSON data) with every string made of whole characters, so that it can be stored and sent."""
-    if isinstance(value, str):
-        return whole_characters(value)
-    if isinstance(value, dict):
-        return {cleaned(key): cleaned(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [cleaned(item) for item in value]
-    return value
+    """``value`` (JSON data) with every string made of whole characters, so that it can be stored and sent.
+
+    Written out and read back, not walked: a model can be asked for arguments nested deeper than Python recurses."""
+    return json.loads(whole_characters(json.dumps(value, ensure_ascii=False)))
 
 
 class Text:
