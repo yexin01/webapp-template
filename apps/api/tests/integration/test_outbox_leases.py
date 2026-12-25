@@ -8,12 +8,15 @@ from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
+import psycopg
 import pytest
 
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.events import EventHandlers, StoredEvent
+from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.tenancy import ContextKind, VerifiedIdentity
 from app.modules.projects.domain import ProjectCreated
+from tests.claim_plans import only_nested_loops
 from tests.conftest import Harness, superuser_query
 
 pytestmark = pytest.mark.db
@@ -177,3 +180,27 @@ def test_an_outcome_is_kept_when_leasing_the_next_event_fails(harness: Harness) 
     with pytest.raises(RuntimeError):
         drain.drain()
     assert rows_by_user(harness)[user] == ("processed", 1)
+
+
+def test_a_claim_leases_no_more_events_than_it_asks_for(harness: Harness) -> None:
+    """An event leased past the limit is handled by nobody until the lease runs out, and then counts a failed
+    attempt: after enough of them it is dead without its handler ever having run."""
+    for user in ("user_a", "user_b", "user_c"):
+        record(harness, user)
+        harness.clock.advance(seconds=1)  # the order of the claim is then the order of the rows: every run finds one
+    with psycopg.connect(harness.database_url) as conn:
+        only_nested_loops(conn)
+        claimed = PgKernelStore(conn).claim_outbox(
+            limit=1, now=harness.clock.now(), lease_seconds=LEASE_SECONDS, max_attempts=3, ids=None
+        )
+        leased = conn.execute("SELECT count(*) FROM app.outbox WHERE status = 'processing'").fetchone()
+    assert (len(claimed), leased) == (1, (1,))
+
+
+def test_events_out_of_attempts_are_marked_dead_a_batch_at_a_time(harness: Harness) -> None:
+    for user in ("user_a", "user_b", "user_c"):
+        record(harness, user)
+    superuser_query(harness.database_url, "UPDATE app.outbox SET attempts = 3")
+    with psycopg.connect(harness.database_url) as conn:
+        only_nested_loops(conn)
+        assert PgKernelStore(conn).dead_letter_exhausted_outbox(3, 1) == 1

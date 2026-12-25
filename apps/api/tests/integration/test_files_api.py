@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import httpx
+import psycopg
 import pytest
 
 from app.kernel.errors import ConflictError, DependencyUnavailableError, NotFoundError, ProviderRejectedError
@@ -26,6 +27,7 @@ from app.modules.files.adapters.repository import PgFileRepository
 from app.modules.files.domain import ObjectInfo
 from app.modules.files.ports import ObjectMissingError
 from app.modules.identity.domain import ExternalMembership
+from tests.claim_plans import only_nested_loops
 from tests.conftest import Harness, superuser_query
 from tests.deadlines import StandingClock
 from tests.files_documents import pdf
@@ -758,6 +760,33 @@ def test_a_processing_that_died_is_marked_failed_by_the_sweep(
     )
     assert run_job(h, "sweep-files")["files_stalled"] == 1
     assert status_of(h, alice, file["id"]) == ("failed", "processing_failed")
+
+
+def test_the_sweep_takes_no_more_rows_at_once_than_its_batch(
+    h: Harness, alice: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each batch of the sweep is a transaction of its own; past its limit, one statement would take the whole
+    backlog (``tests/claim_plans.py``)."""
+
+    def down(store: LocalFileStore, key: str, *, limit: int) -> bytes:
+        raise DependencyUnavailableError("down")
+
+    monkeypatch.setattr(LocalFileStore, "read", down)
+    for name in ("one.txt", "two.txt"):
+        put_file(h, alice, name=name)  # read by nobody: they stay processing
+    for name in ("three.txt", "four.txt"):
+        declare(h, alice, name=name)  # never sent
+    superuser_query(h.database_url, "DELETE FROM app.outbox")
+    superuser_query(
+        h.database_url,
+        "UPDATE app.files SET completed_at = now() - interval '3 days', processing_at = NULL "
+        "WHERE status = 'processing'",
+    )
+    with psycopg.connect(h.database_url) as conn:
+        only_nested_loops(conn)
+        repository = PgFileRepository(conn)
+        assert repository.delete_unfinished_uploads(0, 1) == 1
+        assert len(repository.fail_stalled(3600, 1)) == 1
 
 
 def test_a_page_of_text_continues_where_it_ended(h: Harness, alice: dict[str, str]) -> None:

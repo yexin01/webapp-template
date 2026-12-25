@@ -257,11 +257,12 @@ class PgFileRepository:
     def delete_unfinished_uploads(self, older_than_seconds: int, limit: int) -> int:
         deleted = self._conn.execute(
             """
-            DELETE FROM app.files WHERE id IN (
-              SELECT id FROM app.files
+            WITH unfinished AS MATERIALIZED (  -- run once: inside IN (...) the limit may bound nothing
+              SELECT id AS unfinished_id FROM app.files
               WHERE status = 'pending' AND created_at < now() - make_interval(secs => %s)
               ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED
             )
+            DELETE FROM app.files USING unfinished WHERE id = unfinished.unfinished_id
             """,
             (older_than_seconds, limit),
         )
@@ -270,11 +271,13 @@ class PgFileRepository:
     def fail_stalled(self, older_than_seconds: int, limit: int) -> builtins.list[File]:
         rows = self._rows(
             f"""
-            UPDATE app.files SET status = 'failed', code = 'processing_failed', processed_at = now() WHERE id IN (
-              SELECT id FROM app.files
+            WITH stalled AS MATERIALIZED (
+              SELECT id AS stalled_id FROM app.files
               WHERE status = 'processing' AND coalesce(processing_at, completed_at) < now() - make_interval(secs => %s)
               ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED
             )
+            UPDATE app.files SET status = 'failed', code = 'processing_failed', processed_at = now()
+            FROM stalled WHERE id = stalled.stalled_id
             RETURNING {_COLUMNS}
             """,  # noqa: S608 - column list is a constant
             (older_than_seconds, limit),
