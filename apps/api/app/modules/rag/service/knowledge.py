@@ -57,6 +57,7 @@ from app.modules.rag.domain import (
     asked,
     clean_query,
     content_hash,
+    embedded_text,  # pack:rerank
     fused,
     keep_citations,
     may_delete,
@@ -66,6 +67,7 @@ from app.modules.rag.domain import (
 )
 from app.modules.rag.ports import KnowledgeRepository, NewDocument
 from app.modules.rag.service.ingestion import FEATURE
+from app.modules.rerank.api import RerankService  # pack:rerank
 from app.modules.scrape.api import ScrapeService  # pack:scrape
 
 _NO_EMBEDDINGS = (
@@ -99,6 +101,7 @@ class KnowledgeService:
         limits: KnowledgeLimits,
         clock: Clock,
         scrape: ScrapeService | None = None,  # pack:scrape
+        rerank: RerankService | None = None,  # pack:rerank
     ) -> None:
         self._tx = tx
         self._files = files
@@ -108,6 +111,7 @@ class KnowledgeService:
         self._limits = limits
         self._clock = clock
         self._scrape = scrape  # pack:scrape
+        self._rerank = rerank  # pack:rerank
 
     @property
     def available(self) -> bool:
@@ -273,6 +277,7 @@ class KnowledgeService:
     def search(self, ctx: TenantContext, query: str, limit: int = DEFAULT_PASSAGES) -> SearchResults:
         """The passages nearest ``query`` by meaning and by words, best first, from the tenant's ready documents of the
         model in use (RAG-05, RAG-06). It counts against the user's searches per minute."""
+        started = self._clock.now()  # pack:rerank
         authorize(ctx, KNOWLEDGE_READ)
         query = clean_query(query)
         self._require_embeddings()
@@ -283,6 +288,18 @@ class KnowledgeService:
             by_meaning = t.repo.by_meaning(ctx, vector, model, CANDIDATES)
             by_words = t.repo.by_words(ctx, query, vector, model, CANDIDATES)
             waiting = t.repo.waiting_for_reindex(ctx, model)
+        # pack:rerank:start
+        # The first candidates in a reranker's order (RRK-05). It is asked here, once the read has ended, so its call
+        # holds no connection; it gets each passage as the embedding model did, under its document's title; and it
+        # never fails a search: when it gives no order, the fused one below stands and `reranked` stays False.
+        if self._rerank is not None:
+            candidates = fused(by_meaning, by_words)
+            texts = [embedded_text(one.title, one.label, one.text) for one, _ in candidates]
+            order = self._rerank.order_for_search(ctx, query, texts, self._seconds_left(started))
+            if order is not None:
+                reordered = passages_of([candidates[index] for index in order], max(1, min(limit, MAX_PASSAGES)))
+                return SearchResults(tuple(reordered), waiting, reranked=True)
+        # pack:rerank:end
         passages = passages_of(fused(by_meaning, by_words), max(1, min(limit, MAX_PASSAGES)))
         return SearchResults(tuple(passages), waiting)
 

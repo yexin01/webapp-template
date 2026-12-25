@@ -31,8 +31,10 @@ class IntegrationKey(StrEnum):
     FILES = "files"  # pack:files
     WEB_SEARCH = "web_search"  # pack:websearch
     SCRAPE = "scrape"  # pack:scrape
+    SCHOLAR = "scholar"  # pack:scholar
     ANALYTICS = "analytics"  # pack:posthog
     ERROR_REPORTING = "error_reporting"  # pack:sentry
+    RERANK = "rerank"  # pack:rerank
 
 
 class IntegrationMode(StrEnum):

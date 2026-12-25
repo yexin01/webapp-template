@@ -55,7 +55,9 @@ SWEPT_AT_LEAST = [
     (16, 10),  # the core
     (1, 1),  # pack:llm
     (2, 2),  # pack:websearch
+    (6, 6),  # pack:scholar
     (9, 8),  # pack:stripe
+    (2, 2),  # pack:rerank
 ]
 # The signature headers each webhook's verifier reads: one hostile case for each.
 WEBHOOK_HEADERS = {
@@ -233,6 +235,8 @@ def signed_in(make_harness: Callable[..., Harness]) -> Harness:
             "writes_per_user_per_minute": 600,
             "llm_checks_per_user_per_minute": 600,  # pack:llm
             "websearch_searches_per_user_per_minute": 600,  # pack:websearch
+            "rerank_calls_per_user_per_minute": 600,  # pack:rerank
+            "scholar_searches_per_user_per_minute": 600,  # pack:scholar
         },
         identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET),
     )

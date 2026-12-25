@@ -44,10 +44,12 @@ PACKS = (
     "files",  # pack:files
     "websearch",  # pack:websearch
     "scrape",  # pack:scrape
+    "scholar",  # pack:scholar
     "rag",  # pack:rag
     "mcp",  # pack:mcp
     "assistant",  # pack:assistant
     "outgoing-webhooks",  # pack:outgoing-webhooks
+    "rerank",  # pack:rerank
     "app-search",  # pack:app-search
 )
 PLATFORM_LEAD = "# Set by the platform"

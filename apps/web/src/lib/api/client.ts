@@ -412,6 +412,33 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.POST("/api/v1/scrape/pages", { body: { url }, ...viaProvider }),
       ),
     // pack:scrape:end
+    // pack:scholar:start
+    /** One search of the scholarly index. The query goes to the index, and never stands in an address. */
+    scholarSearch: (orgId: string | null, body: Schemas["ScholarSearchRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scholar/search", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/scholar/search", { body, ...viaProvider }),
+      ),
+    /** The work that has `doi`, written in any way people paste one. NOT_FOUND where the index has no such work. */
+    scholarLookup: (orgId: string | null, doi: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scholar/lookup", {
+              params: org(orgId),
+              body: { doi },
+              ...viaProvider,
+            })
+          : client.POST("/api/v1/scholar/lookup", { body: { doi }, ...viaProvider }),
+      ),
+    /** `works` cited in a style. The server writes the citations itself and asks no index: the usual deadline holds. */
+    scholarCitations: (orgId: string | null, body: Schemas["ScholarCitationsRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scholar/citations", { params: org(orgId), body })
+          : client.POST("/api/v1/scholar/citations", { body }),
+      ),
+    // pack:scholar:end
     // pack:files:start
     listFiles: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
       const query = { limit: 20, cursor: cursor || undefined };
@@ -719,6 +746,15 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
             }),
       ),
     // pack:outgoing-webhooks:end
+    // pack:rerank:start
+    /** One reranking call. The question and the passages go to the reranking provider. */
+    rerank: (orgId: string | null, body: Schemas["RerankRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/rerank", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/rerank", { body, ...viaProvider }),
+      ),
+    // pack:rerank:end
     // pack:app-search:start
     /**
      * One search over the app's own rows: the caller's own, or one organization's. A POST, so that the words are

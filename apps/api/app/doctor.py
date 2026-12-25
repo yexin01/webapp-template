@@ -53,6 +53,9 @@ from app.modules.files.module import describe as describe_files  # pack:files
 from app.modules.identity.module import clerk_not_configured
 from app.modules.identity.module import describe as describe_identity
 from app.modules.llm.module import describe as describe_llm  # pack:llm
+from app.modules.rerank.module import describe as describe_rerank  # pack:rerank
+from app.modules.scholar.module import describe as describe_scholar  # pack:scholar
+from app.modules.scholar.settings import production_needs as scholar_production_needs  # pack:scholar
 from app.modules.scrape.module import describe as describe_scrape  # pack:scrape
 from app.modules.websearch.module import describe as describe_websearch  # pack:websearch
 from app.settings import Settings, load_settings
@@ -135,8 +138,10 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_files(settings),  # pack:files
         describe_websearch(settings),  # pack:websearch
         describe_scrape(settings),  # pack:scrape
+        describe_scholar(settings),  # pack:scholar
         describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),  # pack:sentry
+        describe_rerank(settings),  # pack:rerank
     ]
 
 
@@ -350,6 +355,28 @@ def manual_steps(
     elif scrape_mode not in (None, IntegrationMode.DISABLED) and settings.scrape_provider == "firecrawl":
         steps.append("Firecrawl: watch the account's credits in its dashboard (not checkable beyond the key).")
     # pack:scrape:end
+    # pack:rerank:start
+    rerank_mode = mode(IntegrationKey.RERANK)
+    if rerank_mode is IntegrationMode.MOCK:
+        steps.append(
+            "Reranking (optional): get an API key from Cohere, Voyage or Jina, or run a reranker of your own, then "
+            "set RERANK_MODE=sandbox, RERANK_PROVIDER and RERANK_API_KEY (for a server of your own, RERANK_BASE_URL) "
+            "in .env (docs/features/rerank.md)."
+        )
+    elif rerank_mode in (IntegrationMode.SANDBOX, IntegrationMode.LIVE) and settings.rerank_provider != "compatible":
+        steps.append("Reranking: set a usage limit at the provider (not checkable by API).")
+    # pack:rerank:end
+    # pack:scholar:start
+    scholar_mode = mode(IntegrationKey.SCHOLAR)
+    if scholar_mode is IntegrationMode.MOCK:
+        steps.append(
+            "Scholarly works (optional): set SCHOLAR_MODE=sandbox and SCHOLAR_PROVIDER (openalex, crossref or "
+            "semantic_scholar) in .env to search a real index, which needs no account (docs/features/scholar.md)."
+        )
+    elif scholar_mode is IntegrationMode.SANDBOX:
+        # What production will refuse to start without, said while there is time.
+        steps += [f"Scholarly works, before production: {need}." for need in scholar_production_needs(settings)]
+    # pack:scholar:end
     # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:

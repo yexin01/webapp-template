@@ -129,12 +129,25 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/websearch", 200, json=query, headers=a)
     sweep("POST", f"{api}/orgs/{ORG}/websearch", 200, json=query, headers=a)
     # pack:websearch:end
+    # pack:rerank:start
+    documents = {"query": "x", "documents": ["x", "y"]}
+    sweep("POST", f"{api}/rerank", 200, json=documents, headers=a)
+    sweep("POST", f"{api}/orgs/{ORG}/rerank", 200, json=documents, headers=a)
+    # pack:rerank:end
     # pack:scrape:start
     page = {"url": "https://example.com/article"}
     for scrape in (f"{api}/scrape", f"{api}/orgs/{ORG}/scrape"):
         sweep("POST", scrape, 200, json=page, headers=a)
         sweep("POST", f"{scrape}/pages", 200, json=page, headers=a)
     # pack:scrape:end
+    # pack:scholar:start
+    for scholar in (f"{api}/scholar", f"{api}/orgs/{ORG}/scholar"):
+        works = sweep("POST", f"{scholar}/search", 200, json={"query": "x"}, headers=a).json()["results"]
+        sweep("POST", f"{scholar}/lookup", 200, json={"doi": works[0]["doi"]}, headers=a)
+        # The works go to the citations as the search returned them, every part of each.
+        sweep("POST", f"{scholar}/citations", 200, json={"works": works, "style": "bibtex"}, headers=a)
+    sweep("POST", f"{api}/scholar/lookup", 404, json={"doi": "10.5555/missing"}, headers=a)
+    # pack:scholar:end
     # pack:notifications:start
     h.container.kernel.notice_kinds.register([NoticeKind("tests.happened", "Something happened")])
     reader = h.context("user_a").user_id
@@ -275,11 +288,22 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:scrape:end
     # pack:rag:end
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/websearch", 404, json={"query": "x"}, headers=a)  # pack:websearch
+    # pack:rerank:start
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/rerank", 404, json={"query": "x", "documents": ["x"]}, headers=a)
+    # pack:rerank:end
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/search", 404, json={"query": "one"}, headers=a)  # pack:app-search
     # pack:scrape:start
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape/pages", 404, json=page, headers=a)
     # pack:scrape:end
+    # pack:scholar:start
+    for operation, body in (
+        ("search", {"query": "x"}),
+        ("lookup", {"doi": "10.5555/mock.overview"}),
+        ("citations", {"works": [{"id": "x"}], "style": "apa"}),
+    ):
+        sweep("POST", f"{api}/orgs/{OTHER_ORG}/scholar/{operation}", 404, json=body, headers=a)
+    # pack:scholar:end
     sweep("GET", f"{api}/diagnostics/integrations", 404, headers=b)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 404, headers=b)
     sweep("GET", f"{api}/projects?cursor=!!!", 400, headers=a)

@@ -11,8 +11,10 @@ import { LlmCheck, UsagePanel } from "@/features/llm"; // pack:llm
 import { WebhooksPanel } from "@/features/outgoing-webhooks"; // pack:outgoing-webhooks
 import { NotificationBell, NotificationsPanel } from "@/features/notifications"; // pack:notifications
 import { ProjectsPanel } from "@/features/projects";
+import { RerankPanel } from "@/features/rerank"; // pack:rerank
 import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
 import { ScrapePanel } from "@/features/scrape"; // pack:scrape
+import { ScholarPanel } from "@/features/scholar"; // pack:scholar
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -46,6 +48,11 @@ const api = vi.hoisted(() => ({
   scrapePage: vi.fn(),
   listSitePages: vi.fn(),
   // pack:scrape:end
+  // pack:scholar:start
+  scholarSearch: vi.fn(),
+  scholarLookup: vi.fn(),
+  scholarCitations: vi.fn(),
+  // pack:scholar:end
   // pack:files:start
   listFiles: vi.fn(),
   createFile: vi.fn(),
@@ -95,6 +102,7 @@ const api = vi.hoisted(() => ({
   listWebhookDeliveries: vi.fn(),
   startWebhookRedelivery: vi.fn(),
   // pack:outgoing-webhooks:end
+  rerank: vi.fn(), // pack:rerank
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -286,6 +294,53 @@ const sitePages: Schemas["SitePageList"] = {
   truncated: false,
 };
 // pack:scrape:end
+// pack:scholar:start
+// Nobody has these names: they are the mock index's.
+const scholarlyWork: Schemas["ScholarWork"] = {
+  id: "mock-1",
+  doi: "10.5555/mock.overview",
+  title: "Tides: an overview",
+  authors: [
+    { name: "Ada Quillfeather", given: "Ada", family: "Quillfeather", suffix: "", orcid: null },
+    { name: "Bram van der Tindle", given: "Bram", family: "van der Tindle", suffix: "", orcid: null },
+  ],
+  authors_left_out: 4,
+  last_author: null,
+  published: "2024-03-15",
+  year: 2024,
+  venue: "Journal of Imaginary Results",
+  type: "article",
+  abstract: "What is known about tides, in short.",
+  url: "https://doi.org/10.5555/mock.overview",
+  open_access_url: "https://example.org/mock/overview.pdf",
+  cited_by: 42,
+  retracted: false,
+  volume: "12",
+  issue: "3",
+  pages: "101-118",
+  publisher: "Imaginary Press",
+};
+const scholarlyWorks: Schemas["ScholarSearchResponse"] = {
+  provider: "mock",
+  results: [
+    scholarlyWork,
+    {
+      ...scholarlyWork,
+      id: "mock-3",
+      doi: "10.5555/mock.closer-look",
+      title: "A closer look at tides",
+      url: "https://doi.org/10.5555/mock.closer-look",
+      open_access_url: null,
+      abstract: "",
+      retracted: true,
+    },
+  ],
+};
+const bibtex: Schemas["ScholarCitationsResponse"] = {
+  text: "@article{quillfeather2024tides,\n  title = {Tides: an overview}\n}\n",
+  media_type: "application/x-bibtex",
+};
+// pack:scholar:end
 // pack:files:start
 const stored = (id: string, name: string, patch: Partial<Schemas["FileOut"]> = {}): Schemas["FileOut"] => ({
   id,
@@ -488,6 +543,17 @@ const failedDelivery: Schemas["WebhookDelivery"] = {
 };
 
 // pack:outgoing-webhooks:end
+// pack:rerank:start
+const ranked: Schemas["RerankResponse"] = {
+  provider: "mock",
+  model: "shared-words",
+  results: [
+    { index: 1, score: 1 },
+    { index: 0, score: 0 },
+  ],
+};
+
+// pack:rerank:end
 
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
@@ -516,6 +582,11 @@ beforeEach(() => {
   api.scrapePage.mockReset().mockResolvedValue(webPage);
   api.listSitePages.mockReset().mockResolvedValue(sitePages);
   // pack:scrape:end
+  // pack:scholar:start
+  api.scholarSearch.mockReset().mockResolvedValue(scholarlyWorks);
+  api.scholarLookup.mockReset().mockResolvedValue({ work: scholarlyWork, provider: "mock" });
+  api.scholarCitations.mockReset().mockResolvedValue(bibtex);
+  // pack:scholar:end
   // pack:files:start
   api.listFiles
     .mockReset()
@@ -583,6 +654,7 @@ beforeEach(() => {
     previous_secret_valid_until: null,
   });
   // pack:outgoing-webhooks:end
+  api.rerank.mockReset().mockResolvedValue(ranked); // pack:rerank
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
@@ -1265,6 +1337,161 @@ describe("read a web page", () => {
 });
 
 // pack:scrape:end
+// pack:scholar:start
+describe("scholarly works", () => {
+  const asked = async (words: string, button = "Search") => {
+    const { container } = render(<ScholarPanel />);
+    await user().type(screen.getByRole("searchbox", { name: "Words, or a DOI" }), words);
+    await user().click(screen.getByRole("button", { name: button }));
+    return container;
+  };
+  const copied = async () => {
+    const actor = user();
+    const container = await asked("tides");
+    await actor.click(await screen.findByRole("button", { name: "Copy citation Tides: an overview" }));
+    return container;
+  };
+
+  scanned([
+    ["before a search", async () => render(<ScholarPanel />).container],
+    [
+      "searching",
+      async () => {
+        api.scholarSearch.mockReturnValue(never());
+        const container = await asked("tides");
+        await screen.findByRole("button", { name: "Searching…" });
+        return container;
+      },
+    ],
+    [
+      "works, one of them retracted and one free to read, with an abstract open",
+      async () => {
+        const container = await asked("tides");
+        await screen.findByRole("link", { name: "Free copy of Tides: an overview, opens in a new tab" });
+        await screen.findByText("Retracted or withdrawn");
+        await user().click(screen.getByText("Abstract"));
+        return container;
+      },
+    ],
+    [
+      "no work",
+      async () => {
+        api.scholarSearch.mockResolvedValue({ provider: "mock", results: [] });
+        const container = await asked("nothing");
+        await screen.findByText("No works found");
+        return container;
+      },
+    ],
+    [
+      "nothing entered, and a year that is none",
+      async () => {
+        const { container } = render(<ScholarPanel />);
+        await user().type(screen.getByRole("textbox", { name: "From year" }), "19");
+        await user().click(screen.getByRole("button", { name: "Search" }));
+        await screen.findByText("Enter something to search for.");
+        await screen.findByText("Enter a year from 1000 to 2100.");
+        return container;
+      },
+    ],
+    [
+      "looking a DOI up",
+      async () => {
+        api.scholarLookup.mockReturnValue(never());
+        const container = await asked("10.5555/mock.overview", "Look up DOI");
+        await screen.findByRole("button", { name: "Looking up…" });
+        return container;
+      },
+    ],
+    [
+      "the work with a DOI",
+      async () => {
+        const container = await asked("10.5555/mock.overview", "Look up DOI");
+        await screen.findByRole("heading", { level: 2, name: /^The work with the DOI/ });
+        return container;
+      },
+    ],
+    [
+      "no work with the DOI",
+      async () => {
+        api.scholarLookup.mockRejectedValue(
+          new ApiError(404, "NOT_FOUND", "The scholarly index has no work with this DOI.", "req_404"),
+        );
+        const container = await asked("10.5555/missing", "Look up DOI");
+        await screen.findByText("The scholarly index has no work with this DOI.");
+        return container;
+      },
+    ],
+    [
+      "a citation copied",
+      async () => {
+        const container = await copied();
+        await screen.findByText("Copied.");
+        return container;
+      },
+    ],
+    [
+      "a citation shown, because it could not be copied",
+      async () => {
+        const actor = user();
+        const container = await asked("tides");
+        vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+        await actor.click(await screen.findByRole("button", { name: "Copy citation Tides: an overview" }));
+        await screen.findByText(/Copying did not work/);
+        return container;
+      },
+    ],
+    [
+      "a citation that could not be written",
+      async () => {
+        api.scholarCitations.mockRejectedValue(unavailable);
+        const container = await copied();
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "citations being downloaded",
+      async () => {
+        api.scholarCitations.mockReturnValue(never());
+        const container = await asked("tides");
+        await user().click(await screen.findByRole("button", { name: "Download all (.bib)" }));
+        await screen.findByRole("button", { name: "Downloading…" });
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.scholarSearch.mockRejectedValue(unavailable);
+        const container = await asked("tides");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "search not set up",
+      async () => {
+        api.scholarSearch.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", null));
+        const container = await asked("tides");
+        await screen.findByText(/Scholarly search is not set up/);
+        return container;
+      },
+    ],
+    [
+      "the card failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<ScholarPanel />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:scholar:end
 // pack:files:start
 describe("files panel", () => {
   const shows = async () => {
@@ -2048,6 +2275,77 @@ describe("webhooks panel", () => {
 });
 
 // pack:outgoing-webhooks:end
+// pack:rerank:start
+describe("reranking", () => {
+  const asked = async (question: string, passages: string) => {
+    const { container } = render(<RerankPanel />);
+    if (question) await user().type(screen.getByRole("textbox", { name: "Question" }), question);
+    if (passages) {
+      await user().click(screen.getByRole("textbox", { name: "Passages, one per line" }));
+      await user().paste(passages);
+    }
+    await user().click(screen.getByRole("button", { name: "Rank the passages" }));
+    return container;
+  };
+  const passages = "Parcels leave within a day.\nA refund is paid within ten days.";
+
+  scanned([
+    ["before a ranking", async () => render(<RerankPanel />).container],
+    [
+      "ranking",
+      async () => {
+        api.rerank.mockReturnValue(never());
+        const container = await asked("refund", passages);
+        await screen.findByRole("button", { name: "Ranking…" });
+        return container;
+      },
+    ],
+    [
+      "an order, from the mock",
+      async () => {
+        const container = await asked("refund", passages);
+        await screen.findByText(/^This is the mock/);
+        return container;
+      },
+    ],
+    [
+      "no question",
+      async () => {
+        const container = await asked("", passages);
+        await screen.findByText("Enter a question.");
+        return container;
+      },
+    ],
+    [
+      "no passage",
+      async () => {
+        const container = await asked("refund", "");
+        await screen.findByText("Enter at least one passage.");
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.rerank.mockRejectedValue(unavailable);
+        const container = await asked("refund", passages);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "reranking not set up",
+      async () => {
+        api.rerank.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", null));
+        const container = await asked("refund", passages);
+        await screen.findByText(/Reranking is not set up/);
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:rerank:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

@@ -56,8 +56,10 @@ test("the configuration is read from names and modes, with the API's local defau
     files: "mock", // pack:files
     websearch: "mock", // pack:websearch
     scrape: "mock", // pack:scrape
+    scholar: "mock", // pack:scholar
     analytics: "disabled", // pack:posthog
     errors: "disabled", // pack:sentry
+    rerank: "mock", // pack:rerank
   });
   assert.equal(configuration({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: PLACEHOLDER_PUBLISHABLE_KEY, CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY }).clerk, "not configured");
   assert.equal(configuration(clerk).clerk, "sandbox");
@@ -85,8 +87,10 @@ test("a .env that still holds the placeholders and mocks is nothing configured",
     FILES_MODE: "mock", // pack:files
     WEBSEARCH_MODE: "mock", // pack:websearch
     SCRAPE_MODE: "mock", // pack:scrape
+    SCHOLAR_MODE: "mock", // pack:scholar
     ANALYTICS_MODE: "disabled", // pack:posthog
     ERROR_REPORTING_MODE: "disabled", // pack:sentry
+    RERANK_MODE: "mock", // pack:rerank
   };
   const parts = byId(await plan(t, placeholders));
   assert.match(parts.setup.reason, /^nothing is in sandbox mode yet/);
@@ -102,9 +106,11 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
     "FILES_MODE", // pack:files
     "WEBSEARCH_MODE", // pack:websearch
     "SCRAPE_MODE", // pack:scrape
+    "SCHOLAR_MODE", // pack:scholar
     "OUTGOING_WEBHOOKS_MODE", // pack:outgoing-webhooks
     "ANALYTICS_MODE", // pack:posthog
     "ERROR_REPORTING_MODE", // pack:sentry
+    "RERANK_MODE", // pack:rerank
   ];
   for (const mode of modes) {
     assert.equal(byId(await plan(t, { [mode]: "sandbox" })).setup.status, undefined, mode);

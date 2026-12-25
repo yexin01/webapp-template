@@ -86,9 +86,11 @@ export default defineConfig({
             LLM_MODE: "mock", // pack:llm
             WEBSEARCH_MODE: "mock", // pack:websearch
             SCRAPE_MODE: "mock", // pack:scrape
+            SCHOLAR_MODE: "mock", // pack:scholar
             EMAIL_MODE: "mock", // pack:resend
             FILES_MODE: "mock", // pack:files
             OUTGOING_WEBHOOKS_MODE: "mock", // pack:outgoing-webhooks
+            RERANK_MODE: "mock", // pack:rerank
             ANALYTICS_MODE: "disabled", // pack:posthog
             ERROR_REPORTING_MODE: "disabled", // pack:sentry
           },
