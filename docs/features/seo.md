@@ -33,7 +33,7 @@ The card is drawn with the font that `next/og` ships. For a character the font l
 
 ### A project that is not launched yet
 
-A Vercel Production deployment is a production build: its home page may be indexed as soon as it answers. `APP_ENV=preview` on the Production scope stops that, and changes much more with it. No integration may run `live` ([modes](../integrations.md#modes)). Live Clerk keys are refused, so people sign in on a development instance. The API serves its OpenAPI document at `/api/v1/openapi.json`, the `/integrations` checks are on by default for the operators that `DIAGNOSTICS_OPERATOR_IDS` names, a sign-in refused for its address says which origin to add, and what the app reports about itself is tagged `preview`. Set it for a staging project only ([environments](../deployment.md#environments)).
+A Vercel Production deployment is a production build: its home page may be indexed as soon as it answers. `APP_ENV=preview` on the Production scope stops that, and changes much more with it. Its integrations run `sandbox` or `mock` ([modes](../integrations.md#modes)): `live` is refused, and so is a live Clerk key, so people sign in on a development instance. `APP_BASE_URL` and `API_ORIGIN` may be `http`. The API serves its OpenAPI document at `/api/v1/openapi.json`, the `/integrations` checks are on by default for the operators that `DIAGNOSTICS_OPERATOR_IDS` names, a sign-in refused for its address says which origin to add, and what the app reports about itself is tagged `preview`. Set it for a staging project only ([environments](../deployment.md#environments)).
 
 To keep a Production deployment out of search and change nothing else, write `apps/web/src/app/robots.ts` like this until the launch:
 
