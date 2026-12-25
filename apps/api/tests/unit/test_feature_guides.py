@@ -22,12 +22,14 @@ a global of the web test setup.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
 import stat
 import subprocess
 import textwrap
+from collections.abc import Iterator
 from functools import cache, partial
 from pathlib import Path
 from unittest.mock import patch
@@ -42,6 +44,7 @@ from tests.feature_guides import (
     source_files,
     unlisted,
 )
+from tests.integration.test_document_metadata import OPERATION_ID
 
 REPO = Path(__file__).resolve().parents[4]
 GUIDES = REPO / "docs" / "features"
@@ -111,6 +114,30 @@ def test_a_guide_in_an_initialized_app_names_nothing_that_the_app_lacks(guide: s
     ``pack:template``, which ``init-template`` removes."""
     kept = TEMPLATE_LINES.sub("", (GUIDES / guide).read_text(encoding="utf-8"))
     assert [line[:100] for line in kept.splitlines() if any(said in line for said in TEMPLATE_ONLY)] == []
+
+
+def _route_handlers(page: str) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """The functions that the Python examples of a page declare as routes."""
+    for block in re.findall(r"^```python\n(.*?)^```", page, re.M | re.S):
+        if not re.search(r"^\s*@router\.", block, re.M):
+            continue
+        for node in ast.walk(ast.parse(textwrap.dedent(block))):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and any(
+                ast.unparse(decorator).startswith("router.") for decorator in node.decorator_list
+            ):
+                yield node
+
+
+@pytest.mark.parametrize("guide", PAGES)
+def test_a_route_a_guide_shows_keeps_the_rules_of_an_operation(guide: str) -> None:
+    """A copied example passes the checks every route passes: an ID led by a verb, and a description."""
+    problems = []
+    for node in _route_handlers((GUIDES / guide).read_text()):
+        if not OPERATION_ID.fullmatch(node.name):
+            problems.append(f"{node.name}: not snake_case led by a verb (tests/integration/test_document_metadata.py)")
+        if ast.get_docstring(node) is None:
+            problems.append(f"{node.name}: no docstring, so the operation has no description")
+    assert problems == []
 
 
 @pytest.mark.parametrize("guide", [page for page in PAGES if page not in WITHOUT_BLOCK])

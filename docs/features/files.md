@@ -1,6 +1,6 @@
 # Files
 
-Upload files from a page or from your own code, straight to an S3-compatible store (AWS S3, Cloudflare R2, Supabase Storage or another), with a folder on your machine as the mock. The text of a file is read in the background and kept for other modules. Pack `files` (aliases `file`, `uploads`), requirements FILE-01 to FILE-09 (§10.5 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+Upload files from a page or from your own code, straight to an S3-compatible store (AWS S3, Cloudflare R2, Supabase Storage or another), with a folder on your machine as the mock. The text of a file is read in the background and kept for other modules. Pack `files` (aliases `uploads`, `documents`), requirements FILE-01 to FILE-09 (§10.5 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 **Whoever holds a signed address can use it until it expires** (10 minutes by default). Do not log or share one.
 
