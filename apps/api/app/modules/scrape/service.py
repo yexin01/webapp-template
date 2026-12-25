@@ -16,9 +16,9 @@ from contextlib import contextmanager
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.application.rate_limit import DailyBudget, RateLimiter
 from app.kernel.authorization import authorize
-from app.kernel.errors import BudgetExceededError, DomainError, NotConfiguredError, RateLimitedError
+from app.kernel.errors import DomainError, NotConfiguredError, RateLimitedError
 from app.kernel.ports import Clock
 from app.kernel.tenancy import TenantContext
 from app.modules.scrape.domain import (
@@ -53,11 +53,18 @@ class ScrapeService:
     ) -> None:
         self._reader = reader
         self._lister = lister
-        self._rate_limiter = rate_limiter
+        self._budget = DailyBudget(
+            rate_limiter,
+            "scrape",
+            per_user_per_minute=pages_per_user_per_minute,
+            per_user_per_day=pages_per_user_per_day,
+            global_per_day=pages_global_per_day,
+            own_day_message="Your web pages for today are used up. Try again later.",
+            log=_log,
+            # A job that reads for many people goes on with the next one past a caller's own day.
+            own_day_error=OwnDayUsedUpError,
+        )
         self._clock = clock
-        self._per_user = pages_per_user_per_minute
-        self._per_user_day = pages_per_user_per_day
-        self._global = pages_global_per_day
         # A per-instance bound on reads in flight, whoever asks: the routes or another module.
         self._in_flight = threading.BoundedSemaphore(max_concurrent_pages)
 
@@ -106,33 +113,10 @@ class ScrapeService:
         if not self._in_flight.acquire(blocking=False):
             raise RateLimitedError(retry_after_seconds=1)
         try:
-            self._count(ctx)
+            self._budget.count(ctx.user_id)
             yield
         finally:
             self._in_flight.release()
-
-    def _count(self, ctx: TenantContext) -> None:
-        """The caller's read, against their minute, their day and then everyone's day: one past their own uses none of
-        what is everyone's."""
-        self._rate_limiter.hit(f"scrape:user:{ctx.user_id}", self._per_user, 60)
-        try:
-            self._rate_limiter.hit(f"scrape:user-day:{ctx.user_id}", self._per_user_day, _DAY)
-        except RateLimitedError as refusal:
-            message = "Your web pages for today are used up. Try again later."
-            raise OwnDayUsedUpError(refusal.retry_after_seconds, message) from refusal
-        try:
-            self._rate_limiter.hit("scrape:global", self._global, _DAY)
-        except RateLimitedError as refusal:
-            self._say_exhausted(refusal.retry_after_seconds)
-            raise BudgetExceededError(refusal.retry_after_seconds) from refusal
-
-    def _say_exhausted(self, seconds: int) -> None:
-        """One warning a day, on every instance together, however many reads the used-up day then refuses."""
-        try:
-            self._rate_limiter.hit("scrape:exhausted", 1, _DAY)
-        except RateLimitedError:
-            return  # said today
-        _log.warning("scrape_budget_exhausted", extra={"scope": "global", "retry_after_seconds": seconds})
 
 
 def _logged[Result](
