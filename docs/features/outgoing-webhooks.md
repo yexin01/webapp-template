@@ -296,6 +296,7 @@ files:
 tests:
   apps/api/tests/__init__.py
   apps/api/tests/cpu_budget.py
+  apps/api/tests/deadlines.py
   apps/api/tests/public_web.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_outgoing_webhooks_domain.py
