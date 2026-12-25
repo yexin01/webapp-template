@@ -913,6 +913,13 @@ def test_messages_inside_messages_are_read_to_a_bound() -> None:
     assert parts["Enclosed message 5"].endswith("Attachments:\n(unnamed, message/rfc822)")
 
 
+def test_a_body_under_many_alternatives_is_looked_at_once() -> None:
+    data = text_part("\u200b" * 2_000_000 + "a")  # nothing shows until the last character
+    for level in range(28):
+        data = message([], parts=[data], subtype="alternative", boundary=f"b{level}")
+    assert ready(within(1.5, lambda: read_email(data))) == {"Body": "a"}
+
+
 @pytest.mark.parametrize(
     ("charset", "body", "shown"),
     [

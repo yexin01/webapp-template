@@ -130,7 +130,7 @@ def read_eml(data: bytes, parts: Parts) -> None:
 
 def _read_message(message: Message, content: _Content, parts: Parts, numbers: Iterator[int]) -> None:
     level = content.level
-    body = "\n\n".join(text.strip("\n") for _, text in _bodies(message, content, root=True) if shows_something(text))
+    body = "\n\n".join(text.strip("\n") for _, text in _bodies(message, content, root=True))
     headers = _headers(message, content.charsets)
     if level:
         attached = "Attachments:\n" + "\n".join(content.attached) if content.attached else ""
@@ -155,8 +155,8 @@ def _headers(message: Message, charsets: _Charsets) -> str:
 
 
 def _bodies(part: Message, content: _Content, *, root: bool = False, related: bool = False) -> list[tuple[str, str]]:
-    """("plain" or "html", its text) of each part that is the message's body, in order. What is attached or enclosed is
-    noted in ``content``."""
+    """("plain" or "html", its text) of each part that is the message's body and shows something, in order. What is
+    attached or enclosed is noted in ``content``."""
     kind, disposition = part.get_content_type(), part.get_content_disposition()
     if kind == "multipart/encrypted" or (
         kind in _PKCS7
@@ -182,19 +182,17 @@ def _bodies(part: Message, content: _Content, *, root: bool = False, related: bo
     # A multipart whose boundary the file never writes is read as the text it is.
     if (kind in _TEXT_TYPES or part.get_content_maintype() == "multipart") and disposition != "attachment":
         text = _body_text(part, content.charsets)
-        return [("html", html_text(text)[0]) if kind == "text/html" else ("plain", text)]
+        form, text = ("html", html_text(text)[0]) if kind == "text/html" else ("plain", text)
+        return [(form, text)] if shows_something(text) else []  # looked at here only, however deep the part lies
     if not (related and part.get("content-id") and disposition != "attachment"):  # not a picture the body shows
         content.attach(part)
     return []
 
 
 def _preferred(alternatives: list[list[tuple[str, str]]]) -> list[tuple[str, str]]:
-    """Of the forms of one body: the first with plain text that says something, else the first that says anything."""
-    for plain_only in (True, False):
-        for bodies in alternatives:
-            if any(shows_something(text) and (kind == "plain" or not plain_only) for kind, text in bodies):
-                return bodies
-    return []
+    """Of the forms of one body: the first with plain text, else the first with any."""
+    plain = (bodies for bodies in alternatives if any(form == "plain" for form, _ in bodies))
+    return next(itertools.chain(plain, filter(None, alternatives)), [])
 
 
 def _body_text(part: Message, charsets: _Charsets) -> str:
