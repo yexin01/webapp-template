@@ -38,7 +38,7 @@ from itertools import accumulate
 from app.kernel.text import visible
 
 
-class Kind(StrEnum):
+class RedactionKind(StrEnum):
     """What can be taken out, in the order in which the kinds look at a text."""
 
     IBAN = "iban"
@@ -48,7 +48,7 @@ class Kind(StrEnum):
     PHONE = "phone"
 
 
-ALL_KINDS: tuple[Kind, ...] = tuple(Kind)
+ALL_KINDS: tuple[RedactionKind, ...] = tuple(RedactionKind)
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ class Redacted:
     each kind were replaced: every kind is in ``counts``, with 0 for one not asked for or not found."""
 
     text: str
-    counts: Mapping[Kind, int]
+    counts: Mapping[RedactionKind, int]
 
     @property
     def total(self) -> int:
@@ -70,7 +70,7 @@ Finder = Callable[[str], Iterator[Span]]
 _DIGITS = "0123456789"
 
 
-def redact(text: str, kinds: Collection[Kind] = ALL_KINDS) -> Redacted:
+def redact(text: str, kinds: Collection[RedactionKind] = ALL_KINDS) -> Redacted:
     """``text`` without the matches of ``kinds``, and their counts.
 
     The text is first cleaned of the characters that hide or reorder text (the kernel's ``visible``), and comes back
@@ -81,14 +81,14 @@ def redact(text: str, kinds: Collection[Kind] = ALL_KINDS) -> Redacted:
     """
     text = visible(text)
     read, places = _as_read(text)
-    phones = Kind.PHONE in kinds
-    claimed: list[tuple[int, int, Kind]] = []
+    phones = RedactionKind.PHONE in kinds
+    claimed: list[tuple[int, int, RedactionKind]] = []
     for kind, find in _PASSES:
         if kind not in kinds:
             continue
         if phones:
             find = _BESIDE_PHONES.get(find, find)
-        found: list[tuple[int, int, Kind]] = []
+        found: list[tuple[int, int, RedactionKind]] = []
         at = 0
         for start, end, _ in (*claimed, (len(read), len(read), kind)):
             if start > at:  # what the kinds before left, as a text of its own: a claimed match is a wall
@@ -96,7 +96,7 @@ def redact(text: str, kinds: Collection[Kind] = ALL_KINDS) -> Redacted:
             at = end
         if found:
             claimed = sorted(claimed + found)
-    counts = dict.fromkeys(Kind, 0)
+    counts = dict.fromkeys(RedactionKind, 0)
     pieces: list[str] = []
     at = 0
     for start, end, kind in claimed:
@@ -642,14 +642,14 @@ def _starts_with_minutes(text: str, first: int, last: int) -> bool:
     return _CLOCK_BEHIND.search(text, max(0, first - _LONGEST_CLOCK), first) is not None
 
 
-_PASSES: tuple[tuple[Kind, Finder], ...] = (
-    (Kind.IBAN, _ibans),
-    (Kind.EMAIL, _emails),
-    (Kind.IP, _v6),
-    (Kind.IP, _v4),
-    (Kind.CARD, _cards),
-    (Kind.PHONE, _with_a_plus),
-    (Kind.PHONE, _national),
+_PASSES: tuple[tuple[RedactionKind, Finder], ...] = (
+    (RedactionKind.IBAN, _ibans),
+    (RedactionKind.EMAIL, _emails),
+    (RedactionKind.IP, _v6),
+    (RedactionKind.IP, _v4),
+    (RedactionKind.CARD, _cards),
+    (RedactionKind.PHONE, _with_a_plus),
+    (RedactionKind.PHONE, _national),
 )
 # The finder that stands in for another when phone numbers are among the kinds asked for.
 _BESIDE_PHONES: dict[Finder, Finder] = {_cards: _cards_beside_phones}

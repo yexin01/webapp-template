@@ -47,6 +47,7 @@ const RESERVED = new Set([
   "websearch", // pack:websearch
   "scrape", // pack:scrape
   "rag", // pack:rag
+  "nlp", // pack:nlp
   "notifications", // pack:notifications
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe

@@ -214,6 +214,101 @@
         "title": "CitationOut",
         "type": "object"
       },
+      "ClassificationOut": {
+        "properties": {
+          "labels": {
+            "description": "Names of the labels that were offered, as they were written and in their order: exactly one, or with multiple any number of them",
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "removed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedactionCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was taken out of the text before the model saw it; null when redact was not asked for"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TextRun"
+          }
+        },
+        "required": [
+          "labels",
+          "run",
+          "removed"
+        ],
+        "title": "ClassificationOut",
+        "type": "object"
+      },
+      "ClassifyLabel": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": "",
+            "description": "What belongs under the label, in at most 200 characters",
+            "maxLength": 400,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 60 characters on one line; no two labels with the same name, whatever the case",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ClassifyLabel",
+        "type": "object"
+      },
+      "ClassifyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "labels": {
+            "description": "2 to 50 labels to sort the text into",
+            "items": {
+              "$ref": "#/components/schemas/ClassifyLabel"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "multiple": {
+            "default": false,
+            "description": "Every label that fits, none included, instead of the one that fits best",
+            "title": "Multiple",
+            "type": "boolean"
+          },
+          "redact": {
+            "default": false,
+            "description": "Take IBANs, email addresses, IP addresses, card numbers and phone numbers out of the text before the model sees it. The answer says how many of each (removed). It does not find names or street addresses.",
+            "title": "Redact",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "1 to 20,000 characters, counted without the characters that show nothing and without the whitespace around the text.",
+            "maxLength": 40000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "labels"
+        ],
+        "title": "ClassifyRequest",
+        "type": "object"
+      },
       "CompletedEvent": {
         "properties": {
           "message": {
@@ -632,6 +727,154 @@
         "title": "ErrorCode",
         "type": "string"
       },
+      "ExtractField": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": "",
+            "description": "What to look for, in at most 200 characters",
+            "maxLength": 400,
+            "title": "Description",
+            "type": "string"
+          },
+          "many": {
+            "default": false,
+            "description": "A list of values; of strings, numbers or integers only",
+            "title": "Many",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Lower-case letters, digits and underscores, starting with a letter; the key of the value in the answer",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "default": false,
+            "description": "The text must give it: an answer without it fails. Left false, a value the text does not give is null",
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "$ref": "#/components/schemas/FieldType",
+            "default": "string",
+            "description": "A date is written YYYY-MM-DD; a choice is one of values"
+          },
+          "values": {
+            "description": "The values of a choice: 2 to 50, each of at most 60 characters. Empty for every other type",
+            "items": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ExtractField",
+        "type": "object"
+      },
+      "ExtractRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "description": "1 to 30 fields to read the text for",
+            "items": {
+              "$ref": "#/components/schemas/ExtractField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "redact": {
+            "default": false,
+            "description": "Take IBANs, email addresses, IP addresses, card numbers and phone numbers out of the text before the model sees it. The answer says how many of each (removed). It does not find names or street addresses.",
+            "title": "Redact",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "1 to 20,000 characters, counted without the characters that show nothing and without the whitespace around the text.",
+            "maxLength": 40000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "fields"
+        ],
+        "title": "ExtractRequest",
+        "type": "object"
+      },
+      "ExtractionOut": {
+        "properties": {
+          "removed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedactionCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was taken out of the text before the model saw it; null when redact was not asked for"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TextRun"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "Every field that was asked for, by its name and of its type, as a model read it from a text someone else wrote. null where the text does not give a field that is not required; a list may be empty",
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values",
+          "run",
+          "removed"
+        ],
+        "title": "ExtractionOut",
+        "type": "object"
+      },
       "FailedEvent": {
         "properties": {
           "code": {
@@ -698,6 +941,18 @@
         ],
         "title": "FieldError",
         "type": "object"
+      },
+      "FieldType": {
+        "enum": [
+          "string",
+          "number",
+          "integer",
+          "boolean",
+          "date",
+          "choice"
+        ],
+        "title": "FieldType",
+        "type": "string"
       },
       "FileCapabilities": {
         "properties": {
@@ -1194,6 +1449,42 @@
           "features"
         ],
         "title": "LLMUsage",
+        "type": "object"
+      },
+      "LanguageList": {
+        "properties": {
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/LanguageOut"
+            },
+            "title": "Languages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "languages"
+        ],
+        "title": "LanguageList",
+        "type": "object"
+      },
+      "LanguageOut": {
+        "properties": {
+          "name": {
+            "description": "Its name in English",
+            "title": "Name",
+            "type": "string"
+          },
+          "tag": {
+            "description": "The BCP 47 tag to ask for the language with",
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "name"
+        ],
+        "title": "LanguageOut",
         "type": "object"
       },
       "Me": {
@@ -1930,6 +2221,95 @@
         "title": "Readiness",
         "type": "object"
       },
+      "RedactRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kinds": {
+            "description": "What to take out, each kind named once. Left out: every kind",
+            "items": {
+              "$ref": "#/components/schemas/RedactionKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "text": {
+            "description": "1 to 200,000 characters, counted without the characters that show nothing and without the whitespace around the text.",
+            "maxLength": 400000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "RedactRequest",
+        "type": "object"
+      },
+      "RedactionCounts": {
+        "description": "How many matches of each kind were replaced: 0 for a kind that was not asked for or not found.",
+        "properties": {
+          "card": {
+            "title": "Card",
+            "type": "integer"
+          },
+          "email": {
+            "title": "Email",
+            "type": "integer"
+          },
+          "iban": {
+            "title": "Iban",
+            "type": "integer"
+          },
+          "ip": {
+            "title": "Ip",
+            "type": "integer"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "iban",
+          "email",
+          "ip",
+          "card",
+          "phone"
+        ],
+        "title": "RedactionCounts",
+        "type": "object"
+      },
+      "RedactionKind": {
+        "description": "What can be taken out, in the order in which the kinds look at a text.",
+        "enum": [
+          "iban",
+          "email",
+          "ip",
+          "card",
+          "phone"
+        ],
+        "title": "RedactionKind",
+        "type": "string"
+      },
+      "RedactionOut": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/RedactionCounts"
+          },
+          "text": {
+            "description": "The text with [iban], [email], [ip], [card] or [phone] where a match stood",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "counts"
+        ],
+        "title": "RedactionOut",
+        "type": "object"
+      },
       "Redirect": {
         "properties": {
           "url": {
@@ -2077,6 +2457,112 @@
         "title": "StartedEvent",
         "type": "object"
       },
+      "SummarizeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/SummaryFormat",
+            "default": "paragraph",
+            "description": "Running text, or a list of points"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The language of the summary: a tag of GET /api/v1/nlp/languages, in any case. Left out: the language of the text.",
+            "title": "Language"
+          },
+          "length": {
+            "$ref": "#/components/schemas/SummaryLength",
+            "default": "medium",
+            "description": "About how many words: short 60, medium 150, long 400"
+          },
+          "redact": {
+            "default": false,
+            "description": "Take IBANs, email addresses, IP addresses, card numbers and phone numbers out of the text before the model sees it. The answer says how many of each (removed). It does not find names or street addresses.",
+            "title": "Redact",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "1 to 200,000 characters, counted without the characters that show nothing and without the whitespace around the text.",
+            "maxLength": 400000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "SummarizeRequest",
+        "type": "object"
+      },
+      "SummaryFormat": {
+        "enum": [
+          "paragraph",
+          "bullets"
+        ],
+        "title": "SummaryFormat",
+        "type": "string"
+      },
+      "SummaryLength": {
+        "enum": [
+          "short",
+          "medium",
+          "long"
+        ],
+        "title": "SummaryLength",
+        "type": "string"
+      },
+      "SummaryOut": {
+        "properties": {
+          "parts": {
+            "description": "How many parts the text was read in, one call to the model each",
+            "title": "Parts",
+            "type": "integer"
+          },
+          "removed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedactionCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was taken out of the text before the model saw it; null when redact was not asked for"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TextRun"
+          },
+          "summary": {
+            "description": "Plain text, written by a model from a text someone else wrote",
+            "title": "Summary",
+            "type": "string"
+          },
+          "unchanged": {
+            "description": "The text was shorter than 400 characters, so it is its own summary: no model was asked",
+            "title": "Unchanged",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "summary",
+          "unchanged",
+          "parts",
+          "run",
+          "removed"
+        ],
+        "title": "SummaryOut",
+        "type": "object"
+      },
       "TextEvent": {
         "properties": {
           "text": {
@@ -2114,6 +2600,56 @@
           "text"
         ],
         "title": "TextPart",
+        "type": "object"
+      },
+      "TextRun": {
+        "properties": {
+          "calls": {
+            "description": "The calls to the model the answer took, second tries included",
+            "title": "Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model that answered; null, like the provider, when none was asked",
+            "title": "Model"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The provider whose model answered, mock for the mock model",
+            "title": "Provider"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "calls",
+          "input_tokens",
+          "output_tokens"
+        ],
+        "title": "TextRun",
         "type": "object"
       },
       "ToolFinishedEvent": {
@@ -2248,6 +2784,112 @@
           "arguments"
         ],
         "title": "ToolStartedEvent",
+        "type": "object"
+      },
+      "TranslateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "redact": {
+            "default": false,
+            "description": "Take IBANs, email addresses, IP addresses, card numbers and phone numbers out of the text before the model sees it. The answer says how many of each (removed). It does not find names or street addresses.",
+            "title": "Redact",
+            "type": "boolean"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The language of the text, if it is known: a tag of GET /api/v1/nlp/languages, in any case. With the target's own tag the text comes back unchanged, and no model is asked.",
+            "title": "Source"
+          },
+          "target": {
+            "description": "The language to translate into: a tag of GET /api/v1/nlp/languages, in any case",
+            "maxLength": 35,
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          },
+          "text": {
+            "description": "1 to 50,000 characters, counted without the characters that show nothing and without the whitespace around the text.",
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "target"
+        ],
+        "title": "TranslateRequest",
+        "type": "object"
+      },
+      "TranslationOut": {
+        "properties": {
+          "parts": {
+            "description": "How many parts the text was translated in, one call to the model each",
+            "title": "Parts",
+            "type": "integer"
+          },
+          "removed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedactionCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was taken out of the text before the model saw it; null when redact was not asked for"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TextRun"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tag of the language the request named as the text's, if it named one",
+            "title": "Source"
+          },
+          "target": {
+            "description": "The tag of the language it was translated into",
+            "title": "Target",
+            "type": "string"
+          },
+          "translation": {
+            "description": "Plain text, written by a model from a text someone else wrote",
+            "title": "Translation",
+            "type": "string"
+          },
+          "unchanged": {
+            "description": "The source named is the target, so the text is as it was: no model was asked",
+            "title": "Unchanged",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "translation",
+          "target",
+          "source",
+          "unchanged",
+          "parts",
+          "run",
+          "removed"
+        ],
+        "title": "TranslationOut",
         "type": "object"
       },
       "UnreadCount": {
@@ -5697,6 +6339,642 @@
         ]
       }
     },
+    "/api/v1/nlp/classify": {
+      "post": {
+        "description": "The labels the text fits, of those offered. The text and the labels go to the provider of the model.",
+        "operationId": "run_classification",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassificationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Classification",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
+    "/api/v1/nlp/extract": {
+      "post": {
+        "description": "The value of each field in the text. The text and the fields go to the provider of the model.",
+        "operationId": "run_extraction",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Extraction",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
+    "/api/v1/nlp/languages": {
+      "get": {
+        "description": "The languages a text can be translated to or summarized in, each with the tag to ask for it with.",
+        "operationId": "list_languages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanguageList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Languages",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
+    "/api/v1/nlp/redact": {
+      "post": {
+        "description": "The text without what has the form of an IBAN, an address or a number. No model, and nothing leaves.",
+        "operationId": "run_redaction",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Redaction",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
+    "/api/v1/nlp/summarize": {
+      "post": {
+        "description": "A summary of the text. The text goes to the provider of the language model.",
+        "operationId": "run_summary",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummarizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Summary",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
+    "/api/v1/nlp/translate": {
+      "post": {
+        "description": "The text in another language. The text goes to the provider of the language model.",
+        "operationId": "run_translation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Translation",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "description": "Your notifications, newest first, and how many are unread (counted up to 99).",
@@ -8189,6 +9467,701 @@
         "summary": "Get Org File Text",
         "tags": [
           "files"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/nlp/classify": {
+      "post": {
+        "description": "The labels the text fits, of those offered, as a member of the organization.",
+        "operationId": "run_org_classification",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassificationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Org Classification",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/nlp/extract": {
+      "post": {
+        "description": "The value of each field in the text, as a member of the organization.",
+        "operationId": "run_org_extraction",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Org Extraction",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/nlp/redact": {
+      "post": {
+        "description": "The text without what has the form of an IBAN, an address or a number, as a member of the organization.",
+        "operationId": "run_org_redaction",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Org Redaction",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/nlp/summarize": {
+      "post": {
+        "description": "A summary of the text, as a member of the organization. The limits are the user's and everyone's.",
+        "operationId": "run_org_summary",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummarizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Org Summary",
+        "tags": [
+          "nlp"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/nlp/translate": {
+      "post": {
+        "description": "The text in another language, as a member of the organization.",
+        "operationId": "run_org_translation",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Org Translation",
+        "tags": [
+          "nlp"
         ]
       }
     },

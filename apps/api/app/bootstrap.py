@@ -72,6 +72,7 @@ from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
+from app.modules.nlp.module import NlpModule, build_nlp  # pack:nlp
 from app.modules.notifications.module import NotificationsModule, build_notifications  # pack:notifications
 from app.modules.outgoing_webhooks.module import (  # pack:outgoing-webhooks
     OutgoingWebhooksModule,  # pack:outgoing-webhooks
@@ -104,6 +105,7 @@ class Container:
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
     rag: RagModule  # pack:rag
+    nlp: NlpModule  # pack:nlp
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
     # new:module:fields
@@ -417,6 +419,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         )
     )
     # pack:rag:end
+    nlp = built.add(build_nlp(settings, kernel, identity.auth, model=llm.language_model))  # pack:nlp
     # pack:outgoing-webhooks:start
     # After every module that offers an event, since it sends each one to the endpoints that subscribe (HOOK-02).
     offered = built.public_events()
@@ -435,6 +438,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         projects=projects,
         llm=llm,  # pack:llm
         rag=rag,  # pack:rag
+        nlp=nlp,  # pack:nlp
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
         # new:module:container

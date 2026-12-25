@@ -67,7 +67,7 @@ def labels_schema(labels: Sequence[Label], multiple: bool) -> dict[str, Any]:
 def checked_labels(answer: str, labels: Sequence[Label], multiple: bool, *, cut: bool = False) -> tuple[str, ...]:
     """The labels the model chose, as the request wrote them and in the request's order: exactly one, or with
     ``multiple`` any number of them, none included. A name is matched without regard to case."""
-    found = _object(answer, cut)
+    found = checked_object(answer, cut=cut)
     key = "labels" if multiple else "label"
     if set(found) != {key}:
         raise Unusable(f'The object has one key, "{key}", and no other.')
@@ -122,7 +122,7 @@ def _field_schema(field: Field) -> dict[str, Any]:
 def checked_values(answer: str, fields: Sequence[Field], *, cut: bool = False) -> dict[str, Value]:
     """The values of the fields, in the request's order: every field is there, no other key is, and each value is of
     its field's type. A field that is not required is ``None`` where the text did not give it, and a list is empty."""
-    found = _object(answer, cut)
+    found = checked_object(answer, cut=cut)
     problems = [f'The object lacks the key "{field.name}".' for field in fields if field.name not in found]
     more = len(found.keys() - {field.name for field in fields})
     if more:
@@ -222,9 +222,10 @@ def _exists(year: int, month: int, day: int) -> bool:
 # -- JSON ------------------------------------------------------------------------------------------------------------
 
 
-def _object(answer: str, cut: bool) -> Mapping[str, object]:
+def checked_object(answer: str, *, cut: bool = False) -> Mapping[str, object]:
     """The one JSON object the answer is, with or without a fence of Markdown around it. Not one with a key twice (a
-    reader would see the first value, and a parser keeps the last) or with a number JSON does not have."""
+    reader would see the first value, and a parser keeps the last) or with a number JSON does not have. What its
+    keys and values are is for the caller to check."""
     text = _unfenced(visible(answer).strip())
     if not text:
         raise Unusable(_EMPTY)

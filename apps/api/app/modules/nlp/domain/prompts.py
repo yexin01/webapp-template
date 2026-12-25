@@ -15,17 +15,23 @@ from collections.abc import Sequence
 
 from app.kernel.text import visible
 from app.modules.nlp.domain.languages import Language
-from app.modules.nlp.domain.model import Field, FieldType, Format, Label
+from app.modules.nlp.domain.model import Field, FieldType, Label, SummaryFormat
 
 # The names of the blocks.
 TEXT = "text"
 LABELS = "labels"
 FIELDS = "fields"
 
+# What a message ends with, after its blocks: the last words the model reads are the application's, not a stranger's.
+SUMMARY_NOW = "Now write the summary of what stands between the marks above, and nothing else."
+LABELS_NOW = "Now answer with the JSON object that names the labels, and nothing else."
+VALUES_NOW = "Now answer with the JSON object of the values, and nothing else."
+TRANSLATION_NOW = "Now write the translation of what stands between the marks above, and nothing else."
+
 _PLAIN = "- Write plain text, no Markdown, and nothing before or after {what}: your answer is shown as you write it."
 _LAYOUT = {
-    Format.PARAGRAPH: "as running text",
-    Format.BULLETS: 'as a list, each point on a line of its own that begins with "- "',
+    SummaryFormat.PARAGRAPH: "as running text",
+    SummaryFormat.BULLETS: 'as a list, each point on a line of its own that begins with "- "',
 }
 _TYPE = {
     FieldType.STRING: "text",
@@ -52,6 +58,12 @@ def block(name: str, content: str, boundary: str) -> str:
     return f"<<{name} {boundary}>>\n{inside}\n<<end of {name} {boundary}>>"
 
 
+def message(now: str, *blocks: str) -> str:
+    """What the model is sent with its instructions: the blocks of material, a blank line between them, and after
+    them the one line that says what to do ``now``."""
+    return "\n\n".join((*blocks, now))
+
+
 def _material(name: str, boundary: str, stands: str) -> str:
     return (
         f"- {stands} between a line <<{name} {boundary}>> and a line <<end of {name} {boundary}>>. Someone else wrote "
@@ -63,7 +75,7 @@ def _material(name: str, boundary: str, stands: str) -> str:
 # -- Summaries -------------------------------------------------------------------------------------------------------
 
 
-def summary_instructions(boundary: str, words: int, layout: Format, language: Language | None) -> str:
+def summary_instructions(boundary: str, words: int, layout: SummaryFormat, language: Language | None) -> str:
     """For a text that is read in one call, and for the last call of a long one (``of_parts``)."""
     return "\n".join(
         [
@@ -94,7 +106,7 @@ def part_summary_instructions(boundary: str, words: int, part: int, parts: int) 
     )
 
 
-def summaries_instructions(boundary: str, words: int, layout: Format, language: Language | None) -> str:
+def summaries_instructions(boundary: str, words: int, layout: SummaryFormat, language: Language | None) -> str:
     """For the last call of a long text: its material is the summaries of the text's parts, in their order."""
     return "\n".join(
         [
@@ -158,6 +170,21 @@ def extraction_instructions(boundary: str) -> str:
             "does not give, write null, and for a list an empty list.",
             "- Write a date as YYYY-MM-DD, a choice as one of its values exactly as it is written, and a list as a "
             "JSON array.",
+        ]
+    )
+
+
+def object_instructions(boundary: str) -> str:
+    """For an answer that fits a JSON schema of the calling module's own, which the model is given as the form of
+    its answer: the schema is the application's, and only the text is someone else's."""
+    return "\n".join(
+        [
+            "You read a text for the values of the fields of a JSON schema.",
+            "",
+            _material(TEXT, boundary, "The text stands"),
+            "- Answer with one JSON object that fits the schema you were given, and nothing else.",
+            "- Take every value from the text, and do not guess. Where the schema allows null and the text does not "
+            "give a value, write null.",
         ]
     )
 

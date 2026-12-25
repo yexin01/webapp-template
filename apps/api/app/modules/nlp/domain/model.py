@@ -15,7 +15,7 @@ from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.text import one_line, visible
 from app.modules.nlp.domain.languages import Language
-from app.modules.nlp.domain.redaction import Kind
+from app.modules.nlp.domain.redaction import RedactionKind
 
 # Anyone signed in may run a text operation: it reads nothing of a tenant, and its cost is bounded by limits.
 NLP_RUN = Permission("nlp:run", personal=True, org_roles=ALL_ROLES)
@@ -26,12 +26,21 @@ MAX_TRANSLATE_CHARACTERS = 50_000
 MAX_CLASSIFY_CHARACTERS = 20_000
 MAX_EXTRACT_CHARACTERS = 20_000
 MAX_REDACT_CHARACTERS = 200_000
+# What a request may send as a text, a name or a description before it is cleaned, as a multiple of what is taken
+# of it: the characters that show nothing are not counted, and the schema of a request needs a number.
+RAW_TEXT_FACTOR = 2
 
 # A text longer than a part is read in parts, one model call each.
 SUMMARY_PART_CHARACTERS = 12_000
 TRANSLATION_PART_CHARACTERS = 6_000
 # A text shorter than this is its own summary: no model is asked.
 OWN_SUMMARY_CHARACTERS = 400
+# The words asked of the summary of one part of a long text: enough to keep its names, numbers and dates.
+MIN_PART_WORDS = 100
+MAX_PART_WORDS = 400
+# A summary of more characters than this for each word that was asked for is much longer than was asked: a word and
+# the space after it are about seven characters in English, and about ten in the languages with the longest words.
+MOST_CHARACTERS_A_WORD = 20
 
 MIN_LABELS = 2
 MAX_LABELS = 50
@@ -46,7 +55,7 @@ MAX_CHOICES = 50
 MAX_CHOICE_LENGTH = 60
 
 
-class Length(StrEnum):
+class SummaryLength(StrEnum):
     SHORT = "short"
     MEDIUM = "medium"
     LONG = "long"
@@ -54,10 +63,10 @@ class Length(StrEnum):
     @property
     def words(self) -> int:
         """About how many words the model is asked for."""
-        return {Length.SHORT: 60, Length.MEDIUM: 150, Length.LONG: 400}[self]
+        return {SummaryLength.SHORT: 60, SummaryLength.MEDIUM: 150, SummaryLength.LONG: 400}[self]
 
 
-class Format(StrEnum):
+class SummaryFormat(StrEnum):
     PARAGRAPH = "paragraph"
     BULLETS = "bullets"
 
@@ -67,6 +76,18 @@ def output_tokens_for(words: int) -> int:
     in some languages, and a model that thinks counts its thinking against the same number. It bounds what a model
     that ignores the length can cost, not the length."""
     return 1_024 + 8 * words
+
+
+def part_words_for(words: int, parts: int) -> int:
+    """About how many words the summary of one of ``parts`` parts is asked to have, for a summary of ``words``
+    words of the whole: together about twice the whole, so that the last call has something to choose from."""
+    return min(MAX_PART_WORDS, max(MIN_PART_WORDS, 2 * words // parts))
+
+
+def most_characters_for(words: int) -> int:
+    """The most characters a summary of about ``words`` words may have. A longer one is sent back as too long: what
+    a long text's parts give is read again by the model, and what a caller gets is about what it asked for."""
+    return MOST_CHARACTERS_A_WORD * words
 
 
 class FieldType(StrEnum):
@@ -123,21 +144,22 @@ class Summary:
     unchanged: bool  # the text was short enough to be its own summary
     parts: int  # how many parts the text was read in
     run: Run
-    removed: Mapping[Kind, int] | None = None  # what redaction took out before the model saw the text, if asked
+    # What redaction took out before the model saw the text, if that was asked for.
+    removed: Mapping[RedactionKind, int] | None = None
 
 
 @dataclass(frozen=True)
 class Classification:
     labels: tuple[str, ...]  # of the names offered: exactly one, or with ``multiple`` any number, none included
     run: Run
-    removed: Mapping[Kind, int] | None = None
+    removed: Mapping[RedactionKind, int] | None = None
 
 
 @dataclass(frozen=True)
 class Extraction:
     values: Mapping[str, Value]  # every field asked for, in the order asked
     run: Run
-    removed: Mapping[Kind, int] | None = None
+    removed: Mapping[RedactionKind, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -148,7 +170,7 @@ class Translation:
     unchanged: bool  # the source named is the target
     parts: int
     run: Run
-    removed: Mapping[Kind, int] | None = None
+    removed: Mapping[RedactionKind, int] | None = None
 
 
 class UnusableAnswerError(DependencyUnavailableError):

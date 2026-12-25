@@ -221,6 +221,20 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", f"{base}/{conversation}/messages", 404, json=question, headers=headers)
 
     # pack:assistant:end
+    # pack:nlp:start
+    words = "The office opens at nine and closes at five on every working day of the year. " * 6
+    text_operations = {
+        "summarize": {},
+        "classify": {"labels": [{"name": "hours"}, {"name": "other"}]},
+        "extract": {"fields": [{"name": "opens"}]},
+        "translate": {"target": "de"},
+        "redact": {},
+    }
+    sweep("GET", f"{api}/nlp/languages", 200, headers=a)
+    for base in (f"{api}/nlp", f"{api}/orgs/{ORG}/nlp"):
+        for operation, more in text_operations.items():
+            sweep("POST", f"{base}/{operation}", 200, json={"text": words, **more}, headers=a)
+    # pack:nlp:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -271,6 +285,10 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:scrape:end
     # pack:rag:end
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/websearch", 404, json={"query": "x"}, headers=a)  # pack:websearch
+    # pack:nlp:start
+    for operation, more in text_operations.items():
+        sweep("POST", f"{api}/orgs/{OTHER_ORG}/nlp/{operation}", 404, json={"text": words, **more}, headers=a)
+    # pack:nlp:end
     # pack:scrape:start
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape/pages", 404, json=page, headers=a)

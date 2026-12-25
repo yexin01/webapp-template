@@ -445,6 +445,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nlp/classify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Classification
+         * @description The labels the text fits, of those offered. The text and the labels go to the provider of the model.
+         */
+        post: operations["run_classification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nlp/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Extraction
+         * @description The value of each field in the text. The text and the fields go to the provider of the model.
+         */
+        post: operations["run_extraction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nlp/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Languages
+         * @description The languages a text can be translated to or summarized in, each with the tag to ask for it with.
+         */
+        get: operations["list_languages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nlp/redact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Redaction
+         * @description The text without what has the form of an IBAN, an address or a number. No model, and nothing leaves.
+         */
+        post: operations["run_redaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nlp/summarize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Summary
+         * @description A summary of the text. The text goes to the provider of the language model.
+         */
+        post: operations["run_summary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nlp/translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Translation
+         * @description The text in another language. The text goes to the provider of the language model.
+         */
+        post: operations["run_translation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications": {
         parameters: {
             query?: never;
@@ -739,6 +859,106 @@ export interface paths {
         get: operations["get_org_file_text"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org_id}/nlp/classify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Classification
+         * @description The labels the text fits, of those offered, as a member of the organization.
+         */
+        post: operations["run_org_classification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org_id}/nlp/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Extraction
+         * @description The value of each field in the text, as a member of the organization.
+         */
+        post: operations["run_org_extraction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org_id}/nlp/redact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Redaction
+         * @description The text without what has the form of an IBAN, an address or a number, as a member of the organization.
+         */
+        post: operations["run_org_redaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org_id}/nlp/summarize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Summary
+         * @description A summary of the text, as a member of the organization. The limits are the user's and everyone's.
+         */
+        post: operations["run_org_summary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org_id}/nlp/translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Translation
+         * @description The text in another language, as a member of the organization.
+         */
+        post: operations["run_org_translation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1671,6 +1891,56 @@ export interface components {
             number: number;
             passage: components["schemas"]["PassageOut"];
         };
+        /** ClassificationOut */
+        ClassificationOut: {
+            /**
+             * Labels
+             * @description Names of the labels that were offered, as they were written and in their order: exactly one, or with multiple any number of them
+             */
+            labels: string[];
+            /** @description What was taken out of the text before the model saw it; null when redact was not asked for */
+            removed: components["schemas"]["RedactionCounts"] | null;
+            run: components["schemas"]["TextRun"];
+        };
+        /** ClassifyLabel */
+        ClassifyLabel: {
+            /**
+             * Description
+             * @description What belongs under the label, in at most 200 characters
+             * @default
+             */
+            description: string;
+            /**
+             * Name
+             * @description 1 to 60 characters on one line; no two labels with the same name, whatever the case
+             */
+            name: string;
+        };
+        /** ClassifyRequest */
+        ClassifyRequest: {
+            /**
+             * Labels
+             * @description 2 to 50 labels to sort the text into
+             */
+            labels: components["schemas"]["ClassifyLabel"][];
+            /**
+             * Multiple
+             * @description Every label that fits, none included, instead of the one that fits best
+             * @default false
+             */
+            multiple: boolean;
+            /**
+             * Redact
+             * @description Take IBANs, email addresses, IP addresses, card numbers and phone numbers out of the text before the model sees it. The answer says how many of each (removed). It does not find names or street addresses.
+             * @default false
+             */
+            redact: boolean;
+            /**
+             * Text
+             * @description 1 to 20,000 characters, counted without the characters that show nothing and without the whitespace around the text.
+             */
+            text: string;
+        };
         /** CompletedEvent */
         CompletedEvent: {
             message: components["schemas"]["Message"];
@@ -1835,6 +2105,74 @@ export interface components {
          * @enum {string}
          */
         ErrorCode: "BUDGET_EXCEEDED" | "CONFLICT" | "CONTEXT_TOO_LONG" | "DEPENDENCY_UNAVAILABLE" | "ENTITLEMENT_REQUIRED" | "FORBIDDEN" | "HTTP_ERROR" | "IDEMPOTENCY_KEY_IN_USE" | "INTERNAL_ERROR" | "INVALID_REQUEST" | "METHOD_NOT_ALLOWED" | "NOT_CONFIGURED" | "NOT_FOUND" | "PAYLOAD_TOO_LARGE" | "RATE_LIMITED" | "UNAUTHENTICATED" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "WEBHOOK_SIGNATURE_INVALID";
+        /** ExtractField */
+        ExtractField: {
+            /**
+             * Description
+             * @description What to look for, in at most 200 characters
+             * @default
+             */
+            description: string;
+            /**
+             * Many
+             * @description A list of values; of strings, numbers or integers only
+             * @default false
+             */
+            many: boolean;
+            /**
+             * Name
+             * @description Lower-case letters, digits and underscores, starting with a letter; the key of the value in the answer
+             */
+            name: string;
+            /**
+             * Required
+             * @description The text must give it: an answer without it fails. Left false, a value the text does not give is null
+             * @default false
+             */
+            required: boolean;
+            /**
+             * @description A date is written YYYY-MM-DD; a choice is one of values
+             * @default string
+             */
+            type: components["schemas"]["FieldType"];
+            /**
+             * Values
+             * @description The values of a choice: 2 to 50, each of at most 60 characters. Empty for every other type
+             */
+            values?: string[];
+        };
+        /** ExtractRequest */
+        ExtractRequest: {
+            /**
+             * Fields
+             * @description 1 to 30 fields to read the text for
+             */
+            fields: components["schemas"]["ExtractField"][];
+            /**
+             * Redact
+             * @description Take IBANs, email addresses, IP addresses, card numbers and phone numbers out of the text before the model sees it. The answer says how many of each (removed). It does not find names or street addresses.
+             * @default false
+             */
+            redact: boolean;
+            /**
+             * Text
+             * @description 1 to 20,000 characters, counted without the characters that show nothing and without the whitespace around the text.
+             */
+            text: string;
+        };
+        /** ExtractionOut */
+        ExtractionOut: {
+            /** @description What was taken out of the text before the model saw it; null when redact was not asked for */
+            removed: components["schemas"]["RedactionCounts"] | null;
+            run: components["schemas"]["TextRun"];
+            /**
+             * Values
+             * @description Every field that was asked for, by its name and of its type, as a model read it from a text someone else wrote. null where the text does not give a field that is not required; a list may be empty
+             */
+            values: {
+                [key: string]: string | number | boolean | string[] | number[] | number[] | null;
+            };
+        };
         /** FailedEvent */
         FailedEvent: {
             /**
@@ -1865,6 +2203,11 @@ export interface components {
             /** Type */
             type: string;
         };
+        /**
+         * FieldType
+         * @enum {string}
+         */
+        FieldType: "string" | "number" | "integer" | "boolean" | "date" | "choice";
         /** FileCapabilities */
         FileCapabilities: {
             /** Create */
@@ -2047,6 +2390,24 @@ export interface components {
             resets_at: string;
             /** Used */
             used: number;
+        };
+        /** LanguageList */
+        LanguageList: {
+            /** Languages */
+            languages: components["schemas"]["LanguageOut"][];
+        };
+        /** LanguageOut */
+        LanguageOut: {
+            /**
+             * Name
+             * @description Its name in English
+             */
+            name: string;
+            /**
+             * Tag
+             * @description The BCP 47 tag to ask for the language with
+             */
+            tag: string;
         };
         /** Me */
         Me: {
@@ -2338,6 +2699,50 @@ export interface components {
              */
             status: "ready" | "not_ready";
         };
+        /** RedactRequest */
+        RedactRequest: {
+            /**
+             * Kinds
+             * @description What to take out, each kind named once. Left out: every kind
+             */
+            kinds?: components["schemas"]["RedactionKind"][];
+            /**
+             * Text
+             * @description 1 to 200,000 characters, counted without the characters that show nothing and without the whitespace around the text.
+             */
+            text: string;
+        };
+        /**
+         * RedactionCounts
+         * @description How many matches of each kind were replaced: 0 for a kind that was not asked for or not found.
+         */
+        RedactionCounts: {
+            /** Card */
+            card: number;
+            /** Email */
+            email: number;
+            /** Iban */
+            iban: number;
+            /** Ip */
+            ip: number;
+            /** Phone */
+            phone: number;
+        };
+        /**
+         * RedactionKind
+         * @description What can be taken out, in the order in which the kinds look at a text.
+         * @enum {string}
+         */
+        RedactionKind: "iban" | "email" | "ip" | "card" | "phone";
+        /** RedactionOut */
+        RedactionOut: {
+            counts: components["schemas"]["RedactionCounts"];
+            /**
+             * Text
+             * @description The text with [iban], [email], [ip], [card] or [phone] where a match stood
+             */
+            text: string;
+        };
         /** Redirect */
         Redirect: {
             /** Url */
@@ -2406,6 +2811,66 @@ export interface components {
              */
             user_message_id: string;
         };
+        /** SummarizeRequest */
+        SummarizeRequest: {
+            /**
+             * @description Running text, or a list of points
+             * @default paragraph
+             */
+            format: components["schemas"]["SummaryFormat"];
+            /**
+             * Language
+             * @description The language of the summary: a tag of GET /api/v1/nlp/languages, in any case. Left out: the language of the text.
+             */
+            language?: string | null;
+            /**
+             * @description About how many words: short 60, medium 150, long 400
+             * @default medium
+             */
+            length: components["schemas"]["SummaryLength"];
+            /**
+             * Redact
+             * @description Take IBANs, email addresses, IP addresses, card numbers and phone numbers out of the text before the model sees it. The answer says how many of each (removed). It does not find names or street addresses.
+             * @default false
+             */
+            redact: boolean;
+            /**
+             * Text
+             * @description 1 to 200,000 characters, counted without the characters that show nothing and without the whitespace around the text.
+             */
+            text: string;
+        };
+        /**
+         * SummaryFormat
+         * @enum {string}
+         */
+        SummaryFormat: "paragraph" | "bullets";
+        /**
+         * SummaryLength
+         * @enum {string}
+         */
+        SummaryLength: "short" | "medium" | "long";
+        /** SummaryOut */
+        SummaryOut: {
+            /**
+             * Parts
+             * @description How many parts the text was read in, one call to the model each
+             */
+            parts: number;
+            /** @description What was taken out of the text before the model saw it; null when redact was not asked for */
+            removed: components["schemas"]["RedactionCounts"] | null;
+            run: components["schemas"]["TextRun"];
+            /**
+             * Summary
+             * @description Plain text, written by a model from a text someone else wrote
+             */
+            summary: string;
+            /**
+             * Unchanged
+             * @description The text was shorter than 400 characters, so it is its own summary: no model was asked
+             */
+            unchanged: boolean;
+        };
         /** TextEvent */
         TextEvent: {
             /**
@@ -2428,6 +2893,28 @@ export interface components {
              * @constant
              */
             type: "text";
+        };
+        /** TextRun */
+        TextRun: {
+            /**
+             * Calls
+             * @description The calls to the model the answer took, second tries included
+             */
+            calls: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /**
+             * Model
+             * @description The model that answered; null, like the provider, when none was asked
+             */
+            model: string | null;
+            /** Output Tokens */
+            output_tokens: number;
+            /**
+             * Provider
+             * @description The provider whose model answered, mock for the mock model
+             */
+            provider: string | null;
         };
         /** ToolFinishedEvent */
         ToolFinishedEvent: {
@@ -2497,6 +2984,61 @@ export interface components {
              * @constant
              */
             type: "tool_started";
+        };
+        /** TranslateRequest */
+        TranslateRequest: {
+            /**
+             * Redact
+             * @description Take IBANs, email addresses, IP addresses, card numbers and phone numbers out of the text before the model sees it. The answer says how many of each (removed). It does not find names or street addresses.
+             * @default false
+             */
+            redact: boolean;
+            /**
+             * Source
+             * @description The language of the text, if it is known: a tag of GET /api/v1/nlp/languages, in any case. With the target's own tag the text comes back unchanged, and no model is asked.
+             */
+            source?: string | null;
+            /**
+             * Target
+             * @description The language to translate into: a tag of GET /api/v1/nlp/languages, in any case
+             */
+            target: string;
+            /**
+             * Text
+             * @description 1 to 50,000 characters, counted without the characters that show nothing and without the whitespace around the text.
+             */
+            text: string;
+        };
+        /** TranslationOut */
+        TranslationOut: {
+            /**
+             * Parts
+             * @description How many parts the text was translated in, one call to the model each
+             */
+            parts: number;
+            /** @description What was taken out of the text before the model saw it; null when redact was not asked for */
+            removed: components["schemas"]["RedactionCounts"] | null;
+            run: components["schemas"]["TextRun"];
+            /**
+             * Source
+             * @description The tag of the language the request named as the text's, if it named one
+             */
+            source: string | null;
+            /**
+             * Target
+             * @description The tag of the language it was translated into
+             */
+            target: string;
+            /**
+             * Translation
+             * @description Plain text, written by a model from a text someone else wrote
+             */
+            translation: string;
+            /**
+             * Unchanged
+             * @description The source named is the target, so the text is as it was: no model was asked
+             */
+            unchanged: boolean;
         };
         /** UnreadCount */
         UnreadCount: {
@@ -4607,6 +5149,456 @@ export interface operations {
             };
         };
     };
+    run_classification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_extraction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtractRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractionOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_languages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LanguageList"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_redaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedactRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedactionOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummarizeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_translation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TranslateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranslationOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_notifications: {
         parameters: {
             query?: {
@@ -6169,6 +7161,467 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_org_classification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_org_extraction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtractRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractionOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_org_redaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedactRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedactionOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_org_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummarizeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_org_translation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TranslateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranslationOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Service Unavailable */

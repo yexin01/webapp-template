@@ -14,6 +14,7 @@ from app.modules.nlp.domain import (
     Label,
     Unusable,
     checked_labels,
+    checked_object,
     checked_text,
     checked_values,
     clean_fields,
@@ -209,6 +210,20 @@ def test_an_answer_cut_at_the_limit_of_its_tokens_is_unusable_even_if_it_parses(
         "The answer stopped before its end"
     )
     assert problems(checked_values, answered(), FIELDS, cut=True)[0].startswith("The answer stopped before its end")
+
+
+def test_an_object_is_read_for_a_caller_that_checks_it_by_a_schema_of_its_own() -> None:
+    """``TextService.extract_as``: the same reading, and then the caller's Pydantic model decides."""
+    assert checked_object('{"customer": "Ada", "lines": [1, null]}') == {"customer": "Ada", "lines": [1, None]}
+    assert checked_object('```json\n{"customer": "Ada"}\n```') == {"customer": "Ada"}  # a fence is taken off
+
+
+def test_what_is_no_object_is_unusable_whoever_checks_it() -> None:
+    assert problems(checked_object, "[1]") == (
+        "The answer is not one JSON object. Write one JSON object and nothing before or after it.",
+    )
+    assert problems(checked_object, " ") == ("The answer is empty.",)
+    assert problems(checked_object, '{"customer": "Ada"}', cut=True)[0].startswith("The answer stopped before its end")
 
 
 # -- Fields ----------------------------------------------------------------------------------------------------------

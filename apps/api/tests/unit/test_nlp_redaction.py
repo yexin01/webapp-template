@@ -16,14 +16,14 @@ from collections.abc import Collection, Iterator
 import pytest
 
 from app.kernel.text import visible
-from app.modules.nlp.domain.redaction import ALL_KINDS, Kind, Redacted, redact
+from app.modules.nlp.domain.redaction import ALL_KINDS, Redacted, RedactionKind, redact
 
 
-def counts(**found: int) -> dict[Kind, int]:
-    return {kind: found.get(kind.value, 0) for kind in Kind}
+def counts(**found: int) -> dict[RedactionKind, int]:
+    return {kind: found.get(kind.value, 0) for kind in RedactionKind}
 
 
-def only(kind: Kind, text: str) -> str:
+def only(kind: RedactionKind, text: str) -> str:
     return redact(text, [kind]).text
 
 
@@ -74,36 +74,36 @@ def test_a_card_number_is_found_however_its_groups_are_written(number: str) -> N
     ],
 )
 def test_what_is_no_card_number_is_left_alone(text: str) -> None:
-    assert only(Kind.CARD, f"Reference {text} of the order") == f"Reference {text} of the order"
+    assert only(RedactionKind.CARD, f"Reference {text} of the order") == f"Reference {text} of the order"
 
 
 def test_a_card_number_is_found_beside_other_numbers() -> None:
     """An expiry date, a security code or an order number next to it does not hide it: a card is some whole groups
     of a run, the first that pass from the left, and the longest of those."""
-    assert only(Kind.CARD, "4111 1111 1111 1111 12/27") == "[card] 12/27"
-    assert only(Kind.CARD, "order 77 4111111111111111") == "order 77 [card]"
-    assert only(Kind.CARD, "4111111111111111,5555555555554444") == "[card],[card]"
-    assert only(Kind.CARD, "4111-1111-1111-1111 and 5555 5555 5555 4444") == "[card] and [card]"
+    assert only(RedactionKind.CARD, "4111 1111 1111 1111 12/27") == "[card] 12/27"
+    assert only(RedactionKind.CARD, "order 77 4111111111111111") == "order 77 [card]"
+    assert only(RedactionKind.CARD, "4111111111111111,5555555555554444") == "[card],[card]"
+    assert only(RedactionKind.CARD, "4111-1111-1111-1111 and 5555 5555 5555 4444") == "[card] and [card]"
     # 4111 1111 1111 1111 123 does not pass as nineteen digits, so the sixteen are the card and the code stays.
-    assert only(Kind.CARD, "4111 1111 1111 1111 123") == "[card] 123"
+    assert only(RedactionKind.CARD, "4111 1111 1111 1111 123") == "[card] 123"
 
 
 def test_a_decimal_number_beside_a_card_number_does_not_hide_it() -> None:
-    assert only(Kind.CARD, "3.14159 4111 1111 1111 1111") == "3.14159 [card]"
+    assert only(RedactionKind.CARD, "3.14159 4111 1111 1111 1111") == "3.14159 [card]"
 
 
 def test_what_follows_a_card_number_ends_it() -> None:
-    assert only(Kind.CARD, "4111111111111111x") == "[card]x"
-    assert only(Kind.CARD, "card4111111111111111_") == "card[card]_"
-    assert only(Kind.CARD, "4111 1111 1111 1111.") == "[card]."
-    assert only(Kind.CARD, "4111 1111 1111 1111.com") == "[card].com"
-    assert only(Kind.CARD, "4111111111111111.5") == "[card].5"
-    assert only(Kind.CARD, "4111 1111 1111 1111.5") == "[card].5"
-    assert only(Kind.CARD, "4111 1111 1111 1111:30") == "[card]:30"
-    assert only(Kind.CARD, "4111 1111 1111 1111,45") == "[card],45"
+    assert only(RedactionKind.CARD, "4111111111111111x") == "[card]x"
+    assert only(RedactionKind.CARD, "card4111111111111111_") == "card[card]_"
+    assert only(RedactionKind.CARD, "4111 1111 1111 1111.") == "[card]."
+    assert only(RedactionKind.CARD, "4111 1111 1111 1111.com") == "[card].com"
+    assert only(RedactionKind.CARD, "4111111111111111.5") == "[card].5"
+    assert only(RedactionKind.CARD, "4111 1111 1111 1111.5") == "[card].5"
+    assert only(RedactionKind.CARD, "4111 1111 1111 1111:30") == "[card]:30"
+    assert only(RedactionKind.CARD, "4111 1111 1111 1111,45") == "[card],45"
     # The mark of a footnote is no digit of the number before it, and stays.
-    assert only(Kind.CARD, "4111 1111 1111 1111\u00b9") == "[card]\u00b9"
-    assert only(Kind.CARD, "4111 1111 1111 111\u00b9") == "4111 1111 1111 111\u00b9"
+    assert only(RedactionKind.CARD, "4111 1111 1111 1111\u00b9") == "[card]\u00b9"
+    assert only(RedactionKind.CARD, "4111 1111 1111 111\u00b9") == "4111 1111 1111 111\u00b9"
 
 
 def test_after_a_plus_a_number_is_a_card_only_when_it_is_too_long_for_a_phone_number() -> None:
@@ -129,8 +129,10 @@ def test_after_a_plus_a_number_is_a_card_only_when_it_is_too_long_for_a_phone_nu
 def test_a_plus_changes_nothing_about_a_card_when_phone_numbers_are_not_asked_for(text: str, expected: str) -> None:
     """What the caller did not ask for is no reason to leave a number in clear: nobody would take what the card
     finder left to the phone finder."""
-    assert redact(text, [Kind.CARD]) == Redacted(expected, counts(card=1))
-    assert redact(text, [Kind.CARD, Kind.EMAIL, Kind.IBAN, Kind.IP]) == Redacted(expected, counts(card=1))
+    assert redact(text, [RedactionKind.CARD]) == Redacted(expected, counts(card=1))
+    assert redact(text, [RedactionKind.CARD, RedactionKind.EMAIL, RedactionKind.IBAN, RedactionKind.IP]) == Redacted(
+        expected, counts(card=1)
+    )
 
 
 @pytest.mark.parametrize(
@@ -219,7 +221,7 @@ def test_an_iban_of_the_registry_is_found_with_and_without_spaces(iban: str) -> 
     ],
 )
 def test_what_is_no_iban_is_left_alone(text: str) -> None:
-    assert only(Kind.IBAN, f"Account {text} today") == f"Account {text} today"
+    assert only(RedactionKind.IBAN, f"Account {text} today") == f"Account {text} today"
 
 
 @pytest.mark.parametrize(
@@ -255,8 +257,8 @@ def test_an_iban_wins_over_the_card_and_the_phone_number_its_digits_could_be() -
     """The digits of the registry's Polish example pass the card checksum in part, and those of the Norwegian one
     have the form of a phone number: taken first, either would leave half an IBAN in the text under a wrong mark."""
     polish, norwegian = "PL61 1090 1014 0000 0712 1981 2874", "NO93 8601 1117 947"
-    assert "[card]" in only(Kind.CARD, polish)
-    assert "[phone]" in only(Kind.PHONE, norwegian)
+    assert "[card]" in only(RedactionKind.CARD, polish)
+    assert "[phone]" in only(RedactionKind.PHONE, norwegian)
     assert redact(polish) == Redacted("[iban]", counts(iban=1))
     assert redact(norwegian) == Redacted("[iban]", counts(iban=1))
 
@@ -298,7 +300,7 @@ def test_an_email_address_is_found(address: str) -> None:
     ],
 )
 def test_what_is_no_email_address_is_left_alone(text: str) -> None:
-    assert only(Kind.EMAIL, f"See {text} here") == f"See {text} here"
+    assert only(RedactionKind.EMAIL, f"See {text} here") == f"See {text} here"
 
 
 @pytest.mark.parametrize(
@@ -325,7 +327,7 @@ def test_what_is_no_email_address_is_left_alone(text: str) -> None:
 )
 def test_an_email_address_ends_at_its_last_label_whatever_follows(text: str, expected: str) -> None:
     """What stands after an address ends it and does not refuse it: an underscore, a dash, a digit."""
-    assert only(Kind.EMAIL, text) == expected
+    assert only(RedactionKind.EMAIL, text) == expected
 
 
 @pytest.mark.parametrize(
@@ -435,7 +437,7 @@ def test_a_phone_number_is_found(number: str) -> None:
     ],
 )
 def test_what_is_no_phone_number_is_left_alone(text: str) -> None:
-    assert only(Kind.PHONE, f"It was {text} then") == f"It was {text} then"
+    assert only(RedactionKind.PHONE, f"It was {text} then") == f"It was {text} then"
 
 
 @pytest.mark.parametrize(
@@ -467,7 +469,7 @@ def test_what_is_no_phone_number_is_left_alone(text: str) -> None:
     ],
 )
 def test_what_stands_beside_a_phone_number_is_not_a_part_of_it_and_does_not_hide_it(text: str, expected: str) -> None:
-    assert only(Kind.PHONE, text) == expected
+    assert only(RedactionKind.PHONE, text) == expected
 
 
 @pytest.mark.parametrize(
@@ -482,7 +484,7 @@ def test_what_stands_beside_a_phone_number_is_not_a_part_of_it_and_does_not_hide
 def test_a_run_of_digits_that_holds_a_phone_number_and_more_is_taken_whole(text: str) -> None:
     """Without a plus nothing says where a number starts or ends in such a run, and a part of one left in the text
     would be worse than a postcode under the mark."""
-    assert redact(f"see {text} there", [Kind.PHONE]) == Redacted("see [phone] there", counts(phone=1))
+    assert redact(f"see {text} there", [RedactionKind.PHONE]) == Redacted("see [phone] there", counts(phone=1))
 
 
 @pytest.mark.parametrize(
@@ -513,7 +515,7 @@ def test_a_run_of_digits_that_holds_a_phone_number_and_more_is_taken_whole(text:
 )
 def test_what_follows_a_phone_number_ends_it_and_takes_nothing_from_it(text: str, expected: str) -> None:
     assert redact(text).text == expected
-    assert only(Kind.PHONE, text) == expected
+    assert only(RedactionKind.PHONE, text) == expected
 
 
 @pytest.mark.parametrize(
@@ -533,7 +535,7 @@ def test_what_is_taken_off_a_run_is_never_the_reason_that_nothing_is_found(text:
     """The hour of a time after a number and the minutes before one make a match shorter. Where the rest is no
     number and the whole run is one, the whole run is taken: when the form does not settle it, the number is not left
     in clear."""
-    assert only(Kind.PHONE, text) == expected
+    assert only(RedactionKind.PHONE, text) == expected
 
 
 @pytest.mark.parametrize(
@@ -565,7 +567,7 @@ def test_what_is_taken_off_a_run_is_never_the_reason_that_nothing_is_found(text:
     ],
 )
 def test_what_stands_before_a_phone_number_takes_nothing_from_it(text: str, expected: str) -> None:
-    assert only(Kind.PHONE, text) == expected
+    assert only(RedactionKind.PHONE, text) == expected
     assert redact(text).text == expected
 
 
@@ -592,7 +594,7 @@ def test_what_stands_before_a_phone_number_takes_nothing_from_it(text: str, expe
     ],
 )
 def test_a_phone_number_is_found_where_it_is_written_against_what_stands_before_it(text: str, expected: str) -> None:
-    assert only(Kind.PHONE, text) == expected
+    assert only(RedactionKind.PHONE, text) == expected
 
 
 @pytest.mark.parametrize(
@@ -621,9 +623,9 @@ def test_a_match_is_found_in_a_text_written_without_spaces_between_its_words(tex
 def test_an_amount_written_with_spaces_is_taken_for_a_phone_number() -> None:
     """The cost of redacting when the form does not settle it: nine digits or more in groups are a number, with a
     decimal comma after them (it is the comma of a table too) and with a decimal point."""
-    assert only(Kind.PHONE, "It was 123 456 789,50 then") == "It was [phone],50 then"
-    assert only(Kind.PHONE, "It was 123 456 789.50 then") == "It was [phone].50 then"
-    assert only(Kind.PHONE, "It was 12 345,50 then") == "It was 12 345,50 then"
+    assert only(RedactionKind.PHONE, "It was 123 456 789,50 then") == "It was [phone],50 then"
+    assert only(RedactionKind.PHONE, "It was 123 456 789.50 then") == "It was [phone].50 then"
+    assert only(RedactionKind.PHONE, "It was 12 345,50 then") == "It was 12 345,50 then"
 
 
 # -- IP addresses ----------------------------------------------------------------------------------------------------
@@ -651,7 +653,7 @@ def test_an_amount_written_with_spaces_is_taken_for_a_phone_number() -> None:
     ],
 )
 def test_an_ip_address_is_found(text: str, expected: str) -> None:
-    assert only(Kind.IP, text) == expected
+    assert only(RedactionKind.IP, text) == expected
 
 
 @pytest.mark.parametrize(
@@ -675,7 +677,7 @@ def test_an_ip_address_is_found(text: str, expected: str) -> None:
     ],
 )
 def test_what_is_no_ip_address_is_left_alone(text: str) -> None:
-    assert only(Kind.IP, f"see {text} there") == f"see {text} there"
+    assert only(RedactionKind.IP, f"see {text} there") == f"see {text} there"
 
 
 # -- Together --------------------------------------------------------------------------------------------------------
@@ -696,23 +698,27 @@ def test_every_kind_is_found_in_one_text_and_counted() -> None:
 
 def test_only_the_kinds_asked_for_are_taken_out() -> None:
     text = "ada@example.com at 192.0.2.1 with 4111111111111111"
-    assert redact(text, [Kind.EMAIL]).text == "[email] at 192.0.2.1 with 4111111111111111"
-    assert redact(text, [Kind.IP, Kind.CARD]).counts == counts(ip=1, card=1)
+    assert redact(text, [RedactionKind.EMAIL]).text == "[email] at 192.0.2.1 with 4111111111111111"
+    assert redact(text, [RedactionKind.IP, RedactionKind.CARD]).counts == counts(ip=1, card=1)
     assert redact(text, []) == Redacted(text, counts())
 
 
 def test_where_two_kinds_could_claim_the_same_text_the_form_that_proves_more_wins() -> None:
     """IBANs, email addresses, IP addresses, card numbers, phone numbers, in that order. A match never overlaps
     another, so every character of the text is in the answer once or under one mark."""
-    assert ALL_KINDS == tuple(Kind) == (Kind.IBAN, Kind.EMAIL, Kind.IP, Kind.CARD, Kind.PHONE)
+    assert (
+        ALL_KINDS
+        == tuple(RedactionKind)
+        == (RedactionKind.IBAN, RedactionKind.EMAIL, RedactionKind.IP, RedactionKind.CARD, RedactionKind.PHONE)
+    )
     # Fifteen digits in groups pass the card checksum; with a plus before them they are a phone number.
     assert redact("3782 822463 10005") == Redacted("[card]", counts(card=1))
     assert redact("+3782 822463 10005") == Redacted("[phone]", counts(phone=1))
-    assert redact("3782 822463 10005", [Kind.PHONE]) == Redacted("[phone]", counts(phone=1))
+    assert redact("3782 822463 10005", [RedactionKind.PHONE]) == Redacted("[phone]", counts(phone=1))
     # A number before an at sign is the local part of an address, whatever else it could be.
     assert redact("+442079460958@sms.example.com") == Redacted("[email]", counts(email=1))
     assert redact("x.4111111111111111@example.com") == Redacted("[email]", counts(email=1))
-    assert redact("x.4111111111111111@example.com", [Kind.CARD]).text == "x.[card]@example.com"
+    assert redact("x.4111111111111111@example.com", [RedactionKind.CARD]).text == "x.[card]@example.com"
 
 
 @pytest.mark.parametrize(
@@ -772,17 +778,17 @@ KEPT = ["\u200c", "\u200d", "\u200e", "\ufe0f"]
 @pytest.mark.parametrize(
     ("kind", "before", "after"),
     [
-        (Kind.CARD, "4111 1111 1", "111 1111"),
-        (Kind.IBAN, "DE89 3704 0044 0", "532 0130 00"),
-        (Kind.EMAIL, "ada1", "@example.com"),
-        (Kind.PHONE, "+44 20 7", "946 0958"),
-        (Kind.PHONE, "020 7", "946 0958"),
-        (Kind.IP, "192.0", ".2.1"),
-        (Kind.IP, "2001", ":db8::1"),
+        (RedactionKind.CARD, "4111 1111 1", "111 1111"),
+        (RedactionKind.IBAN, "DE89 3704 0044 0", "532 0130 00"),
+        (RedactionKind.EMAIL, "ada1", "@example.com"),
+        (RedactionKind.PHONE, "+44 20 7", "946 0958"),
+        (RedactionKind.PHONE, "020 7", "946 0958"),
+        (RedactionKind.IP, "192.0", ".2.1"),
+        (RedactionKind.IP, "2001", ":db8::1"),
     ],
 )
 def test_a_character_that_shows_nothing_inside_a_match_does_not_hide_it(
-    hidden: str, kind: Kind, before: str, after: str
+    hidden: str, kind: RedactionKind, before: str, after: str
 ) -> None:
     text = f"see {before}{hidden}{after} there"
     assert visible(text) == text  # so it is the pattern's to deal with
@@ -892,7 +898,7 @@ def around(after: list[str]) -> list[tuple[str, str]]:
     return [(before, then) for before in BEFORE for then in after]
 
 
-def hidden(before: str, number: str, after: str, kinds: Collection[Kind] = ALL_KINDS) -> bool:
+def hidden(before: str, number: str, after: str, kinds: Collection[RedactionKind] = ALL_KINDS) -> bool:
     """Whether no digit of ``number`` is left in the answer for ``before + number + after``.
 
     The answer is the text with marks where matches stood. So what is before its first mark is the start of the
@@ -1048,9 +1054,9 @@ def is_the_fraction_of_a_decimal_number(before: str, number: str) -> bool:
 CARD_CASES = (13245, 39)
 
 
-@pytest.mark.parametrize("kinds", [ALL_KINDS, (Kind.CARD,)], ids=["all kinds", "cards alone"])
+@pytest.mark.parametrize("kinds", [ALL_KINDS, (RedactionKind.CARD,)], ids=["all kinds", "cards alone"])
 def test_no_digit_of_a_card_number_is_left_whatever_stands_directly_before_and_after_it(
-    kinds: tuple[Kind, ...],
+    kinds: tuple[RedactionKind, ...],
 ) -> None:
     left = []
     as_a_fraction = cases = 0

@@ -13,10 +13,14 @@ import re
 import pytest
 
 from app.modules.nlp.domain import (
+    LABELS_NOW,
+    SUMMARY_NOW,
+    TRANSLATION_NOW,
+    VALUES_NOW,
     Field,
     FieldType,
-    Format,
     Label,
+    SummaryFormat,
     asked_again,
     block,
     classification_instructions,
@@ -26,6 +30,8 @@ from app.modules.nlp.domain import (
     fields_block,
     labels_block,
     language_of,
+    message,
+    object_instructions,
     part_summary_instructions,
     summaries_instructions,
     summary_instructions,
@@ -98,13 +104,14 @@ def test_a_boundary_of_another_request_means_nothing() -> None:
 
 GERMAN = language_of("de")
 INSTRUCTIONS = {
-    "summary": summary_instructions(BOUNDARY, 60, Format.PARAGRAPH, None),
-    "summary in a language": summary_instructions(BOUNDARY, 150, Format.BULLETS, GERMAN),
+    "summary": summary_instructions(BOUNDARY, 60, SummaryFormat.PARAGRAPH, None),
+    "summary in a language": summary_instructions(BOUNDARY, 150, SummaryFormat.BULLETS, GERMAN),
     "part": part_summary_instructions(BOUNDARY, 120, 2, 5),
-    "summaries": summaries_instructions(BOUNDARY, 400, Format.PARAGRAPH, GERMAN),
+    "summaries": summaries_instructions(BOUNDARY, 400, SummaryFormat.PARAGRAPH, GERMAN),
     "one label": classification_instructions(BOUNDARY, multiple=False),
     "labels": classification_instructions(BOUNDARY, multiple=True),
     "fields": extraction_instructions(BOUNDARY),
+    "an object": object_instructions(BOUNDARY),
     "translation": translation_instructions(BOUNDARY, GERMAN, None, part_of_more=False),
     "translation of a part": translation_instructions(BOUNDARY, GERMAN, language_of("en"), part_of_more=True),
 }
@@ -162,6 +169,33 @@ def test_the_instructions_hold_nothing_of_a_request_but_its_numbers_and_a_langua
     text, a label or a field. So what a stranger wrote can only stand in a block."""
     for told in INSTRUCTIONS.values():
         assert told.count(BOUNDARY) in (2, 4)  # the two marks of the text, and of the labels or fields
+
+
+def test_a_schema_of_the_callers_own_is_asked_for_as_one_object() -> None:
+    told = INSTRUCTIONS["an object"]
+    assert "Answer with one JSON object that fits the schema you were given, and nothing else." in told
+    assert "do not guess" in told
+
+
+# -- The message -----------------------------------------------------------------------------------------------------
+
+
+def test_a_message_is_its_blocks_and_then_the_one_line_that_says_what_to_do() -> None:
+    text = block("text", "An invoice of 12 euros.", BOUNDARY)
+    labels = labels_block(clean_labels([Label("invoice"), Label("other")]), BOUNDARY)
+    assert message(SUMMARY_NOW, text) == f"{text}\n\n{SUMMARY_NOW}"
+    assert message(LABELS_NOW, text, labels) == f"{text}\n\n{labels}\n\n{LABELS_NOW}"
+
+
+@pytest.mark.parametrize("now", [SUMMARY_NOW, LABELS_NOW, VALUES_NOW, TRANSLATION_NOW])
+def test_the_last_words_of_a_message_are_the_applications(now: str) -> None:
+    """Whatever a text ends with, the model reads one more line after its block is closed, the same for every
+    request: a text cannot have the last word."""
+    assert "\n" not in now
+    assert now.startswith("Now ")
+    assert now.endswith(", and nothing else.")
+    for text in HOSTILE:
+        assert message(now, block("text", text, BOUNDARY)).endswith(f"\n<<end of text {BOUNDARY}>>\n\n{now}")
 
 
 # -- Labels and fields -----------------------------------------------------------------------------------------------

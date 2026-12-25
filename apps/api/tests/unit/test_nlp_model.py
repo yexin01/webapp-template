@@ -17,14 +17,16 @@ from app.modules.nlp.domain import (
     FieldType,
     Label,
     Language,
-    Length,
     RefusedError,
+    SummaryLength,
     UnusableAnswerError,
     clean_fields,
     clean_labels,
     clean_text,
     language_of,
+    most_characters_for,
     output_tokens_for,
+    part_words_for,
 )
 
 SECRET = "Ada Lovelace 4111"  # what a request holds, and what no message may repeat
@@ -237,8 +239,22 @@ def test_a_language_is_a_value() -> None:
 
 
 def test_a_length_is_a_number_of_words_and_a_cap_on_tokens() -> None:
-    assert [length.words for length in Length] == [60, 150, 400]
-    assert [output_tokens_for(length.words) for length in Length] == [1_504, 2_224, 4_224]
+    assert [length.words for length in SummaryLength] == [60, 150, 400]
+    assert [output_tokens_for(length.words) for length in SummaryLength] == [1_504, 2_224, 4_224]
+
+
+@pytest.mark.parametrize(
+    ("words", "parts", "each"),
+    [(60, 2, 100), (150, 2, 150), (150, 3, 100), (400, 2, 400), (400, 3, 266), (400, 17, 100), (400, 1, 400)],
+)
+def test_the_summary_of_a_part_is_asked_for_at_its_share_of_twice_the_whole(words: int, parts: int, each: int) -> None:
+    """Together the parts give about twice what the whole is to be, so that the last call has something to choose
+    from; never fewer than 100 words a part, never more than 400."""
+    assert part_words_for(words, parts) == each
+
+
+def test_a_summary_is_too_long_past_twenty_characters_a_word() -> None:
+    assert [most_characters_for(length.words) for length in SummaryLength] == [1_200, 3_000, 8_000]
 
 
 def test_the_packs_errors_have_the_status_of_what_they_are() -> None:
