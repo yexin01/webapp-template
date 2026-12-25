@@ -36,21 +36,34 @@ write; and what this cannot catch is a page that encodes what it was sent into t
 An address is ``http`` or ``https``. In what the user wrote, a domain with a path counts too ("example.com/pricing");
 in what a tool returned only an address with its scheme does.
 
+Where an address ends in a text is not always said. A text may set it apart: a value of a result that is nothing but
+the address, ``<…>``, the destination of a Markdown link. Nothing was put after it then, and it is read to its last
+character. In running text it ends at a space, at what no address holds, and at a bracket that closes around it,
+wherever that stands. There a sentence's "." may follow it, and a sentence may go on at once in a script that needs no
+space: after "。" or a closing quotation mark, or with the next word. Then the text reads two ways. The shorter is
+shown, the longer may be opened too, since an address can end in a "." or be written in its own letters, and nothing
+else is made of it: no shorter one than the text allows ("caf" of "café" is none). A longer one is refused whenever
+the shorter one is.
+
 Of a conversation's past only the newest addresses are read (``MAX_REPLAYED_ADDRESSES``): one from long ago can be
 opened once it is written again.
+
+A result is text a stranger wrote, read on the thread of a person's turn. It is read to the last character the
+assistant keeps and for as many addresses as it keeps (``found_in``), one string is looked up once, and past the length
+of an address (``MAX_ADDRESS_LENGTH``) only a bracket or the next scheme is looked for.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from app.kernel.text import visible
-from app.kernel.web_address import canonical_host, web_address
+from app.kernel.web_address import MAX_ADDRESS_LENGTH, canonical_host, web_address
 
 # Each learned address is looked for in all the model wrote, the addresses and hosts read out of it included; past this
 # much, results teach nothing more.
@@ -92,7 +105,25 @@ _LONG_STRETCH = re.compile(r"[^\x00-\x7f]{31,}")  # only in such a stretch can a
 _BREAKS = re.compile(r"[\t\n]")
 _HEX = frozenset(b"0123456789abcdefABCDEF")
 _TRAILING = ".,;:!?'*"
+_NOT_TRAILING = re.compile(f"[^{re.escape(_TRAILING)}]")
 _PAIRS = {")": "(", "]": "["}
+_SCHEME = re.compile(r"https?://", re.IGNORECASE)
+# An address that follows a sentence of another script at once, which ends the one before it.
+_GLUED = re.compile(r"(?<=[^\x00-\x7f])https?://", re.IGNORECASE)
+_AFTER_HOST = re.compile(r"[/?#]")
+# What may end an address within a run: a bracket, or a character beyond ASCII.
+_MAY_END = re.compile(r"[()\[\]]|[^\x00-\x7f]")
+_BRACKET = re.compile(r"[()\[\]]")  # and of those, what can still end it once a sentence may go on before
+# What ends a sentence or a part of one where no space follows it, and the dashes that stand between words. With the
+# brackets and quotation marks of every script (Unicode's Ps, Pe, Pi and Pf) this is where a sentence may go on.
+_SENTENCE_MARKS = frozenset("\u3001\u3002\uff0c\uff0e\uff01\uff1f\uff1a\uff1b\u2026\u2014\u2015")
+_BRACKETS_AND_QUOTES = frozenset({"Ps", "Pe", "Pi", "Pf"})
+# And the letters of scripts that put no space before what follows a word, a particle or the rest of a sentence:
+# Thai and Lao, Myanmar, Khmer, kana, Han and Hangul.
+_UNSPACED = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
+    "\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff]"
+)
 
 
 def _trimmed(url: str) -> str:
@@ -128,26 +159,150 @@ def _without_final_slash(form: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), parts.query, ""))
 
 
-def urls_in(text: str, end: int | None = None) -> list[str]:
-    """The ``http(s)`` addresses ``text`` holds, as written, in order; with ``end``, those that end before it, so that
-    a cut through an address does not make another one."""
-    found = []
+def _goes_on(run: str, at: int, path: int, dot: int) -> bool:
+    """Whether a sentence may go on at ``run[at]``, a character beyond ASCII within an address whose path begins at
+    ``path`` and whose host has its last dot at ``dot``."""
+    char, prior, following = run[at], run[at - 1], run[at + 1 : at + 2]
+    if char in "\u3002\uff0e" and at < path and following.isascii() and following.isalnum():
+        return False  # it parts two labels of a host name
+    if char == "\u2019" and following.isalpha():
+        return False  # an apostrophe
+    if char in _SENTENCE_MARKS or unicodedata.category(char) in _BRACKETS_AND_QUOTES:
+        return True
+    if not _UNSPACED.match(char):
+        return False  # a letter of a script that ends a word with a space: the word goes on
+    if prior == "/":
+        return at - 1 == path  # the root of a site; further down, a name in its own letters begins
+    if not (prior.isascii() and (prior.isalnum() or prior in ")]")):
+        return False
+    # In a host only after a whole one, "abc\u65e5.jp" being one name; "]" ends one that is an IPv6 address.
+    return at > path or prior == "]" or 0 <= dot < at
+
+
+def _ends(run: str, start: int, host: int, stop: int) -> tuple[int, int]:
+    """Of the address of ``run`` that begins at ``start``, its host at ``host``: where it ends at the latest, at
+    ``stop`` or at a bracket that closes around it, and where a sentence may already go on, there or sooner. A reading
+    longer than an address may be is none, so a sentence is looked for no further than such a length and the
+    punctuation that may trail it."""
+    after = _AFTER_HOST.search(run, host, stop)
+    path = stop if after is None else after.start()
+    dot = run.rfind(".", host, path)
+    past = _NOT_TRAILING.search(run, min(stop, start + MAX_ADDRESS_LENGTH + 1), stop)
+    longest = stop if past is None else past.start() + 1
+    opened_brackets = {"(": 0, "[": 0}
+    sooner, resume = None, longest
+    for found in _MAY_END.finditer(run, host, longest):
+        char, at = found.group(), found.start()
+        if char in opened_brackets:
+            opened_brackets[char] += 1
+        elif opening := _PAIRS.get(char):
+            if not opened_brackets[opening]:
+                return at, at if sooner is None else sooner
+            opened_brackets[opening] -= 1
+        elif _goes_on(run, at, path, dot):
+            sooner, resume = at, at + 1
+            break
+    for found in _BRACKET.finditer(run, resume, stop):  # nothing but a bracket can still change where it ends
+        char = found.group()
+        if char in opened_brackets:
+            opened_brackets[char] += 1
+        elif opened_brackets[_PAIRS[char]]:
+            opened_brackets[_PAIRS[char]] -= 1
+        else:
+            stop = found.start()
+            break
+    return stop, stop if sooner is None else sooner
+
+
+def _readings(run: str, start: int, host: int, stop: int) -> tuple[str, tuple[str, ...], int]:
+    """The address of ``run`` that begins at ``start``, its host at ``host``, as running text reads, ``stop`` being
+    where it cannot go beyond: as it is shown, the other readings its text allows, and where it ends."""
+    end, sooner = _ends(run, start, host, stop)
+    shown = _trimmed(run[start:sooner])
+    others = dict.fromkeys((run[start:sooner], _trimmed(run[start:end]), run[start:end]))
+    others.pop(shown, None)
+    return shown, tuple(others), end
+
+
+def _in_text(
+    text: str, values: bool = False, end: int | None = None
+) -> Iterator[tuple[int, str, tuple[str, ...], int]]:
+    """Each address with a scheme in ``text``, in order: where it begins, how it is shown, the other readings its text
+    allows, and where it ends. Each character is read once, however many addresses a run holds. With ``values``,
+    ``text`` is a tool's result, where a string that is nothing but an address stands between its quotes. With ``end``,
+    none that begins there or later."""
     for match in _URL.finditer(text):
-        url = _trimmed(match.group())
-        if end is not None and match.start() + len(url) > end:
+        if end is not None and match.start() >= end:
+            return
+        run, at = match.group(), 0
+        before, after = text[max(match.start() - 2, 0) : match.start()], text[match.end() : match.end() + 1]
+        if values and after == '"' and before.endswith('"') and before != '\\"':
+            yield match.start(), run, (), match.end()
             continue
-        if normalized(url) is not None:
-            found.append(url)
-    return found
+        glued = _GLUED.finditer(run)  # asked only as far as the addresses that are read
+        stop = 0  # where the next address begins that follows a sentence of another script at once
+        while scheme := _SCHEME.search(run, at):
+            start = scheme.start()
+            if end is not None and match.start() + start >= end:
+                return
+            while stop <= scheme.end() and (following := next(glued, None)):
+                stop = following.start()
+            shown, others, at = _readings(run, start, scheme.end(), stop if stop > scheme.end() else len(run))
+            opener = text[max(match.start() + start - 2, 0) : match.start() + start]
+            if opener.endswith("<") and after == ">":
+                shown, others, at = run[start:], (), len(run)
+            elif opener == "](" and (run[at : at + 1] or after) == ")":
+                shown, others = run[start:at], ()
+            yield match.start() + start, shown, others, match.start() + at
+
+
+def found_in(text: str, end: int | None = None, most: int | None = None) -> dict[str, tuple[str, ...]]:
+    """The ``http(s)`` addresses ``text`` holds, in order: each as it is shown, with the other readings its text allows.
+
+    With ``end``, those that end before it, so that a cut through an address does not make another one, and the text is
+    read no further. With ``most``, no more addresses than that and no more other readings in all: reading stops at the
+    first address beyond them."""
+    found: dict[str, dict[str, None]] = {}
+    others_kept = 0
+    asked: dict[str, bool] = {}  # a text can hold one address thousands of times
+
+    def is_address(url: str) -> bool:
+        if (answer := asked.get(url)) is None:
+            answer = asked[url] = normalized(url) is not None
+        return answer
+
+    for start, shown, others, _ in _in_text(text, values=True, end=end):
+        readings = (url for url in (shown, *others) if (end is None or start + len(url) <= end) and is_address(url))
+        if (first := next(readings, None)) is None:
+            continue
+        if first not in found and most is not None and len(found) >= most:
+            break
+        kept = found.setdefault(first, {})
+        while (most is None or others_kept < most) and (other := next(readings, None)) is not None:
+            others_kept += other not in kept
+            kept[other] = None
+    return {url: tuple(others) for url, others in found.items()}
+
+
+def urls_in(text: str, end: int | None = None) -> list[str]:
+    """The addresses of ``found_in`` as they are shown."""
+    return list(found_in(text, end))
 
 
 def written_by_user(text: str) -> Iterator[str]:
     """What of ``text`` reads as an address its user wrote, found as it is asked for: with a scheme as written, and a
     domain without one as ``https``. Not all of it need be an address."""
-    for match in _URL.finditer(text):
-        yield _trimmed(match.group())
-    for match in _DOMAIN.finditer(_URL.sub(" ", text)):
-        yield f"https://{_trimmed(match.group())}"
+    rest: list[str] = []  # what stands between the addresses that have a scheme
+    done = 0
+    for start, shown, others, end in _in_text(text):
+        yield shown
+        yield from others
+        rest += (text[done:start], " ")
+        done = end
+    rest.append(text[done:])
+    for match in _DOMAIN.finditer("".join(rest)):
+        shown, others, _ = _readings(match.group(), 0, 0, len(match.group()))
+        yield from (f"https://{url}" for url in (shown, *others))
 
 
 def urls_written_by_user(text: str) -> list[str]:
@@ -236,6 +391,10 @@ def _runs(text: str) -> Iterator[str]:
     """What of ``text`` may be an address or a host: each address, and each run of what ends none."""
     yield from (_trimmed(url) for url in dict.fromkeys(_URL.findall(text)))
     yield from (_trimmed(run.lstrip("('*")) for run in dict.fromkeys(_RUN.findall(text)))
+    # And parted as a result's addresses are, so that both sides of the comparison read a text alike.
+    for _, shown, others, _ in _in_text(text):
+        yield shown
+        yield from others
 
 
 def _forms_of(run: str) -> Iterator[str]:
@@ -291,27 +450,32 @@ class Addresses:
 
     def learn_written(self, urls: Iterable[str]) -> None:
         """Learn what of ``urls``, which the user wrote, is an address."""
-        for url in urls:
+        for url in dict.fromkeys(urls):  # one that was written again and again is read once
             self._learn(url)
 
     def learn_again(self, urls: Iterable[str]) -> None:
         """Learn what an earlier result taught. Each passed the search when it came, against what the model had written
         until then, and that search is not made again: it costs more than all the rest. What is word for word an address
         the model wrote is still left out."""
-        for url in urls:
+        for url in dict.fromkeys(urls):
             if _canonical(url) not in self._form_set:
                 self._learn(url)
 
-    def learn_from_result(self, urls: Iterable[str]) -> list[str]:
-        """Learn what of ``urls`` the model could not have put there, and return it as a tool would get it."""
+    def learn_from_result(self, urls: Iterable[str] | Mapping[str, Sequence[str]]) -> list[str]:
+        """Learn what of ``urls`` the model could not have put there, and return it as a tool would get it. As a mapping
+        (``found_in``), each address comes with the other readings of its text, which are refused when it is."""
+        found = urls if isinstance(urls, Mapping) else dict.fromkeys(urls, ())
         searched = MAX_SEARCHED_PARAMETERS  # what is left for this result
         learned: dict[str, None] = {}
-        for url in urls:
-            if (form := opened(url)) is None:
-                continue
-            searched -= len(_parameters(form))
-            if searched >= 0 and not self._model_could_have_put_there(url, form):
-                learned[form] = None
+        for url, others in found.items():
+            for reading in (url, *others):
+                if (form := opened(reading)) is None:
+                    continue
+                searched -= len(_parameters(form))
+                if searched >= 0 and not self._model_could_have_put_there(reading, form):
+                    learned[form] = None
+                elif reading == url:
+                    break
         for form in learned:
             self._learn(form)
         return list(learned)
@@ -364,7 +528,10 @@ class Addresses:
         if self._written_chars > MAX_WRITTEN_CHARS:
             return True
         new_origin = _origin(spelled) not in self._origins
-        return any(self._holds_what_was_written(form, new_origin) for form in (url, normalized(url) or spelled))
+        # Also as a sentence would be read: a mark more after the model's words makes no other address of them.
+        core = next((shown for _, shown, _, _ in _in_text(url)), url)
+        spellings = (url, normalized(url) or spelled, core, normalized(core) or spelled)
+        return any(self._holds_what_was_written(form, new_origin) for form in dict.fromkeys(spellings))
 
     def _holds_what_was_written(self, address: str, new_origin: bool) -> bool:
         written, forms = _joined(self._written), _joined(self._forms)

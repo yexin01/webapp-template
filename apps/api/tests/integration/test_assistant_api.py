@@ -31,6 +31,7 @@ from app.modules.identity.domain import ExternalMembership
 from app.modules.llm.api import (
     ChatRequest,
     ChatResult,
+    Completed,
     ContextTooLongError,
     StopReason,
     TextDelta,
@@ -281,13 +282,53 @@ def test_nothing_that_does_not_show_is_stored_sent_or_shown(make_harness: Callab
     assert [part.text for part in said if isinstance(part, TextPart)] == ["read https://docs.example.com/a"]
 
 
-def test_a_message_of_only_what_does_not_show_is_refused(make_harness: Callable[..., Harness]) -> None:
+class CutBetweenCodePoints(ScriptedChatModel):
+    def _pieces(self, result: ChatResult) -> Any:
+        yield from map(TextDelta, result.text)
+        yield Completed(result)
+
+
+def test_a_flag_that_arrives_in_pieces_is_shown_and_stored_whole(make_harness: Callable[..., Harness]) -> None:
+    england = "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"
+    harness = make_harness(None, chat_model=CutBetweenCodePoints(says(f"Go {england}!")))
+    conversation = start(harness)
+    events = events_of(post(harness, conversation))
+    assert "".join(event["text"] for event in events if event["type"] == "text") == f"Go {england}!"
+    assert messages(harness, conversation)[-1]["parts"] == [{"type": "text", "text": f"Go {england}!"}]
+
+
+# What ``visible`` takes out, and what it keeps for the emoji and scripts that need it, which shows nothing by itself.
+NOTHING_TO_SEE = {
+    "removed": "\u200b\U000e0041\u00ad",
+    "joiner": "\u200d",
+    "non-joiner": "\u200c",
+    "direction-marks": "\u200e\u200f",
+    "blank-braille": "\u2800\u2800",
+    "accent-alone": "\u0301",
+    "selector": "\ufe0f",
+    "with-spaces": " \u200d\n\u0301\t",
+}
+
+
+@pytest.mark.parametrize("text", NOTHING_TO_SEE.values(), ids=NOTHING_TO_SEE)
+def test_a_message_of_only_what_does_not_show_is_refused(make_harness: Callable[..., Harness], text: str) -> None:
     harness, model = harness_with(make_harness)
     conversation = start(harness)
-    refused = post(harness, conversation, "\u200b\U000e0041\u00ad")
+    refused = post(harness, conversation, text)
     assert (refused.status_code, refused.json()["code"]) == (400, "INVALID_REQUEST")
     assert messages(harness, conversation) == []
     assert model.requests == []
+
+
+@pytest.mark.parametrize("text", ["\u200d", "\u2800", " \u0301 "], ids=["joiner", "blank-braille", "accent-alone"])
+def test_an_answer_of_which_nothing_can_be_seen_is_an_empty_one(
+    make_harness: Callable[..., Harness], text: str
+) -> None:
+    harness, _ = harness_with(make_harness, says(text))
+    conversation = start(harness)
+    last = events_of(post(harness, conversation))[-1]
+    assert (last["type"], last["code"]) == ("failed", "empty_answer")
+    assert messages(harness, conversation)[-1]["status"] == "failed"
 
 
 def test_the_models_calls_are_run_for_the_caller_and_their_results_handed_back(
@@ -760,6 +801,29 @@ def test_an_address_of_an_earlier_answers_result_may_be_opened_in_a_later_one(
     events_of(post(harness, conversation, "read https://docs.example.com/start"))
     events_of(post(harness, conversation, "the next one too"))
     assert opened == ["https://docs.example.com/start", "https://docs.example.com/start/two"]
+
+
+def test_an_address_in_its_own_letters_is_shown_short_and_stays_openable_in_a_later_answer(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """AST-05: the text reads two ways; the longer one is stored with the result, though only the shorter is shown."""
+    start_page = "https://docs.example.com/start"
+    pages = {start_page: "See https://docs.example.com/wiki/A\u2014B now"}
+    opened: list[str] = []
+    harness, _ = harness_with(
+        make_harness,
+        calls(call("read_page", {"url": start_page})),
+        says("There is a page."),
+        calls(call("read_page", {"url": "https://docs.example.com/wiki/A\u2014B"})),
+        says("Read."),
+    )
+    add_tool(harness, page_reader(pages, opened))
+    conversation = start(harness)
+    events = events_of(post(harness, conversation, f"read {start_page}"))
+    finished = [event for event in events if event["type"] == "tool_finished"]
+    assert finished[0]["sources"] == ["https://docs.example.com/wiki/A"]
+    events_of(post(harness, conversation, "that one"))
+    assert opened == [start_page, "https://docs.example.com/wiki/A%E2%80%94B"]
 
 
 # ----------------------------------------------------------------------------------- what happens meanwhile

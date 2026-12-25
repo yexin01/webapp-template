@@ -16,7 +16,8 @@ from app.kernel.errors import DependencyUnavailableError, ForbiddenError
 from app.kernel.model_tools import ModelTool
 from app.kernel.strict_input import StrictInput
 from app.kernel.tenancy import ContextKind, Role, TenantContext
-from app.modules.assistant.domain import MAX_DOCUMENT_TITLE_CHARS, MAX_RESULT_CHARS, MAX_SOURCES
+from app.modules.assistant.domain import MAX_DOCUMENT_TITLE_CHARS, MAX_RESULT_CHARS, MAX_SOURCES, MAX_STORED_LINKS
+from app.modules.assistant.domain import addresses as reader
 from app.modules.assistant.domain.addresses import Addresses
 from app.modules.assistant.service.calls import RunGoneError, ToolGate, offered_to
 from app.modules.llm.api import ToolCall
@@ -202,6 +203,50 @@ def test_a_result_teaches_the_addresses_a_later_call_may_open() -> None:
         "https://news.example.org/story",
         "https://docs.example.com/Guide/next",
     ]
+
+
+def test_a_link_of_a_page_that_words_follow_at_once_is_opened_and_shown_as_its_address() -> None:
+    """AST-05: the result is JSON, and its Markdown is as ``read_web_page`` writes it."""
+
+    class Read(BaseModel):
+        markdown: str
+
+    markdown = "[company](https://x.example/company)\u2019s [news](https://x.example/news)\u3092\n"
+    page = Tool(lambda args: Read(markdown=markdown + "https://x.example/a\u3092\u8aad\u3080"))
+    reads = Tool()
+    tools = gate(the_tool("find", page), opener(reads))
+    found = tools.run(asks("find", {"words": "x"}))
+    addresses = ("https://x.example/company", "https://x.example/news", "https://x.example/a")
+    assert found.sources == addresses
+    assert found.result.links == addresses
+    for number, address in enumerate(addresses):
+        assert not tools.run(asks("read_page", {"url": address}, f"c{number}")).result.is_error
+    assert [args.url for args in reads.given] == list(addresses)
+
+
+def test_an_address_of_a_result_that_ends_in_punctuation_is_the_source_and_is_opened() -> None:
+    """AST-05: the model is told to give an address exactly as it was written."""
+
+    class Pages(BaseModel):
+        urls: list[str]
+
+    address = "https://en.wikipedia.org/wiki/Washington,_D.C."
+    reads = Tool()
+    tools = gate(the_tool("find", Tool(lambda args: Pages(urls=[address]))), opener(reads))
+    assert tools.run(asks("find", {"words": "capital"})).sources == (address,)
+    assert not tools.run(asks("read_page", {"url": address}, "c2")).result.is_error
+    assert [args.url for args in reads.given] == [address]
+
+
+def test_a_result_of_more_addresses_than_are_kept_is_read_no_further(monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = " ".join(f"https://a.io/{number}" for number in range(2_000))
+    asked: list[str] = []
+    real = reader.normalized
+    monkeypatch.setattr(reader, "normalized", lambda url: asked.append(url) or real(url))
+    result = gate(the_tool("find", Tool(lambda args: listed))).run(asks("find", {"words": "x"})).result
+    assert result.links == tuple(f"https://a.io/{number}" for number in range(MAX_STORED_LINKS))
+    # Once to read each and twice to search what the model wrote: not once for each of the 1,000 and more before the cut.
+    assert len(asked) <= 3 * MAX_STORED_LINKS + 1
 
 
 def test_an_address_the_model_opened_by_another_spelling_keeps_the_links_under_it() -> None:

@@ -111,7 +111,8 @@ def _newest_shown(messages: Sequence[StoredMessage]) -> dict[tuple[int, int], Se
         for index in reversed(range(len(message.parts))):
             part = message.parts[index]
             if isinstance(part, Result):
-                shown[at, index] = links = part.links[max(0, len(part.links) - left) :]
+                every = part.also + part.links  # what was shown is kept longest
+                shown[at, index] = links = every[max(0, len(every) - left) :]
                 left -= len(links)
     return shown
 

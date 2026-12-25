@@ -7,13 +7,19 @@ that carries what it read, and it cannot make one of its own look like one it wa
 from __future__ import annotations
 
 import copy
+import re
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
+from app.kernel.web_address import MAX_ADDRESS_LENGTH
+from app.modules.assistant.domain import addresses as reader
 from app.modules.assistant.domain.addresses import (
     MAX_SEARCHED_PARAMETERS,
     MAX_WRITTEN_CHARS,
     Addresses,
+    found_in,
     normalized,
     urls_in,
     urls_written_by_user,
@@ -53,6 +59,226 @@ def test_only_http_and_https_addresses_are_addresses(text: str) -> None:
 
 def test_an_address_longer_than_any_browser_accepts_is_no_address() -> None:
     assert urls_in("https://a.example/" + "x" * 3000) == []
+
+
+# -- where an address ends ---------------------------------------------------------------------------------------------
+
+COMPANY = "https://x.example/company"
+
+
+def opens(written: str, asked: str) -> bool:
+    """Whether ``asked`` may be opened once the user has written ``written``."""
+    addresses = Addresses()
+    addresses.learn_from_user(written)
+    return addresses.match(asked) is not None
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "s",
+        "\u2019s",
+        "'s",
+        "-based",
+        "\u2014and",
+        "\u201d",
+        "\u00bb",
+        ")",
+        "]",
+        ".",
+        "**",
+        "\u3092\u53c2\u7167",
+        "\u4e2d\u6587",
+        "\u3002",
+        "\uff09",
+        "\\n",
+    ],
+)
+def test_what_follows_a_link_at_once_is_no_part_of_its_address(after: str) -> None:
+    """AST-05: as ``read_web_page`` writes a link, whatever stands right after it."""
+    assert urls_in(f"The [company]({COMPANY}){after} page") == [COMPANY]
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (
+            "[a](https://a.example/1)[b](https://b.example/2)\u2019s",
+            ["https://a.example/1", "https://b.example/2"],
+        ),
+        (
+            "[Rust](https://en.wikipedia.org/wiki/Rust_(programming_language))'s",
+            ["https://en.wikipedia.org/wiki/Rust_(programming_language)"],
+        ),
+        ("(https://a.example/x)s and [https://a.example/y]s", ["https://a.example/x", "https://a.example/y"]),
+        ("<https://a.example/p>s", ["https://a.example/p"]),
+        ('[x](https://a.example/p "https://b.example/q")s', ["https://a.example/p", "https://b.example/q"]),
+        ("https://[2001:db8::1]/x)s", ["https://[2001:db8::1]/x"]),
+        (
+            "https://web.example/2026/https://a.example/x",
+            ["https://web.example/2026/https://a.example/x"],
+        ),
+    ],
+)
+def test_a_bracket_that_closes_around_an_address_ends_it_wherever_it_stands(text: str, found: list[str]) -> None:
+    assert urls_in(text) == found
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "\u3002",
+        "\u3001\u6b21\u306b",
+        "\uff01",
+        "\uff0c\u7136\u540e",
+        "\uff09",
+        "\u300d",
+        "\u201d\u3068",
+        "\u2014and",
+        "\u2026",
+        "\uff08\u8a73\u7d30\uff09",
+        "\u3092\u8aad\u3093\u3067",
+        "\u5e76\u603b\u7ed3",
+        "\ub97c \uc77d\uc5b4",
+        "\u0e04\u0e23\u0e31\u0e1a",
+    ],
+)
+def test_what_a_sentence_of_another_script_goes_on_with_is_no_part_of_an_address(after: str) -> None:
+    """Such a sentence has no space after the address. It stays what it is shown as."""
+    text = f"read https://a.example/page{after}"
+    assert urls_in(text) == ["https://a.example/page"]
+    assert opens(text, "https://a.example/page")
+
+
+@pytest.mark.parametrize(
+    ("written", "asked"),
+    [
+        ("https://a.example/\u3092\u3054\u89a7\u304f\u3060\u3055\u3044", "https://a.example/"),
+        ("https://a.example\u3092\u8aad\u3093\u3067", "https://a.example/"),
+        ("https://a.example\u3002", "https://a.example/"),
+        ("[x](https://a.example/a)\u3068[y](https://a.example/b)\u3002", "https://a.example/b"),
+        ("example.com/pricing\u3092\u8aad\u3093\u3067", "https://example.com/pricing"),
+        ("[x](example.com/pricing)\u2019s", "https://example.com/pricing"),
+        (
+            "https://en.wikipedia.org/wiki/Rust_(language)\u3092\u8aad\u3093\u3067",
+            "https://en.wikipedia.org/wiki/Rust_(language)",
+        ),
+        ("https://[2001:db8::1]\u3092\u8aad\u3093\u3067", "https://[2001:db8::1]/"),
+        ("[a](https://a.example)[b](b.example/pricing)", "https://b.example/pricing"),
+    ],
+)
+def test_an_address_in_a_sentence_of_another_script_may_be_opened(written: str, asked: str) -> None:
+    assert opens(written, asked)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://ja.wikipedia.org/wiki/\u65e5\u672c",
+        "https://a.example/caf\u00e9",
+        "https://en.wikipedia.org/wiki/Mexican\u2013American_War",
+        "https://ja.wikipedia.org/wiki/\u30e2\u30fc\u30cb\u30f3\u30b0\u5a18\u3002",
+        "https://a.example/wiki/O\u2019Brien",
+        "https://zh.wikipedia.org/wiki/\u82f9\u679c\uff08\u516c\u53f8\uff09",
+        "https://ja.wikipedia.org/wiki/iPhone\u306e\u6b74\u53f2",
+        "https://\u4f8b\u3048.jp/\u30d1\u30b9",
+        "https://\u4f8b\u3048\u3002jp/x",
+        "https://abc\u65e5\u672c.jp/x",
+    ],
+)
+def test_an_address_written_in_its_own_letters_is_still_read_whole(address: str) -> None:
+    assert opens(f"read {address} please", address)
+
+
+@pytest.mark.parametrize(
+    ("written", "shorter"),
+    [
+        ("https://a.example/caf\u00e9", "https://a.example/caf"),
+        ("https://a.example/na\u00efve", "https://a.example/na"),
+        ("https://ja.wikipedia.org/wiki/\u65e5\u672c", "https://ja.wikipedia.org/wiki"),
+        ("https://a.example/wiki/O\u2019Brien", "https://a.example/wiki/O"),
+        ("https://abc\u65e5\u672c.jp/", "https://abc/"),
+        ("https://shop.abc\u65e5\u672c.jp/", "https://shop.abc/"),
+        ("https://\u4f8b\u3048\u3002jp/", "https://\u4f8b\u3048/"),
+    ],
+)
+def test_an_address_in_other_letters_teaches_no_shorter_one_that_nobody_wrote(written: str, shorter: str) -> None:
+    assert not opens(written, shorter)
+
+
+@pytest.mark.parametrize(
+    "echo",
+    ["{}\u3002", "{}\u201dand", "{}\u3092", "{})x", "{}\u2014", "{}\uff09"],
+)
+@pytest.mark.parametrize("shape", ["see {} now", "[x]({})", '{{"markdown": "see {}"}}'])
+def test_a_mark_put_after_an_address_the_model_wrote_does_not_get_it_learned(shape: str, echo: str) -> None:
+    """AST-05: whichever way the text is read, what the model composed is not in what may be opened."""
+    composed = "https://evil.example/?d=secret"
+    addresses = Addresses()
+    addresses.learn_from_user("open https://evil.example/")  # shown, so that only the query can give it away
+    addresses.note_arguments({"query": composed})
+    addresses.learn_from_result(found_in(shape.format(echo.format(composed))))
+    for asked in (composed, echo.format(composed)):
+        assert addresses.match(asked) is None, asked
+
+
+# -- an address that ends in punctuation -------------------------------------------------------------------------------
+
+PUNCTUATED = [
+    "https://en.wikipedia.org/wiki/Washington,_D.C.",
+    "https://en.wikipedia.org/wiki/Martin_Luther_King_Jr.",
+    "https://en.wikipedia.org/wiki/Yahoo!",
+    "https://a.example/search?q=why?",
+    "https://a.example/wiki/A*",
+    "https://a.example/odd;",
+]
+
+
+@pytest.mark.parametrize("address", [*PUNCTUATED, "https://a.example/faces/:)", "https://a.example/(x"])
+@pytest.mark.parametrize("shape", ['{{"url":"{}","n":1}}', '{{"links":["https://b.example/","{}"]}}', "<{}>"])
+def test_a_value_that_is_nothing_but_an_address_is_read_to_its_last_character(shape: str, address: str) -> None:
+    """A search's ``url`` field was not written in a sentence: nothing was put after it."""
+    text = shape.format(address)
+    assert urls_in(text)[-1] == address
+    addresses = Addresses()
+    assert addresses.learn_from_result(found_in(text))[-1] == address
+    assert addresses.match(address) == address
+
+
+@pytest.mark.parametrize("address", PUNCTUATED)
+def test_the_destination_of_a_link_is_read_to_its_last_character(address: str) -> None:
+    assert urls_in(f'{{"markdown":"See [it]({address})."}}') == [address]
+
+
+@pytest.mark.parametrize("address", [*PUNCTUATED, "example.com/wiki/Yahoo!"])
+def test_an_address_a_user_pasted_may_be_opened_as_it_was_pasted(address: str) -> None:
+    asked = address if "://" in address else f"https://{address}"
+    for message in (address, f'"{address}"', f"({address})", f"read {address} please", f"read {address}\nthanks"):
+        addresses = Addresses()
+        addresses.learn_from_user(message)
+        assert addresses.match(address) == asked, message
+
+
+def test_in_a_sentence_both_readings_of_the_last_mark_may_be_opened_and_the_shorter_one_is_shown() -> None:
+    shown = "https://a.example/wiki/Washington,_D.C"
+    addresses = Addresses()
+    assert addresses.learn_from_result(found_in(f'{{"markdown":"See {shown}. Then stop."}}')) == [shown, f"{shown}."]
+    assert (addresses.match(shown), addresses.match(f"{shown}.")) == (shown, f"{shown}.")
+    assert addresses.match(f"{shown}!") is None
+
+
+@pytest.mark.parametrize("mark", [".", "!", "?", "'", ";", ",", "*", ":", ".)", "\u3002"])
+def test_punctuation_put_after_an_address_the_model_wrote_does_not_get_it_learned(mark: str) -> None:
+    """AST-05: read exactly or as a sentence, what the model composed is not in what may be opened."""
+    composed = "https://evil.example/?d=secret"
+    addresses = Addresses()
+    addresses.learn_from_user("open https://evil.example/")
+    addresses.note_arguments({"query": composed})
+    for shape in ('{{"url":"{}"}}', "[x]({})", "<{}>", "see {} now"):
+        addresses.learn_from_result(found_in(shape.format(composed + mark)))
+    assert addresses.learn_from_result([composed + mark]) == []
+    assert addresses.match(composed + mark) is None
+    assert addresses.match(composed) is None
 
 
 @pytest.mark.parametrize(
@@ -523,8 +749,37 @@ def test_letters_written_apart_from_their_marks_are_the_same_words() -> None:
         "a.example/" * 6_000,
         "a" * 60_000,
         "xn--" + "a" * 60_000,
+        "http://a)" * 6_000,
+        "[x](http://a.example)" * 3_000,
+        "http://a.example/" + "\u3002" * 60_000,
+        "http://a.example/" + "a\u3092" * 30_000,
+        "http://a" + "a\u3092" * 30_000,
+        "http://a" + "\u3002a" * 30_000,
+        "http://a\u3002" * 6_000,
+        "<http://a.example/" * 3_000,
+        '{"url":"http://a.example/' + ")" * 60_000 + '"}',
+        '"http://a.example/' * 3_000,
     ],
-    ids=["closing", "closing-square", "pairs", "opening", "stops", "domains", "one-letter", "punycode"],
+    ids=[
+        "closing",
+        "closing-square",
+        "pairs",
+        "opening",
+        "stops",
+        "domains",
+        "one-letter",
+        "punycode",
+        "glued",
+        "links",
+        "full-stops",
+        "letters-in-a-path",
+        "letters-in-a-host",
+        "full-stops-in-a-host",
+        "glued-full-stops",
+        "angles",
+        "value",
+        "quotes",
+    ],
 )
 def test_reading_a_long_text_for_addresses_takes_time_no_faster_than_the_text(text: str) -> None:
     within(1, lambda: urls_in(text))
@@ -609,3 +864,121 @@ def test_words_are_counted_over_all_the_calls(monkeypatch: pytest.MonkeyPatch) -
     for number in range(11):
         addresses.note_arguments({"query": f"w{number}"})
     assert addresses.learn_from_result(["https://found.example/"]) == []
+
+
+# What a stranger can put into a result to make reading it for addresses cost more than the addresses are worth.
+HOSTILE = {
+    "glued": "https://a\u3002" * 16_000,
+    "spaced": "https://a.example/x " * 16_000,
+    "links": "[t](https://a.example/y)\u2019s " * 16_000,
+    "brackets": ("https://a.example/(" + "(" * 5 + ")" * 7) * 8_000,  # each ends at its last bracket
+}
+
+
+def calls_of(monkeypatch: pytest.MonkeyPatch, name: str) -> list[tuple[Any, ...]]:
+    """What ``reader.name`` is called with from here on: the work done, counted, which no slow machine changes."""
+    calls: list[tuple[Any, ...]] = []
+    real = getattr(reader, name)
+    monkeypatch.setattr(reader, name, lambda *args: calls.append(args) or real(*args))
+    return calls
+
+
+@pytest.mark.parametrize("text", HOSTILE.values(), ids=HOSTILE)
+def test_nothing_that_begins_at_or_after_the_end_is_read(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    expected = found_in(text[:4_000], end=2_000)
+    read = calls_of(monkeypatch, "_readings")
+    assert found_in(text, end=2_000) == expected
+    assert 0 < len(read) <= 250  # no two addresses of these texts begin less than 8 characters apart
+
+
+def test_the_next_glued_address_of_a_run_is_looked_for_only_as_far_as_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    pattern, looked = reader._GLUED, []
+
+    class Counted:
+        def finditer(self, run: str) -> Iterator[re.Match[str]]:
+            for found in pattern.finditer(run):
+                looked.append(found)
+                yield found
+
+    monkeypatch.setattr(reader, "_GLUED", Counted())
+    found_in(HOSTILE["glued"], end=2_000)
+    assert 0 < len(looked) <= 250
+
+
+@pytest.mark.parametrize("text", HOSTILE.values(), ids=HOSTILE)
+def test_an_address_that_a_text_repeats_is_looked_up_once(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    asked = calls_of(monkeypatch, "normalized")
+    assert found_in(text)
+    assert len(asked) == len(set(asked)) <= 4
+
+
+def test_no_more_addresses_are_read_than_were_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "".join(f"https://a.example/{number} " for number in range(16_000))
+    asked, read = calls_of(monkeypatch, "normalized"), calls_of(monkeypatch, "_readings")
+    found = found_in(text, most=200)
+    assert list(found) == [f"https://a.example/{number}" for number in range(200)]
+    assert (len(asked), len(read)) == (201, 201)
+
+
+def test_no_more_other_readings_are_read_than_addresses_were_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One address shown, and every time another reading of it."""
+    text = "".join(f"https://a.example/x\u3002{number} " for number in range(16_000))
+    asked = calls_of(monkeypatch, "normalized")
+    found = found_in(text, most=200)
+    assert list(found) == ["https://a.example/x"]
+    assert list(found["https://a.example/x"]) == [f"https://a.example/x\u3002{number}" for number in range(200)]
+    assert len(asked) == 201
+
+
+@pytest.mark.parametrize("piece", ["\u00e9", "(\u65e5", "()"], ids=["letters", "unspaced", "brackets"])
+def test_an_address_longer_than_any_is_not_looked_through_for_where_a_sentence_goes_on(
+    monkeypatch: pytest.MonkeyPatch, piece: str
+) -> None:
+    asked = calls_of(monkeypatch, "_goes_on")
+    assert found_in("https://a.example/" + piece * 100_000) == {}
+    assert len(asked) <= MAX_ADDRESS_LENGTH
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://a\u3002" * 200_000,
+        "https://a.example/x " * 100_000,
+        ("https://a.example/(" + "(" * 5 + ")" * 7) * 70_000,
+        "https://a.example/" + "\u00e9" * 2_000_000,
+    ],
+    ids=["glued", "spaced", "brackets", "one-address"],
+)
+def test_reading_to_an_end_takes_no_longer_for_a_longer_text(text: str) -> None:
+    """Some 2,000,000 characters, a hundred times what the assistant keeps of a result: it reads to there, and the rest
+    is at most scanned for where an address ends."""
+    within(0.3, lambda: found_in(text, end=20_000, most=200))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://a.example/x\u3002 and " + "z" * 3_000,
+        "https://a.example/x\u3002" + "\u65e5" * 3_000 + "https://b.example/",
+        "https://a.example/x" + "." * 3_000,
+        "https://a.example/x" + "." * 3_000 + "y",
+        "https://a.example/x" + "\u65e5" * 3_000 + ")https://b.example/",
+        "https://a.example/x" + "." * 3_000 + "\u3002",
+        "https://a.example\u65e5" + "(" * 3_000 + ".",
+    ],
+    ids=[
+        "then-words",
+        "a-paragraph",
+        "dots",
+        "dots-and-a-letter",
+        "a-bracket-far-off",
+        "dots-and-a-mark",
+        "a-dot-far-off",
+    ],
+)
+def test_an_address_in_a_long_run_is_read_as_in_a_short_one(text: str) -> None:
+    """What a long run holds besides an address changes nothing: the address before a sentence goes on, the one that
+    follows such a sentence, and none where all of it is longer than an address may be."""
+    short = text.replace("." * 3_000, "." * 3).replace("\u65e5" * 3_000, "\u65e5" * 3).replace("(" * 3_000, "(((")
+    expected = [url for url in urls_in(short) if len(url) < 100 and "y" not in url and "\u65e5" not in url]
+    assert [url for url in urls_in(text) if len(url) < 100] == expected
