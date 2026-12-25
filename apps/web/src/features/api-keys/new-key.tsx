@@ -2,6 +2,8 @@
 
 import { useId, type RefObject } from "react";
 
+import { CopyButton } from "@/ui/copy-button";
+
 import styles from "./api-keys.module.css";
 
 /**
@@ -12,27 +14,15 @@ export function NewKey({
   name,
   value,
   field,
-  announce,
   onDone,
 }: {
   name: string;
   value: string;
   field: RefObject<HTMLInputElement | null>;
-  announce: (text: string) => void;
   /** Takes the key off the page. */
   onDone: () => void;
 }) {
   const id = useId();
-
-  async function copy() {
-    announce("");
-    try {
-      await navigator.clipboard.writeText(value);
-      announce("Copied the key.");
-    } catch {
-      announce("Could not copy. Select the key and copy it by hand.");
-    }
-  }
 
   return (
     <div className={styles.shown}>
@@ -50,9 +40,7 @@ export function NewKey({
         onFocus={(event) => event.target.select()}
         aria-describedby={`${id}-warning`}
       />
-      <button type="button" className="button button-small" onClick={() => void copy()}>
-        Copy key
-      </button>
+      <CopyButton label="Copy key" text={value} />
       <button type="button" className="button button-small" onClick={onDone}>
         Done
       </button>

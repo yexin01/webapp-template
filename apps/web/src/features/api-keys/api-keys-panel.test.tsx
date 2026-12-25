@@ -203,7 +203,7 @@ describe("making a key", () => {
     const user = await makeKey();
     await user.click(button("Copy key"));
     await expect(navigator.clipboard.readText()).resolves.toBe(KEY);
-    expect(announced()).toHaveTextContent("Copied the key.");
+    expect(screen.getByText("Copied.")).toHaveAttribute("role", "status");
     await user.click(button("Done"));
     expect(screen.queryByDisplayValue(KEY)).toBeNull();
     expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
@@ -214,8 +214,24 @@ describe("making a key", () => {
     const user = await makeKey();
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
     await user.click(button("Copy key"));
-    expect(announced()).toHaveTextContent("Could not copy.");
+    expect(screen.getByText("Copying did not work. Select the text and copy it.")).toHaveAttribute(
+      "role",
+      "status",
+    );
     expect(screen.getByDisplayValue(KEY)).toBeInTheDocument();
+  });
+
+  it("does not say that the next key was copied", async () => {
+    await renderPanel();
+    const user = await makeKey();
+    await user.click(button("Copy key"));
+    expect(screen.getByText("Copied.")).toBeInTheDocument();
+    api.createApiKey.mockResolvedValue({ ...made("Another"), id: "k9" });
+    await user.type(nameBox(), "Another");
+    await user.click(screen.getByRole("checkbox", { name: "project:read" }));
+    await user.click(button("Make key"));
+    await waitFor(() => expect(announced()).toHaveTextContent("Made the key Another"));
+    expect(screen.queryByText("Copied.")).toBeNull();
   });
 
   it("takes the key off the page when the page is left", async () => {

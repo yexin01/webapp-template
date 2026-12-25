@@ -13,7 +13,9 @@ The adapter's own HTTP client is used, on an in-process mock transport: nothing 
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import gzip
+import json
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -21,15 +23,23 @@ import pytest
 
 from app.kernel.errors import DependencyUnavailableError
 from app.modules.identity.adapters.clerk import ClerkMembershipDirectory
+from tests.stub_server import stub_server
 
 API = "https://api.clerk.invalid"
 SECRET_KEY = "sk_test_only_x"
 
 
+def unread(response: httpx.Response) -> httpx.Response:
+    """A mock's answer as one off the wire: not read yet, so that it can be read as it was sent. One made with
+    ``content`` or ``json`` is read already; one made with ``stream`` is left as it is."""
+    if not response.is_stream_consumed:
+        return response
+    return httpx.Response(response.status_code, headers=response.headers, stream=httpx.ByteStream(response.content))
+
+
 def directory(handler: Callable[[httpx.Request], httpx.Response]) -> ClerkMembershipDirectory:
-    return ClerkMembershipDirectory(
-        secret_key=SECRET_KEY, api_url=API, clock=lambda: 1_000.0, transport=httpx.MockTransport(handler)
-    )
+    transport = httpx.MockTransport(lambda request: unread(handler(request)))
+    return ClerkMembershipDirectory(secret_key=SECRET_KEY, api_url=API, clock=lambda: 1_000.0, transport=transport)
 
 
 def user(user_id: str = "user_1", **flags: Any) -> dict[str, Any]:
@@ -58,6 +68,7 @@ def test_a_user_who_is_not_restricted_may_sign_in(flags: dict[str, Any]) -> None
     [request] = answer.requests
     assert (request.method, str(request.url)) == ("GET", f"{API}/v1/users/user_1")
     assert request.headers["authorization"] == f"Bearer {SECRET_KEY}"
+    assert request.headers["accept-encoding"] == "identity"  # an answer is never unpacked
 
 
 @pytest.mark.parametrize(
@@ -100,6 +111,11 @@ def test_a_user_clerk_no_longer_knows_may_not() -> None:
         httpx.Response(200, json=user(deprovisioned="yes")),
         httpx.Response(200, json=user("user_2")),  # an answer about somebody else
         httpx.Response(200, json=user(public_metadata={"big": "x" * (1024 * 1024)})),
+        httpx.Response(
+            200,
+            headers={"content-encoding": "gzip"},
+            stream=httpx.ByteStream(gzip.compress(json.dumps(user()).encode())),
+        ),
     ],
     ids=[
         "404-not-from-clerk",
@@ -115,6 +131,7 @@ def test_a_user_clerk_no_longer_knows_may_not() -> None:
         "deprovisioned-as-text",
         "another-user",
         "too-large",
+        "compressed",
     ],
 )
 def test_an_answer_that_does_not_say_is_an_outage_never_a_yes(response: httpx.Response) -> None:
@@ -135,6 +152,43 @@ def test_a_timeout_is_an_outage_and_the_reads_that_follow_fail_fast() -> None:
         with pytest.raises(DependencyUnavailableError):
             clerk.user_may_sign_in("user_1")
     assert len(calls) == 1
+
+
+def test_an_answer_that_comes_slower_than_the_timeout_is_an_outage() -> None:
+    """Each piece within the client's own timeout, all of them past it: the read of a key's owner, which holds one of
+    the provider reads in flight, ends there."""
+    now = [1_000.0]
+
+    class Drip(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            body = json.dumps(user()).encode()
+            for at in range(0, len(body), 8):
+                now[0] += 1.0
+                yield body[at : at + 8]
+
+    clerk = ClerkMembershipDirectory(
+        secret_key=SECRET_KEY,
+        api_url=API,
+        clock=lambda: now[0],
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, stream=Drip())),
+    )
+    with pytest.raises(DependencyUnavailableError):
+        clerk.user_may_sign_in("user_1")
+
+
+def test_the_read_of_a_key_s_owner_never_goes_through_the_environments_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``CLERK_API_URL`` may be ``http`` on this machine: through a proxy the secret key would leave it in clear."""
+    with stub_server(lambda _request: (502, {})) as proxy, stub_server(lambda _request: (200, user())) as own:
+        for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.setenv(name, proxy.url)
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        clerk = ClerkMembershipDirectory(secret_key=SECRET_KEY, api_url=own.url)
+        try:
+            assert clerk.user_may_sign_in("user_1") is True
+        finally:
+            clerk.close()
+    assert (len(own.requests), proxy.requests) == (1, [])
 
 
 def test_a_membership_read_that_failed_holds_back_the_reads_for_keys_too() -> None:

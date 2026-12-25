@@ -31,6 +31,7 @@ from app.kernel.errors import (
     WebhookSignatureError,
 )
 from app.kernel.infrastructure.provider_address import trust_env_for
+from app.kernel.infrastructure.provider_http import UnreadAnswerError, parsed, read_bounded  # pack:api-keys
 from app.kernel.tenancy import VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership, is_valid_external_user_id, role_from_external
 from app.modules.identity.ports import (
@@ -500,6 +501,7 @@ class ClerkMembershipDirectory:
         self._clock = clock
         self._unavailable_until = float("-inf")
         self._users_unavailable_until = float("-inf")  # pack:api-keys
+        self._timeout_seconds = timeout_seconds  # pack:api-keys
 
     def list_user_memberships(self, external_user_id: str) -> list[ExternalMembership]:
         if self._clock() < self._unavailable_until:
@@ -576,32 +578,35 @@ class ClerkMembershipDirectory:
             raise
 
     def _read_user(self, external_user_id: str) -> bool:
+        # The whole answer within one timeout, as it was sent: a read that drips holds a provider read in flight.
+        deadline = self._clock() + self._timeout_seconds
         try:
-            with self._client.stream("GET", f"/v1/users/{external_user_id}") as response:
-                content = bytearray()
-                for chunk in response.iter_bytes():
-                    content += chunk
-                    if len(content) > _USER_MAX_BYTES:
-                        logger.warning("clerk_directory_malformed", extra={"status_code": response.status_code})
-                        raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
+            with self._client.stream(
+                "GET", f"/v1/users/{external_user_id}", headers={"Accept-Encoding": "identity"}
+            ) as response:
+                try:
+                    content = b"".join(read_bounded(response, deadline, _USER_MAX_BYTES, clock=self._clock))
+                except UnreadAnswerError as exc:  # compressed although not asked, or past the bound
+                    logger.warning("clerk_directory_malformed", extra={"status_code": response.status_code})
+                    raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from exc
         except httpx.HTTPError as exc:
             raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from exc
-        answer = httpx.Response(response.status_code, content=bytes(content))
-        if answer.status_code == 404 and _is_clerk_error(answer):
+        status = response.status_code
+        if status == 404 and _is_clerk_error(httpx.Response(status, content=content)):
             return False  # Clerk knows no such user
-        if answer.status_code != 200:
-            logger.warning("clerk_directory_error", extra={"status_code": answer.status_code})
-            cause = ClerkRejected(answer.status_code) if answer.status_code in (401, 403, 404) else None
+        if status != 200:
+            logger.warning("clerk_directory_error", extra={"status_code": status})
+            cause = ClerkRejected(status) if status in (401, 403, 404) else None
             raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from cause
+        body = parsed(content)
         try:
-            body = answer.json()
             if not isinstance(body, dict) or body.get("id") != external_user_id:
                 raise ValueError("not the user asked for")
             flags = (body["banned"], body.get("deprovisioned", False))
             if not all(isinstance(flag, bool) for flag in flags):
                 raise ValueError("a restriction that is not true or false")
         except (ValueError, KeyError) as exc:
-            logger.warning("clerk_directory_malformed", extra={"status_code": answer.status_code})
+            logger.warning("clerk_directory_malformed", extra={"status_code": status})
             raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from exc
         return not any(flags)
 

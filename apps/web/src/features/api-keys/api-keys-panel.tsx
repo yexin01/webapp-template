@@ -172,10 +172,10 @@ function Keys({ orgId, heading }: { orgId: string | null; heading: RefObject<HTM
       )}
       {shown && (
         <NewKey
+          key={shown.id} // a key of its own: nothing said of the one before stays
           name={shown.name}
           value={shown.key}
           field={keyField}
-          announce={setAnnouncement}
           onDone={() => {
             setShown(null);
             heading.current?.focus();
