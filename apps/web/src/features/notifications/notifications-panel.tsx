@@ -102,7 +102,7 @@ function NotificationList({ user }: { user: string }) {
       if (listRef.current?.contains(document.activeElement)) headingRef.current?.focus();
       list.restart();
       setArrivals((before) => before + 1);
-      panel.announce("New notifications arrived, so the list has been loaded again.");
+      panel.announce("Your notifications changed, so the list has been loaded again.");
       return;
     }
     const arrived = overlap === -1 ? fresh.items : fresh.items.slice(0, overlap);

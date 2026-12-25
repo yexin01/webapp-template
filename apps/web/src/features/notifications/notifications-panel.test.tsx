@@ -387,7 +387,7 @@ describe("a list that is open while things change", () => {
     await bellLearns(9, "n9");
 
     await screen.findByText("Ninth");
-    expect(announced()).toContain("New notifications arrived, so the list has been loaded again.");
+    expect(announced()).toContain("Your notifications changed, so the list has been loaded again.");
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Your notifications" }));
   });
 });
