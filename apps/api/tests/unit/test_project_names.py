@@ -206,10 +206,9 @@ NOTHING_TO_SEE = {
 }
 
 
-# The template's twin does not refuse these yet, so this rule is held for projects alone.
 @pytest.mark.parametrize("name", list(NOTHING_TO_SEE.values()), ids=list(NOTHING_TO_SEE))
-def test_a_name_of_which_nothing_can_be_seen_is_refused(name: str) -> None:
+def test_a_name_of_which_nothing_can_be_seen_is_refused(clean_name: CleanName, name: str) -> None:
     with pytest.raises(InvalidRequestError) as caught:
-        projects.clean_name(name)
+        clean_name(name)
     assert (caught.value.code, caught.value.status) == ("INVALID_REQUEST", 400)
     assert str(caught.value) == "Name must contain a character that can be seen."

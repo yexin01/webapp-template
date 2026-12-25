@@ -340,6 +340,9 @@ try {
     const result = gen([name, ...args]);
     check(result.status === 0, `generator failed for ${name}: ${result.stderr}`);
     check(/^\s+\d+\. git add -A\b/m.test(result.stdout), `the next steps for ${name} do not tell the adopter to git add -A before pnpm verify`);
+    // A module has a tools.py only where the pack that reads it is kept, and the steps name the file then only.
+    const tool = `apps/api/app/modules/${name}/tools.py`;
+    check(result.stdout.includes(tool) === existsSync(path.join(dir, tool)), `the next steps for ${name} and the files written disagree about ${tool}`);
   }
   check(/is an existing module/.test(gen([MAIN]).stderr), "generating the same module twice was accepted");
 

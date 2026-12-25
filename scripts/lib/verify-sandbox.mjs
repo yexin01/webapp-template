@@ -13,7 +13,8 @@ import { parseArgs } from "node:util";
 import { clerkKeyState } from "./clerk.mjs";
 import { effectiveEnv, readDotenv } from "./env.mjs";
 import { FAIL, PASS, SKIPPED, formatDuration, renderTable, runCommand, summarizeOutput } from "./steps.mjs";
-import { UsageError, databaseEndpoint, gather, systemProbe } from "./verify.mjs";
+import { UsageError, gather, systemProbe } from "./verify.mjs";
+import { databaseEndpoint } from "./verify.mjs"; // pack:stripe
 
 export const BLOCKED = "BLOCKED";
 // The parts, in the order they run. One per line: a pack's part goes with the pack.
