@@ -220,16 +220,39 @@ scenario("what a command writes is passed on byte for byte, on both streams", as
   assert.deepEqual([...Buffer.concat(written.stderr)], [0x80, 10]);
 });
 
-scenario("a command whose reader goes away is told so, as in a pipeline, and factory lock still gives its lock back", async (procs, dir) => {
-  const cli = procs.spawn(process.execPath, [BIN, "lock", "x", "--purpose", "p", "--", "yes"], { env: gitEnv({ FACTORY_HOME: dir }), stdio: ["ignore", "pipe", "pipe"] });
+/**
+ * Runs `factory lock x -- <command>` with the data directory `dir` and a reader that takes the first output and goes,
+ * as `head` does. Resolves to how the CLI ended and what it wrote to stderr.
+ */
+async function readerGoes(procs, dir, command) {
+  const cli = procs.spawn(process.execPath, [BIN, "lock", "x", "--purpose", "p", "--", ...command], { env: gitEnv({ FACTORY_HOME: dir }), stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   cli.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
   const done = exited(cli);
-  cli.stdout.once("data", () => cli.stdout.destroy()); // the reader takes what it wants and goes, as `head` does
+  cli.stdout.once("data", () => cli.stdout.destroy());
   await until(() => cli.exitCode !== null || cli.signalCode !== null, 60_000); // only a hang takes this long
-  assert.deepEqual(await done, { code: 141, signal: null }, stderr); // 128 + SIGPIPE, which `yes` got
+  return { ended: await done, stderr };
+}
+
+scenario("when the reader goes away the command's next write fails, and factory lock still gives its lock back", async (procs, dir) => {
+  // a shell that ignores SIGPIPE ends its loop when a write fails, whatever the failure is called
+  const { ended, stderr } = await readerGoes(procs, dir, ["sh", "-c", "trap '' PIPE; while echo y 2>/dev/null; do :; done; exit 7"]);
+  assert.deepEqual(ended, { code: 7, signal: null }, stderr);
   assert.equal(stderr, "");
   assert.deepEqual(readdirSync(path.join(dir, "locks")), [], "the lock is given back");
+});
+
+// the pipe between the command and the CLI is a socket pair, and Linux answers a write on one that was closed with
+// output unread with "connection reset", not with SIGPIPE
+test("on macOS that write is a SIGPIPE, as in a shell pipeline", { skip: process.platform !== "darwin" && "Linux may reset the socket instead" }, async (t) => {
+  const procs = processes();
+  try {
+    const { ended, stderr } = await readerGoes(procs, tempDir(t), ["yes"]);
+    assert.deepEqual(ended, { code: 141, signal: null }, stderr); // 128 + SIGPIPE, which `yes` got
+    assert.equal(stderr, "");
+  } finally {
+    procs.cleanup();
+  }
 });
 
 scenario("a reader slower than the command makes the command wait, and gets all of it", async (_procs, dir) => {

@@ -162,7 +162,8 @@ export async function superviseGroup({ child, graceMs = KILL_GRACE_MS, timeoutMs
  * than the command makes the command wait, as in a pipeline, and what it wrote does not pile up here. Once the
  * command has ended, what is left of it (no more than the pipe held) is read without waiting, so that the supervision
  * can read it to its end. When `to` fails, as it does once its reader has gone (`head` took what it wanted), `from`
- * is closed, so that the command is told what it would be told with nothing between the two.
+ * is closed, so that the command's next write fails and it does not write on into nothing. That is a SIGPIPE on
+ * macOS; on Linux, where `from` is one end of a socket pair, the write may say instead that the connection was reset.
  */
 function passOn(child, from, to) {
   from.on("data", (chunk) => {
