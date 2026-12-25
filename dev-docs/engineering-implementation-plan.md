@@ -687,7 +687,7 @@ Since ADR-0003, the API layers below apply **inside every feature module** (`app
 - **API-03** List endpoints use cursor pagination with a server-enforced maximum page size.
 - **API-04** Authentication uses `Authorization: Bearer <Clerk session token>`.
   - The API does not accept cookie authentication, which removes the CSRF surface for API calls.
-  - CORS allows only configured origins; the `413` and the `500` for an unhandled exception carry the CORS headers any other response to the same request carries.
+  - CORS allows only configured origins; the `413` and the `500` for an unhandled exception carry the CORS headers any other response to the same request carries. An allowed origin may read the `X-Request-ID`, `Retry-After`, and `Idempotent-Replayed` headers, which a browser otherwise hides from it (since 2026-12-25).
   - The OpenAPI document declares the scheme (`bearerAuth`) and, per operation, whether it needs it.
   - The MCP endpoint (AGT-03) takes a Clerk OAuth access token instead, and no other endpoint takes one.
 - **API-05** Client-initiated mutations with external side effects accept an idempotency key. Checkout session creation is one example, and requires one. A create accepts an optional `Idempotency-Key` header (decided by the owner on 2026-12-16):

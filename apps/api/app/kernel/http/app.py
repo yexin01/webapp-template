@@ -259,6 +259,9 @@ def build_fastapi(
         allow_origins=[settings.app_base_url.rstrip("/")],
         allow_methods=["GET", "POST", "PUT", "DELETE"],  # every method a route takes (tests hold it)
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
+        # A browser hides any other response header from a cross-origin caller: the request ID to report an error
+        # with, the wait a 429 or a 503 asks for, and the mark of a replayed write.
+        expose_headers=["Idempotent-Replayed", "Retry-After", "X-Request-ID"],
         allow_credentials=False,
         max_age=600,
     )

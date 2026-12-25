@@ -155,6 +155,14 @@ def test_a_response_to_another_origin_carries_no_allow_origin_header() -> None:
     assert allowed.headers["access-control-allow-origin"] == APP_ORIGIN
 
 
+def test_the_app_origin_may_read_the_headers_the_api_answers_with() -> None:
+    """A browser hides from another origin every response header CORS does not expose: the request ID an error is
+    reported with, the wait a 429 or a 503 asks for, and the mark of a replayed write."""
+    answered = cors_client().get("/api/v1/probe", headers={"Origin": APP_ORIGIN})
+    exposed = {name.strip().lower() for name in answered.headers["access-control-expose-headers"].split(",")}
+    assert exposed == {"idempotent-replayed", "retry-after", "x-request-id"}
+
+
 # -- A path is matched exactly; a body over the limit gets one 413 (API-02, SEC-09) -------------------------------
 # tests/integration/test_transport_security.py checks both against the real routes.
 
