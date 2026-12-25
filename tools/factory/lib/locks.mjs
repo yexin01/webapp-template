@@ -51,9 +51,7 @@ export class LockBusyError extends FactoryError {
     const who = typeof holder.purpose === "string" ? `"${holder.purpose}"` : "a holder that cannot be identified";
     const details = [holder.pid === undefined ? null : `pid ${holder.pid}`, holder.host, holder.acquiredAt ? `since ${holder.acquiredAt}` : null].filter(Boolean);
     super(`the lock "${name}" is held by ${who}${details.length > 0 ? ` (${details.join(", ")})` : ""}${waitedMs > 0 ? ` and was still held after ${waitedMs} ms` : ""}`, {
-      hint: judged
-        ? `wait until it is done, or ask for a longer wait; if process ${holder.pid} is not the factory's (an id is used again after its process ended), remove ${lockDir}`
-        : `its holder is on another machine or cannot be identified; if it is gone, remove ${lockDir}`,
+      hint: judged ? "wait until it is done, or ask for a longer wait" : `its holder is on another machine or cannot be identified; if it is gone, remove ${lockDir}`,
     });
     this.holder = holder;
   }
