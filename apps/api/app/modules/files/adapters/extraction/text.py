@@ -122,14 +122,18 @@ def _utf16_without_a_mark(data: bytes) -> str | None:
 
 
 def _decode_otherwise(data: bytes) -> str:
-    """Not UTF-8: as an HTML page declares, else as Windows-1252, which most of what is left is."""
+    """Not all UTF-8: as an HTML page declares; as UTF-8 with the bad bytes marked, if more of it reads as UTF-8 than
+    does not (a stray byte, a character cut off at the end); else as Windows-1252, which most of what is left is."""
     declared = _CHARSET.search(data[:4096])
     if declared:
         try:
             return data.decode(declared.group(1).decode())
         except (LookupError, UnicodeDecodeError, ValueError):
             pass
-    return data.decode("cp1252", errors="replace")
+    text = data.decode(errors="replace")
+    bad = text.count("\ufffd")
+    good = len(text) - len(text.encode("ascii", "ignore")) - bad  # the characters past ASCII that UTF-8 did read
+    return text if good > bad else data.decode("cp1252", errors="replace")
 
 
 class _Html(HTMLParser):

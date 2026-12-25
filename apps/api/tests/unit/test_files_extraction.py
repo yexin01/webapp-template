@@ -280,6 +280,11 @@ def test_a_shared_string_inside_another_is_counted_once() -> None:
         ("Grüße".encode("utf-16"), "text/plain", "Grüße"),
         ("plain words".encode("utf-16-le"), "text/plain", "plain words"),
         ("Grüße “quoted”".encode("cp1252"), "text/plain", "Grüße “quoted”"),
+        # A stray byte, or a character cut off at the end, does not turn every accent of the file into two letters.
+        ("Grüße, Köln".encode() + b"\xff", "text/plain", "Grüße, Köln\ufffd"),
+        ("Grüße, Köln".encode() + b"\xc3", "text/plain", "Grüße, Köln\ufffd"),
+        # A byte pair of Windows-1252 that happens to be UTF-8 ("ß“") does not make its file UTF-8.
+        ("„Maß“ für Öl".encode("cp1252"), "text/plain", "„Maß“ für Öl"),
         (b"a,b\r\n1,2\r\n", "text/csv", "a,b\n1,2"),
         (b"# Title\n\ntext", "text/markdown", "# Title\n\ntext"),
         (b'{"a": 1}', "application/json", '{"a": 1}'),
