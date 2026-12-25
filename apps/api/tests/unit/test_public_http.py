@@ -16,6 +16,7 @@ import threading
 import time
 import tracemalloc
 import zlib
+from contextlib import suppress
 from types import SimpleNamespace
 
 import httpcore
@@ -32,6 +33,7 @@ from app.kernel.infrastructure.public_http import (
     resolve_host,
 )
 from app.kernel.web_address import web_address
+from tests.deadlines import AMPLE_SECONDS, StandingClock, socket_waits
 from tests.public_web import (
     USER_AGENT,
     Authority,
@@ -48,7 +50,7 @@ from tests.public_web import (
 OK = reply(body=b"<p>ok</p>")
 
 
-def get(http: PublicHttp, url: str, *, max_bytes: int = 100_000, deadline: float = 5.0):
+def get(http: PublicHttp, url: str, *, max_bytes: int = 100_000, deadline: float = AMPLE_SECONDS):
     return http.get(url, accept="text/html", max_bytes=max_bytes, deadline_seconds=deadline)
 
 
@@ -664,17 +666,25 @@ def test_a_name_that_leads_nowhere_is_the_callers_mistake(failure: Exception) ->
         get(PublicHttp(USER_AGENT, resolve=refused), "http://site.test/")
 
 
-def test_a_lookup_that_hangs_is_cut_by_the_deadline() -> None:
+def test_a_lookup_that_hangs_is_cut_by_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    places = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(public_http, "_LOOKUPS", places)  # its own, so the lookup left behind touches no other test
+    over, looked_up = threading.Event(), threading.Event()
+
     def slow(host: str, port: int) -> list[str]:
-        time.sleep(3)
+        over.wait(30)
+        looked_up.set()
         return ["93.184.216.34"]
 
-    started = time.monotonic()
+    try:
+        with pytest.raises(DependencyUnavailableError, match="in time"):
+            get(PublicHttp(USER_AGENT, resolve=slow), "http://site.test/", deadline=0.2)
 
-    with pytest.raises(DependencyUnavailableError, match="in time"):
-        get(PublicHttp(USER_AGENT, resolve=slow), "http://site.test/", deadline=0.2)
+        assert not looked_up.is_set()  # the call did not wait for the lookup to come back
+    finally:
+        over.set()
 
-    assert time.monotonic() - started < 2
+    assert places.acquire(timeout=AMPLE_SECONDS)  # the lookup left behind gave its place back
 
 
 def test_a_lookup_whose_thread_cannot_start_gives_its_place_back(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -692,9 +702,9 @@ def test_a_lookup_whose_thread_cannot_start_gives_its_place_back(monkeypatch: py
     with monkeypatch.context() as crowded:
         crowded.setattr(public_http, "threading", SimpleNamespace(Thread=NoThread))
         with pytest.raises(RuntimeError, match="new thread"):
-            http.verify_public("http://site.test/", deadline_seconds=1)
+            http.verify_public("http://site.test/", deadline_seconds=AMPLE_SECONDS)
 
-    assert http.verify_public("http://site.test/", deadline_seconds=1) == "http://site.test/"
+    assert http.verify_public("http://site.test/", deadline_seconds=AMPLE_SECONDS) == "http://site.test/"
 
 
 def test_the_address_can_be_checked_without_requesting_it() -> None:
@@ -702,9 +712,11 @@ def test_the_address_can_be_checked_without_requesting_it() -> None:
     with one_site() as site:
         http = known(site)
 
-        assert http.verify_public("HTTP://Site.Test", deadline_seconds=1) == "http://site.test/"
+        assert http.verify_public("HTTP://Site.Test", deadline_seconds=AMPLE_SECONDS) == "http://site.test/"
         with pytest.raises(InvalidRequestError, match="public"):
-            client(Names({"site.test": ["10.0.0.1"]})).verify_public("http://site.test/", deadline_seconds=1)
+            client(Names({"site.test": ["10.0.0.1"]})).verify_public(
+                "http://site.test/", deadline_seconds=AMPLE_SECONDS
+            )
 
     assert site.connections == 0
 
@@ -869,10 +881,12 @@ def test_each_hop_can_be_refused_before_it_is_requested() -> None:
             raise InvalidRequestError("no")
 
     with one_site(lambda _seen: redirect("/b")) as site, pytest.raises(InvalidRequestError, match=r"^no$"):
-        known(site).get("http://site.test/a", accept="*/*", max_bytes=10, deadline_seconds=3, before_request=before)
+        known(site).get(
+            "http://site.test/a", accept="*/*", max_bytes=10, deadline_seconds=AMPLE_SECONDS, before_request=before
+        )
 
     assert [url for url, _left in asked] == ["http://site.test/a", "http://site.test/b"]
-    assert all(0 < left <= 3 for _url, left in asked)
+    assert all(0 < left <= AMPLE_SECONDS for _url, left in asked)
     assert [seen.path for seen in site.requests] == ["/a"]
 
 
@@ -890,60 +904,74 @@ def test_each_hop_can_be_refused_before_it_is_requested() -> None:
     ],
     ids=["headers", "body", "chunks", "endless 100 Continue", "silence"],
 )
-def test_an_answer_that_drips_is_cut_by_the_deadline(answer) -> None:
+def test_an_answer_that_drips_is_cut_by_the_deadline(answer, monkeypatch: pytest.MonkeyPatch) -> None:
     """SCR-02: one deadline over everything, however often a few bytes arrive."""
-    with one_site(lambda _seen: answer()) as site:
-        started = time.monotonic()
-        with pytest.raises(DependencyUnavailableError, match="in time"):
-            get(known(site), "http://site.test/", deadline=0.4)
+    waits = socket_waits(monkeypatch)
+    with one_site(lambda _seen: answer()) as site, pytest.raises(DependencyUnavailableError, match="in time"):
+        get(known(site), "http://site.test/", deadline=0.4)
 
-    assert time.monotonic() - started < 2
+    assert waits
+    assert max(waits) <= 0.4 + 1e-6  # no operation on the socket was allowed past the deadline
 
 
-def test_a_body_that_drips_over_tls_is_cut_by_the_deadline() -> None:
+def test_a_body_that_drips_over_tls_is_cut_by_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     authority = Authority()
+    waits = socket_waits(monkeypatch)
     with web_server(
         lambda _seen: drip(b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n", b"a"),
         tls=authority.server_context("site.test"),
     ) as secure:
         http = client(Names({"site.test": ["127.0.0.1"]}), https=secure, trust=authority.client_context())
-        started = time.monotonic()
         with pytest.raises(DependencyUnavailableError, match="in time"):
             get(http, "https://site.test/", deadline=0.4)
 
-    assert time.monotonic() - started < 2
+    assert waits
+    assert max(waits) <= 0.4 + 1e-6
 
 
-def test_a_tls_handshake_that_never_comes_is_cut_by_the_deadline() -> None:
+def test_a_tls_handshake_that_never_comes_is_cut_by_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits = socket_waits(monkeypatch)
     with one_site(lambda _seen: b"") as silent:  # a plain server: it waits for headers that TLS never sends
         http = client(Names({"site.test": ["127.0.0.1"]}), https=silent)
-        started = time.monotonic()
         with pytest.raises(DependencyUnavailableError, match="in time"):
             get(http, "https://site.test/", deadline=0.3)
 
-    assert time.monotonic() - started < 2
+    assert waits
+    assert max(waits) <= 0.3 + 1e-6
 
 
-def test_a_body_that_the_site_takes_a_little_at_a_time_is_cut_by_the_deadline() -> None:
-    """SCR-02: the one deadline holds for what is sent, too, however often the site takes a few bytes of it."""
+def test_a_body_that_the_site_takes_a_little_at_a_time_is_cut_by_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SCR-02: the one deadline holds for what is sent, too, however often the site takes a few bytes of it. By a
+    clock that the site moves once a part of the body has arrived, so that the deadline passes in the middle of it."""
+    clock = StandingClock()
+    monkeypatch.setattr(public_http, "time", clock)
+    taken: list[int] = []
     with socket.create_server(("127.0.0.1", 0)) as listener:
 
-        def take_slowly() -> None:
+        def take() -> None:
             connection, _address = listener.accept()
             with connection:
-                for _ in range(80):  # four seconds, far past the deadline
-                    if not connection.recv(200_000):
-                        return
-                    time.sleep(0.05)
+                total = 0
+                with suppress(ConnectionResetError):
+                    while piece := connection.recv(200_000):
+                        total += len(piece)
+                        if total > 1_000_000 >= total - len(piece):
+                            clock.advance(AMPLE_SECONDS + 1)
+                taken.append(total)
 
-        threading.Thread(target=take_slowly, daemon=True).start()
-        started = time.monotonic()
+        site = threading.Thread(target=take, daemon=True)
+        site.start()
         with pytest.raises(TooSlowError):
             known(Site(port=listener.getsockname()[1])).send(
-                "http://site.test/", body=b"a" * 20_000_000, headers={}, deadline_seconds=0.4
+                "http://site.test/", body=b"a" * 40_000_000, headers={}, deadline_seconds=AMPLE_SECONDS
             )
+        site.join(AMPLE_SECONDS)
 
-    assert time.monotonic() - started < 2
+    # What had arrived when the deadline passed, and what was on its way: nothing like the whole body.
+    assert taken
+    assert 1_000_000 < taken[0] < 20_000_000
 
 
 def test_the_deadline_covers_every_redirect_together() -> None:
@@ -1045,13 +1073,11 @@ def endless(header: bytes, piece: bytes):
     ids=["empty deflate blocks", "empty gzip members"],
 )
 def test_compressed_data_that_yields_nothing_is_not_read_for_ever(answer) -> None:
-    """SCR-02: what is read is bounded too, not only what comes out."""
-    started = time.monotonic()
-
+    """SCR-02: what is read is bounded too, not only what comes out. (With no such bound the deadline would end it,
+    with an error rather than a page.)"""
     page = body_of(answer(), max_bytes=20_000)
 
     assert (page.body, page.truncated) == (b"", True)
-    assert time.monotonic() - started < 3
 
 
 @pytest.mark.parametrize("encoding", ["br", "zstd", "compress", "gzip, gzip", "gzip, br", "nonsense"])
