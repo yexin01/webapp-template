@@ -137,18 +137,40 @@ def _in_each(copies: Sequence[str], claimed: Sequence[Claim], find: Finder) -> l
 
 
 def _left_of_cut_cards(copies: Sequence[str], claimed: Sequence[Claim], find: Finder) -> Iterator[Claim]:
-    """Marks for what an address left of a card number it took a part of: a name joined to the card's last group by a
-    dash or a point makes that group a part of an email address (``4111 1111 1111 1111-ada@example.com``). The cards
-    that the text has once its IBANs are out are looked for, and what of one that an email or IP address cuts stands
-    under no mark gets one of its own. ``find`` is the finder of the cards, and ``copies`` the readings of the text.
+    """Marks for what an address or an IBAN left of a card number it took a part of: a name joined to the card's last
+    group by a dash or a point makes that group a part of an email address (``4111 1111 1111 1111-ada@example.com``).
+    The cards that the text has once its IBANs are out are looked for, and what of one that an email or IP address cuts
+    stands under no mark gets one of its own; so does the rest of a card that an IBAN ends inside (``_past_ibans``).
+    ``find`` is the finder of the cards, and ``copies`` the readings of the text.
     """
     text = copies[0]  # the digits are at the same places in every reading
     ibans = [claim for claim in claimed if claim[2] is RedactionKind.IBAN]
     starts = [start for start, _, _ in claimed]
-    for first, last in _in_each(copies, ibans, find):
-        gaps, over = _across(claimed, starts, first, last)
-        if any(kind in _ADDRESSES for _, _, kind in over):
-            yield from _marks_on(text, gaps, RedactionKind.CARD)
+    cut = [
+        (first, last)
+        for first, last in _in_each(copies, ibans, find)
+        if any(kind in _ADDRESSES for _, _, kind in _across(claimed, starts, first, last)[1])
+    ]
+    for first, last in _joined(sorted(cut + list(_past_ibans(text, ibans)))):
+        yield from _marks_on(text, _across(claimed, starts, first, last)[0], RedactionKind.CARD)
+
+
+def _past_ibans(text: str, ibans: Sequence[Claim]) -> Iterator[Span]:
+    """From the end of an IBAN to the end of a card that it ends inside: a country, two digits and a card's first
+    groups can pass an IBAN's checksum by chance (``DE80 3704 0044 4111 1111 1111 1111``). A card written as one is
+    printed, and nothing else: an IBAN is followed by numbers too."""
+    for start, end, _ in ibans:
+        furthest = end
+        for group in _DIGIT_GROUP.finditer(text, start + 4, end):
+            if (run := _GROUPS.match(text, group.start(), end + _PAST_AN_IBAN)) is None:
+                continue  # the digits after the country are a part of a longer group
+            groups = _BETWEEN_GROUPS.split(run.group())
+            for after in _card_ends(groups, 0):
+                stop = run.start() + len(" ".join(groups[:after]))
+                if stop > furthest and _written_as_a_card(text[run.start() : stop]):
+                    furthest = stop
+        if furthest > end:
+            yield end, furthest
 
 
 def _left_of_cut_numbers(copies: Sequence[str], claimed: Sequence[Claim]) -> Iterator[Claim]:
@@ -587,6 +609,7 @@ def _v4(text: str) -> Iterator[Span]:
 
 _CARD_DIGITS = range(13, 20)
 _LONGEST_CARD = 19
+_PAST_AN_IBAN = 40  # how far past an IBAN a card that it ends inside can reach: its digits and the signs between them
 _FIRST_GROUPS = 3  # every group of a card but its last has at least three digits
 # Groups of digits with one space or one dash between them: 4111 1111 1111 1111, 4111-1111-1111-1111.
 _GROUPS = re.compile(r"(?<![0-9])[0-9]+(?:[ -][0-9]+)*")

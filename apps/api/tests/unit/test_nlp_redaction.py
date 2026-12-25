@@ -341,6 +341,21 @@ def test_an_iban_wins_over_the_card_and_the_phone_number_its_digits_could_be() -
     assert redact(norwegian) == Redacted("[iban]", counts(iban=1))
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A country and two digits before a card pass an IBAN's checksum with its first groups, by chance.
+        "DE80 3704 0044 4111 1111 1111 1111",  # the IBAN ends inside a group of the card
+        "DE80 3704 0044 4111111111111111",
+        "BE19 3704 0044 4111 1111 1111 1111",  # and here between two groups of it
+    ],
+)
+def test_no_digit_of_a_card_is_left_where_an_iban_takes_its_start(text: str) -> None:
+    answer = redact(text)
+    assert not any(map(str.isdigit, answer.text)), answer.text
+    assert (answer.counts[RedactionKind.IBAN], answer.counts[RedactionKind.CARD]) == (1, 1)
+
+
 # -- Emails ----------------------------------------------------------------------------------------------------------
 
 
@@ -1485,6 +1500,7 @@ def spent(text: str) -> float:
         "4111 1111 1111 1111 1004 " * 8_000,  # a card beside a number that passes with a part of it, each time
         "1\u3002" * 100_000,  # an address of four parts could start at every other place
         "3\uff0e4111111111111111\u3002" * 9_000,  # a card that only one reading of the stops finds, each time
+        "DE80 3704 0044 4111 1111 1111 1111 " * 5_000,  # an IBAN that ends inside a card, each time
     ],
     ids=lambda text: f"{text[:6]!r}x{len(text)}",
 )
