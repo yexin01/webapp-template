@@ -40,7 +40,7 @@ const CRITERION = /^\s*[-*]\s+(?:\*\*)?AC-(\d+)[:.]?(?:\*\*)?[:.]?\s+(.+)$/;
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/;
 // the text is taken apart by `headingText`, not by the pattern: one that looks for where the closing run starts tries
 // every place, and takes minutes over a line of 100,000 spaces
-const HEADING = /^ {0,3}(#{1,6})[ \t]+([^ \t].*)$/;
+const HEADING = /^ {0,3}(#{1,6})[ \t](.+)$/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
@@ -59,17 +59,20 @@ const SECTIONS = new Map([
 
 const isSpace = (character) => character === " " || character === "\t";
 
-/** What follows a heading's hashes, without the spaces at its end and without a closing run of # that a space precedes. */
+/** What follows a heading's hashes, without the spaces around it and without a closing run of # that a space precedes. */
 function headingText(rest) {
+  let start = 0;
+  while (isSpace(rest[start])) start++;
   let end = rest.length;
-  while (isSpace(rest[end - 1])) end--;
+  while (end > start && isSpace(rest[end - 1])) end--;
   let closing = end;
-  while (rest[closing - 1] === "#") closing--;
-  if (closing < end && isSpace(rest[closing - 1])) {
+  while (closing > start && rest[closing - 1] === "#") closing--;
+  // a run that is all there is stays: it is the text
+  if (closing < end && closing > start && isSpace(rest[closing - 1])) {
     end = closing;
-    while (isSpace(rest[end - 1])) end--;
+    while (end > start && isSpace(rest[end - 1])) end--;
   }
-  return rest.slice(0, end);
+  return rest.slice(start, end);
 }
 
 /** The lines of `body`, each with the heading it is (`{level, text}`) or null. Lines in a fenced code block are never headings. */

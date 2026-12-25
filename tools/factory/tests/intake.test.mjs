@@ -240,6 +240,11 @@ test("a heading loses a closing run of # after a space, and is read in time that
   assert.ok(process.cpuUsage(started).user < 10_000_000, "the heading was read at once");
 });
 
+test("a heading with nothing but spaces after its hashes is a heading still, and ends the section before it", () => {
+  const { spec } = parseSpec(`${READY}\n##  \nnot part of the last section\n`, f);
+  assert.equal(spec.sections.decisionPolicy, parseSpec(READY, f).spec.sections.decisionPolicy);
+});
+
 test("a section that appears twice is a problem; unknown sections and a --- line in the body are not", () => {
   const twice = `${READY}\n## Edge cases\n- Another one.\n`;
   assert.deepEqual(problemsOf(twice), ["the Edge cases section appears twice"]);
