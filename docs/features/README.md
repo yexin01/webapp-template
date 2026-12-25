@@ -211,7 +211,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    ```bash
    take() {  # take <api|web> <your folder>
-     awk -v part="apps/$1/" '/^```take$/{on=1;next} /^```$/{on=0} on && index($0,"  " part)==1 {print substr($0,length(part)+3)}' \
+     awk -v part="apps/$1/" '/^```take$/{on=1;next} /^```$/{on=0} on && index($0,"  " part)==1 {sub(/ *<!--.*/,""); print substr($0,length(part)+3)}' \
        "<clone>/docs/features/<name>.md" |
        while IFS= read -r file; do
          if [ -e "$2/$file" ]; then
