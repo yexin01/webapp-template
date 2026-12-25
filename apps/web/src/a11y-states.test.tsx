@@ -8,6 +8,7 @@ import { renderToString } from "react-dom/server"; // pack:seo
 import { AppSearchDialog, AppSearchPanel } from "@/features/app-search"; // pack:app-search
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
+import { FeatureFlagsPanel, FlagGate } from "@/features/feature-flags"; // pack:feature-flags
 import { FilesPanel } from "@/features/files"; // pack:files
 import { FirstStepsCard, FirstStepsPanel } from "@/features/first-steps"; // pack:first-steps
 import { IntegrationsPanel } from "@/features/integrations";
@@ -96,6 +97,7 @@ const api = vi.hoisted(() => ({
   setNotificationPreference: vi.fn(),
   // pack:notifications:end
   appSearch: vi.fn(), // pack:app-search
+  featureFlags: vi.fn(), // pack:feature-flags
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -707,6 +709,7 @@ beforeEach(() => {
   api.setNotificationPreference.mockReset().mockResolvedValue({ ...choice, enabled: false });
   // pack:notifications:end
   api.appSearch.mockReset().mockResolvedValue(appFound); // pack:app-search
+  api.featureFlags.mockReset().mockResolvedValue({ flags: { "feature_flags.example": true } }); // pack:feature-flags
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -2590,6 +2593,69 @@ describe("reranking", () => {
 });
 
 // pack:rerank:end
+// pack:feature-flags:start
+describe("feature flags", () => {
+  /** What is read is kept for a context, so each state is shown in an organization of its own. */
+  const shownIn = (organization: string) => {
+    world.organization = { id: organization, name: "Acme" };
+    return render(
+      <FeatureFlagsPanel>
+        <FlagGate flag="feature_flags.example">
+          <p>The line of the flag</p>
+        </FlagGate>
+      </FeatureFlagsPanel>,
+    ).container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.featureFlags.mockReturnValue(never());
+        const container = shownIn("org_flags_loading");
+        await screen.findByText("Loading your feature flags…");
+        return container;
+      },
+    ],
+    [
+      "a list, with the line of the flag",
+      async () => {
+        const container = shownIn("org_flags_listed");
+        await screen.findByText("The line of the flag");
+        return container;
+      },
+    ],
+    [
+      "no public flag",
+      async () => {
+        api.featureFlags.mockResolvedValue({ flags: {} });
+        const container = shownIn("org_flags_none");
+        await screen.findByText("This app has no public flag.");
+        return container;
+      },
+    ],
+    [
+      "a failure with Try again",
+      async () => {
+        api.featureFlags.mockRejectedValue(unavailable);
+        const container = shownIn("org_flags_failed");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "Clerk could not load",
+      async () => {
+        world.clerk = { loaded: false, status: "error" };
+        const container = shownIn("org_flags_clerk");
+        await screen.findByText("Sign-in unavailable");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:feature-flags:end
 // pack:first-steps:start
 describe("first steps", () => {
   const card = async () => {

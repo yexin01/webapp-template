@@ -640,6 +640,31 @@ export const PACKS = [
       /\bseo\b|opengraph|\bjson[-_ ]?ld\b|\bpageMetadata\b|(?<![a-z])site_?(?:origin|name)\b|\bnoindex\b|\b(?:robots|sitemap)\.ts\b/i,
   }),
   pack({
+    name: "feature-flags",
+    aliases: ["flags", "toggles"],
+    job: "Turn a feature on for one user, one organization or a share of users",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The kernel's contract by which a module declares a flag and code asks for one, the dependency that closes a
+    // route while a flag is off, the module (its table of rules, the command's changes and two routes), its migration
+    // and tests, the web feature and its page, and the guide. A module's own flag is a marked line of that module.
+    owns: [
+      "apps/api/app/modules/feature_flags/",
+      "apps/api/app/kernel/feature_flags.py",
+      "apps/api/app/kernel/http/feature_flags.py",
+      "apps/api/tests/*/test_feature_flags_*.py",
+      "supabase/migrations/20261225000100_feature_flags.sql",
+      "apps/web/src/features/feature-flags/",
+      "apps/web/src/app/feature-flags/",
+      "docs/features/feature-flags.md",
+    ],
+    // The pack's own names, in any spelling: its module, table, route, page, permission, requirement IDs and command.
+    // Never "feature flag" with a space or "feature-flag" alone (the web's analytics code says both of PostHog's own
+    // flags), never `flags` alone (the `can` flags the UI reads), never `read_once`, which test names use.
+    identifiers:
+      /feature_flag|feature-flags|featureflags?|\brequires_flag\b|\buseFlags?\b|\bFlagGate\b|\bFlag(?:Declarations|sOutlet|Service|Values|Listing)\b|\bflags:read\b|\bFLAGS_READ\b|\bFLAG-0\d\b|\b(?:one_read_per_request|OneReadPerRequest)\b|\bcli flags\b|`flags (?:list|set|clear)\b/i,
+  }),
+  pack({
     name: "first-steps",
     aliases: ["onboarding", "getting-started", "checklist"],
     job: "A short list of first steps for a new user, taken from the modules",

@@ -186,6 +186,19 @@ SURFACE += Counter(
     personal_routes=6,
 )
 # pack:nlp:end
+# pack:feature-flags:start
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=10,
+    declares_422=1,
+    permissions=1,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:feature-flags:end
 # pack:first-steps:start
 SURFACE += Counter(
     operations=4,
