@@ -93,12 +93,21 @@ class FakeStripe:
             case ("GET", "/v1/billing_portal/configurations"):
                 if self.portal_status != 200:
                     return self.portal_status, {"error": {"type": "invalid_request_error", "message": "m"}}
-                return 200, _listing([self.portal] if self.portal else [])
+                return 200, _listing([_without_unasked(self.portal, query)] if self.portal else [])
         return 500, {"error": {"type": "api_error", "message": f"unexpected {req.method} {parts.path}"}}
 
 
 def _listing(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {"object": "list", "url": "/v1/x", "has_more": False, "data": items}
+
+
+def _without_unasked(config: dict[str, Any], query: dict[str, list[str]]) -> dict[str, Any]:
+    """Stripe leaves the products of subscription_update out unless the request expands them."""
+    asked = [value for key, values in query.items() if key.startswith("expand") for value in values]
+    if "data.features.subscription_update.products" in asked:
+        return config
+    update = {key: value for key, value in config["features"]["subscription_update"].items() if key != "products"}
+    return {**config, "features": {**config["features"], "subscription_update": update}}
 
 
 def run(fake: FakeStripe, amounts: Amounts = AMOUNTS) -> tuple[list[str], Stub, SetupError | None]:
