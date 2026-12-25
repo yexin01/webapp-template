@@ -257,10 +257,48 @@ def visible_value(value: Any) -> Any:
     return value
 
 
-def visible_after(before: str, piece: str) -> str:
-    """``visible`` for a piece of a stream that follows the character ``before``, so that what is cut between two
-    pieces (a line end, an emoji and its selector) reads as it would whole."""
-    return visible(before + piece)[len(visible(before)) :]
+_BLACK_FLAG = "\U0001f3f4"
+# The tags of the three flags ``visible`` keeps, as they follow their black flag.
+_FLAG_TAGS = tuple(
+    "".join(chr(0xE0000 + ord(letter)) for letter in region) + "\U000e007f" for region in ("gbeng", "gbsct", "gbwls")
+)
+_STRAY_TAG = "\U000e0000"  # a tag that no flag holds
+# Stands for a flag that was given out whole: what follows it is cleaned as what follows this letter, which begins none.
+_AFTER_A_FLAG = "\u00e9"
+
+
+def _is_tag(char: str) -> bool:
+    return "\U000e0000" <= char <= "\U000e007f"
+
+
+class VisibleStream:
+    """``visible`` for a text that arrives in pieces: after each, what was given out is ``visible`` of all that came,
+    however it was cut. So nothing that shows is held back: the tags of a flag go out with the last of them, and those
+    of an unfinished one are taken out of any text."""
+
+    def __init__(self) -> None:
+        self._last = ""  # the last character given out, which stands for all before it
+        self._tags = ""  # after a black flag: the tags that came and were not given out
+        self._returned = False  # whether the last piece ended in "\r", whose "\n" may still follow
+
+    def add(self, piece: str) -> str:
+        """What of ``piece`` is to be given out."""
+        if not piece:
+            return ""
+        if self._returned and piece.startswith("\n"):
+            piece = piece[1:]
+        self._returned = piece.endswith("\r")
+        before = self._last + self._tags
+        text = before + piece
+        shown = visible(text)[len(visible(before)) :]
+        if shown:
+            self._last = _AFTER_A_FLAG if _is_tag(shown[-1]) else shown[-1]
+        self._tags = ""
+        if self._last == _BLACK_FLAG:
+            tags = "".join(filter(_is_tag, text.rpartition(_BLACK_FLAG)[2]))
+            # Never more than a flag's: what can no longer become one is kept as one stray tag, which says as much.
+            self._tags = tags if any(flag.startswith(tags) for flag in _FLAG_TAGS) else _STRAY_TAG
+        return shown
 
 
 def short_arguments(arguments: Mapping[str, Any]) -> str:

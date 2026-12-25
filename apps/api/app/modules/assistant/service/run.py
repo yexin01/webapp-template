@@ -56,11 +56,11 @@ from app.modules.assistant.domain import (
     Text,
     TokenUsage,
     TooManyRunsError,
+    VisibleStream,
     as_shown,
     short_arguments,
     storable,
     title_from,
-    visible_after,
     visible_value,
 )
 from app.modules.assistant.ports import ConversationRepository
@@ -361,14 +361,13 @@ class _Run:
             if not self.started:
                 self.started = True
                 yield RunStarted(self.run.conversation_id, self.run.user_message_id, self.run.message_id)
-            before = ""  # the last character the model sent, so that a cut between two pieces changes nothing
+            clean = VisibleStream()  # so that a cut between two pieces changes nothing
             for event in stream:
                 if not isinstance(event, TextDelta):
                     return event.result  # the whole answer is there, whether or not anyone still reads
                 if self.stop.is_set() or self._out_of_time():
                     return None
-                text, before = visible_after(before, event.text), event.text[-1:] or before
-                if text:
+                if text := clean.add(event.text):
                     self.pending_text.append(text)
                     yield RunText(text)
             raise RuntimeError("the model's stream ended without its answer")

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from random import Random
 from typing import Any
 from uuid import uuid4
 
@@ -22,8 +23,8 @@ from app.modules.assistant.domain import (
     StoredMessage,
     Text,
     TokenUsage,
+    VisibleStream,
     title_from,
-    visible_after,
 )
 from app.modules.assistant.service.history import addresses_from, build_history, shortened
 from app.modules.assistant.service.prompt import HeldResult, as_sent, system_prompt, wrapped
@@ -285,22 +286,83 @@ def test_only_the_newest_links_of_a_long_history_are_read_again(monkeypatch: pyt
     assert [addresses.match(f"https://a.example/{n}") is not None for n in (1, 2, 3)] == [False, True, True]
 
 
-@pytest.mark.parametrize(
-    "pieces",
-    [
-        ["a heart \u2764", "\ufe0f, and", " more"],
-        ["one\r", "\ntwo"],
-        ["hid\u200b", "den", "\U000e0041"],
-        ["\U0001f468\u200d", "\U0001f469"],
-        ["\u2764\ufe0f", "\u200d\U0001f525"],
-        ["", "a", "", "b"],
-    ],
-)
-def test_a_stream_cut_into_pieces_reads_as_the_whole_answer_does(pieces: list[str]) -> None:
-    before, shown = "", ""
+def flag(region: str, end: str = "\U000e007f") -> str:
+    return "\U0001f3f4" + "".join(chr(0xE0000 + ord(letter)) for letter in region) + end
+
+
+ENGLAND, SCOTLAND, WALES = flag("gbeng"), flag("gbsct"), flag("gbwls")
+
+CUT = [
+    "a\r\nb\r\rc\r",
+    "\r\u200b\n",
+    "\U0001f600\ufe0f\ufe0f!",
+    "\U0001f600\u200b\ufe0f",  # a selector after what is removed
+    "a\u200d\u200d\u200eb \ufe0f",
+    "a\u200d\ufe0f\u200c",
+    "1\ufe0f\u20e3x\ufe0f",
+    "\U000e0041x\U000e0041\ufe0f",
+    "\ufe0f\u200d\u200d",
+    ENGLAND,
+    "at " + SCOTLAND,
+    WALES + "\ufe0f\ufe0f",
+    flag("gbeng", end=""),
+    flag("gbeng", end="") + "!",
+    flag("gbe\u200d", end="ng"),
+    flag("usca"),
+    flag("gbex") + "g",
+    ENGLAND + WALES[1:],
+    "\U0001f3f4" + ENGLAND,
+    ENGLAND + "\U0001f3f4",
+    "\U0001f3f4\u200d\u2620\ufe0f",
+    "\U0001f3f4",
+    "\U0001f3f4\u200b" + ENGLAND[1:],
+    "\U0001f3f4\U000e0041" + ENGLAND[1:],
+]
+ALPHABET = ["a", " ", "1", "\r", "\n", "\u200b", "\u200d", "\ufe0f", "\U0001f3f4", "\U000e0041", "\u0301", "\U0001f600"]
+ALPHABET += list(ENGLAND[1:]) + list(SCOTLAND[3:6])
+
+
+def cuts(text: str) -> Iterator[list[str]]:
+    """Every way of cutting ``text``: a cut or none at each of the places between its characters."""
+    for mask in range(1 << (len(text) - 1)):
+        places = [at for at in range(1, len(text)) if mask >> (at - 1) & 1]
+        yield [text[a:b] for a, b in zip([0, *places], [*places, len(text)], strict=True)]
+
+
+def given_out(pieces: list[str]) -> None:
+    """After each piece, what has gone out is ``visible`` of all that came: nothing is lost, and nothing held back."""
+    clean, came, out = VisibleStream(), "", ""
     for piece in pieces:
-        shown, before = shown + visible_after(before, piece), piece[-1:] or before
-    assert shown == visible("".join(pieces))
+        came, out = came + piece, out + clean.add(piece)
+        assert out == visible(came), pieces
+
+
+@pytest.mark.parametrize("text", CUT, ids=ascii)
+def test_a_stream_cut_into_pieces_reads_as_the_whole_answer_does(text: str) -> None:
+    for pieces in cuts(text):
+        given_out(pieces)
+
+
+def test_any_stream_reads_as_its_whole_text_does() -> None:
+    random = Random(20261225)
+    for _ in range(4_000):
+        text = "".join(random.choices(ALPHABET, k=random.randint(1, 16)))
+        places = sorted(random.sample(range(1, len(text)), random.randint(0, len(text) - 1)))
+        given_out([text[a:b] for a, b in zip([0, *places], [*places, len(text)], strict=True)])
+        given_out(["", *text, ""])
+
+
+@pytest.mark.parametrize("piece", ["\U000e0041" * 50_000, "\u200b" * 50_000], ids=["tags", "removed"])
+def test_a_long_stream_after_a_black_flag_takes_time_no_faster_than_its_length(piece: str) -> None:
+    def stream() -> None:
+        clean = VisibleStream()
+        clean.add("\U0001f3f4")
+        for _ in range(20):
+            clean.add(piece[:2_500])
+        for char in piece[:20_000]:
+            clean.add(char)
+
+    within(1, stream)
 
 
 def test_a_title_is_the_first_line_that_shows_something() -> None:

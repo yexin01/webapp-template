@@ -31,6 +31,7 @@ from app.modules.identity.domain import ExternalMembership
 from app.modules.llm.api import (
     ChatRequest,
     ChatResult,
+    Completed,
     ContextTooLongError,
     StopReason,
     TextDelta,
@@ -279,6 +280,21 @@ def test_nothing_that_does_not_show_is_stored_sent_or_shown(make_harness: Callab
     assert [part["text"] for part in answer["parts"] if part["type"] == "text"] == ["Looking", "Done"]
     said = model.requests[0].messages[-1].parts
     assert [part.text for part in said if isinstance(part, TextPart)] == ["read https://docs.example.com/a"]
+
+
+class CutBetweenCodePoints(ScriptedChatModel):
+    def _pieces(self, result: ChatResult) -> Any:
+        yield from map(TextDelta, result.text)
+        yield Completed(result)
+
+
+def test_a_flag_that_arrives_in_pieces_is_shown_and_stored_whole(make_harness: Callable[..., Harness]) -> None:
+    england = "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"
+    harness = make_harness(None, chat_model=CutBetweenCodePoints(says(f"Go {england}!")))
+    conversation = start(harness)
+    events = events_of(post(harness, conversation))
+    assert "".join(event["text"] for event in events if event["type"] == "text") == f"Go {england}!"
+    assert messages(harness, conversation)[-1]["parts"] == [{"type": "text", "text": f"Go {england}!"}]
 
 
 def test_a_message_of_only_what_does_not_show_is_refused(make_harness: Callable[..., Harness]) -> None:
