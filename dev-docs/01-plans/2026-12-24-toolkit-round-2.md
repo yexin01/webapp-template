@@ -1,7 +1,7 @@
 # Toolkit Features, Round 2: Plan
 
 - **Date:** 2026-12-24
-- **Spec:** [the design](../00-brainstorming/2026-12-24-toolkit-round-2-design.md) (binding), [ADR-0010](../adr/0010-toolkit-round-2.md), the specification §10.10 to §10.13
+- **Spec:** [the design](../00-brainstorming/2026-12-24-toolkit-round-2-design.md) (binding), [ADR-0010](../adr/0010-toolkit-round-2.md), the specification §10.10 to §10.15
 - **How it is built:** one branch and worktree per lane, in parallel, merged into `r2` by the orchestrator after a review by an agent that did not write the code. A lane never merges into `r2`. `main` is not moved.
 
 | Lane | Task | Starts |
@@ -10,6 +10,8 @@
 | `rerank` | 2 | at once |
 | `nlp` | 3 | at once |
 | `app-search` | 4 | at once |
+| `feature-flags` | 5 | when one of the first four ends (at most four agents at once: ruling 6) |
+| `seo` | 6 | when one of the first four ends |
 | later packs | added below when their wave is designed | after the review round is merged, or when a place is free |
 
 ## Global Constraints
@@ -195,6 +197,50 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Done when:** as Task 1, with the removal checks of `no-app-search` (with the generator's gates, and those gates on the complete app too), `no-files`, `no-rag` and `no-assistant`. After the merge, the orchestrator runs `pnpm test:compose` for those selections and `pnpm test:new-module`.
 
+### Task 5: `feature-flags`
+
+**Goal:** the pack of design §10: a module declares its flags, the operator's command turns one on for everyone, a share of users, one organization or one user, the server decides for each caller, and the browser hides what is off.
+
+**Read first:** design §3 and §10; ADR-0010 G3 and G9; how a pack owns a contract in the kernel and a field of `Contribution` (`app/kernel/model_tools.py` and `app/kernel/public_events.py`, `app/kernel/wiring.py`, `app/bootstrap.py`, `pnpm --silent pack:show outgoing-webhooks --summary`); the `notifications` pack whole, the model of a pack with a table, no provider and no mode (`pnpm --silent pack:show notifications --summary`, its migration, its row-level security test); `app/cli.py` whole and its tests (`migrate --allow-remote`, `_database_url`, how the `stripe` pack's commands are marked, which database role a command acts with); how an audit entry is written by a route and by a command (`git grep -n "audit" apps/api/app/kernel apps/api/app/cli.py apps/api/app/modules/billing`); `app/kernel/authorization.py` and `app/kernel/http/auth.py` (`requires`, and how a permission that every signed-in context holds is declared); `docs/architecture.md` "Request lifecycle", "Data access" and "Adding a feature"; `apps/web/AGENTS.md`, `useResource` and `TenantScope`; ADM-01, ENV-05, DB-06 and FLAG-01 to FLAG-06 in the specification.
+
+**Build**
+
+1. **The contract** (`app/kernel/feature_flags.py`, the pack's file): `FeatureFlag(key, description, default, public)`; the check at startup (a key is lower-case words joined by one dot, the first the declaring module's name, at most 80 characters, declared once; at most 200 flags); the `Flags` port (`enabled(ctx, flag)`, and one call that answers every public flag for a caller). `Contribution.feature_flags` and the kernel's `flags` on marked lines. `requires_flag(FLAG)`, a dependency for a route, beside the kernel's `requires`: it runs after authentication and authorization and answers `404` with the kernel's not-found error, so that a feature that is off looks like one that does not exist.
+2. **The domain** (pure): a rule (a key, a subject, on or off, and a share for everyone's rule only), the resolution of design §10, and the share: a user's place is the first eight bytes of SHA-256 over the key, a zero byte and the user's ID in this application, as a number modulo 10,000; the user is in when the place is below the share times 100. A test fixes five places worked out by hand, so that a change of the function is seen.
+3. **Storage:** `supabase/migrations/20261225000100_feature_flags.sql`: table `app.feature_flag_rules` (the key; the subject: everyone, one organization or one user, with a constraint that says exactly one; on or off; the share, 0 to 100, on everyone's rule only; when it was set), one row for a key and a subject, everyone's included; foreign keys that delete a rule with its user or organization, each indexed; forced row-level security: the API's role selects everyone's rules, the caller's own and those of the organization of the caller's context, and has no other right; the worker's role has all. The service reads the rules a caller can see once for each request that asks, however many flags are asked for.
+4. **The command** (`app/cli.py`, marked): `flags list` (each declared flag with its default and its rules; a rule of a key that nobody declares is shown as such), `flags set <key> on|off [--percent N] [--org <id> | --user <id>]`, `flags clear <key> [--org <id> | --user <id>]`. The IDs are this application's own (`app.users`, `app.organizations`), as its API shows them. `--percent` goes with everyone's rule only. It refuses a database that is not local without `--allow-remote`, a key that is not declared and a subject that does not exist, with a message that says what to do, and writes nothing then. A change and its audit entry are one transaction (the action, the key, the subject, the value before and after; the actor is the command, not a user). `set` is an upsert, so that two at once leave one row.
+5. **Routes:** `GET /api/v1/feature-flags` and `GET /api/v1/orgs/{org_id}/feature-flags`, permission `flags:read`, held by every signed-in context: the value, for the caller, of every flag declared public, and nothing else.
+6. **Web:** the feature `src/features/feature-flags`: one read of the flags for a tenant context (`useResource`); `useFlag(key)` and `<FlagGate flag="…">`, off while the answer is not there and when it failed (they hide and never protect, and the guide says so); the page `/feature-flags` (the caller's public flags, read-only, with the command that changes one); its line in the Tools menu. The pack declares `feature_flags.example`, public, off by default, which switches one line of that page, so that the command can be tried.
+7. Everything the pack touches, and `docs/features/feature-flags.md` with: declaring a flag in a module of yours, asking for it in a service, closing a route with it, hiding a part of a page with it; rolling a feature out (one user, one organization, a share that grows, everyone, then deleting the flag and its rule); what a flag is not (a permission, a plan's entitlement, an experiment that measures); and what an app that left the pack out has (no flags).
+
+**Edge cases, each with a test:** design §10's list.
+
+**Requirement IDs:** FLAG-01 to FLAG-06 (§10.14).
+
+**Done when:** as Task 1, with the removal check of `no-feature-flags`. After the merge, the orchestrator runs `pnpm test:compose --selection no-feature-flags`.
+
+### Task 6: `seo`
+
+**Goal:** the pack of design §11: what a public page needs to be found and shared, and nothing behind the sign-in in an index.
+
+**Read first:** design §3 and §11; ADR-0010 G10; `apps/web/AGENTS.md`; `apps/web/src/lib/page-access.ts`, its test and `app-routes.testing.ts` (FE-15: the one list of public pages); `apps/web/src/lib/env.ts` and `env.server.ts` with their tests (how a public setting is declared, validated and named in `.env.example`); `apps/web/src/app/layout.tsx`, `page.tsx` and the sign-in and sign-up pages; `apps/web/src/rendering-baseline.test.ts` (what a file of `src/app` may not do); `apps/web/next.config.ts`, the Content Security Policy (`csp.ts`, `csp.test.ts`) and `scripts/build-check.mjs` (what the build's output is checked for); the documentation of the installed Next.js for metadata files, in `apps/web/node_modules/next/dist/docs/` (`robots`, `sitemap`, `opengraph-image`, the `metadata` object and `metadataBase`): build from what it says for this version, not from memory; `pnpm --silent pack:show posthog --summary` (a pack with web files, public settings and marked lines in the layout); FE-02, FE-15 and SEO-01 to SEO-05 in the specification.
+
+**Build**
+
+1. **The site's address:** `NEXT_PUBLIC_SITE_URL`, read and validated where the other public settings are: an absolute `http` or `https` address without credentials, path, query or fragment; a trailing slash is dropped; `https` when the environment is production. Unset in development it is `http://localhost:3000`; unset on Vercel, the production address the platform names for the build; unset in a production build anywhere else, the build fails with a message that names the setting. One function gives the absolute address of a path, and nothing else in the pack builds one.
+2. **Whether to index:** one function: only in the production environment (`NEXT_PUBLIC_APP_ENV`), and on Vercel only in the production deployment. Everything below asks it.
+3. **`src/app/robots.ts`:** when indexing, the public pages may be crawled and nothing else (`/api/` and the pages behind the sign-in, derived from the list of public pages and never from a second list), and the sitemap is named; otherwise everything is disallowed and no sitemap is named. **`src/app/sitemap.ts`:** the public pages that are meant to be found, absolute. A page that is public and not meant to be found (the sign-in and sign-up pages) is in one list with its reason, and a test fails when a public page is in neither.
+4. **Metadata:** `pageMetadata({ title, description, path })` gives a page its title, description, canonical address, and Open Graph and Twitter tags. The root layout sets `metadataBase`, the title's template, and `noindex` for everything; a public page takes it back through `pageMetadata` when indexing is allowed. So a page behind the sign-in is `noindex` by existing, in every environment, as it needs the sign-in by existing. A test walks `src/app` and fails when a public page lacks a description or a page that is not public can be indexed.
+5. **The card's image:** `src/app/opengraph-image.tsx` with its `alt`, made at build time from the app's name and one line, with the font the framework ships: no font and no picture is fetched, and no dependency is added. If the installed version cannot make it static without a request-time API or a new dependency, the pack ships a picture file instead, and the report says so.
+6. **Structured data:** `WebSite` and `Organization` on the home page, as JSON-LD written by one function that escapes `<`, `>`, `&` and the line separators U+2028 and U+2029. It is the only place of the pack that writes markup from data, and its test tries to end the block. The Content Security Policy is not widened: read `csp.ts` first, and render the block in a way the policy allows.
+7. **The pack** (`seo`; aliases `sitemap`, `robots`, `open-graph`): its files, the marked lines of the layout and the public pages, the setting in `.env.example` and the documents of settings, and `docs/features/seo.md` with: making a new page public and found (every place, in order), a page that is public and must not be found, a card of a page's own, more structured data (an article, a product, questions and answers) with the same function, and what the pack does not do (no marketing pages, no analytics, no consent).
+
+**Edge cases, each with a test:** design §11's list.
+
+**Requirement IDs:** SEO-01 to SEO-05 (§10.15).
+
+**Done when:** the feature's tests, the web tests that hold the whole together, lint and types (through `medium`), `pnpm check:packs`, `pnpm check:links`, the removal check of `no-seo`, and one build (through `heavy`, allowed to this lane once the code is complete) whose route table shows `robots.txt`, `sitemap.xml` and the image as static, with the three as a server on a free port answers them saved in the scratch folder. After the merge, the orchestrator runs `pnpm test:compose --selection no-seo`, `pnpm build:check` and the browser tests.
+
 ## Rulings made while the plan ran
 
 What the orchestrating session decided without asking the owner while the plan ran, in order, each with what it costs if it is wrong. The decisions about behaviour are also in [ADR-0010](../adr/0010-toolkit-round-2.md); the rest is how the work was run.
@@ -204,3 +250,5 @@ What the orchestrating session decided without asking the owner while the plan r
 3. `main` is not moved by this round. Why: the review round's integrator leaves that to the owner, and `r2` will hold its commits too. Cost if wrong: the owner fast-forwards one branch more.
 4. No lane runs a whole suite or a full selection run; each runs its own tests, the tests that hold the whole together, and a removal check (`_r2/bin/compose-quick.mjs`: the selection run's own setup, then only the gates that find what a removed pack leaves behind). The orchestrator runs `pnpm verify`, `pnpm test:compose` for the new and the touched selections, and `pnpm test:new-module` on the merged branch. Why: at a load of 60 to 90 with the swap full, one selection run takes hours and there are two places for all of them. Cost if wrong: a defect that only a whole suite shows is found after the merge, and its lane fixes it then.
 5. A scratch folder of the browser tool (`.gstack/`) is ignored for every worktree through the repository's local `info/exclude`, not through `.gitignore`. Why: the owner's checkout holds an uncommitted line for it in `.gitignore`, and a committed twin would block the owner's next merge. Cost if wrong: one line for the owner to commit.
+6. At most four agents of this round run at once, lanes and reviewers together, each with one test command at a time and a look at the machine's memory before it. Why: on 2026-12-25 at 00:52 the machine ran out of memory under the two programs' agents and suites and restarted; the review round's integrator asked for it and holds its own lanes to five. The four lanes were resumed from where they had stopped; nothing committed was lost. Cost if wrong: the round takes longer.
+7. The fifth and sixth packs, `feature-flags` and `seo`, were designed while the first four were built (design §10 and §11, ADR-0010 G9 and G10, specification §10.14 and §10.15). They change no earlier pack's meaning, so they do not wait for the review round. Cost if wrong: the same as ruling 1.

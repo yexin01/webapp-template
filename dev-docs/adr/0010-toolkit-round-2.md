@@ -4,7 +4,7 @@
 - **Date:** 2026-12-24
 - **Decided by:** The owner asked for the round and named its subjects. Agents chose the packs and their details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
 - **Relates to:**
-  - specification DEC-018 (§3), §10.10 to §10.13 (the requirements SCH, RRK, TXT and FIND), the threats T-28, T-32 and T-33 (§13.2), §15.3, REPO-14 and §21;
+  - specification DEC-018 (§3), §10.10 to §10.15 (the requirements SCH, RRK, TXT, FIND, FLAG and SEO), the threats T-28, T-32, T-33, T-35 and T-36 (§13.2), §15.3, REPO-14 and §21;
   - the design, [`00-brainstorming/2026-12-24-toolkit-round-2-design.md`](../00-brainstorming/2026-12-24-toolkit-round-2-design.md), and its plan, [`01-plans/2026-12-24-toolkit-round-2.md`](../01-plans/2026-12-24-toolkit-round-2.md);
   - [ADR-0009](0009-toolkit-features.md), whose rules these packs follow, and [ADR-0007](0007-composable-integrations.md), whose packs they are.
 - **Amends:** nothing. ADR-0009's F1 to F14 hold; where a pack of this round adds lines to a pack of the first, [G3](#g3--a-pack-that-makes-another-better) says how.
@@ -86,6 +86,23 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 1. Lanes in parallel, one worktree and branch each (`r2-<lane>`), merged into `r2` by the orchestrator after a review by an agent that did not write the code. The implementers and reviewers run on the session's model.
 2. The machine is shared with the adversarial review round, so both use the same two limiters for commands that are heavy on the processor or the memory.
 3. `r2` is committed locally. `main` is not moved by this round: the review round's result (`adv`) comes first and is the owner's to accept.
+4. At most four agents of this round run at once, lanes and reviewers together, each with one test command at a time. On 2026-12-25 at 00:52 the machine ran out of memory under both programs' agents and suites and restarted; the lanes were resumed from where they had stopped, and nothing committed was lost.
+
+## G9 — `feature-flags`
+
+1. The contract (what a module declares, and the port that code asks) is the pack's own file in the kernel, as the assistant's tools and the outgoing webhooks' events are. Without the pack there are no flags, and a line of another module that uses one is marked and goes with the pack. Alternative: the contract in every app, with every flag at its default when the pack is left out, as the notice kinds and the `Notifier` are. Not taken: no module of the template needs a flag, so every app would carry a contract that nothing uses. Cost of reversal: unmark the contract and give it an implementation that answers the defaults.
+2. Rules are changed by the operator's command (`python -m app.cli flags`), never over HTTP. Why: a route that changes what every user sees is an administrative surface, and the operator capability is an open decision (DEC-014). Alternative: a page for operators. Cost of reversal: a route and a page on top of the same table.
+3. The browser gets only the flags declared `public`, as values for the caller: a key can name a feature that is not announced. Alternative: every flag.
+4. A flag is not a permission: `requires_flag` comes after the route's authorization and answers `404`.
+5. No provider (PostHog's flags stay off, as they are): a flag is read on every request that asks, and must not depend on a network call. Alternative: a flag provider behind the port; an adopter who has one writes a second implementation of `Flags`.
+
+## G10 — `seo`
+
+1. The pack reads which pages are public from the one list that decides it (`page-access.ts`, FE-15) and adds no list of its own.
+2. Only the production deployment may be indexed: every other build disallows everything and marks every page `noindex`. Alternative: leave previews to the platform's own header, which holds only on Vercel.
+3. The card's image is made at build time from the app's name, with no font or picture fetched. Alternative: a picture file the adopter replaces.
+4. `NEXT_PUBLIC_SITE_URL` is a new public setting. On Vercel it may stay unset, and the production address the platform names is used.
+5. It ships no marketing pages. A landing page, a pricing page and legal pages are each product's own words; the pack is what every one of them needs.
 
 ## Open for the owner
 
@@ -96,3 +113,5 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 5. The budgets (§15.3): 500 scholarly searches and 2,000 reranker calls per user per day; 5,000 and 20,000 for everyone.
 6. Each pack adds a selection to CI's `compose` job, which ADR-0007 keeps whole on every pull request. With this round's packs it grows from 15 selections toward 30. Keep every selection on every pull request, or run a part of them per pull request and all of them nightly?
 7. Which providers do you give sandbox keys for first (DEC-006)?
+8. `feature-flags`: rules changed by the operator's command only (G9, item 2), or do you want a page for operators, which widens the operator capability (DEC-014)?
+9. `seo`: nothing but production indexed (G10, item 2)?

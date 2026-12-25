@@ -5,7 +5,7 @@
 - **Decisions:** [ADR-0010](../adr/0010-toolkit-round-2.md). The features are the owner's; which ones, and how each is built, was handed over, so the details below are adopted by delegation and `OPEN` until the owner confirms them (DEC-018).
 - **Plan:** [`01-plans/2026-12-24-toolkit-round-2.md`](../01-plans/2026-12-24-toolkit-round-2.md)
 - **Builds on:** [the first round's design](2026-12-22-toolkit-features-design.md), whose rules R1 to R7 bind every pack here, and [ADR-0009](../adr/0009-toolkit-features.md).
-- **Requirements:** specification §10.10 to §10.13 (SCH, RRK, TXT, FIND), threats T-28, T-32 and T-33 as amended
+- **Requirements:** specification §10.10 to §10.15 (SCH, RRK, TXT, FIND, FLAG, SEO), threats T-28, T-32 and T-33 as amended, T-35 and T-36
 
 ## 1. What was looked at
 
@@ -39,8 +39,10 @@ Three waves. A wave is designed when it starts: this document holds the first, a
 | 1 | `app-search` | `find`, `command-palette` | One search box over the app's own rows | None: the app's own database | | section 7 |
 | 1 | OCR and more formats | | Text from scanned PDF files and images; EPUB, RTF, OpenDocument, email | to be designed | `files` | after the review round |
 | 1 | a site into the knowledge base | | The pages of a site as documents, read again on a schedule | to be designed | `scrape`, `rag` | after the review round |
-| 2 | keys for the app's API, the audit log's page, an operator's console, feature flags, onboarding, billing by use, live updates, import and export | | | to be designed | | later |
-| 3 | several languages, a marketing site, a consent banner, MCP resources and prompts | | | to be designed | | later |
+| 2 | `feature-flags` | `flags`, `toggles` | Turn a feature on for everyone, a share of users, one organization or one user, without a deploy | None: the app's own database | | section 10 |
+| 2 | keys for the app's API, the audit log's page, an operator's console, onboarding, billing by use, live updates, import and export | | | to be designed | | later |
+| 3 | `seo` | `sitemap`, `robots`, `open-graph` | What a public page needs to be found and shared | None | | section 11 |
+| 3 | several languages, the rest of a marketing site, a consent banner, MCP resources and prompts | | | to be designed | | later |
 
 "After the review round": an adversarial review of everything built so far runs beside this work (branch `adv`). A pack that changes `files`, `rag`, `scrape`, the identity module or billing starts once that round's fixes are merged, so that it is built on the corrected code.
 
@@ -130,3 +132,30 @@ No new kind of threat: the first round's hold, wider.
 ## 9. Not built, on purpose
 
 Full-text download of papers (publishers' terms differ); citation styles beyond one readable one (a citation processor's work, from the CSL-JSON given); a reranker made of a chat model (slow and costly beside a cross-encoder; the port takes one if wanted); language detection, sentiment and entities as operations of their own (`classify` and `extract` do them, and the guide shows how); search inside the text of files or messages (the knowledge base searches text); a search index of its own beside the database.
+
+## 10. `feature-flags`
+
+Turn a feature on for everyone, for a share of users, for one organization or for one user, without a deploy. A module declares its flags; the server decides; the browser only asks.
+
+- **Declaring** (the pack's contract in the kernel, `app/kernel/feature_flags.py`, as `model_tools.py` is the assistant's): `FeatureFlag(key, description, default, public)`, and `Contribution.feature_flags` on marked lines. A key is `<module>.<name>` and begins with its module's name. Startup refuses a key declared twice. Code asks the `Flags` port: `flags.enabled(ctx, FLAG)`. A line of another module that declares or asks for a flag is marked and goes with the pack (R9): **without the pack there are no flags**.
+- **Rules** (the pack): table `app.feature_flag_rules`, one row for a key and a subject. The subject is everyone (on or off, and a share of users from 0 to 100), one organization, or one user. For a caller the most specific rule wins: the user's, then the organization's (only in that organization's context), then everyone's, then the declared default. A share is stable: a user's place is a hash of the key and their ID, so the same users stay in as the share grows, and two flags do not share their users. A rule for a key no module declares is ignored.
+- **Who changes a rule: the operator, by a command.** `python -m app.cli flags list`, `flags set <key> on|off [--percent N] [--org <id> | --user <id>]`, `flags clear <key> [--org <id> | --user <id>]`. It refuses a database that is not local without `--allow-remote`, as `migrate` does, checks that the key is declared and the subject exists, and writes each change to the audit log. **No route changes a rule**: the pack adds no administrative surface over HTTP, so the operator capability (DEC-014) is not widened.
+- **Reading over HTTP:** `GET /api/v1/feature-flags` and `GET /api/v1/orgs/{org_id}/feature-flags` (`flags:read`, held by every signed-in context): the value, for the caller, of each flag declared `public`. Nothing else: no rule, no share, no description, no flag that is not public, nothing about another subject.
+- **A flag is not a permission.** `requires_flag(FLAG)` on a route comes after authentication and `requires(PERMISSION)`, and answers `404` when the flag is off for the caller: a feature that is off does not exist. In the web app `useFlag(key)` and `<FlagGate>` only hide: while the answer is not there, and when it fails, a flag is off.
+- **Storage:** forced row-level security. The API's role reads everyone's rules, the caller's own and those of the caller's organization, and writes none; the command writes as the worker role. One read per request that asks for a flag, however many flags it asks for.
+- Page `/feature-flags`: the caller's public flags and their values, read-only, with the command that changes them. The pack declares one flag of its own, `feature_flags.example`, public, that switches a line of that page, so that the command can be tried.
+- No setting and no mode. Bounds: at most 200 flags declared (startup refuses more), keys of at most 80 characters.
+- **Edge cases:** a rule of an undeclared key; a user in two organizations (a rule of one does not act in the other, nor in the personal context); a user's rule against their organization's (off for one user in an organization that is on, and the reverse); a share of 0 and of 100; a share with the rule off; the share's hash (fixed values in a test, so that a change of the hash is seen); 10,000 users at 10 percent (within one point of it); a user or an organization that was deleted (their rules go with them); two `set` at once; `set` for a key nobody declared or a subject that does not exist (refused, nothing written); a non-local database without `--allow-remote`; a flag off on a route (`404`, declared in the contract); the browser while the flags load, and when the request fails (off); a flag that is not public (absent from the answer, usable on the server).
+
+## 11. `seo`
+
+What a public page needs to be found by a search engine and shared in a message: `robots.txt`, `sitemap.xml`, titles and descriptions, a card with an image, canonical addresses, structured data, and nothing behind the sign-in in an index.
+
+- **The site's address:** `NEXT_PUBLIC_SITE_URL`, the address people reach the site at, validated like the other public settings (`https` in production; on Vercel it may be left unset, and the production address Vercel names is used). Every absolute address the pack writes comes from it.
+- **Which pages are public** is already decided in one place, `src/lib/page-access.ts` (FE-15): the pack reads that list and adds nothing to it. A public page gets a title, a description and a path through `pageMetadata({ title, description, path })`, which also gives its canonical address and its card.
+- `src/app/robots.ts`: the public pages may be crawled, nothing else (`/api/` and the signed-in pages are disallowed), and the sitemap is named. `src/app/sitemap.ts`: the public pages that are meant to be found (the sign-in and sign-up pages are public and are not listed), with absolute addresses. Both are built once, at build time: no request-time API (the rendering baseline, FE-02).
+- **Only production is indexed.** A preview deployment, and any build whose environment is not production, answers every page with `noindex` and a `robots.txt` that disallows everything, so that a preview never competes with the site. Signed-in pages carry `noindex` in every environment.
+- **The card:** Open Graph and Twitter tags on every public page, with an image made at build time by `src/app/opengraph-image.tsx` (the app's name and one line, no font or picture fetched from the network).
+- **Structured data:** `WebSite` and `Organization` on the home page, as JSON-LD written by one function that escapes `<`, `>` and `&`, so that no value can end the block.
+- No API module, no provider, no mode, no data collected. The Content Security Policy is unchanged.
+- **Edge cases:** the address unset in development (`http://localhost:3000`), unset on Vercel (the platform's), set with a trailing slash, a path, a query, credentials or another scheme (normalized or refused, as the other public settings are); a public page without a description (the build's test fails and names it); a page that becomes public (it is in the sitemap without another edit) or stops being public (it leaves it); a title with `<`, `"`, `&` or a line separator in the JSON-LD; a preview build (nothing indexed); `robots.txt` and the sitemap served static (the build's route table says so).
