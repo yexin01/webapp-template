@@ -51,6 +51,9 @@ export function ImportDialog({
   // What is wrong with the file itself, before the API reads it: its encoding or its size.
   const [problem, setProblem] = useState<string | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
+  // Set while the rows are written. A ref, as the dialog's close event can come before the render that knows the
+  // answer did.
+  const writing = useRef(false);
 
   useEffect(() => {
     // A second run in Strict Mode finds the dialog open already.
@@ -89,7 +92,9 @@ export function ImportDialog({
 
   async function onImport(text: string) {
     setFailure(null);
+    writing.current = true;
     const result = await importing.run(text);
+    writing.current = false;
     if (!result) return;
     if (!result.ok) {
       setFailure(result.error);
@@ -102,7 +107,13 @@ export function ImportDialog({
 
   // Escape closes the dialog, except while the rows are written: their answer would be lost.
   function onCancel(event: SyntheticEvent) {
-    if (importing.pending) event.preventDefault();
+    if (writing.current) event.preventDefault();
+  }
+
+  // A browser closes it anyway at a repeated Escape (Chromium does): while the rows are written, it opens again.
+  function onClosed() {
+    if (writing.current) dialog.current?.showModal();
+    else onClose();
   }
 
   const columns = format.columns.filter((column) => !column.exported_only);
@@ -114,7 +125,7 @@ export function ImportDialog({
       className={styles.dialog}
       aria-labelledby={titleId}
       onCancel={onCancel}
-      onClose={onClose}
+      onClose={onClosed}
     >
       <h2 id={titleId}>Import into {format.label}</h2>
       <p>

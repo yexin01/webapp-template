@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Schemas } from "@/lib/api/client";
@@ -225,6 +225,23 @@ describe("import", () => {
     );
     expect(within(dialog()).getByRole("button", { name: "Importing…" })).toBeDisabled();
     expect(within(dialog()).getByRole("button", { name: "Close" })).toBeDisabled();
+  });
+
+  it("opens again when the browser closes it while the rows are written, and says what was made", async () => {
+    let finish: (made: { kind: string; created: number }) => void = () => undefined;
+    api.importRows.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const actor = await chosen();
+    await actor.click(await within(dialog()).findByRole("button", { name: "Import 2 rows" }));
+    const box = dialog() as HTMLDialogElement;
+
+    // Chromium closes a modal dialog at a repeated Escape, whether the page cancels it or not.
+    act(() => box.close());
+
+    expect(box.open).toBe(true);
+    await act(async () => finish({ kind: "projects", created: 2 }));
+    expect(await screen.findByText("Imported 2 rows.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onImported).toHaveBeenCalledTimes(1);
   });
 
   it("closes after an import, says what it made, and has the list read again", async () => {
