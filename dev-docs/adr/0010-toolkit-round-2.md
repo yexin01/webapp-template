@@ -4,7 +4,7 @@
 - **Date:** 2026-12-24
 - **Decided by:** The owner asked for the round and named its subjects. Agents chose the packs and their details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
 - **Relates to:**
-  - specification DEC-018 (§3), §10.10 to §10.18 (the requirements SCH, RRK, TXT, FIND, FLAG, SEO, STEP, CSV and OCR), §7.5 (AGT-09, AGT-10), the threats T-28, T-32, T-33 and T-35 to T-38 (§13.2) with T-13, T-24 and T-25 amended, §15.3, REPO-14 and §21;
+  - specification DEC-018 (§3), §10.10 to §10.19 (the requirements SCH, RRK, TXT, FIND, FLAG, SEO, STEP, CSV, KEY and OCR), §7.5 (AGT-09, AGT-10), the threats T-28, T-32, T-33 and T-35 to T-42 (§13.2) with T-13, T-24 and T-25 amended, §15.3, REPO-14 and §21;
   - the design, [`00-brainstorming/2026-12-24-toolkit-round-2-design.md`](../00-brainstorming/2026-12-24-toolkit-round-2-design.md), and its plan, [`01-plans/2026-12-24-toolkit-round-2.md`](../01-plans/2026-12-24-toolkit-round-2.md);
   - [ADR-0009](0009-toolkit-features.md), whose rules these packs follow, and [ADR-0007](0007-composable-integrations.md), whose packs they are.
 - **Amends:** nothing. ADR-0009's F1 to F14 hold; where a pack of this round adds lines to a pack of the first, [G3](#g3--a-pack-that-makes-another-better) says how.
@@ -182,4 +182,4 @@ The owner's words name "document ingestions, pdf and other formats"; the `files`
 10. `first-steps`: is a list on the dashboard what you mean by onboarding, or do you want a wizard that a new account walks through (G11, item 3)?
 11. `import-export`: may every member export what they can list, or only admins (G12, item 6)?
 12. `mcp`: should an agent be able to read documents' and files' texts at all, and should their scopes be asked for at the first consent (G13, items 3 and 6)?
-13. `ocr`: every uploaded scan and picture goes to Mistral once reading is on. Is that the provider and the default you want (G16, items 2 and 5), and are 100 pages a day per user and 1,000 for everyone right?
+14. `ocr`: every uploaded scan and picture goes to Mistral once reading is on. Is that the provider and the default you want (G16, items 2 and 5), and are 100 pages a day per user and 1,000 for everyone right?

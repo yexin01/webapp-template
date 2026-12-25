@@ -232,5 +232,5 @@ A scanned PDF holds pictures of its words and no text, and a picture holds none 
 - **When it cannot run:** off, or the pack removed: a file is what it was (`no_text`, `unsupported_type`). Too few pages of the day left: `unsupported` with `scan_limit`. The provider out of reach, busy or refusing the key or the model: the outbox tries again. A used-up plan: put off for an hour, spending no attempt. A call that may have been billed: `processing_failed`, never sent again.
 - **Routes** `GET /api/v1/ocr` and its organization twin (`ocr:run`): whether scans are read, the mode, the caller's pages of today and what is left. No route takes a file: the files page is its page, with a line about scans. From another module: `OcrService.recognize(ctx, data, page_count=…)`. A check on the integrations page, of one page. No tool: the assistant reads a scan's text with `read_file`.
 - **Settings:** `OCR_MODE`, `_PROVIDER`, `_API_KEY`, `_MODEL`, `_TIMEOUT_SECONDS` (120), `_MAX_PAGES_PER_FILE` (50), `_MAX_CONCURRENT_CALLS` (2), `_PAGES_PER_USER_PER_DAY` (100), `_PAGES_GLOBAL_PER_DAY` (1,000).
-- **Threats:** T-38 (specification §13.2).
+- **Threats:** T-42 (specification §13.2).
 - **Edge cases**, each with a test: the table of the pack's guide, [`docs/features/ocr.md`](../../docs/features/ocr.md#edge-cases-handled).

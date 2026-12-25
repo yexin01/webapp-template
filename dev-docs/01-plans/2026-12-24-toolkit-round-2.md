@@ -338,11 +338,11 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 2. The module: domain, port, the Mistral adapter and the mock, service, settings, routes, probe, wiring.
 3. The lines of `files`: the worker reads a scan, pictures may be declared, the code `scan_limit`; tests with a scripted recognizer.
 4. The contract, and the line of the files page.
-5. The pack's manifest entry, markers and shared places, `docs/features/ocr.md`; OCR-01 to OCR-06, T-38, §15.3, §21, ADR-0010 G16 and design §17.
+5. The pack's manifest entry, markers and shared places, `docs/features/ocr.md`; OCR-01 to OCR-06, T-42, §15.3, §21, ADR-0010 G16 and design §17.
 
 **Edge cases, each with a test:** design §17 and the guide's table.
 
-**Requirement IDs:** OCR-01 to OCR-06 (§10.18).
+**Requirement IDs:** OCR-01 to OCR-06 (§10.19).
 
 **Done when:** the tests of the pack, of `files` and of `rag`, the tests that hold the whole together, the web tests, the linters and type checks, the checks of the footprint, contracts and links, and the removal checks of `no-ocr`, `no-files` and `no-rag`.
 

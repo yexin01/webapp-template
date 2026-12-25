@@ -1,6 +1,6 @@
 # Reading scans
 
-A scanned PDF and a picture (PNG, JPEG, WebP, TIFF) made into text, page by page, through Mistral OCR, with a mock for a laptop without an account. Pack `ocr` (aliases `text-recognition`, `scans`), which requires `files`; requirements OCR-01 to OCR-06 (§10.18 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+A scanned PDF and a picture (PNG, JPEG, WebP, TIFF) made into text, page by page, through Mistral OCR, with a mock for a laptop without an account. Pack `ocr` (aliases `text-recognition`, `scans`), which requires `files`; requirements OCR-01 to OCR-06 (§10.19 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 **The recognition provider receives the whole file**, every page of a PDF included, and can read it. Tell your users so if a file can be about a person. A PDF with a text layer is never sent.
 
