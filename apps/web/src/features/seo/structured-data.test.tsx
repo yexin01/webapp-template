@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { act, render } from "@testing-library/react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -116,5 +117,22 @@ describe("StructuredData", () => {
     const { StructuredData } = await loadSeo();
     const { container } = render(<StructuredData data={data} />);
     expect(blocks(container)).toHaveLength(0);
+  });
+
+  // Why the component waits for the server's element: if React stops doing this, the workaround can go.
+  it("would be written through innerHTML by React itself, and this test would see it", () => {
+    const real = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+    const written: string[] = [];
+    const spy = vi.spyOn(Element.prototype, "innerHTML", "set").mockImplementation(function (
+      this: Element,
+      value: string,
+    ) {
+      written.push(value);
+      real?.set?.call(this, value);
+    });
+    const { container } = render(<script type="application/ld+json">{"{}"}</script>);
+    spy.mockRestore();
+    expect(blocks(container)).toHaveLength(1);
+    expect(written).toContain("<script></script>");
   });
 });

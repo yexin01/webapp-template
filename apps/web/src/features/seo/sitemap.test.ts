@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { resolveSitemap } from "next/dist/build/webpack/loaders/metadata/resolve-route-data";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

@@ -1,8 +1,11 @@
 // @vitest-environment node
 import { AsyncLocalStorage } from "node:async_hooks";
+import path from "node:path";
 
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { ImageResponse } from "next/og";
+
+import { siteNameFromLayout } from "../seo.build";
 
 // The proxy's session check is not under test: only which addresses its matcher takes.
 vi.mock("@clerk/nextjs/server", () => ({ clerkMiddleware: () => () => undefined }));
@@ -27,9 +30,9 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-async function load() {
+async function load(name = "Example App") {
   vi.resetModules();
-  vi.stubEnv("NEXT_PUBLIC_SITE_NAME", "Example App");
+  vi.stubEnv("NEXT_PUBLIC_SITE_NAME", name);
   vi.stubEnv("NEXT_PUBLIC_SITE_ORIGIN", "https://app.example.com");
   return { route: await import("./opengraph-image"), feature: await import("@/features/seo") };
 }
@@ -65,12 +68,16 @@ describe("the card image", () => {
     }
   });
 
-  it("is a PNG of 1200 by 630 drawn from the app's name, with nothing fetched", async () => {
-    const { route } = await load();
+  it("is a PNG of 1200 by 630 drawn from the app's own name, with nothing fetched", async () => {
+    const { route } = await load(siteNameFromLayout(path.resolve(import.meta.dirname, "../..")));
     const response = route.default();
     expect(response.headers.get("content-type")).toBe("image/png");
-    expect(pngSize(new Uint8Array(await response.arrayBuffer()))).toEqual({ width: 1200, height: 630 });
-    expect(fetched).toEqual([]);
+    const bytes = await response.arrayBuffer().catch(() => new ArrayBuffer(0));
+    expect(
+      fetched,
+      "next/og fetches a font for a character its own lacks: keep to them in the app's name and CARD.line",
+    ).toEqual([]);
+    expect(pngSize(new Uint8Array(bytes))).toEqual({ width: 1200, height: 630 });
   });
 
   it("would fetch a font for a character the shipped one lacks, and this test would see it", async () => {

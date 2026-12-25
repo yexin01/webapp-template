@@ -91,6 +91,24 @@ describe("robots.txt", () => {
     }
   });
 
+  // An exact entry allows the page and its own card, not what is below it; a section allows both.
+  it("production: lets a page's own card be fetched, and no page below an exact entry", async () => {
+    const { robotsRules } = await loadSeo();
+    const file = resolveRobots(robotsRules(["/", "/pricing", "/docs/*"]));
+    for (const [url, fetched] of [
+      ["/pricing", true],
+      ["/pricing?plan=free", true],
+      ["/pricing/opengraph-image/card.png", true],
+      ["/pricing/internal", false],
+      ["/pricing-internal", false],
+      ["/docs/a/b", true],
+      ["/docs/opengraph-image/card.png", true],
+      ["/docs-internal", false],
+    ] as const) {
+      expect(mayCrawl(file, url), url).toBe(fetched);
+    }
+  });
+
   it("production: keeps every page behind the sign-in out, and the API", async () => {
     const file = await robotsTxt("production");
     const signedIn = routes()

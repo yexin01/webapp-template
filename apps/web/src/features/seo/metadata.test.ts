@@ -25,6 +25,17 @@ describe("rootMetadata", () => {
   });
 });
 
+// Why the card is named in the metadata, with its whole address: for the image file alone, Next.js takes a preview
+// deployment's own address, whatever metadataBase says.
+it("Next.js would put a Vercel preview's own address before a relative card image", async () => {
+  const { getSocialImageMetadataBaseFallback } = await import("next/dist/lib/metadata/resolvers/resolve-url");
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("VERCEL_ENV", "preview");
+  vi.stubEnv("VERCEL_URL", "preview-abc.vercel.app");
+  const site = new URL("https://app.example.com");
+  expect(getSocialImageMetadataBaseFallback(site).href).toBe("https://preview-abc.vercel.app/");
+});
+
 describe("pageMetadata", () => {
   it("gives a public page its title, description, canonical address and cards, indexed in production", async () => {
     const { pageMetadata } = await loadSeo();
