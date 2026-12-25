@@ -875,7 +875,13 @@ export const ALLOW = [
  * @type {Array<{ pack: string, of: string, words: RegExp, reason: string }>}
  */
 export const SHARED_WORDS = [
-  { pack: "ocr", of: "llm", words: /mistral/gi, reason: "reading scans asks Mistral OCR, whether or not the app keeps the language-model pack" },
+  {
+    pack: "ocr",
+    of: "llm",
+    // The provider's name alone and reading's own things: MistralProvider, mistral-embed and MISTRAL_API_KEY stay llm's.
+    words: /mistral-ocr|MistralRecognizer|_mistral_|\bmistral(?![a-z0-9_-])/gi,
+    reason: "reading scans asks Mistral OCR, whether or not the app keeps the language-model pack",
+  },
 ];
 
 // ------------------------------------------------------------------------------------------------ selection

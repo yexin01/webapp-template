@@ -14,6 +14,7 @@ import {
   MarkerError,
   PACKS,
   ManifestError,
+  SHARED_WORDS,
   SelectionError,
   addedLines,
   applyRemoval,
@@ -908,6 +909,27 @@ test("ocr's identifiers match its module, settings, requirements, classes and ro
     "an ocre colour",
   ]) {
     assert.doesNotMatch(miss, ocr, miss);
+  }
+});
+
+test("reading scans shares Mistral's name with the language models, and none of their spellings of it", () => {
+  const llm = PACKS.find((p) => p.name === "llm").identifiers;
+  const [{ words }] = SHARED_WORDS.filter((entry) => entry.pack === "ocr" && entry.of === "llm");
+  // As the footprint check does it: the shared words go, then the other pack's identifiers are looked for.
+  const seenAsLlm = (line) => llm.test(line.replace(words, ""));
+  for (const line of [
+    "OCR_PROVIDER=mistral",
+    'MISTRAL = "mistral"',
+    "https://api.mistral.ai/v1/ocr",
+    'model = "mistral-ocr-latest"',
+    "class MistralRecognizer:",
+    "from app.modules.ocr.adapters import mistral as adapter",
+    "def test_a_key_builds_mistral_with_its_model() -> None:",
+  ]) {
+    assert.equal(seenAsLlm(line), false, line);
+  }
+  for (const line of ["kind = MistralProvider", "model = 'mistral-embed'", "key = settings.MISTRAL_API_KEY", "embeddings = MistralEmbeddings()"]) {
+    assert.equal(seenAsLlm(line), true, line);
   }
 });
 
