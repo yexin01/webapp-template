@@ -333,7 +333,7 @@ What to put in place elsewhere:
 | A notification about another workspace | The row says so | "says which workspace one is about, …", `test_a_notification_names_the_organization_it_is_about` |
 | A subscription ends at a date | "Your plan is now Free" once, at the first synchronization after it | `test_a_cancellation_that_takes_effect_is_one_change_of_plan`, `test_an_end_found_before_stripe_deletes_the_subscription_is_announced_once` | <!-- pack:stripe -->
 | The plan changed again before its notice was delivered | The old one is not sent | `test_a_plan_notice_that_is_no_longer_true_is_not_sent` | <!-- pack:stripe -->
-| More arrived than a page holds | The list starts over rather than leave a gap | "starts over when more arrived than one page holds" |
+| More arrived than a page holds, also in a list that was empty | The list starts over rather than leave a gap or no way to the older ones, says so, and the keyboard does not fall to the page | "starts over when more arrived than one page holds", "starts over, too, when …", "says that the list started over, …" |
 | A notification that is gone when marked | It leaves the list, and that is said | `test_a_notification_that_is_gone_answers_404`, "takes off the list one that is gone, and says so" |
 | A notice whose page is gone | The link shows the app's not-found page; the notice is read like any other | "marks one as read when its link is followed, without asking whether the page is still there" |
 | The reader leaves by a link before the mark is answered | The bell still learns the count | "still tells the bell the count when the link has taken the reader away" |

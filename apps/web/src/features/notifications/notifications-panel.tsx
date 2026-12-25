@@ -60,6 +60,7 @@ function NotificationList({ user }: { user: string }) {
   const api = useApi();
   const { orgId } = useAuth();
   const rows = useRef(new Map<string, HTMLLIElement>());
+  const listRef = useRef<HTMLUListElement>(null);
   const list = usePagedList("notifications", {
     fetchFirst: async (signal) => named(await api.listNotifications(null, { signal })),
     fetchNext: async (cursor, signal) => named(await api.listNotifications(cursor, { signal })),
@@ -94,9 +95,14 @@ function NotificationList({ user }: { user: string }) {
   const catchUp = useEffectEvent((fresh: Page) => {
     const shown = new Set(items.map((n) => n.id));
     const overlap = fresh.items.findIndex((n) => shown.has(n.id));
-    // More arrived than a page holds: merged, there would be a gap in the middle of the list.
-    if (overlap === -1 && shown.size > 0 && fresh.next_cursor) {
+    // More arrived than a page holds: merged, there would be a gap in the middle of the list, or, in a list that was
+    // empty, no way to the ones older than the page.
+    if (overlap === -1 && fresh.next_cursor) {
+      // The rows go while the list loads: the heading takes the keyboard from one of them.
+      if (listRef.current?.contains(document.activeElement)) headingRef.current?.focus();
       list.restart();
+      setArrivals((before) => before + 1);
+      panel.announce("New notifications arrived, so the list has been loaded again.");
       return;
     }
     const arrived = overlap === -1 ? fresh.items : fresh.items.slice(0, overlap);
@@ -229,7 +235,7 @@ function NotificationList({ user }: { user: string }) {
         </EmptyState>
       )}
       {first.data && items.length > 0 && (
-        <ul className="list">
+        <ul className="list" ref={listRef}>
           {items.map((n) => (
             <NotificationRow
               key={n.id}

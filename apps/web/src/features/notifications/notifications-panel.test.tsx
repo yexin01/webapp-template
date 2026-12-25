@@ -366,6 +366,30 @@ describe("a list that is open while things change", () => {
     expect(screen.queryByText("Second")).toBeNull();
     expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
   });
+
+  // Merged into an empty list, a full page would have no way to the ones older than it.
+  it("starts over, too, when more arrived than one page holds in a list that was empty", async () => {
+    api.listNotifications.mockResolvedValueOnce(listing([]));
+    await show();
+    api.listNotifications.mockResolvedValue(listing([item("n9", "Ninth"), item("n8", "Eighth")], 9, "c8"));
+
+    await bellLearns(9, "n9");
+
+    expect(await screen.findByText("Ninth")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
+  });
+
+  it("says that the list started over, and keeps the keyboard if a row had it", async () => {
+    await show();
+    screen.getByRole("button", { name: "Mark as read Second" }).focus();
+    api.listNotifications.mockResolvedValue(listing([item("n9", "Ninth"), item("n8", "Eighth")], 9, "c8"));
+
+    await bellLearns(9, "n9");
+
+    await screen.findByText("Ninth");
+    expect(announced()).toContain("New notifications arrived, so the list has been loaded again.");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Your notifications" }));
+  });
 });
 
 describe("notification preferences", () => {
