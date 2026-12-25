@@ -1,4 +1,4 @@
-"""OCR configuration (DEC-019, OCR-06): the mode, the provider, its key and model, and the bounds on cost."""
+"""OCR configuration (DEC-018, OCR-06): the mode, the provider, its key and model, and the bounds on cost."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, SecretStr
 
-from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
+from app.kernel.infrastructure.config import CoreSettings, Mode, key_problems, mode_problems, secret
 from app.kernel.infrastructure.reservations import Reservation
 
 
@@ -47,9 +47,7 @@ def ocr_problems(s: OcrSettings, core: CoreSettings) -> list[str]:
     key = secret(s.ocr_api_key)
     if s.ocr_mode in (Mode.SANDBOX, Mode.LIVE) and not key:
         problems.append("OCR_API_KEY is required when OCR_MODE is sandbox or live")
-    # A key goes in a header: a space or a line break would be refused there, with the key in the error.
-    if not all("!" <= char <= "~" for char in key):
-        problems.append("OCR_API_KEY must be printable ASCII without spaces or line breaks")
+    problems += key_problems("OCR_API_KEY", key)
     days = {
         "OCR_PAGES_PER_USER_PER_DAY": s.ocr_pages_per_user_per_day,
         "OCR_PAGES_GLOBAL_PER_DAY": s.ocr_pages_global_per_day,

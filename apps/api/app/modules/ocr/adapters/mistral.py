@@ -31,14 +31,10 @@ How the call is made:
 from __future__ import annotations
 
 import base64
-import json
 import logging
-import random
 import re
 import time
 from collections.abc import Callable, Mapping
-from datetime import UTC
-from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -49,6 +45,16 @@ from app.kernel.errors import (
     DomainError,
     InvalidRequestError,
     ProviderRejectedError,
+)
+from app.kernel.infrastructure.provider_http import (
+    UnreadAnswerError,
+    attempt_timeout,
+    encoded,
+    equal_jitter,
+    parsed,
+    read_bounded,
+    refusal_code,
+    retry_after,
 )
 from app.modules.ocr.domain import (
     PDF_TYPE,
@@ -70,40 +76,15 @@ MAX_RETRIES = 2
 # The statuses that say a request was not accepted, so that sending it again cannot be billed twice.
 _NOT_ACCEPTED = frozenset({429, 503})
 _BACKOFF_SECONDS = 0.5
-# The longest wait to connect to one address of the provider's name (the TLS handshake too): a silent first address
-# must leave time to try the next.
-_CONNECT_SECONDS = 3.0
 _PLAN_USED_UP_WAIT_SECONDS = 3_600
 _CODE = re.compile(r"[0-9]{1,6}")
 # What Mistral writes where a page held a picture it cut out: the picture's name, twice. The pictures are not asked
 # for, so the reference points at nothing.
 _PICTURE = re.compile(r"!\[img-[0-9]{1,6}\.(?:jpeg|jpg|png)\]\(img-[0-9]{1,6}\.(?:jpeg|jpg|png)\)")
-# Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
-_RANDOM = random.SystemRandom()
 
 REFUSED = "The text recognizer refused the request."
 PLAN_USED_UP = "The text recognizer's plan is used up. Try again later."
 UNAVAILABLE = "The text recognizer is temporarily unavailable. Try again shortly."
-
-
-def equal_jitter(delay: float) -> float:
-    """Between half of ``delay`` and all of it, so that instances do not retry together."""
-    return _RANDOM.uniform(delay / 2, delay)
-
-
-def asked_wait(headers: Mapping[str, str]) -> float | None:
-    """The wait a refusal names in ``Retry-After``, in seconds or as a date; ``None`` where it names none that can be
-    read."""
-    given = headers.get("retry-after", "").strip()
-    if given.isascii() and given.isdigit():
-        return float(given)
-    try:
-        date = parsedate_to_datetime(given)
-        if date.tzinfo is None:
-            date = date.replace(tzinfo=UTC)
-        return max(date.timestamp() - time.time(), 0.0)
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 class _NotSentError(Exception):
@@ -111,7 +92,7 @@ class _NotSentError(Exception):
 
 
 class _UnusableError(Exception):
-    """An answer that is not used: compressed although asked not to be, too large, or of another shape."""
+    """An answer of another shape than the reading expects."""
 
 
 class MistralRecognizer:
@@ -163,7 +144,7 @@ class MistralRecognizer:
             body["pages"] = list(range(pages))
         # The blocks of a page give away words the model invented for a blank one; its pictures are not needed.
         body |= {"include_blocks": True, "include_image_base64": False}
-        return json.dumps(body, separators=(",", ":")).encode()
+        return encoded(body)
 
     def _fetch(self, content: bytes, deadline: float) -> Any:
         """What the provider's ``200`` holds, as parsed JSON. ``deadline`` is for all attempts together."""
@@ -180,18 +161,18 @@ class MistralRecognizer:
                     continue
                 self._failed(reason=str(exc))
                 raise DependencyUnavailableError(UNAVAILABLE) from None
-            except (_UnusableError, httpx.HTTPError) as exc:
+            except (UnreadAnswerError, httpx.HTTPError) as exc:
                 # Sent, and perhaps run. The type only for a transport error: its message can quote a header.
-                reason = str(exc) if isinstance(exc, _UnusableError) else type(exc).__name__
+                reason = f"answer_{exc.why}" if isinstance(exc, UnreadAnswerError) else type(exc).__name__
                 self._failed(reason=reason)
                 raise UnansweredError() from None
             if status == 200:
-                return _parsed(answer)
-            code = _code(_parsed(answer))
+                return parsed(answer)
+            code = _code(parsed(answer))
             error = _refused(status, code, headers)
             # A refusal that says the call did not run, of which trying again can help.
             again = type(error) is DependencyUnavailableError and status in _NOT_ACCEPTED
-            if again and self._pause(attempt, asked_wait(headers), deadline):
+            if again and self._pause(attempt, retry_after(headers, now=time.time), deadline):
                 attempt += 1
                 continue
             self._failed(reason=code, status=status)
@@ -199,22 +180,16 @@ class MistralRecognizer:
 
     def _send(self, content: bytes, deadline: float) -> tuple[int, Mapping[str, str], bytes]:
         left = max(deadline - time.monotonic(), 0.001)
-        timeout = httpx.Timeout(left, connect=min(left, _CONNECT_SECONDS))
         try:
-            with self._client.stream("POST", PATH, content=content, timeout=timeout) as response:
+            with self._client.stream("POST", PATH, content=content, timeout=attempt_timeout(left)) as response:
                 status = response.status_code
-                if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-                    if status == 200:
-                        raise _UnusableError("answer_compressed")
-                    return status, response.headers, b""  # a refusal's status says enough
-                read = bytearray()
-                for chunk in response.iter_raw():
-                    read += chunk
-                    if len(read) > MAX_RESPONSE_BYTES:
-                        raise _UnusableError("answer_too_large")
-                    if time.monotonic() > deadline:
-                        raise httpx.ReadTimeout("the answer took too long")
-                return status, response.headers, bytes(read)
+                try:
+                    answer = b"".join(read_bounded(response, deadline, MAX_RESPONSE_BYTES, clock=time.monotonic))
+                except UnreadAnswerError as exc:
+                    if status == 200 or exc.why != "compressed":
+                        raise
+                    answer = b""  # a compressed refusal is not unpacked: its status says enough
+                return status, response.headers, answer
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
             raise _NotSentError(type(exc).__name__) from None
 
@@ -236,18 +211,13 @@ class MistralRecognizer:
         logger.warning("ocr_request_failed", extra=extra)
 
 
-def _parsed(content: bytes) -> Any:
-    try:
-        return json.loads(content)
-    except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
-        return None
-
-
-def _code(body: Any) -> str:
+def _code(body: object) -> str:
     """Mistral's numeric code of an error, or "". Only a code is read, never its words, which may quote the file."""
-    value = body.get("code") if isinstance(body, dict) else None
-    text = str(value) if type(value) is int else value
-    return text if isinstance(text, str) and _CODE.fullmatch(text) else ""
+    # The error glossary sends the code as a string, and some of Mistral's other errors as a number: both are read.
+    if isinstance(body, dict) and type(body.get("code")) is int:
+        body = {"code": str(body["code"])}
+    code = refusal_code(body, ("code",))
+    return code if _CODE.fullmatch(code) else ""
 
 
 def _refused(status: int, code: str, headers: Mapping[str, str]) -> DomainError:

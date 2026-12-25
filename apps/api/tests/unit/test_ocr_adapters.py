@@ -319,6 +319,25 @@ def test_an_answer_larger_than_any_reading_is_not_read(monkeypatch: pytest.Monke
     assert (type(raised), calls) == (UnansweredError, 1)
 
 
+@pytest.mark.parametrize(
+    ("content", "headers", "reason"),
+    # One byte, so that the fake response can be built: httpx unpacks a longer one there.
+    [(b"x", {"content-encoding": "gzip"}, "answer_compressed"), (b"x" * 100, {}, "answer_too_large")],
+)
+def test_the_log_says_why_an_answer_was_not_read(
+    content: bytes,
+    headers: dict[str, str],
+    reason: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(adapter, "MAX_RESPONSE_BYTES", 10)
+    with caplog.at_level(logging.WARNING):
+        fails(lambda: httpx.Response(200, content=content, headers=headers))
+    [record] = [record for record in caplog.records if record.getMessage() == "ocr_request_failed"]
+    assert record.reason == reason  # type: ignore[attr-defined]
+
+
 def test_a_megabyte_for_one_page_is_passed_on() -> None:
     """The files pack bounds what it keeps; the adapter only what it reads."""
     assert read(answer("x" * 1_000_000), 1).pages == ("x" * 1_000_000,)
@@ -396,6 +415,36 @@ def test_a_limit_of_no_pages_a_minute_needs_an_operator() -> None:
     """The documentation: with ``x-ratelimit-limit-ocr-pages-minute`` 0, retrying does not help."""
     raised, calls = fails(refusal(429, "1300", **{"x-ratelimit-limit-ocr-pages-minute": "0"}))
     assert (type(raised), calls) == (ProviderRejectedError, 1)
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "sent"),
+    [(401, ProviderRejectedError, 1), (429, DependencyUnavailableError, 3), (500, UnansweredError, 1)],
+)
+def test_a_compressed_refusal_is_told_by_its_status(status: int, error: type[DomainError], sent: int) -> None:
+    """Its body is not unpacked, so it has no code: the status alone says what happened."""
+    refused = httpx.Response(status, content=b"x", headers={"content-encoding": "gzip"})
+    raised, calls = fails(lambda: refused)
+    assert (type(raised), calls) == (error, sent)
+
+
+def test_a_code_given_as_a_number_is_read_as_one(caplog: pytest.LogCaptureFixture) -> None:
+    """The glossary words a code as a string, and some of Mistral's error shapes give a number."""
+    with caplog.at_level(logging.WARNING):
+        raised, _ = fails(lambda: httpx.Response(400, json={"object": "error", "code": 3310}))
+    assert type(raised) is UnreadableDocumentError
+    [record] = [record for record in caplog.records if record.getMessage() == "ocr_request_failed"]
+    assert record.reason == "3310"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("code", ["invalid_model", "CANARY_FILE", "3310 about the file", -3310, 33.1, True, ["3310"]])
+def test_only_a_number_is_a_code(code: object, caplog: pytest.LogCaptureFixture) -> None:
+    """Anything else could repeat what was sent: it decides nothing and is not written down (OCR-05)."""
+    with caplog.at_level(logging.WARNING):
+        raised, _ = fails(lambda: httpx.Response(400, json={"object": "error", "code": code}))
+    assert type(raised) is InvalidRequestError
+    [record] = [record for record in caplog.records if record.getMessage() == "ocr_request_failed"]
+    assert record.reason == ""  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("status", [500, 502, 504, 520, 599])

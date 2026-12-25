@@ -74,6 +74,16 @@ class RateLimiter:
         return prune_in_batches(batch, _PRUNE_BATCH, time_budget_seconds)
 
 
+def say_exhausted(limiter: RateLimiter, name: str, seconds: int, log: logging.Logger) -> None:
+    """Log ``<name>_budget_exhausted`` on ``log``, once a day on every instance together: everyone's day of ``name``
+    is used up, for ``seconds`` more."""
+    try:
+        limiter.hit(f"{name}:exhausted", 1, _DAY)
+    except RateLimitedError:
+        return  # said today
+    log.warning(f"{name}_budget_exhausted", extra={"scope": "global", "retry_after_seconds": seconds})
+
+
 class DailyBudget:
     """The limits of a paid call: the caller's calls of a minute, their calls of a day, then everyone's calls of a day,
     counted in this order, so that a call past the caller's own uses none of what is everyone's (DEC-011).
@@ -114,15 +124,8 @@ class DailyBudget:
         try:
             self._limiter.hit(f"{self._name}:global", self._global, _DAY)
         except RateLimitedError as refusal:
-            self._say_exhausted(refusal.retry_after_seconds)
+            say_exhausted(self._limiter, self._name, refusal.retry_after_seconds, self._log)
             raise BudgetExceededError(refusal.retry_after_seconds) from refusal
-
-    def _say_exhausted(self, seconds: int) -> None:
-        try:
-            self._limiter.hit(f"{self._name}:exhausted", 1, _DAY)
-        except RateLimitedError:
-            return  # said today
-        self._log.warning(f"{self._name}_budget_exhausted", extra={"scope": "global", "retry_after_seconds": seconds})
 
 
 def hit_write_limit(limiter: RateLimiter, external_user_id: str, per_minute: int) -> None:

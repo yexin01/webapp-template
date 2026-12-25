@@ -13,7 +13,7 @@ import threading
 from datetime import datetime
 from uuid import UUID
 
-from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.application.rate_limit import RateLimiter, say_exhausted
 from app.kernel.authorization import authorize
 from app.kernel.errors import (
     BudgetExceededError,
@@ -145,7 +145,7 @@ class OcrService:
             everyone_window = self._take(_EVERYONE, asked, self._per_day)
         except ScanLimitError as error:
             self._rate_limiter.settle(mine, mine_window, -asked)
-            self._say_exhausted(error.retry_after_seconds)
+            say_exhausted(self._rate_limiter, "ocr", error.retry_after_seconds, _log)
             raise
 
         def settle(delta: int) -> None:
@@ -167,11 +167,3 @@ class OcrService:
             return self._rate_limiter.take(bucket, pages, limit, _DAY)
         except RateLimitedError as exc:
             raise ScanLimitError(exc.retry_after_seconds) from exc
-
-    def _say_exhausted(self, seconds: int) -> None:
-        """One warning a day, on every instance together, however many readings the used-up day then refuses."""
-        try:
-            self._rate_limiter.hit("ocr:exhausted", 1, _DAY)
-        except RateLimitedError:
-            return  # said today
-        _log.warning("ocr_budget_exhausted", extra={"scope": "global", "retry_after_seconds": seconds})

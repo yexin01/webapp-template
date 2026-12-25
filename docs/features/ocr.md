@@ -117,6 +117,8 @@ files:
   apps/api/app/kernel/authorization.py
   apps/api/app/kernel/errors.py
   apps/api/app/kernel/events.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/tenancy.py
   apps/api/app/kernel/text.py
@@ -138,6 +140,7 @@ tests:
   apps/api/tests/unit/test_ocr_adapters.py
   apps/api/tests/unit/test_ocr_domain.py
   apps/api/tests/unit/test_ocr_service.py
+  apps/api/tests/unit/test_provider_http.py
 packages:
   httpx>=0.28,<0.29
   pytest>=9.1,<10
@@ -149,7 +152,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/ocr/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `ocr_mode` (`mock`, `sandbox`, `live`, `disabled`), `ocr_provider`, `ocr_api_key: SecretStr \| None`, `ocr_model`, the timeout and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, without a key in `sandbox` or `live`, with a key that is not printable ASCII without spaces (it goes into a header, and the error would quote it), and with a day that holds fewer pages than one file may |
+| `modules/ocr/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `key_problems`, `Reservation` | Your configuration with the same fields: `ocr_mode` (`mock`, `sandbox`, `live`, `disabled`), `ocr_provider`, `ocr_api_key: SecretStr \| None`, `ocr_model`, the timeout and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, without a key in `sandbox` or `live`, with a key that is not printable ASCII without spaces (it goes into a header, and the error would quote it), and with a day that holds fewer pages than one file may |
 | `modules/ocr/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `recognizer = MistralRecognizer(api_key=key, model="mistral-ocr-latest", timeout_seconds=120.0)` (or `MockRecognizer()`, or `None` for `disabled`), then `OcrService(recognizer, limiter, max_pages_per_file=50, max_concurrent_calls=2, pages_per_user_per_day=100, pages_global_per_day=1000)`. Call `recognizer.close()` at shutdown (the mock needs none) |
 | `modules/ocr/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, and a `GET` that answers `OcrService.usage(ctx)` |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError`, or every refusal is a `500`: [the index gives both](README.md#what-the-template-does-around-every-feature) |
