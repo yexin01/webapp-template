@@ -125,6 +125,52 @@ describe("addresses quoted in an event's text (OBS-02)", () => {
       { filename: "apps/web/src/lib/a.ts" },
     ]);
   });
+
+  const frameEvent = (...addresses: string[]) => ({
+    type: undefined,
+    exception: {
+      values: [{ type: "Error", stacktrace: { frames: addresses.map((filename) => ({ filename })) } }],
+    },
+  });
+  const frameAddresses = (scrubbed: ReturnType<typeof scrubEvent>) =>
+    scrubbed.exception?.values?.[0]?.stacktrace?.frames?.map((frame) => frame.filename);
+
+  it("tell a chunk from a page by the path, not by the query or the fragment", () => {
+    const scrubbed = scrubEvent(
+      frameEvent(
+        "https://app.example.com/page?next=/_next/x&token=CANARY1",
+        "https://app.example.com/page?q=CANARY2#/_next/static/a.js",
+        "app:///page#/_next/CANARY3",
+        `app:///orgs/${user}/_next?q=CANARY4`,
+      ),
+    );
+    expect(frameAddresses(scrubbed)).toEqual([
+      "https://app.example.com/page",
+      "https://app.example.com/page",
+      "app:///page",
+      "app:///orgs/{id}/_next",
+    ]);
+  });
+
+  // The SDK lists a chunk's address a second time, beside its debug ID, and matches a frame to it by that address.
+  it("redact a secret in a chunk's query, in its frame and its debug image alike", () => {
+    const chunk = "app:///_next/static/chunks/a.js?dpl=dpl_1";
+    const secretive = `${chunk}&x-vercel-protection-bypass=CANARY1#access_token=CANARY2`;
+    const scrubbed = scrubEvent({
+      ...frameEvent(secretive, chunk),
+      debug_meta: {
+        images: [
+          { type: "sourcemap" as const, code_file: secretive, debug_id: "d1" },
+          { type: "sourcemap" as const, code_file: chunk, debug_id: "d2" },
+        ],
+      },
+    });
+    const files = scrubbed.debug_meta?.images?.map((image) => image.code_file);
+    expect(JSON.stringify(scrubbed)).not.toContain("CANARY");
+    expect(files).toEqual(frameAddresses(scrubbed));
+    expect(files?.[0]).toContain(`${chunk}&x-vercel-protection-bypass=`);
+    expect(files?.[1]).toBe(chunk);
+  });
 });
 
 describe("scrubber cost on long strings (OBS-06)", () => {

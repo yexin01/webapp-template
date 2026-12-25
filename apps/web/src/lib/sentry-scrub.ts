@@ -34,14 +34,15 @@ function scrubRecord(value: unknown): Record<string, unknown> {
 }
 
 /**
- * A frame of an inline script names the page's own address, query included, so it is cut as the request's URL is.
- * A chunk's address is left as it is: its source map is found by it.
+ * A frame's address, or the same address in the event's list of debug images. An inline script's names the page
+ * itself, so it is cut as the request's URL is. A chunk's keeps its path and query, by which its source map is found,
+ * with any secret in the query redacted.
  */
-function scrubFrame(frame: { filename?: string; abs_path?: string }): void {
-  for (const key of ["filename", "abs_path"] as const) {
-    const url = frame[key];
-    if (url && /^(?:https?|app):\/\//.test(url) && !url.includes("/_next/")) frame[key] = stripQuery(url);
-  }
+function scrubAddress(address: string): string {
+  if (!/^(?:https?|app):\/\//.test(address)) return address;
+  // The path alone tells the two apart: "/_next/" in a page's query or fragment does not make it a chunk.
+  const path = stripQuery(address);
+  return path.includes("/_next/") ? path + redactText(address.slice(path.length)) : stripPathIds(path);
 }
 
 /** Breadcrumb data fields that hold URLs: fetch/XHR `url`, navigation `from` and `to`. */
@@ -109,7 +110,14 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
   }
   for (const exception of event.exception?.values ?? []) {
     if (exception.value) exception.value = scrubText(exception.value);
-    for (const frame of exception.stacktrace?.frames ?? []) scrubFrame(frame);
+    for (const frame of exception.stacktrace?.frames ?? []) {
+      if (frame.filename) frame.filename = scrubAddress(frame.filename);
+      if (frame.abs_path) frame.abs_path = scrubAddress(frame.abs_path);
+    }
+  }
+  // The SDK lists each chunk's address again, beside its debug ID, and matches a frame to it by that address.
+  for (const image of event.debug_meta?.images ?? []) {
+    if (image.code_file) image.code_file = scrubAddress(image.code_file);
   }
   if (event.message) event.message = scrubText(event.message);
   if (event.transaction) event.transaction = scrubText(event.transaction);
