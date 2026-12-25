@@ -160,6 +160,15 @@ class TestWhatIsCounted:
             service.generate(CALLER, HELLO)
         assert store.usages == [Usage(estimated_tokens(30))]
 
+    def test_a_whole_call_that_fails_in_no_foreseen_way_counts_what_was_sent(self) -> None:
+        """LLM-15: as a stream does. An answer this code cannot read is one the provider ran and bills; the failure is
+        raised as it is, so that the log says where it came from."""
+        store = MemoryStore()
+        model = ScriptedChatModel(KeyError("candidates"))
+        with pytest.raises(KeyError):
+            LanguageModelService(model, usage=meter(store), monotonic=still).generate(CALLER, HELLO)
+        assert store.usages == [Usage(estimated_tokens(30))]
+
     @pytest.mark.parametrize("refusal", [DependencyUnavailableError(), ProviderRejectedError(), ContextTooLongError()])
     def test_a_call_the_provider_never_ran_costs_nothing(self, refusal: Exception) -> None:
         store = MemoryStore()
@@ -804,6 +813,12 @@ class TestEmbeddingCalls:
         store = MemoryStore()
         with pytest.raises(UnansweredError):
             EmbeddingService(Vectors(UnansweredError()), usage=meter(store)).embed_query(CALLER, "x" * 30)
+        assert store.usages == [Usage(estimated_tokens(30))]
+
+    def test_a_batch_that_fails_in_no_foreseen_way_counts_what_was_sent(self) -> None:
+        store = MemoryStore()
+        with pytest.raises(KeyError):
+            EmbeddingService(Vectors(KeyError("data")), usage=meter(store)).embed_query(CALLER, "x" * 30)
         assert store.usages == [Usage(estimated_tokens(30))]
 
     def test_a_model_that_counts_nothing_is_counted_by_the_characters(self) -> None:

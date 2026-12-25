@@ -111,6 +111,11 @@ class LanguageModelService:
             except UnansweredError as error:
                 count(None, 0, error.usage)
                 raise
+            except DomainError:
+                raise  # a refusal by name: the provider did not run the request, or it was never sent
+            except Exception:  # anything else: an answer may have been run and billed, as when a stream fails so
+                count(None, 0, Usage())
+                raise
             count(result, 0, Usage())
             return result
         finally:
