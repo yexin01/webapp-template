@@ -84,7 +84,10 @@ def test_a_built_application_asks_the_kinds_in_the_order_its_modules_were_compos
     container = build_container(make_settings())
     try:
         assert [declared.kind for declared in container.app_search.sources.all()] == [
+            "files",  # pack:files
             "projects",
+            "documents",  # pack:rag
+            "conversations",  # pack:assistant
         ]
     finally:
         container.close()

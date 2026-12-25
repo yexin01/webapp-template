@@ -11,6 +11,7 @@ from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import NotFoundError
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Clock, Transactions
+from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.assistant.domain import ASSISTANT_USE, Capabilities, Conversation, StoredMessage, as_shown
 from app.modules.assistant.ports import ConversationRepository
@@ -31,6 +32,20 @@ class ConversationService:
         with self.tx.as_tenant(ctx) as t:
             return t.repo.list(ctx, bounded_limit(limit), after)
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The caller's own conversations whose title holds every word of ``query``, the best first (FIND-02,
+        FIND-04)."""
+        authorize(ctx, ASSISTANT_USE)
+        with self.tx.as_tenant(ctx) as t:
+            return t.repo.search_titles(ctx, query, bounded_limit(limit))
+
+    def search_source(self) -> SearchSource:
+        """How the search finds conversations by their title (FIND-01). No page opens one conversation by its
+        address: a hit opens the page that lists them."""
+        return SearchSource("conversations", "Conversations", ASSISTANT_USE, self.search_titles, "/assistant")
+
+    # pack:app-search:end
     def create(self, ctx: TenantContext) -> Conversation:
         authorize(ctx, ASSISTANT_USE)
         with self.tx.as_tenant(ctx) as t:

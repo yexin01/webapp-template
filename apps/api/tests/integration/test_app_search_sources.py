@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.modules.files.adapters.repository import PgFileRepository  # pack:files
 from app.modules.projects.adapters import PgProjectRepository
 from tests.conftest import Harness
 from tests.search_source_rules import (
@@ -16,6 +17,7 @@ from tests.search_source_rules import (
     assert_found_only_in_its_context,
     assert_matches_titles_the_one_way,
     assert_not_found_after_leaving,
+    assert_read_with_the_permission_of_the_list,
     assert_reads_as_the_caller_read_only_within_two_seconds,
     assert_the_best_hits_come_first,
 )
@@ -39,15 +41,47 @@ def remove_project(harness: Harness, user: str, org: str | None, project_id: str
     assert harness.client.delete(f"{_projects(org)}/{project_id}", headers=harness.login(deleter)).status_code == 204
 
 
+# pack:files:start
+def _files(org: str | None) -> str:
+    return "/api/v1/files" if org is None else f"/api/v1/orgs/{org}/files"
+
+
+def add_file(harness: Harness, user: str, org: str | None, title: str) -> str:
+    # A declared upload is a file of the list already, before its bytes arrive.
+    declared = harness.client.post(
+        _files(org), json={"name": title, "media_type": "text/plain", "size_bytes": 12}, headers=harness.login(user)
+    )
+    assert declared.status_code == 201, declared.text
+    return str(declared.json()["file"]["id"])
+
+
+def remove_file(harness: Harness, user: str, org: str | None, file_id: str) -> None:
+    # A member deletes what they uploaded themselves.
+    assert harness.client.delete(f"{_files(org)}/{file_id}", headers=harness.login(user)).status_code == 204
+
+
+# pack:files:end
 SOURCES = [
     Rows(
         kind="projects",
         page="/dashboard",
+        listed="GET /api/v1/projects",
         table="app.projects",
         add=add_project,
         remove=remove_project,
         repository=PgProjectRepository,
-    )
+    ),
+    # pack:files:start
+    Rows(
+        kind="files",
+        page="/files",
+        listed="GET /api/v1/files",
+        table="app.files",
+        add=add_file,
+        remove=remove_file,
+        repository=PgFileRepository,
+    ),
+    # pack:files:end
 ]
 
 
@@ -59,6 +93,11 @@ def rows(request: pytest.FixtureRequest) -> Rows:
 def test_a_row_is_found_only_in_the_context_it_belongs_to(harness: Harness, rows: Rows) -> None:
     """FIND-02, T-32: not another user's, and not another organization's of the same user."""
     assert_found_only_in_its_context(harness, rows)
+
+
+def test_a_kind_is_read_with_the_permission_of_its_list(harness: Harness, rows: Rows) -> None:
+    """FIND-01, FIND-02: a caller who may not list a kind has no group of it."""
+    assert_read_with_the_permission_of_the_list(harness, rows)
 
 
 def test_a_row_of_an_organization_the_user_left_is_not_found(harness: Harness, rows: Rows) -> None:

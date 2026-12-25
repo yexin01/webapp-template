@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 
 from app.kernel.infrastructure.tenant_sql import KEYSET_ORDER, keyset_filter
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found, title_match  # pack:app-search
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.assistant.domain import (
     Call,
@@ -117,6 +118,20 @@ class PgConversationRepository:
         )
         return [_conversation(row) for row in rows]
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The caller's own conversations whose title holds every word of ``query``: the list's predicate, with
+        the kernel's match and order (FIND-02, FIND-04)."""
+        mine, params = _mine(ctx)
+        match = title_match(query, "title", newest="updated_at")
+        rows = self._all(
+            "SELECT id, title, updated_at FROM app.assistant_conversations "  # noqa: S608 - fragments are constants; values are bound parameters
+            f"WHERE {mine} AND {match.where} ORDER BY {match.order_by} LIMIT %s",
+            (*params, *match.where_params, *match.order_params, limit),
+        )
+        return tuple(Found(id=row["id"], title=row["title"], updated_at=row["updated_at"]) for row in rows)
+
+    # pack:app-search:end
     def get(self, ctx: TenantContext, conversation_id: UUID) -> Conversation | None:
         return self._conversation_row(ctx, conversation_id, "")
 

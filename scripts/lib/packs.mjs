@@ -530,6 +530,9 @@ export const PACKS = [
       "apps/api/tests/unit/test_search_sources.py",
       "apps/api/tests/integration/test_search_sources_pg.py",
       "apps/api/tests/*/test_app_search_*.py",
+      // The sources the rag and assistant packs declare; each goes with its pack too.
+      "apps/api/tests/integration/test_rag_app_search.py",
+      "apps/api/tests/integration/test_assistant_app_search.py",
     ],
     // The pack's own names, in any spelling. Never "search" or "find" alone, which every second file uses, and never
     // the web search's permission (`websearch:run`, `WEBSEARCH_RUN`).

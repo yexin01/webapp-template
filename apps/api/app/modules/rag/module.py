@@ -118,5 +118,6 @@ def build_rag(
             ),
         ],
         # pack:outgoing-webhooks:end
+        search_sources=[service.search_source()],  # pack:app-search
     )
     return RagModule(service, contribution)

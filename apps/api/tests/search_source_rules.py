@@ -21,6 +21,8 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.bootstrap import declarations
+from app.kernel.authorization import is_allowed
 from app.kernel.search_sources import SearchSource
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.identity.domain import ExternalMembership
@@ -40,12 +42,14 @@ class Rows:
     ``add(harness, user, org, title)`` creates a row titled ``title`` for ``user``, personal or in the Clerk
     organization ``org``, and returns its id. ``remove(harness, user, org, id)`` deletes it. ``repository(conn)`` is
     the module's repository on a connection (its ``search_titles`` is what the source runs). ``table`` is the table
-    it reads. ``page`` is the path of a hit, with ``{id}`` where the page opens one row. ``private`` says that a
-    row is its user's alone, in an organization too (a conversation), and not the organization's.
+    it reads. ``page`` is the path of a hit, with ``{id}`` where the page opens one row. ``listed`` is the route of
+    the module's list in the personal context, as ``GET /api/v1/projects``. ``private`` says that a row is its
+    user's alone, in an organization too (a conversation), and not the organization's.
     """
 
     kind: str
     page: str
+    listed: str
     table: str
     add: Callable[[Harness, str, str | None, str], str]
     remove: Callable[[Harness, str, str | None, str], None]
@@ -125,6 +129,34 @@ def assert_found_only_in_its_context(harness: Harness, rows: Rows) -> None:
     assert set(hit) == {"id", "title", "snippet", "path", "updated_at"}
 
 
+def assert_read_with_the_permission_of_the_list(harness: Harness, rows: Rows) -> None:
+    """FIND-01, FIND-02: the permission that reads the rows of a kind is the one the module's list declares, in the
+    personal context and in an organization, so a search finds a kind for exactly the callers who may list it. A
+    caller whose role lacks it gets no group of that kind, rather than an empty one."""
+    people(harness)
+    declared = dict(declarations(harness.container.contributions()))
+    source = source_of(harness, rows.kind)
+    in_organization = rows.listed.replace("/api/v1/", "/api/v1/orgs/{org_id}/", 1)
+    assert source.permission is declared[rows.listed]
+    assert source.permission is declared[in_organization]
+
+    for user, org in ((ALICE, None), (ALICE, ACME), (BOB, ACME), (ALICE, GLOBEX)):
+        ctx = harness.context(user, org)
+        answer = harness.client.post(path_of(org), json={"query": QUERY}, headers=harness.login(user))
+        assert answer.status_code == 200, answer.text
+        answered = rows.kind in [group["kind"] for group in answer.json()["groups"]]
+        assert answered == is_allowed(ctx, source.permission), (user, org)
+        listing = harness.client.get(
+            _route_path(in_organization if org else rows.listed, org), headers=harness.login(user)
+        )
+        assert (listing.status_code == 200) == answered, (user, org)
+
+
+def _route_path(route: str, org: str | None) -> str:
+    """The path of ``GET /api/v1/orgs/{org_id}/things`` for ``org``."""
+    return route.split(" ", 1)[1].replace("{org_id}", org or "")
+
+
 def assert_not_found_after_leaving(harness: Harness, rows: Rows) -> None:
     """FIND-02, TEN-05: a member removed between two keystrokes. The context a request still holds finds nothing
     more (the table's policy asks the membership at every statement), and the next request gets no context."""
@@ -173,6 +205,9 @@ def assert_each_guard_holds_alone(harness: Harness, rows: Rows) -> None:
     rows.add(harness, ALICE, GLOBEX, "Blue plan of Globex")
     alice, bob = harness.context(ALICE), harness.context(BOB)
     in_acme, in_globex = harness.context(ALICE, ACME), harness.context(ALICE, GLOBEX)
+    bob_in_acme = harness.context(BOB, ACME)
+    # What Alice added in Acme, to another member of Acme: the organization's row, unless a row is its user's alone.
+    to_a_colleague = [] if rows.private else ["Blue plan of Acme"]
 
     def found(conn: psycopg.Connection[Any], asked: TenantContext) -> list[str]:
         return sorted(row.title for row in rows.repository(conn).search_titles(asked, QUERY, 20))
@@ -195,12 +230,14 @@ def assert_each_guard_holds_alone(harness: Harness, rows: Rows) -> None:
     assert in_session(in_acme, alice) == []
     assert in_session(in_acme, in_globex) == []
     assert in_session(in_globex, in_acme) == []
+    assert in_session(bob_in_acme, in_acme) == to_a_colleague
     # The predicate alone: no policy filters the administrator.
     with psycopg.connect(harness.database_url, autocommit=True) as administrator:
         assert found(administrator, alice) == ["Blue plan of Alice"]
         assert found(administrator, bob) == ["Blue plan of Bob"]
         assert found(administrator, in_acme) == ["Blue plan of Acme"]
         assert found(administrator, in_globex) == ["Blue plan of Globex"]
+        assert found(administrator, bob_in_acme) == to_a_colleague
 
 
 def assert_matches_titles_the_one_way(harness: Harness, rows: Rows) -> None:

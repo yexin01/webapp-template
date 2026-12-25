@@ -59,4 +59,5 @@ def build_assistant(
         kernel.idempotent_creates,
     )
     contribution = Contribution(routers=routers, model_tools=own, closers=[under_way.stop_all])
+    contribution.search_sources.append(conversations.search_source())  # pack:app-search
     return AssistantModule(conversations, runs, contribution)
