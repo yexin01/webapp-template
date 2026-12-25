@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from app.modules.billing.domain import SubscriptionSnapshot, SubscriptionStatus
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_billing import (
+    FUTURE,
     customer_of,
     event_payload,
     make_pro,
@@ -111,6 +113,28 @@ def test_a_second_event_for_the_same_user_ends_nothing_twice(make_harness: Make)
     delete_user(h, msg_id="msg_second")  # a different event for the same deletion
     assert len(events(h)) == 2
     assert len(h.billing.cancellations) == 1  # the second found the subscription already scheduled to end
+
+
+@pytest.mark.parametrize(
+    ("cancel_at", "ended_by_us"),
+    [
+        (FUTURE + timedelta(days=365), True),  # a date set in the Dashboard or by a subscription schedule
+        (FUTURE, False),  # what the portal's own cancel sets under Stripe's flexible billing mode
+        (FUTURE - timedelta(days=10), False),
+    ],
+)
+def test_a_cancel_date_after_the_paid_period_is_not_an_ending(
+    make_harness: Make, cancel_at: datetime, ended_by_us: bool
+) -> None:
+    """A subscription that renews before its cancel date charges a user who no longer exists (BILL-16)."""
+    h = world(make_harness)
+    customer = make_pro(h, "user_a")
+    h.billing.set_subscriptions(customer, [snapshot(customer, SubscriptionStatus.ACTIVE, cancel_at=cancel_at)])
+
+    assert delete_user(h).json()["status"] == "processed"
+
+    assert h.billing.cancellations == ([f"sub_{customer[4:]}"] if ended_by_us else [])
+    assert events(h)[0][1:] == ("processed", 1)
 
 
 def test_a_user_without_a_customer_costs_no_stripe_call(make_harness: Make) -> None:

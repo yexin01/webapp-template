@@ -439,7 +439,7 @@ It does not keep order, sign with an asymmetric key (`v1a`), let customers set h
 
 ## Evidence
 
-`mocked` and `local`: the delivery against real HTTPS servers on the loopback address, with a certificate authority made for the run; the rules, the tables and their row-level security against local PostgreSQL; the receivers of this page against the signer; the page with its test tools and axe. **No request has gone to anybody's endpoint** (`NOT RUN`), and no receiver library of the specification has been run against it (`NOT RUN`); what is taken from the specification (read on 2026-12-22) is in `domain.py` and [limitations](../limitations.md).
+`mocked` and `local`: the delivery against real HTTPS servers on the loopback address, with a certificate authority made for the run; the rules, the tables and their row-level security against local PostgreSQL; the receivers of this page against the signer; the page with its test tools and axe. **No request has gone to anybody's endpoint** (`NOT RUN`), and no check runs a receiver library of the specification against it (`NOT RUN`). Once, on 2026-12-25, by hand: a request sent to the loopback server was read off the wire and given to the specification's Python reference library, which accepted it with the current and with the previous secret and refused it with another secret and with one more byte of body (`local`; the script is not in the repository); what is taken from the specification (read on 2026-12-22) is in `domain.py` and [limitations](../limitations.md).
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/unit/test_outgoing_webhooks_*.py \

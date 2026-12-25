@@ -124,6 +124,21 @@ def make_pro(h: Harness, external_user_id: str, status: SubscriptionStatus = Sub
     return customer
 
 
+def test_a_module_of_your_own_can_gate_a_feature_on_pro(harness: Harness) -> None:
+    """Another module reaches billing only through its ``api`` (BILL-21)."""
+    from app.modules.billing.api import BillingService
+
+    billing: BillingService = harness.container.billing.service
+    free = personal(user_id_of(harness, harness.login("user_free")))
+    with pytest.raises(EntitlementRequiredError):
+        billing.require_feature(free, PRO_INSIGHT)
+    make_pro(harness, "user_pro")
+    pro = personal(user_id_of(harness, harness.login("user_pro")))
+    billing.require_feature(pro, PRO_INSIGHT)
+    with pytest.raises(EntitlementRequiredError):  # a name that PRO_FEATURES does not list is refused, for Pro too
+        billing.require_feature(pro, "a_feature_nobody_listed")
+
+
 # -- Checkout -----------------------------------------------------------------
 
 
@@ -657,6 +672,27 @@ def test_saving_the_session_the_row_already_holds_replaces_nothing(harness: Harn
         assert t.repo.save_open_checkout(user, held) is None, "a repeat of the save was reported as a replacement"
         other = OpenCheckout("cs_other", "key-other-12345", None)
         assert t.repo.save_open_checkout(user, other) == held.stripe_session_id  # a different one replaces it
+
+
+def test_a_session_is_remembered_when_the_row_it_met_is_removed_in_between(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One tab closes the old session just as another saves a new one. Forgotten, the new one would stay payable."""
+    headers = harness.login("user_a")
+    start_checkout(harness, headers)
+    user = user_id_of(harness, headers)
+    newer = OpenCheckout("cs_newer", "key-newer-12345", None)
+    original = PgBillingRepository._one
+
+    def removed_meanwhile(self: PgBillingRepository, sql: str, params: Any) -> Any:
+        if "FOR UPDATE" in sql:
+            superuser_query(harness.database_url, "DELETE FROM app.billing_checkout_sessions")
+        return original(self, sql, params)
+
+    monkeypatch.setattr(PgBillingRepository, "_one", removed_meanwhile)
+    with harness.container.kernel.transactions(PgBillingRepository).as_tenant(personal(user)) as t:
+        assert t.repo.save_open_checkout(user, newer) is None
+        assert t.repo.get_open_checkout(user) == newer
 
 
 # -- Re-reading Stripe on request ---------------------------------------------
@@ -2035,6 +2071,97 @@ def test_a_batch_of_one_is_not_taken_by_an_unresolvable_flag(harness: Harness) -
         harness.clock.advance(seconds=1)  # each run comes after the links and checks before it
         harness.container.billing.service.reconcile_job(apply=True, batch_size=1)
     assert set(customers) <= set(checked)
+
+
+def _unanswered(h: Harness, customers: set[str]) -> list[str]:
+    """Stripe answers nothing for ``customers``. Returns every customer it was asked about, in order."""
+    checked: list[str] = []
+    original = InMemoryBillingProvider.list_customer_subscriptions
+
+    def listing(self: InMemoryBillingProvider, customer_id: str) -> list[SubscriptionSnapshot]:
+        checked.append(customer_id)
+        if customer_id in customers:
+            raise DependencyUnavailableError("Billing is temporarily unavailable.")
+        return original(self, customer_id)
+
+    h.billing.list_customer_subscriptions = listing.__get__(h.billing)  # type: ignore[method-assign]
+    return checked
+
+
+def _rotation(h: Harness) -> list[str]:
+    rows = superuser_query(
+        h.database_url,
+        "SELECT stripe_customer_id FROM app.billing_customers ORDER BY reconciled_at NULLS FIRST, user_id",
+    )
+    return [str(row[0]) for row in rows]
+
+
+@pytest.mark.parametrize("apply", [True, False])
+def test_one_customer_stripe_cannot_answer_for_does_not_keep_the_others_unchecked(
+    harness: Harness, apply: bool
+) -> None:
+    """Unrecorded, it would head every scheduled batch and end every run before anyone else was read."""
+    for i in range(3):
+        make_pro(harness, f"user_{i}")
+    service = harness.container.billing.service
+    harness.clock.advance(seconds=1)
+    broken, *others = _rotation(harness)
+    checked = _unanswered(harness, {broken})
+
+    with pytest.raises(DependencyUnavailableError):  # the run still fails, after it has done what it could
+        service.reconcile_job(apply=apply, batch_size=10)
+
+    assert checked == [broken, *others]
+    recorded = superuser_query(
+        harness.database_url,
+        "SELECT count(*) FROM app.billing_customers WHERE reconciled_at = %s",
+        (harness.clock.now(),),
+    )
+    assert recorded[0][0] == 3  # the broken one too: the next run starts elsewhere
+
+
+def test_a_flagged_customer_stripe_cannot_answer_for_does_not_end_the_rotation(harness: Harness) -> None:
+    """Flagged customers are read first, and stay flagged until a read succeeds."""
+    customers = [make_pro(harness, f"user_{i}") for i in range(2)]
+    broken = customers[0]
+    harness.billing.fail_with = lambda: InvalidRequestError("rejected")
+    assert send_webhook(harness, event_payload(broken)).json()["status"] == "needs_reconciliation"
+    harness.billing.fail_with = None
+    checked = _unanswered(harness, {broken})
+
+    with pytest.raises(DependencyUnavailableError):
+        harness.container.billing.service.reconcile_job(apply=True, batch_size=4)
+
+    assert set(checked) == set(customers)
+
+
+def test_an_outage_ends_the_run_after_three_customers(harness: Harness) -> None:
+    customers = {make_pro(harness, f"user_{i}") for i in range(5)}
+    checked = _unanswered(harness, customers)
+
+    with pytest.raises(DependencyUnavailableError):
+        harness.container.billing.service.reconcile_job(apply=True, batch_size=10)
+
+    assert len(checked) == 3
+
+
+def test_cli_reconcile_names_the_customers_stripe_did_not_answer_for(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import argparse
+
+    import app.bootstrap
+    from app import cli
+
+    customers = [make_pro(harness, f"user_{i}") for i in range(2)]
+    _unanswered(harness, {customers[0]})
+    monkeypatch.setattr(app.bootstrap, "bootstrap", lambda: harness.container)
+    monkeypatch.setattr(harness.container, "close", lambda: None)
+
+    assert cli.cmd_reconcile(argparse.Namespace(user=None, apply=True)) == 1
+
+    report = json.loads(capsys.readouterr().out)
+    assert (report["unavailable_customers"], report["customers_checked"]) == ([customers[0]], 2)
 
 
 def test_reconcile_job_stops_starting_checks_when_its_time_budget_is_spent(harness: Harness) -> None:

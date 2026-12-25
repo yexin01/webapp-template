@@ -86,20 +86,25 @@ class PgBillingRepository:
 
     def save_open_checkout(self, user_id: UUID, checkout: OpenCheckout) -> str | None:
         values = (user_id, checkout.stripe_session_id, checkout.idempotency_key, checkout.expires_at)
-        inserted = self._exec(
-            """
-            INSERT INTO app.billing_checkout_sessions (user_id, stripe_session_id, idempotency_key, expires_at)
-            VALUES (%s, %s, %s, %s) ON CONFLICT (user_id) DO NOTHING
-            """,
-            values,
-        )
-        if inserted:
-            return None
-        # A row exists, saved by an earlier request or by one that committed just now. Locked while it is
-        # replaced, so two requests saving at once each learn what the other one replaced.
-        previous = self._one(
-            "SELECT stripe_session_id FROM app.billing_checkout_sessions WHERE user_id = %s FOR UPDATE", (user_id,)
-        )
+        while True:
+            inserted = self._exec(
+                """
+                INSERT INTO app.billing_checkout_sessions (user_id, stripe_session_id, idempotency_key, expires_at)
+                VALUES (%s, %s, %s, %s) ON CONFLICT (user_id) DO NOTHING
+                """,
+                values,
+            )
+            if inserted:
+                return None
+            # A row exists, saved by an earlier request or by one that committed just now. Locked while it is
+            # replaced, so two requests saving at once each learn what the other one replaced.
+            previous = self._one(
+                "SELECT stripe_session_id FROM app.billing_checkout_sessions WHERE user_id = %s FOR UPDATE", (user_id,)
+            )
+            # None: it was closed and removed in between. Insert again, or this session would be forgotten and
+            # stay payable beside the next one.
+            if previous is not None:
+                break
         self._exec(
             """
             UPDATE app.billing_checkout_sessions
@@ -108,7 +113,7 @@ class PgBillingRepository:
             """,
             (checkout.stripe_session_id, checkout.idempotency_key, checkout.expires_at, user_id),
         )
-        replaced = previous["stripe_session_id"] if previous else None
+        replaced = previous["stripe_session_id"]
         return None if replaced == checkout.stripe_session_id else replaced
 
     def delete_open_checkout(self, user_id: UUID, stripe_session_id: str) -> None:

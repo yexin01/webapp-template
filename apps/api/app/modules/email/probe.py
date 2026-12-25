@@ -10,8 +10,15 @@ from __future__ import annotations
 import uuid
 
 from app.kernel.diagnostics import IntegrationInfo, Outcome, Verdict
+from app.kernel.errors import DomainError
 from app.kernel.tenancy import TenantContext
-from app.modules.email.domain import RESEND_TEST_DOMAIN, TEST_RECIPIENT, VERIFIED, EmailMessage
+from app.modules.email.domain import (
+    PARTLY_VERIFIED,
+    RESEND_TEST_DOMAIN,
+    TEST_RECIPIENT,
+    VERIFIED,
+    EmailMessage,
+)
 from app.modules.email.service import EmailService
 
 _NOT_SENT = "No email was sent: `pnpm check:setup --send-test-events` sends one to " + TEST_RECIPIENT + "."
@@ -38,27 +45,42 @@ class EmailProbe:
                 "in Resend, then set EMAIL_FROM to an address on it.",
                 "testing_domain",
             )
+        listed = report.find(domain)
         if report.sending_only_key:
             found = "Resend accepted the API key, which may only send, so the domain of EMAIL_FROM was not read."
-        else:
-            listed = report.find(domain)
-            if listed is None:
-                return Verdict(
-                    Outcome.FAILED,
-                    f"Resend lists no domain {domain} in this account: add it under Domains and verify it, or set "
-                    "EMAIL_FROM to an address on a verified domain.",
-                    "domain_missing",
-                )
-            if listed.status != VERIFIED:
-                return Verdict(
-                    Outcome.FAILED,
-                    f"Resend reports the domain {domain} as {listed.status.replace('_', ' ')}: add the DNS records "
-                    "it lists under Domains, then verify the domain.",
-                    "domain_not_verified",
-                )
-            if listed.sending is False:
-                return Verdict(Outcome.FAILED, f"Sending is turned off for {domain} in Resend.", "sending_disabled")
+        elif listed is None and report.truncated:
+            found = (
+                "Resend accepted the API key. The account has more domains than the check reads, so the state of "
+                f"{domain} was not read."
+            )
+        elif listed is None:
+            return Verdict(
+                Outcome.FAILED,
+                f"Resend lists no domain {domain} in this account: add it under Domains and verify it, or set "
+                "EMAIL_FROM to an address on a verified domain.",
+                "domain_missing",
+            )
+        elif listed.sending is False:
+            return Verdict(Outcome.FAILED, f"Sending is turned off for {domain} in Resend.", "sending_disabled")
+        elif listed.status == VERIFIED:
             found = f"Resend accepted the API key, and {domain} is verified for sending."
+        elif listed.status in PARTLY_VERIFIED and self._send_test_email:
+            found = (
+                f"Resend accepted the API key and reports {domain} as {listed.status.replace('_', ' ')}, which does "
+                "not say whether sending is verified, so the test email decides."
+            )
+        else:
+            asks = (
+                " `pnpm check:setup --send-test-events` sends a test email that tells whether Resend takes it as it is."
+                if listed.status in PARTLY_VERIFIED
+                else ""
+            )
+            return Verdict(
+                Outcome.FAILED,
+                f"Resend reports the domain {domain} as {listed.status.replace('_', ' ')}: add the DNS records "
+                f"it lists under Domains, then verify the domain.{asks}",
+                "domain_not_verified",
+            )
         if not self._send_test_email:
             return Verdict(Outcome.PASSED, f"{found} {_NOT_SENT}")
         message = EmailMessage(
@@ -67,7 +89,16 @@ class EmailProbe:
             text="A test email from the /integrations check. Resend's test inbox receives it; nobody reads it.",
             tags=(("source", "integration_check"),),
         )
-        email_id = self._email.send(message, idempotency_key=f"integration-check-{uuid.uuid4()}")
+        try:
+            email_id = self._email.send(message, idempotency_key=f"integration-check-{uuid.uuid4()}")
+        except DomainError as exc:
+            if listed is None or listed.status not in PARTLY_VERIFIED:
+                raise
+            return Verdict(
+                Outcome.FAILED,
+                f"Resend reports the domain {domain} as {listed.status.replace('_', ' ')}. {exc.public_message}",
+                exc.code.lower(),
+            )
         return Verdict(
             Outcome.PASSED,
             f"{found} Resend accepted a test email to {TEST_RECIPIENT}: find it under Emails in the Resend dashboard.",

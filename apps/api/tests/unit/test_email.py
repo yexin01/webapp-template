@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -59,6 +60,8 @@ SENDERS = [
     ("no reply@example.com", None),
     ('"Ex" <noreply@example.com>', None),  # quotes are refused rather than half-understood
     ("Example <noreply@example.com>\r\nBcc: x@evil.example", None),  # header injection
+    ("Exam\x07ple <noreply@example.com>", None),  # a control character in the name
+    ("no\x00reply@example.com", None),  # and in the address
     ("", None),  # blank
     ("  \t", None),
 ]
@@ -97,6 +100,17 @@ def test_the_settings_accept_exactly_the_senders_the_runtime_parses(sender: str,
         ({"text": " "}, "the plain-text part is empty"),
         ({"tags": (("source", "a b"),)}, "a tag's name and value"),
         ({"tags": (("", "x"),)}, "a tag's name and value"),
+        ({"tags": tuple((f"n{i}", "v") for i in range(76))}, "at most 75 tags"),
+        # A control character or a line separator in a header, or half a character, which UTF-8 cannot carry.
+        ({"subject": "Hi\x00"}, "the subject is one line"),
+        ({"subject": "Hi\x0b"}, "the subject is one line"),
+        ({"subject": "Hi\u2028Bcc"}, "the subject is one line"),
+        ({"subject": "Hi \ud800"}, "not valid Unicode"),
+        ({"text": "Hi \udfff"}, "not valid Unicode"),
+        ({"html": "<p>\ud800</p>"}, "not valid Unicode"),
+        ({"to": ("a\x00b@example.org",)}, "a recipient is not an email address"),
+        ({"to": ("a\ud800@example.org",)}, "a recipient is not an email address"),
+        ({"reply_to": "a\x07@example.org"}, "the reply-to address is not an email address"),
     ],
 )
 def test_a_message_resend_would_refuse_is_refused_first(change: dict[str, Any], problem: str) -> None:
@@ -107,9 +121,24 @@ def test_a_message_resend_would_refuse_is_refused_first(change: dict[str, Any], 
 
 def test_a_sendable_message_has_no_problems_and_keys_are_bounded() -> None:
     assert message_problems(_replace(MESSAGE, tags=(("source", "signup_2"),), reply_to="help@example.com"), "k") == []
+    assert message_problems(_replace(MESSAGE, subject="Héllo \U0001f44b", text="a\n\tb"), "k") == []
+    assert message_problems(_replace(MESSAGE, tags=tuple((f"n{i}", "v") for i in range(75))), "k") == []
     assert message_problems(MESSAGE, "") != []
     assert message_problems(MESSAGE, "k" * 257) != []
     assert message_problems(MESSAGE, "k" * 256) == []
+    assert message_problems(MESSAGE, "welcome user/42:a.b_c") == []
+
+
+@pytest.mark.parametrize(
+    "key", ["welcome:é", "k\r\nX-Injected: 1", "a\x00b", " leading", "trailing ", "\t", "caf\ud800"]
+)
+def test_a_key_an_http_header_cannot_carry_is_refused_before_the_provider_is_called(key: str) -> None:
+    """The key travels in the Idempotency-Key header: httpx cannot encode a character beyond ASCII (a 500), and the
+    transport refuses a control character or an edge space as a network failure (a retry, then "unavailable")."""
+    sender = RecordingSender()
+    with pytest.raises(InvalidRequestError, match="the idempotency key is"):
+        service(sender).send(MESSAGE, idempotency_key=key)
+    assert sender.sent == []
 
 
 def test_the_sandbox_allows_only_resends_test_inboxes_and_the_listed_recipients() -> None:
@@ -309,6 +338,24 @@ def test_the_mock_sender_keeps_one_email_per_key_and_logs_no_address(caplog: pyt
     assert len(mock.sent) == 1
     assert "ada@example.org" not in caplog.text
     assert "Welcome" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("sender", "message"),
+    [
+        (FROM, _replace(MESSAGE, text="Another text")),
+        (FROM, _replace(MESSAGE, to=("grace@example.org",))),
+        ("Other <other@example.com>", MESSAGE),
+    ],
+)
+def test_the_mock_refuses_a_key_reused_for_a_different_email_as_resend_does(sender: str, message: EmailMessage) -> None:
+    """Resend answers 409 invalid_idempotent_request: a handler that reuses a key must fail here too, not only in
+    production, where the second email would never be sent."""
+    mock = MockEmailSender()
+    mock.send(FROM, MESSAGE, idempotency_key="k")
+    with pytest.raises(InvalidRequestError, match="already used for a different email"):
+        mock.send(sender, message, idempotency_key="k")
+    assert len(mock.sent) == 1
 
 
 # --- the Resend adapter, against a mock transport -----------------------------------------------------------
@@ -516,7 +563,7 @@ def test_retries_stop_at_two_and_within_the_timeout(resend: Any) -> None:
 
 def test_the_domains_are_read_as_resend_lists_them(resend: Any) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert (request.method, request.url.path, request.url.query) == ("GET", "/domains", b"")
+        assert (request.method, request.url.path, request.url.query) == ("GET", "/domains", b"limit=100")
         return httpx.Response(
             200,
             json={
@@ -545,6 +592,81 @@ def test_the_domains_are_read_as_resend_lists_them(resend: Any) -> None:
         )
     )
     assert report.find("EXAMPLE.com") == SendingDomain("example.com", "verified", True)
+
+
+def domain_page(*names: str, has_more: bool, first: int = 1) -> httpx.Response:
+    rows = [{"id": f"d{first + i}", "name": name, "status": "verified"} for i, name in enumerate(names)]
+    return httpx.Response(200, json={"object": "list", "has_more": has_more, "data": rows})
+
+
+def test_the_domains_are_read_page_by_page_within_one_timeout(resend: Any) -> None:
+    """From 2027-03-09 Resend returns 100 domains when no ``limit`` is given, so every page is asked for."""
+    queries: list[bytes] = []
+    budgets: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        queries.append(request.url.query)
+        budgets.append(request.extensions["timeout"]["read"])
+        if "after" not in request.url.params:
+            time.sleep(0.05)
+            return domain_page("a.example", "b.example", has_more=True)
+        return domain_page("example.com", has_more=False, first=3)
+
+    sender, _ = resend(handler)
+    report = sender.domains()
+    assert queries == [b"limit=100", b"limit=100&after=d2"]
+    assert [d.name for d in report.domains] == ["a.example", "b.example", "example.com"]
+    assert not report.truncated
+    assert budgets[1] <= budgets[0] - 0.05  # the pages share the timeout
+
+
+def test_a_domain_list_that_does_not_end_is_cut_and_says_so(resend: Any) -> None:
+    asked: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params.get("after"))
+        return domain_page(f"n{len(asked)}.example", has_more=True, first=len(asked))
+
+    sender, _ = resend(handler)
+    report = sender.domains()
+    assert asked == [None, *(f"d{n}" for n in range(1, 10))]
+    assert report.truncated
+    assert len(report.domains) == 10
+
+
+def test_a_page_that_names_no_next_one_ends_the_list_as_cut(resend: Any) -> None:
+    body = {"has_more": True, "data": [{"name": "a.example", "status": "verified"}]}  # a row without an id
+    sender, _ = resend(lambda request: httpx.Response(200, json=body))
+    report = sender.domains()
+    assert report == DomainReport((SendingDomain("a.example", "verified", None),), truncated=True)
+
+
+def undecodable() -> httpx.Response:
+    """A body that says it is gzip and is not: httpx fails on it while reading, with a DecodingError."""
+    return httpx.Response(200, stream=httpx.ByteStream(b"not gzip"), headers={"content-encoding": "gzip"})
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        undecodable,  # no TransportError in httpx, so it once reached the caller as an unhandled error
+        lambda: httpx.Response(200, text="<html>sign in</html>"),  # a captive portal or a proxy's page
+        lambda: httpx.Response(200, json={"object": "list"}),
+    ],
+)
+def test_an_answer_that_is_no_list_of_domains_is_unavailable_never_an_account_without_domains(
+    resend: Any, answer: Callable[[], httpx.Response]
+) -> None:
+    sender, _ = resend(lambda request: answer())
+    with pytest.raises(DependencyUnavailableError):
+        sender.domains()
+
+
+def test_a_send_whose_answer_cannot_be_read_is_repeated_under_the_same_key(resend: Any) -> None:
+    answers = iter([undecodable(), httpx.Response(200, json={"id": "e3"})])
+    sender, waits = resend(lambda request: next(answers))
+    assert sender.send(FROM, MESSAGE, idempotency_key="k") == "e3"
+    assert waits == [0.5]
 
 
 @pytest.mark.parametrize("body", [{"name": "restricted_api_key"}, {}])

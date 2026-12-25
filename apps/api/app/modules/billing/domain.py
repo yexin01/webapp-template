@@ -223,19 +223,22 @@ def summarize(
         return BillingSummary(Plan.PRO, state, sub.plan_key, sub.current_period_end, end, block)
 
     # Nothing entitles here, so a live subscription that is paid (or retried) has no plan; calling it ended hides it.
-    unmatched = [s for s in live_subscriptions(subscriptions, now) if s.status in _ENTITLED_STATUSES]
+    live = live_subscriptions(subscriptions, now)
+    unmatched = [s for s in live if s.status in _ENTITLED_STATUSES]
     if unmatched:
         u = _latest(unmatched)
         state = BillingState.PAYMENT_REQUIRED if u.status is SubscriptionStatus.PAST_DUE else BillingState.UNRECOGNIZED
         return BillingSummary(Plan.FREE, state, u.plan_key, u.current_period_end, None, block)
 
-    pending = [s for s in subscriptions if s.status in _PENDING_STATES]
+    pending = [s for s in live if s.status in _PENDING_STATES]
     if pending:
         p = _latest(pending)
         return BillingSummary(Plan.FREE, _PENDING_STATES[p.status], p.plan_key, p.current_period_end, None, block)
 
-    if subscriptions:
-        last = _latest(subscriptions)
+    # One whose first payment never succeeded was never a plan, so none of the user's has ended.
+    over = [s for s in subscriptions if s.status is not SubscriptionStatus.INCOMPLETE_EXPIRED]
+    if over:
+        last = _latest(over)
         return BillingSummary(Plan.FREE, BillingState.CANCELED, last.plan_key, None, None, block)
     return BillingSummary(Plan.FREE, BillingState.NONE, None, None, None, block)
 
