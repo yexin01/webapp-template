@@ -11,7 +11,7 @@ from typing import cast
 from xml.etree.ElementTree import Element, TreeBuilder
 from xml.parsers import expat
 
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 from app.modules.files.domain import NO_PLACE_LABEL, FileCode
 
 MAX_PAGES = 2_000  # pages, slides, sheets
@@ -50,9 +50,10 @@ class Parts:
 
     def add(self, label: str, text: str) -> None:
         # A file's words are text from outside: what would show a person one thing and a model another goes, before
-        # anything is counted or stored (app.kernel.text).
+        # anything is counted or stored (app.kernel.text). What is left can still show nothing (a joiner, an accent
+        # with no letter, a blank Braille pattern): that is no part, and a file of nothing else has no text.
         text = visible(text).strip("\n ")
-        if not text.strip():
+        if not shows_something(text):
             return
         self.characters += len(text)
         if self.characters > MAX_CHARACTERS:

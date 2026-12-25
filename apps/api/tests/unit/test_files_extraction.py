@@ -390,6 +390,27 @@ def test_an_empty_text_is_unsupported() -> None:
     refused(extract(b" \n\t ", "text/plain"), FileCode.NO_TEXT)
 
 
+@pytest.mark.parametrize(
+    "nothing",
+    ["\u200d", "\u2800 \u2800", "\u0301\u0301", " \ufe0f\n\u200d ", "\u00a0\u3000", "\u200d\n\u2800\n\u0301"],
+    ids=["a joiner", "blank Braille", "accents with no letter", "a selector and a joiner", "wide spaces", "lines"],
+)
+def test_a_text_of_which_nothing_is_seen_is_unsupported(nothing: str) -> None:
+    """``visible`` keeps a joiner, a selector and an accent for the letters that need them, and a blank Braille
+    pattern is a sign: a file of nothing else has no text for a person, a search or a model
+    (``app.kernel.text.shows_something``)."""
+    refused(extract(nothing.encode(), "text/plain"), FileCode.NO_TEXT)
+
+
+def test_a_part_of_which_nothing_is_seen_is_not_kept_or_counted() -> None:
+    """A page of a PDF or a sheet that shows nothing is no part, so the parts beside it keep their places."""
+    parts = Parts()
+    parts.add("Page 1", "\u200d\u2800\n\u0301")
+    parts.add("Page 2", "words \u200d")
+    assert parts.found == [("Page 2", "words \u200d")]
+    assert parts.characters == len("words \u200d")
+
+
 # -- Refused and hostile ---------------------------------------------------------------------------------------------
 
 
@@ -774,12 +795,23 @@ LARGEST: list[tuple[str, Callable[[], bytes], str, FileCode | None]] = [
     (
         "pdf, combining marks",
         lambda: raw_pdf(
-            b"BT /F1 12 Tf (" + b"a" * 500_000 + b") Tj ET",
+            b"BT /F1 12 Tf (b" + b"a" * 500_000 + b") Tj ET",
             encoding="/Encoding << /Type /Encoding /Differences [97 /acutecomb] >> ",
         ),
         PDF,
         None,
     ),
+    # Marks with no letter show nothing (``kernel.text.shows_something``): every one of them is still looked at once.
+    (
+        "pdf, combining marks and no letter",
+        lambda: raw_pdf(
+            b"BT /F1 12 Tf (" + b"a" * 500_000 + b") Tj ET",
+            encoding="/Encoding << /Type /Encoding /Differences [97 /acutecomb] >> ",
+        ),
+        PDF,
+        FileCode.NO_TEXT,
+    ),
+    ("text, combining marks and no letter", lambda: (ACUTE * 4_999_999).encode(), "text/plain", FileCode.NO_TEXT),
 ]
 
 
