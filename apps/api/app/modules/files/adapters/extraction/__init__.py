@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import codecs
 import re
+from dataclasses import replace  # pack:ocr
 
 from app.modules.files.adapters.extraction.common import Archive, Parts, UnreadableError
 from app.modules.files.adapters.extraction.eml import read_eml
@@ -41,7 +42,19 @@ _OPENDOCUMENT = (ODT, ODS, ODP)
 _ZIP = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # an old Office file, or a password-protected new one
 _FLAT_ROOT = re.compile(rb"<office:document[\s>]")
-_BINARY = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"\x1f\x8b", b"\x7fELF", b"RIFF", b"OggS", b"7z\xbc\xaf", b"Rar!")
+_BINARY = (
+    b"\x89PNG",
+    b"\xff\xd8\xff",
+    b"GIF8",
+    b"\x1f\x8b",
+    b"\x7fELF",
+    b"RIFF",
+    b"OggS",
+    b"7z\xbc\xaf",
+    b"Rar!",
+    b"II*\x00",  # a TIFF picture, in either byte order: never read as text  # pack:ocr
+    b"MM\x00*",  # pack:ocr
+)
 
 
 def _named_kind(archive: Archive) -> str:
@@ -103,6 +116,10 @@ def extract(data: bytes, declared_type: str) -> Extraction:
         if not parts.found:
             raise UnreadableError(FileCode.NO_TEXT)
     except UnreadableError as refusal:
+        # pack:ocr:start
+        if refusal.code is FileCode.NO_TEXT and parts.pages:  # a PDF without a text layer: a scan, perhaps
+            return replace(unreadable(refusal.code, detected), pages=parts.pages)
+        # pack:ocr:end
         return unreadable(refusal.code, detected)
     except MemoryError:
         return unreadable(FileCode.TOO_LARGE, detected)

@@ -77,6 +77,7 @@ def main(arguments: list[str]) -> None:
         "code": result.code,
         "detected_type": result.detected_type,
         "parts": result.parts,
+        "pages": result.pages,  # pack:ocr
     }
     sys.stdout.write(json.dumps(answer))
 

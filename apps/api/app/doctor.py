@@ -54,6 +54,7 @@ from app.modules.files.module import describe as describe_files  # pack:files
 from app.modules.identity.module import clerk_not_configured
 from app.modules.identity.module import describe as describe_identity
 from app.modules.llm.module import describe as describe_llm  # pack:llm
+from app.modules.ocr.module import describe as describe_ocr  # pack:ocr
 from app.modules.rerank.module import describe as describe_rerank  # pack:rerank
 from app.modules.scholar.module import describe as describe_scholar  # pack:scholar
 from app.modules.scholar.settings import production_needs as scholar_production_needs  # pack:scholar
@@ -143,6 +144,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),  # pack:sentry
         describe_rerank(settings),  # pack:rerank
+        describe_ocr(settings),  # pack:ocr
     ]
 
 
@@ -373,6 +375,17 @@ def manual_steps(
     elif rerank_mode in (IntegrationMode.SANDBOX, IntegrationMode.LIVE) and settings.rerank_provider != "compatible":
         steps.append("Reranking: set a usage limit at the provider (not checkable by API).")
     # pack:rerank:end
+    # pack:ocr:start
+    ocr_mode = mode(IntegrationKey.OCR)
+    if ocr_mode is IntegrationMode.MOCK:
+        steps.append(
+            "Reading scans (optional): get an API key from Mistral (https://console.mistral.ai), then set "
+            "OCR_MODE=sandbox and OCR_API_KEY in .env (docs/features/ocr.md). What users upload as a scan or a "
+            "picture is then sent to Mistral."
+        )
+    elif ocr_mode in (IntegrationMode.SANDBOX, IntegrationMode.LIVE):
+        steps.append("Reading scans: set a spending limit at Mistral (not checkable by API).")
+    # pack:ocr:end
     # pack:scholar:start
     scholar_mode = mode(IntegrationKey.SCHOLAR)
     if scholar_mode is IntegrationMode.MOCK:

@@ -1133,7 +1133,8 @@
           "too_slow",
           "unsafe_xml",
           "object_missing",
-          "processing_failed"
+          "processing_failed",
+          "scan_limit"
         ],
         "title": "FileCode",
         "type": "string"
@@ -1596,7 +1597,8 @@
           "scholar",
           "analytics",
           "error_reporting",
-          "rerank"
+          "rerank",
+          "ocr"
         ],
         "title": "IntegrationKey",
         "type": "string"
@@ -2227,6 +2229,50 @@
           "items"
         ],
         "title": "NotificationPreferences",
+        "type": "object"
+      },
+      "OcrStatus": {
+        "description": "Whether scans are read, and the caller's pages of today (OCR-04).",
+        "properties": {
+          "enabled": {
+            "description": "Whether scans and pictures are read: false when OCR_MODE is disabled",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_pages_per_file": {
+            "description": "The most pages of one file that are read, from its first",
+            "title": "Max Pages Per File",
+            "type": "integer"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/IntegrationMode",
+            "description": "OCR_MODE: disabled, mock (no provider is called and no file is read; the text it gives says so), sandbox or live"
+          },
+          "pages_left_today": {
+            "description": "What is left of the caller's day, and never more than what is left of everyone's",
+            "title": "Pages Left Today",
+            "type": "integer"
+          },
+          "pages_per_day": {
+            "description": "The most pages a day for one user (OCR_PAGES_PER_USER_PER_DAY)",
+            "title": "Pages Per Day",
+            "type": "integer"
+          },
+          "pages_used_today": {
+            "description": "The caller's pages of today (UTC) that were counted",
+            "title": "Pages Used Today",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "mode",
+          "pages_used_today",
+          "pages_per_day",
+          "pages_left_today",
+          "max_pages_per_file"
+        ],
+        "title": "OcrStatus",
         "type": "object"
       },
       "OfferedEvent": {
@@ -9477,6 +9523,62 @@
         ]
       }
     },
+    "/api/v1/ocr": {
+      "get": {
+        "description": "Whether scans and pictures are read, and how many pages of today are left.",
+        "operationId": "get_ocr_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OcrStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Ocr Status",
+        "tags": [
+          "ocr"
+        ]
+      }
+    },
     "/api/v1/orgs/{org_id}/assistant/conversations": {
       "get": {
         "description": "List the caller's own conversations in the organization, newest first, one page at a time.",
@@ -12974,6 +13076,97 @@
         "summary": "Run Org Translation",
         "tags": [
           "nlp"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/ocr": {
+      "get": {
+        "description": "The same, for a member of the organization: the pages are the member's own.",
+        "operationId": "get_org_ocr_status",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OcrStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Org Ocr Status",
+        "tags": [
+          "ocr"
         ]
       }
     },

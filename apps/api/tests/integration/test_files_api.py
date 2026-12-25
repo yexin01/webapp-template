@@ -823,7 +823,7 @@ def test_a_page_of_text_continues_where_it_ended(h: Harness, alice: dict[str, st
         ({"name": ""}, 422),
         ({"size_bytes": 0}, 422),
         ({"size_bytes": 20_000_001}, 400),
-        ({"media_type": "image/png"}, 400),
+        ({"media_type": "image/gif"}, 400),
         ({"media_type": "text/plain\r\nx-evil: 1"}, 400),
         ({"media_type": "application/vnd.ms-word.document.macroEnabled.12"}, 400),
     ],

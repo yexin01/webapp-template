@@ -700,6 +700,8 @@ def make_settings(**overrides: Any) -> Settings:
         "analytics_mode": "disabled",  # pack:posthog
         "error_reporting_mode": "disabled",  # pack:sentry
         "rerank_mode": "mock",  # pack:rerank
+        # A scan stays as the files pack reads it, except in the tests that switch reading on.  # pack:ocr
+        "ocr_mode": "disabled",  # pack:ocr
     }
     values.update(overrides)
     return load_settings(**values)

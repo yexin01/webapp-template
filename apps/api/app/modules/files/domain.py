@@ -72,6 +72,10 @@ DECLARED_TYPES = frozenset(
         "text/html",
         "application/json",
         "application/octet-stream",  # the browser does not know the type
+        "image/png",  # pack:ocr
+        "image/jpeg",  # pack:ocr
+        "image/webp",  # pack:ocr
+        "image/tiff",  # pack:ocr
     }
 )
 _MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,127}")
@@ -102,9 +106,18 @@ class FileCode(StrEnum):
     UNSAFE_XML = "unsafe_xml"  # a document type or entities
     OBJECT_MISSING = "object_missing"
     PROCESSING_FAILED = "processing_failed"
+    SCAN_LIMIT = "scan_limit"  # pack:ocr
 
 
-_UNSUPPORTED = frozenset({FileCode.NO_TEXT, FileCode.UNSUPPORTED_TYPE, FileCode.ENCRYPTED, FileCode.MACROS})
+_UNSUPPORTED = frozenset(
+    {
+        FileCode.NO_TEXT,
+        FileCode.UNSUPPORTED_TYPE,
+        FileCode.ENCRYPTED,
+        FileCode.MACROS,
+        FileCode.SCAN_LIMIT,  # pack:ocr
+    }
+)
 # Why a file cannot be read, in the words of the page (apps/web/src/features/files/describe.ts holds them, and a test
 # holds the two together), so that a notice and the page it links to say the same.
 REASONS: Mapping[FileCode, str] = MappingProxyType(
@@ -119,6 +132,7 @@ REASONS: Mapping[FileCode, str] = MappingProxyType(
         FileCode.UNSAFE_XML: "its XML was refused as unsafe",
         FileCode.OBJECT_MISSING: "its bytes are no longer in the store",
         FileCode.PROCESSING_FAILED: "reading it failed",
+        FileCode.SCAN_LIMIT: "the pages of today for reading scans are used up (upload it again tomorrow)",  # pack:ocr
     }
 )
 # A name is at most 255 characters and a notice's body 500: cut here, so that the reason is never what is cut.
@@ -210,6 +224,7 @@ class Extraction:
     code: FileCode | None
     detected_type: str | None
     parts: tuple[tuple[str, str], ...] = ()  # (label, text)
+    pages: int = 0  # of a PDF without text, so that a scan can be read page by page  # pack:ocr
 
     @property
     def characters(self) -> int:
@@ -260,6 +275,7 @@ def declared_media_type(value: str) -> str:
         raise InvalidRequestError(
             "Text can be read from PDF, Word, PowerPoint, Excel, OpenDocument, EPUB, RTF, email, HTML, text, CSV and "
             "JSON files."
+            " Scans as pictures (PNG, JPEG, WebP, TIFF) are accepted too."  # pack:ocr
         )
     return essence
 

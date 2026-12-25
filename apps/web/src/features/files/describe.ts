@@ -28,6 +28,9 @@ const WHY: Record<Schemas["FileCode"], string> = {
   unsafe_xml: "its XML was refused as unsafe",
   object_missing: "its bytes are no longer in the store",
   processing_failed: "reading it failed",
+  // pack:ocr:start
+  scan_limit: "the pages of today for reading scans are used up (upload it again tomorrow)",
+  // pack:ocr:end
 };
 
 /** Reading takes from a second to a minute. After this long, one went wrong and waits for its retry. */

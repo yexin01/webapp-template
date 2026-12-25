@@ -35,6 +35,7 @@ from app.modules.import_export.settings import ImportExportSettings, import_expo
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
 from app.modules.nlp.settings import NlpSettings, nlp_reservations  # pack:nlp
+from app.modules.ocr.settings import OcrSettings, ocr_problems, ocr_reservations  # pack:ocr
 from app.modules.outgoing_webhooks.settings import (  # pack:outgoing-webhooks
     OutgoingWebhooksSettings,  # pack:outgoing-webhooks
     outgoing_webhooks_problems,  # pack:outgoing-webhooks
@@ -76,6 +77,7 @@ class Settings(
     McpSettings,  # pack:mcp
     OutgoingWebhooksSettings,  # pack:outgoing-webhooks
     RerankSettings,  # pack:rerank
+    OcrSettings,  # pack:ocr
     AppSearchSettings,  # pack:app-search
     ImportExportSettings,  # pack:import-export
 ):
@@ -97,6 +99,7 @@ class Settings(
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *outgoing_webhooks_problems(self, self),  # pack:outgoing-webhooks
             *rerank_problems(self, self),  # pack:rerank
+            *ocr_problems(self, self),  # pack:ocr
             *thread_budget_problems(self),
         ]
         if problems:
@@ -123,6 +126,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *scholar_reservations(s),  # pack:scholar
         *assistant_reservations(s),  # pack:assistant
         *rerank_reservations(s),  # pack:rerank
+        *ocr_reservations(s),  # pack:ocr
         *import_export_reservations(s),  # pack:import-export
     ]
 

@@ -135,6 +135,7 @@ An event of an organization goes to that organization's endpoints, a user's own 
 | `knowledge.document_failed` | A document could not be added | `document_id`, `code` | <!-- pack:rag -->
 
 - `code` of `file.failed`: `no_text`, `unsupported_type`, `encrypted`, `macros`, `damaged`, `too_large`, `too_slow`, `unsafe_xml`, `object_missing` or `processing_failed`. <!-- pack:files -->
+  Where scans are read, also `scan_limit`: the pages of the day for reading them were used up. <!-- pack:ocr -->
 - `code` of `knowledge.document_failed`: `no_text`, `too_large`, `duplicate`, `budget_exceeded`, `not_configured`, `embedding_failed`, `file_unreadable` or `processing_failed`. <!-- pack:rag -->
 
 A file that goes with its user's account or with its organization sends no `file.deleted`. <!-- pack:files -->
