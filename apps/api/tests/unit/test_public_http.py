@@ -518,9 +518,19 @@ def test_the_system_resolver_gives_the_addresses_of_a_name() -> None:
     assert "127.0.0.1" in resolve_host("localhost", 80)
 
 
-def test_a_user_agent_that_could_break_a_header_is_refused_at_once() -> None:
+@pytest.mark.parametrize("user_agent", ["", "   ", "Reader/1.0\r\nCookie: a=b"])
+def test_a_user_agent_that_could_break_a_header_is_refused_at_once(user_agent: str) -> None:
     with pytest.raises(ValueError, match="user agent"):
-        PublicHttp("Reader/1.0\r\nCookie: a=b")
+        PublicHttp(user_agent)
+
+
+def test_a_user_agent_with_blanks_around_it_is_sent_without_them() -> None:
+    """A value pasted into a settings page often ends in a blank, which a header's value cannot."""
+    with one_site() as site:
+        names = Names({"site.test": ["127.0.0.1"]})
+        http = PublicHttp(" TestReader/1.0 ", check=loopback_allowed, resolve=names, ports={"http": site.port})
+        assert get(http, "http://site.test/").status == 200
+    assert site.requests[0].headers["user-agent"] == "TestReader/1.0"
 
 
 # --------------------------------------------------------------------------------------------- the address connected to

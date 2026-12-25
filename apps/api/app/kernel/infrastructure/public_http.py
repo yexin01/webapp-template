@@ -178,9 +178,11 @@ class PublicHttp:
         ports: Mapping[str, int] = DEFAULT_PORTS,
         ssl_context: ssl.SSLContext | None = None,
     ) -> None:
-        if not (user_agent and user_agent.isascii() and user_agent.isprintable()):
+        # A header's value cannot begin or end with a blank, and a value pasted into a settings page often does.
+        agent = user_agent.strip(" ")
+        if not (agent and agent.isascii() and agent.isprintable()):
             raise ValueError("The user agent must be printable ASCII.")
-        self.user_agent = user_agent
+        self.user_agent = agent
         self._check = check
         self._resolve = resolve
         self._ports = dict(ports)
