@@ -615,10 +615,24 @@ def test_a_placeholder_beside_scripts_is_not_the_text(page: str) -> None:
         "<body><p>Short.</p></body>",
         "<head><script type='application/ld+json'>{}</script></head><body><p>x</p></body>",
         f"<body><p>{FILLER}</p><script src='/x.js'></script></body>",
+        "<body><nav><a href='/a'>A menu and nothing else, without scripts</a></nav></body>",
     ],
 )
 def test_a_page_with_its_text_or_without_scripts_does_not_ask_for_javascript(page: str) -> None:
     assert read_html(page, URL).needs_javascript is False
+
+
+def test_a_page_of_scripts_whose_only_text_is_around_it_asks_for_javascript() -> None:
+    """SCR-04: a page that draws its content under a menu the server wrote is not an empty page."""
+    page = (
+        "<body><nav><a href='/a'>Products and services</a> <a href='/b'>Pricing and plans</a></nav>"
+        "<div id=root></div><script src='/app.js'></script></body>"
+    )
+
+    document = read_html(page, URL)
+
+    assert (document.markdown, document.needs_javascript) == ("", True)
+    assert [link.text for link in document.links] == ["Products and services", "Pricing and plans"]
 
 
 def test_an_empty_page_is_empty() -> None:

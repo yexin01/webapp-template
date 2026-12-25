@@ -122,6 +122,8 @@ def read_html(html: str, url: str, *, asked: str | None = None, deadline: float 
     markdown = "" if needs_javascript else visible(writer.page(body, tree.streamed))
     links = writer.links(tree.root)
     truncated = tree.truncated or writer.cut or len(markdown) > MAX_MARKDOWN
+    # A page of scripts with nothing to write but what surrounds its text, a menu say, draws its text itself too.
+    needs_javascript = needs_javascript or (tree.has_script and not markdown and not truncated)
     return Document(*meta, cut_markdown(markdown, MAX_MARKDOWN), links, truncated, needs_javascript)
 
 
