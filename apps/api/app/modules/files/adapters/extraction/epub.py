@@ -12,6 +12,7 @@ from xml.etree.ElementTree import Element
 from app.kernel.text import shows_something
 from app.modules.files.adapters.extraction.common import (
     MAX_PAGES,
+    MAX_ZIP_ENTRIES,
     Archive,
     Parts,
     UnreadableError,
@@ -31,6 +32,7 @@ _OBFUSCATION = frozenset({"http://www.idpf.org/2008/embedding", "http://ns.adobe
 _FONT_NAMES = (".ttf", ".otf", ".ttc", ".woff", ".woff2", ".eot")
 # The media types a manifest gives a font: font/…, application/font-…, application/x-font-… and Microsoft's two.
 _MAX_FALLBACKS = 32  # a chain of items that stand in for one another; books have one or two
+_MAX_PACKAGE_NAME = 1_000  # characters: every address of the manifest is resolved beside the package, and kept
 _FONT_TYPES = re.compile(r"font/|application/(?:x-)?font|application/vnd\.ms-(?:opentype|fontobject)")
 
 
@@ -94,15 +96,18 @@ def _package_name(archive: Archive) -> str:
     """The package file, as the container names it."""
     roots = [e for e in parse_xml(archive.chunks(_CONTAINER)).iter() if local(e.tag) == "rootfile"]
     path = _resolve("", attribute(roots[0], "full-path") or "") if roots else None
-    if path is None:
+    if path is None or len(path) > _MAX_PACKAGE_NAME:
         raise UnreadableError(FileCode.DAMAGED)
     return path
 
 
 def _items(package: Element, folder: str) -> dict[str, _Item]:
     """The items of the manifest by their id."""
+    listed = [e for manifest in package if local(manifest.tag) == "manifest" for e in manifest]
+    if len(listed) > MAX_ZIP_ENTRIES:  # each names a file of the archive, which holds no more
+        raise UnreadableError(FileCode.TOO_LARGE)
     items: dict[str, _Item] = {}
-    for element in (e for manifest in package if local(manifest.tag) == "manifest" for e in manifest):
+    for element in listed:
         items.setdefault(
             element.get("id", ""),
             _Item(

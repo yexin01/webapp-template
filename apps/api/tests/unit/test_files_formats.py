@@ -13,6 +13,7 @@ from tests.cpu_budget import within
 from tests.files_documents import (
     ADOBE_OBFUSCATION,
     AES_ENCRYPTION,
+    EPUB_MIMETYPE,
     IDPF_OBFUSCATION,
     OPF,
     archive,
@@ -118,12 +119,27 @@ def test_a_fallback_chain_that_goes_round_ends() -> None:
 
 
 def test_a_long_chain_of_fallbacks_is_followed_only_so_far() -> None:
-    items = "".join(f'<item id="f{n}" href="{n}.bin" media-type="x/y" fallback="f{n + 1}"/>' for n in range(20_000))
-    items += '<item id="f20000" href="c.xhtml" media-type="application/xhtml+xml"/>'
+    items = "".join(f'<item id="f{n}" href="{n}.bin" media-type="x/y" fallback="f{n + 1}"/>' for n in range(9_000))
+    items += '<item id="f9000" href="c.xhtml" media-type="application/xhtml+xml"/>'
     spine = '<itemref idref="f0"/>' * 2_000
     package = f'<package xmlns="{OPF}"><manifest>{items}</manifest><spine>{spine}</spine></package>'
     data = epub([("c.xhtml", chapter("<p>words</p>"))], extra={"OEBPS/content.opf": package})
     refused(within(5, lambda: read_book(data)), FileCode.NO_TEXT)
+
+
+def test_a_manifest_that_lists_more_than_an_archive_can_hold_is_too_large() -> None:
+    pictures = [(f"i{n}", f"{n}.png", "image/png") for n in range(common.MAX_ZIP_ENTRIES)]
+    refused(read_book(epub([("c.xhtml", chapter("<p>x</p>"))], manifest=pictures)), FileCode.TOO_LARGE)
+
+
+def test_a_package_under_a_name_no_book_has_is_damaged() -> None:
+    package = "f" * 2_000 + "/content.opf"  # every address of the manifest is resolved beside it
+    entries = {
+        "META-INF/container.xml": container_xml(package),
+        package: package_xml([("c", "c.xhtml", "application/xhtml+xml")], ["c"]),
+        "f" * 2_000 + "/c.xhtml": chapter("<p>x</p>"),
+    }
+    refused(read_book(packaged(EPUB_MIMETYPE, entries)), FileCode.DAMAGED)
 
 
 def test_the_same_document_named_twice_is_read_once() -> None:
