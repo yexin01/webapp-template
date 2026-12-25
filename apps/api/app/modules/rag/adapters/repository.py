@@ -381,6 +381,31 @@ class PgKnowledgeRepository:
         )
         return [row["id"] for row in rows]
 
+    def embedding_again(self) -> int:
+        rows = self._rows(
+            f"""
+            SELECT count(*) AS n FROM app.rag_documents d WHERE status = 'processing' AND ready_at IS NOT NULL
+              AND NOT {_OWNER_DELETED}
+            """,  # noqa: S608
+            (),
+        )
+        return int(rows[0]["n"])
+
+    def embedded_within(self, hours: int) -> bool:
+        rows = self._rows(
+            """
+            SELECT EXISTS (
+              SELECT 1 FROM app.rag_documents d
+              WHERE d.ready_at > now() - make_interval(hours => %s)
+                 OR (d.status = 'processing' AND d.updated_at > now() - make_interval(hours => %s)
+                     AND EXISTS (SELECT 1 FROM app.rag_chunks c
+                                 WHERE c.document_id = d.id AND c.embedding IS NOT NULL))
+            ) AS found
+            """,
+            (hours, hours),
+        )
+        return bool(rows[0]["found"])
+
     def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
         rows = self._rows(
             f"""

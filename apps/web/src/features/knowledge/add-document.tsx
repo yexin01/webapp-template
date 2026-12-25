@@ -41,7 +41,7 @@ const KINDS = [
 type Kind = (typeof KINDS)[number]["value"];
 
 /** What the status region says: an addition that went through, or one refused while its form was not shown. */
-type Said = { text: ReactNode; refused?: boolean };
+type Said = { text: ReactNode; warning?: boolean };
 const NOTHING: Said = { text: "" };
 
 type Forms = {
@@ -81,18 +81,22 @@ export function AddDocument({
       onAdded(created);
       // The title is its writer's words: bdi keeps its direction apart from the sentence's.
       const title = <bdi>{created.document.title}</bdi>;
-      setSaid({
-        text: created.already_added ? (
-          <>“{title}” is already in the knowledge base.</>
-        ) : (
-          <>Added “{title}”. Its progress is shown under Documents.</>
-        ),
-      });
+      if (created.already_added) return setSaid({ text: <>“{title}” is already in the knowledge base.</> });
+      setSaid(
+        created.truncated
+          ? {
+              text: (
+                <>Added “{title}”, but only its first part: the page is longer than can be read at once.</>
+              ),
+              warning: true,
+            }
+          : { text: <>Added “{title}”. Its progress is shown under Documents.</> },
+      );
     },
     onRefused: (why) => {
       if (shown.current === of) return; // the form says it itself
       const label = KINDS.find((option) => option.value === of)?.label;
-      setSaid({ text: `Not added from “${label}”: ${why}`, refused: true });
+      setSaid({ text: `Not added from “${label}”: ${why}`, warning: true });
     },
   });
 
@@ -124,7 +128,7 @@ export function AddDocument({
       </fieldset>
       {/* Stays mounted, so each result is read. */}
       <p
-        className={said.text ? `notice notice-${said.refused ? "warning" : "success"}` : "visually-hidden"}
+        className={said.text ? `notice notice-${said.warning ? "warning" : "success"}` : "visually-hidden"}
         role="status"
         aria-live="polite"
       >
