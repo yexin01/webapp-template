@@ -14,7 +14,7 @@ import re
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
@@ -90,6 +90,10 @@ SYNC_EVENT_TYPES = frozenset(
 )
 
 
+# This many customers Stripe did not answer for in one reconciliation run are an outage, and end it. Fewer are those
+# customers' own trouble, and the run goes on past them.
+_OUTAGE_AFTER = 3
+
 # Why a new checkout is refused (BILL-07, DEC-013). Each sends the user to plan management.
 _CHECKOUT_REFUSALS = {
     CheckoutBlock.ALREADY_PRO: "You already have Pro. Manage your plan from the billing page.",
@@ -140,6 +144,9 @@ class ReconciliationReport:
     unlinked_customers: list[str] = field(default_factory=list)
     # Customers whose check Stripe rejected (for example, deleted customers).
     rejected_customers: list[str] = field(default_factory=list)
+    # Customers whose check did not finish because Stripe (or, rarely, the database) did not answer: nothing is
+    # known about them until a later run.
+    unavailable_customers: list[str] = field(default_factory=list)
     applied: bool = False
 
 
@@ -601,9 +608,11 @@ class BillingService:
         customer the first half did not reach waits its turn like any other.
         So successive runs check every linked customer, even while some flags
         cannot be resolved automatically and new customers keep arriving. A
-        customer Stripe rejects still counts as checked, so it moves to the
-        back of the rotation. The run stops starting new checks once its time
-        budget is spent.
+        customer Stripe rejects, or does not answer for, still counts as
+        checked, so it moves to the back of the rotation. The run stops
+        starting new checks once its time budget is spent. It raises after the
+        batch if Stripe left any customer unanswered, and at once after the
+        third such customer.
         """
         self._require_provider()
         report = ReconciliationReport(applied=apply)
@@ -627,6 +636,8 @@ class BillingService:
             )
         for customer_id in report.rejected_customers:
             logger.warning("billing_reconcile_rejected", extra={"stripe_customer_id": customer_id})
+        if report.unavailable_customers:
+            raise DependencyUnavailableError("Not every customer of this batch could be checked.")
         return {
             "customers": report.customers_checked,
             "divergences": len(report.divergences),
@@ -648,13 +659,24 @@ class BillingService:
         return checked
 
     def _reconcile_customer(self, customer_id: str, apply: bool, report: ReconciliationReport) -> None:
-        """Check one customer. A Stripe outage stops the run; a rejection for one customer does not."""
-        report.customers_checked += 1
-        try:
-            self._check_customer(customer_id, apply, report)
-        except InvalidRequestError:
-            report.rejected_customers.append(customer_id)
-            # Recorded as checked, or the customer would head every scheduled batch.
+        """Check one customer. What fails for one customer does not stop the run; an outage does.
+
+        A customer Stripe rejects, or does not answer for, is recorded as checked: else it would head every
+        scheduled batch and nobody behind it would be reached.
+        """
+        # A process too busy to check says nothing about the customer: that ends the run with nothing recorded.
+        with self._sync_slots.admit() if apply else nullcontext():
+            report.customers_checked += 1
+            try:
+                self._check_customer(customer_id, apply, report)
+                return
+            except InvalidRequestError:
+                report.rejected_customers.append(customer_id)
+            except DependencyUnavailableError:
+                report.unavailable_customers.append(customer_id)
+                logger.warning("billing_reconcile_unavailable", extra={"stripe_customer_id": customer_id})
+                if len(report.unavailable_customers) >= _OUTAGE_AFTER:
+                    raise
             with self._tx.as_system() as t:
                 t.repo.mark_reconciled(customer_id, self._clock.now())
 
@@ -664,7 +686,7 @@ class BillingService:
             # Stripe is read under the customer lock, as webhook synchronization
             # does, so a concurrent webhook can never be overwritten by an older
             # read (BILL-10).
-            with self._sync_slots.admit(), self._tx.as_system() as t:
+            with self._tx.as_system() as t:
                 t.repo.lock_customer(customer_id)
                 user_id = t.repo.find_user_by_customer(customer_id) or self._adopt_customer(
                     t.repo, provider, customer_id
@@ -743,7 +765,7 @@ class BillingService:
         Asks Stripe to end each subscription of the user's customer that is not over at the end of its period, so
         what the user paid for runs out and nothing more is charged, and to cancel one still awaiting its first
         payment at once. First it expires the customer's open Checkout Sessions: one paid after the deletion would
-        start a subscription nobody ends. A repeat finds them closed or scheduled and does nothing. Without
+        start a subscription nobody ends. A repeat finds them closed or ending and does nothing. Without
         ``cancel_on_user_deleted`` it only names them. Whatever cannot be done is an ERROR naming the customer, for
         an operator, and the handler raises, so the outbox retries.
         """
@@ -880,7 +902,14 @@ _ENDABLE_STATUSES = frozenset(
 
 
 def _scheduled_to_end(sub: SubscriptionSnapshot) -> bool:
-    return sub.cancel_at_period_end or sub.cancel_at is not None
+    """True if Stripe ends it without renewing it again.
+
+    A cancel date after the current period (set in the Dashboard, or by a subscription schedule) is not such an
+    ending: the subscription renews, and charges, until that date.
+    """
+    if sub.cancel_at_period_end:
+        return True
+    return sub.cancel_at is not None and sub.current_period_end is not None and sub.cancel_at <= sub.current_period_end
 
 
 def _busy() -> DependencyUnavailableError:

@@ -117,6 +117,15 @@ def test_entitled_subscription_wins_over_canceled_history() -> None:
             Plan.FREE,
         ),
         ([sub(SubscriptionStatus.CANCELED, plan_key=PlanKey.UNKNOWN)], BillingState.CANCELED, Plan.FREE),
+        # The first payment never succeeded: there was no plan to end.
+        ([sub(SubscriptionStatus.INCOMPLETE_EXPIRED)], BillingState.NONE, Plan.FREE),
+        (
+            [sub(SubscriptionStatus.CANCELED), sub(SubscriptionStatus.INCOMPLETE_EXPIRED)],
+            BillingState.CANCELED,
+            Plan.FREE,
+        ),
+        # Over by its own date: no payment would restore it, and the page offers a new subscription.
+        ([sub(SubscriptionStatus.UNPAID, ended_at=EARLIER)], BillingState.CANCELED, Plan.FREE),
     ],
     ids=[
         "none",
@@ -130,6 +139,9 @@ def test_entitled_subscription_wins_over_canceled_history() -> None:
         "past_due-unknown-plan",
         "unknown-plan-ended",
         "canceled-unknown-plan",
+        "never-started",
+        "canceled-then-a-failed-attempt",
+        "unpaid-ended",
     ],
 )
 def test_summary_states(subs: list[SubscriptionSnapshot], state: BillingState, plan: Plan) -> None:

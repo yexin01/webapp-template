@@ -139,11 +139,12 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
                 "divergences": [dataclasses.asdict(d) | {"user_id": str(d.user_id)} for d in report.divergences],
                 "unlinked_customers": report.unlinked_customers,
                 "rejected_customers": report.rejected_customers,
+                "unavailable_customers": report.unavailable_customers,
             },
             indent=2,
         )
     )
-    return 0
+    return 1 if report.unavailable_customers else 0
 
 
 def cmd_setup_stripe(args: argparse.Namespace) -> int:

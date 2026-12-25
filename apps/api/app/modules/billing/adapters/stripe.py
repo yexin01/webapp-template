@@ -325,7 +325,12 @@ class StripeBillingProvider:
         # Diagnostics only, like describe_price. Read only: the portal's configuration is owned by
         # the Stripe Dashboard (ADR-0001) and is never created or changed from here.
         try:
-            found = self._client.v1.billing_portal.configurations.list(params={"is_default": True, "limit": 1})
+            found = self._client.v1.billing_portal.configurations.list(
+                # Stripe leaves the products customers can switch between out of the answer unless they are asked
+                # for: without this, a correct portal reads as one that can switch to neither Pro price.
+                # https://docs.stripe.com/api/customer_portal/configurations/object
+                params={"is_default": True, "limit": 1, "expand": ["data.features.subscription_update.products"]}
+            )
         except stripe.AuthenticationError as exc:
             raise DependencyUnavailableError("Stripe rejected the API key.") from exc
         except stripe.PermissionError as exc:
