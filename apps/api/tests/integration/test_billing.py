@@ -124,6 +124,21 @@ def make_pro(h: Harness, external_user_id: str, status: SubscriptionStatus = Sub
     return customer
 
 
+def test_a_module_of_your_own_can_gate_a_feature_on_pro(harness: Harness) -> None:
+    """Another module reaches billing only through its ``api`` (BILL-21)."""
+    from app.modules.billing.api import BillingService
+
+    billing: BillingService = harness.container.billing.service
+    free = personal(user_id_of(harness, harness.login("user_free")))
+    with pytest.raises(EntitlementRequiredError):
+        billing.require_feature(free, PRO_INSIGHT)
+    make_pro(harness, "user_pro")
+    pro = personal(user_id_of(harness, harness.login("user_pro")))
+    billing.require_feature(pro, PRO_INSIGHT)
+    with pytest.raises(EntitlementRequiredError):  # a name that PRO_FEATURES does not list is refused, for Pro too
+        billing.require_feature(pro, "a_feature_nobody_listed")
+
+
 # -- Checkout -----------------------------------------------------------------
 
 
@@ -663,8 +678,6 @@ def test_a_session_is_remembered_when_the_row_it_met_is_removed_in_between(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One tab closes the old session just as another saves a new one. Forgotten, the new one would stay payable."""
-    from app.modules.billing.adapters.repository import PgBillingRepository
-
     headers = harness.login("user_a")
     start_checkout(harness, headers)
     user = user_id_of(harness, headers)
