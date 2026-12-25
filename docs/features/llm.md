@@ -106,7 +106,7 @@ GET /api/v1/llm/usage
  "features": [{"feature": "digests", "used": 53}]}
 ```
 
-It reads the caller's own tokens of today in every workspace, and no one else's. A session that someone else started (impersonation) is refused `403`.
+It reads the caller's own tokens of today in every workspace, and no one else's. A session that someone else started (impersonation) is refused `403`, unless `CLERK_ALLOW_IMPERSONATION=true`.
 
 ```http
 POST /api/v1/llm/check
@@ -161,11 +161,12 @@ from app.kernel.authorization import Access
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.http.schemas import errors
+from app.kernel.strict_input import StrictInput
 from app.kernel.tenancy import TenantContext
 from app.modules.digests.service import DigestsService
 
 
-class Text(BaseModel):
+class Text(StrictInput):  # every request body is one: a test fails a route whose body is not
     text: str
 
 
@@ -191,7 +192,7 @@ def build_router(service: DigestsService, auth: AuthDeps, write_limit: Any) -> A
     return router
 ```
 
-Wire it in `module.py` (`build_router(service, auth, kernel.limit_writes(auth))`) and in `app/bootstrap.py`, after the lines that build `llm`: hand `llm.language_model` and `llm.embeddings` to your builder. In the mock mode this answers without a key. A module from `pnpm new:module` runs its routes inside a request transaction: take the call out of it, as above, and declare the threads as a `Reservation` of 0 request threads ([architecture.md](../architecture.md#calling-a-language-model)).
+Wire it in `module.py` (`build_router(service, auth, kernel.limit_writes(auth))`) and in `app/bootstrap.py`, after the lines that build `llm`: hand `llm.language_model` and `llm.embeddings` to your builder. Then run `pnpm contracts`: the committed OpenAPI document must hold the new route. In the mock mode this answers without a key. A module from `pnpm new:module` runs its routes inside a request transaction: take the call out of it, as above, and declare the threads as a `Reservation` of 0 request threads ([architecture.md](../architecture.md#calling-a-language-model)).
 
 What a caller sees when a call fails: `NotConfiguredError` (`503 NOT_CONFIGURED`: nothing configured, or the provider refused the key or the model), `DependencyUnavailableError` (`503`: down, busy or unreadable; a provider that is still busy after the retries is its subclass `BusyError`, with `retry_after_seconds` when the provider named a time, for work that can come back later: nothing ran), `BudgetExceededError` (`429 BUDGET_EXCEEDED` with `Retry-After`: the day's tokens, or the provider's own quota), `RateLimitedError` (`429`: too many calls this minute, or too many in flight), `ContextTooLongError` (`400 CONTEXT_TOO_LONG`: a caller that can shorten what it sends catches it and tries again).
 
@@ -306,7 +307,7 @@ Write or adapt these:
 | `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | The block under this table. Call its `close` at shutdown, and `meter.prune(60)` once a day |
 | `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | A `GET` over `meter.today(ctx)`, the signed-in user's own counts. A check of the provider is optional: `LLMService(provider, rate_limiter, analytics, transactions=…, checks_per_user_per_minute=…, checks_global_per_day=…)` with the `provider` the block returns, then `check_as_operator(ctx, request_id)`, for your operators alone. `analytics` needs `capture(user_id, event, properties)`, and `as_tenant(ctx)` of `transactions=` needs `audit(entry)`, which the block's `transactions` do not have |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
-| The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day, or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
+| The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts (nothing you copy calls it: run the limiter's `prune(60)` once a day), or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
 | The transactions the usage counts use | `adapters/usage.py` is a repository over one psycopg connection | `as_system()` and `as_tenant(ctx)`, each opening a transaction and giving an object whose `.repo` is `PgUsageRepository(conn)`. `as_system` runs as `app_worker`; `as_tenant` as `app_api` with the setting `app.user_id` set to the user's ID, so that row-level security applies |
 | `supabase/migrations/20261222000100_llm_usage.sql` | `app.users`, `app.organizations`, `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your own tables of users and organizations under those names, or the same tables written against yours. Apply it before the code that uses it: without it every call fails, because the budget cannot be read |
 
@@ -451,7 +452,7 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 4. Add its dialect to `tests/llm_stubs.py`, so that `test_chat_model_contract.py` runs every case against it, a test file of its own for the request it sends, and its name to `PROVIDERS` in `test_llm_settings.py`.
    Add the file to the pack's `owns` in `scripts/lib/packs.mjs`. <!-- pack:template -->
 
-**Another tool** for a model is the caller's: pass a `ToolSpec` in the request, run the tool when the answer holds a `ToolCall`, and send its `ToolResult` back in the next user message. The `raw` content of the answer goes back with it, unchanged.
+**Another tool** for a model is the caller's: pass a `ToolSpec` in the request, run the tool when the answer holds a `ToolCall`, and send its `ToolResult` back in the next user message. The next request holds the earlier messages, then `result.message` as it came (its `raw` content goes back with it, unchanged), then `Message(Role.USER, …)` with one `ToolResult` for every call, under the same system text and tools. Never run a call marked `malformed` (its arguments were not a JSON object): answer it with `is_error=True`. Bound the loop, and end it with `tool_choice=ToolChoice.NONE` and the tools still listed, never by leaving them out.
 
 ## Limits and cost
 

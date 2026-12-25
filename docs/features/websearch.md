@@ -102,7 +102,7 @@ In `app/bootstrap.py`, give your module's builder the parameter and pass `websea
 
 The mock names the query in its pages only when asked (`echo_query=True`, as the page's route does), so a model that reads your results gets back nothing it wrote.
 
-The call blocks while the provider answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does.
+The call blocks while the provider answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does, and hold no request transaction: the router of a module from `pnpm new:module` opens one for each of its routes, so give this route a router of its own without it ([architecture.md](../architecture.md#data-access), Admission and threads).
 
 A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`), then call `search` as it is; the searches count against that user. An organization's context needs the membership read first, which the identity module does not offer outside a request.
 
@@ -175,7 +175,7 @@ Write or adapt these:
 | `modules/websearch/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `engine = TavilySearch(api_key=key, timeout_seconds=10.0)` (or `BraveSearch`, `ExaSearch`, `MockSearch()`, `None` for `disabled`), then `WebSearchService(engine, limiter, searches_per_user_per_minute=10, searches_per_user_per_day=200, searches_global_per_day=1000, max_concurrent_searches=4)`. Call `engine.close()` at shutdown (`MockSearch` and `None` have none) |
 | `modules/websearch/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and, with `threads = OwnThreads(4)` made once when the router is built (one per request would bound nothing), `await threads.run(lambda: service.search(ctx, WebSearch(query=body.query, count=body.count)))`. `WebSearch`, of `domain.py`, checks and normalizes what it is given |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
-| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
+| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts. Nothing you copy calls it: run the limiter's `prune(60)` once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
 | `tests/architecture/test_http_clients.py`, with an empty `tests/architecture/__init__.py` (optional; without that file: `No module named 'app'`) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else. Put your source folders and your files in the lists at its top; `modules/websearch/adapters/http.py` builds one |
 | `modules/websearch/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
 | `modules/websearch/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
@@ -205,7 +205,7 @@ Around the files, do what the index lists under [What the template does around e
 
 1. The route checks the session, the permission and the request's bounds, then gives the search to one of `WEBSEARCH_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow provider holds no request thread and no database transaction.
 2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute and today, everyone's searches today. Only then is the provider called. A search the provider refused still counts. The log says `websearch_budget_exhausted` once on a day whose searches for everyone are used up.
-3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429` or `5xx`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so a provider that answers in trickles can hold a call past it.
+3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429`, `500`, `502`, `503` or `504`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so a provider that answers in trickles can hold a call past it.
 4. Each item becomes a `SearchResult` or is dropped (`SearchResult.from_provider`), then `filter_results` applies the domain filters, drops duplicates and cuts to `count`.
 
 | | Tavily | Brave | Exa |
@@ -255,9 +255,9 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 
 ## Extend it
 
-- **Another provider:** a class in `adapters/` that extends `HttpSearchEngine` (its `search`, and `final_error` or `wait_hint` where it says more than a status), a value in `SearchProviderName`, an entry in `_ADAPTERS` in `module.py`, and its cases in `test_websearch_adapters.py`. Put the facts it relies on, and the date, in its docstring.
+- **Another provider:** a class in `adapters/` that extends `HttpSearchEngine` (a `name`; a constructor that takes `api_key` and `timeout_seconds`, as `module.py` passes them, and gives the base class the address and the headers; its `search`; and `final_error` or `wait_hint` where it says more than a status), a value in `SearchProviderName`, an entry in `_ADAPTERS` in `module.py`, and its cases in `test_websearch_adapters.py`. Put the facts it relies on, and the date, in its docstring.
 - **A filter on the page:** `freshness` and the domain lists are already in the API; add the fields to the form and to the `api.webSearch` call.
-- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `service.py` before the provider is called.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, passed to `WebSearchService` in `module.py`, and the check in `service.py` before the provider is called.
 - **Another tool for the assistant**, such as one that searches a single site: `tools.py`. <!-- pack:assistant -->
 
 ## Limits and cost

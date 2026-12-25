@@ -33,7 +33,7 @@ The part that keeps requests away from your own network, `PublicHttp` (`apps/api
 | `SCRAPE_PAGES_GLOBAL_PER_DAY` | `5000` | Everyone together, 1 to 1,000,000 |
 | `SCRAPE_MAX_CONCURRENT_PAGES` | `4` | Reads in flight at once per API instance, 1 to 16 |
 
-`mock` needs no account at a provider: run `pnpm dev`, open `/scrape` and read `https://example.com/article`. The mock has that article, an empty page (`/empty`), a page that needs JavaScript (`/javascript`), no other page of `example.com`, and one sample article for every other host.
+`mock` needs no account at a provider: run `pnpm dev`, open `/scrape` and read `https://example.com/article`. The mock has that article (at `/` too), an empty page (`/empty`), a page that needs JavaScript (`/javascript`), no other page of `example.com`, and one sample article for every other host.
 
 To read real pages, set `SCRAPE_MODE=sandbox` in `.env`: the `direct` provider needs nothing else. Set `SCRAPE_USER_AGENT` to a name of your own product, so that a site can tell who reads it. For pages that draw themselves with JavaScript:
 
@@ -120,7 +120,7 @@ A read that fails raises the errors of the table above. A `503 DEPENDENCY_UNAVAI
 
 A `429 BUDGET_EXCEEDED` is one person's day or everyone's: a job that reads for many people catches `OwnDayUsedUpError` (from `scrape.api`) first and goes on with the next person, and any other `BudgetExceededError` ends its run.
 
-The call blocks while the site answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does. A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`).
+The call blocks while the site answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does, and hold no request transaction: the router of a module from `pnpm new:module` opens one for each of its routes, so give this route a router of its own without it ([architecture.md](../architecture.md#data-access), Admission and threads). A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`).
 
 ### In the UI
 
@@ -207,7 +207,7 @@ Write or adapt these:
 | `modules/scrape/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `http = PublicHttp(user_agent)`, `direct = DirectReader(http, Robots(http, product_token), max_bytes=…, timeout_seconds=…)` (or `FirecrawlReader(api_key=…, http=http, robots=…, timeout_seconds=…)` to read), `SiteReader(direct)` to list a site, then `ScrapeService(reader, lister, limiter, clock, pages_per_user_per_minute=…, pages_per_user_per_day=…, pages_global_per_day=…, max_concurrent_pages=…)`. `MockReader(http)` is both in `mock`, `None` in `disabled`. Call `reader.close()` at shutdown, where there is a reader |
 | `modules/scrape/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving a `TenantContext`, request models that inherit `StrictInput`, and `await OwnThreads(places).run(lambda: …)` around `service.read(ctx, url)` and `service.list_pages(ctx, url)` |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
-| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
+| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts. Nothing you copy calls it: run the limiter's `prune(60)` once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
 | `tests/architecture/test_http_clients.py`, with an empty `tests/architecture/__init__.py` (optional; without that file: `No module named 'app'`) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else, which is how every request to a named address stays behind `public_http.py`. Put your source folders and your files in the lists at its top |
 | `modules/scrape/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
 | `modules/scrape/tools.py` (test: `tests/unit/test_scrape_model_tools.py`) | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete both if no model calls tools | <!-- pack:assistant -->
@@ -298,9 +298,9 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_public
 
 ## Extend it
 
-- **Another provider:** a class in `adapters/` with `check_url(url)`, `read(url) -> PageContent` and `close()` (`ports.py`), a value in `ScrapeProviderName`, a branch in `_providers` in `module.py`. Put its fixed host in `architecture/test_http_clients.py` with the reason, give it the same address checks and `robots.txt` as `firecrawl.py` does, and write the facts it relies on, with the date read, in its docstring.
-- **More from a page** (its headings as a list, its date): add the field to `Document` in `markdown.py`, then to `PageContent`, `ScrapedPage` and `WebPage`, and run `pnpm contracts`.
-- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `service.py` before the site is asked.
+- **Another provider:** a class in `adapters/` with `check_url(url)`, `read(url) -> PageContent` and `close()` (`ports.py`), a value in `ScrapeProviderName`, a branch in `_providers` in `module.py`. If it has a key, require it in `settings.py`. Give `describe` in `module.py` its name and `probe.py` its check, or `/integrations` calls it the API's own fetcher, with no account to check. Put its fixed host in `architecture/test_http_clients.py` with the reason, give it the same address checks and `robots.txt` as `firecrawl.py` does, and write the facts it relies on, with the date read, in its docstring.
+- **More from a page** (its headings as a list, its date): add the field to `Document` in `markdown.py`, then to `PageContent`, `ScrapedPage` and `WebPage`, hand it on where each of the four is built (`markdown.py`, `direct.py`, `firecrawl.py`, `mock.py`, `service.py`, `_page` in `routes.py`), and run `pnpm contracts`.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, passed to `ScrapeService` in `module.py`, and the check in `service.py` before the site is asked.
 - **Another request of an address a user gave** (a webhook test, a picture): `PublicHttp.get`, never a client of your own.
 
 ## Limits and cost
