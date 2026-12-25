@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 
 
 def flag(subdivision: str) -> str:
@@ -110,6 +110,13 @@ def test_a_line_cut_inside_a_flag_leaves_none_of_its_tags(cut: int) -> None:
     assert one_line(f"{FLAGS[0]} and more", cut) == "\U0001f3f4…"
 
 
+@pytest.mark.parametrize("space", points([0x20, 0x09, 0x0A, 0xA0, 0x1680, 0x2003, 0x202F, 0x205F, 0x3000]))
+def test_a_selector_after_a_space_of_any_kind_selects_nothing(space: str) -> None:
+    """A space that is not ASCII is one all the same: ``one_line`` writes it as a plain space, and what stood behind it
+    would then stand behind that."""
+    assert visible(f"wo{space}\ufe0frd") == f"wo{space}rd"
+
+
 def test_data_spelled_out_in_selectors_does_not_pass() -> None:
     """Each of the 256 selectors can stand for a byte. A run of them behind an emoji is how such data travels; one
     behind each letter would do as well."""
@@ -146,6 +153,58 @@ def test_a_long_text_takes_time_in_proportion_to_its_length() -> None:
         started = time.monotonic()
         visible(text)
         assert time.monotonic() - started < 5
+
+
+UNSEEN = [
+    "",
+    "\u200d",
+    "\u200e\u200f",
+    "\u0301",
+    "\ufe0f",
+    "\u2800",
+    " \u00a0\u2003 ",
+    "\u200d \u0301 \u2800",
+    "\u3164",
+    "\U000e0061",
+]
+SEEN = ["a", "\u00e9", "e\u0301", "\u0645\u200d", "\u2764\ufe0f", "\u2026", "-", "\u2801", "\u4e2d", "\U0001f3f4"]
+
+
+@pytest.mark.parametrize("unseen", UNSEEN, ids=ascii)
+def test_a_line_of_which_nothing_can_be_seen_is_empty(unseen: str) -> None:
+    """A joiner, a mark with no letter under it, the blank pattern of braille: a name made of them is one that nobody
+    can see or click. It is "", so that whoever writes ``one_line(name, limit) or "File"`` gets the other name."""
+    assert not shows_something(unseen)
+    assert one_line(unseen, 80) == ""
+
+
+@pytest.mark.parametrize("seen", SEEN, ids=ascii)
+def test_a_line_of_which_something_can_be_seen_stays(seen: str) -> None:
+    assert shows_something(seen)
+    assert one_line(seen, 80) == seen
+
+
+def test_whether_something_shows_is_decided_at_the_first_character_that_does() -> None:
+    """A page's text is asked too: the answer does not take reading all of it."""
+    text = "a" + "\u200d" * 2_000_000
+    started = time.perf_counter()
+    for _ in range(1_000):
+        assert shows_something(text)
+    assert time.perf_counter() - started < 5  # a thousand answers; reading the text once takes longer than that
+
+
+def test_a_line_cleaned_twice_changes_nothing_more() -> None:
+    """What is stored is what was shown: a name read back from the database and cleaned again is the same name."""
+    chance = random.Random(20261225)
+    spaces = [0x20, 0xA0, 0x2003, 0x3000, 0x09, 0x0A, 0x0D]
+    letters = [
+        chr(code) for code in [*REMOVED, *SELECTORS, *JOINERS, *spaces, 0x61, 0x31, 0x2764, 0x0645, 0x0301, 0x2800]
+    ]
+    letters += [*FLAGS, FLAGS[0][:1], FLAGS[0][1:4], FLAGS[0][4:]]
+    for _ in range(4_000):
+        once = one_line("".join(chance.choices(letters, k=14)), 9)
+        assert one_line(once, 9) == once, ascii(once)
+        assert once == "" or shows_something(once), ascii(once)
 
 
 def test_one_line_is_visible_text_with_single_spaces() -> None:

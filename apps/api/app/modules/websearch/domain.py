@@ -20,7 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 from app.kernel.web_address import canonical_host, web_address
 
 # Anyone signed in may search: a search reads nothing of a tenant, and its cost is bounded by limits.
@@ -54,7 +54,7 @@ def normalize_query(text: str) -> str:
     """``text`` as it is searched: without the characters that hide or reorder text (``kernel.text.visible``),
     composed (NFC), each run of whitespace one space. "" when nothing of it can be seen."""
     query = " ".join(unicodedata.normalize("NFC", visible(text)).split())
-    return query if _shows_something(query) else ""
+    return query if shows_something(query) else ""
 
 
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -120,17 +120,6 @@ _HIDDEN_END = {
 }
 
 
-# The kinds of characters that show nothing when they stand alone: controls, format characters (the joiners and the
-# directional marks among them), combining marks (the variation selectors among them) and spaces. The braille pattern
-# without dots is a symbol that is blank.
-_SHOWS_NOTHING = frozenset({"Cc", "Cf", "Mn", "Me", "Zs", "Zl", "Zp"})
-_BLANK_BRAILLE = "\u2800"
-
-
-def _shows_something(text: str) -> bool:
-    return any(c != _BLANK_BRAILLE and unicodedata.category(c) not in _SHOWS_NOTHING for c in text)
-
-
 # A tag that a cut splits: what follows it in the value closes it.
 _CUT_TAG = re.compile(r"<[a-zA-Z/!?][^<>]*\Z")
 
@@ -194,8 +183,7 @@ def plain_text(value: object, limit: int) -> str:
     # An entity with a number of thousands of digits, which Python refuses to read, stays as text.
     with contextlib.suppress(ValueError):
         text = html.unescape(text)
-    # A joiner or a mark stays with what needs it (``one_line``), and with nothing else it is a name no one can see.
-    return one_line(text, limit) if _shows_something(visible(text)) else ""
+    return one_line(text, limit)  # "" for a text of which nothing can be seen
 
 
 def parse_published(value: object) -> datetime | None:
