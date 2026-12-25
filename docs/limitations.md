@@ -10,6 +10,7 @@ What is verified, what is only assumed, what was deferred, and what the template
 | AI agent access (MCP, off by default) | **Mocked only.** Tested with access tokens signed locally; no Clerk OAuth token and no MCP client has been seen (DEC-006) | <!-- pack:mcp -->
 | The external providers and hosted Supabase | **Mocked only.** No provider account has been contacted. The per-provider table, the tests behind it, and the command that upgrades each row: [integrations.md](integrations.md#status-of-each-integration) |
 | The assistant | **Mocked and local only:** scripted models and the mock against local PostgreSQL, and the page with its test tools. No provider's model has answered (`NOT RUN`) | <!-- pack:assistant -->
+| Text tools | **Mocked and local only:** the rules on their own, the service against scripted models and the mock, the routes against local PostgreSQL, and the page with its test tools. No provider's model has summarized, sorted, read or translated a text (`NOT RUN`) | <!-- pack:nlp -->
 | Vercel deployment | **Not deployed and not verified.** Packaging, routing and the function bundle are built with the pinned Vercel CLI and checked locally (`pnpm test:vercel-build`), which is not platform evidence |
 | Sandbox end-to-end tests (signed-in browser flows) | Written and not run: they need a Clerk development instance |
 | Stripe sandbox suite | Written and not run: it needs your sandbox key | <!-- pack:stripe -->
@@ -167,6 +168,16 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - On Vercel, that an answer arrives as it is written and may stay open for `ASSISTANT_RUN_SECONDS` is not observed.
 
 <!-- pack:assistant:end -->
+<!-- pack:nlp:start -->
+**Text tools**
+
+- How a real model follows the instructions is not observed. The marks around a text narrow what it can do and every answer is checked for its form, but inside that form a text can still mislead the model (T-28): a label that was offered and is wrong, a value of its own in a field, a summary that says what its author wants said. Show an answer as a stranger's words ([features/nlp.md](features/nlp.md#what-it-does-not-do)).
+- Redaction finds forms, not people: no name, no street address, no number without a checksum of its own, and a phone number is a guess by its form that is wrong both ways (the guide lists how). The lengths of the IBANs of 89 countries are from a table read on the web on 2026-12-25, not from SWIFT's registry itself.
+- A long text is many calls of the model, one after the other, inside one deadline (`NLP_RUN_SECONDS`, 80 s). A translation writes about as much as it reads, so whether the longest text a request takes fits depends on the model's speed, which was not measured: one that does not fit ends as a `503`, after two parts at the earliest, and what those used is counted.
+- The places for operations at once are counted per API instance, and a person has no share of them: one person can hold all of `NLP_MAX_CONCURRENT_RUNS` for a while, and others are answered `429` until one is free.
+- With `LLM_MODE=mock`, a field that is a required date cannot be filled: that request answers `503`.
+
+<!-- pack:nlp:end -->
 **Names**
 
 - A project name, and the name field of a module made with `pnpm new:module`, loses its surrounding whitespace. Through the API:

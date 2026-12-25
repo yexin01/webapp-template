@@ -15,6 +15,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **Reranking**: passages in the order of how well each answers a question, through Cohere, Voyage, Jina or a server of your own | `rerank` | [Reranking](docs/features/rerank.md) | <!-- pack:rerank -->
 | **Scholarly works** found through OpenAlex, Crossref or Semantic Scholar, looked up by DOI, and cited as BibTeX, RIS, CSL-JSON or APA | `scholar` | [Scholarly works](docs/features/scholar.md) | <!-- pack:scholar -->
 | **Search over your app's own rows**: one box on every page finds what the signed-in person may list, in every module | `app-search` | [Search over the app's rows](docs/features/app-search.md) | <!-- pack:app-search -->
+| **Text tools**: a text summarized, sorted into labels, read for fields or translated by the language model, each answer checked; its email addresses and its phone, card and account numbers taken out by pattern | `nlp` | [Text tools](docs/features/nlp.md) | <!-- pack:nlp -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
@@ -82,6 +83,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `rerank` | `reranker`, `ranking` | Put passages in the order of their relevance to a question | Cohere, Voyage, Jina, or a server of your own | - | The rerank module (its port, the four adapters and the mock), the `/rerank` page and the check; with `rag`, a search's first candidates in the reranker's order | `RERANK_PROVIDER`, `RERANK_API_KEY` |
 | `scholar` | `references`, `papers`, `citations` | Find scholarly works, look one up by its DOI, write citations | OpenAlex, Crossref or Semantic Scholar | - | The scholar module (its port, the three adapters and the mock, the citation writers); `/scholar`; a search, a lookup by DOI and citations as BibTeX, RIS, CSL-JSON and APA, from a page or from code; the `search_papers` tool and the check | `SCHOLAR_PROVIDER`, `SCHOLAR_API_KEY` (production, for OpenAlex and Semantic Scholar), `SCHOLAR_CONTACT_EMAIL` (Crossref) |
 | `app-search` | `find`, `command-palette` | Search over the app's own rows, from a box on every page | None: the app's own database | - | The app_search module: `POST /api/v1/search`; the contract by which a module says how its rows are found, and the sources of projects, files, the knowledge base and conversations; the search box of the header and `/search`; `search_app` for the assistant; the source of a module made by `pnpm new:module` ([guide](docs/features/app-search.md)) | None |
+| `nlp` | `text-tools`, `text-operations` | Summarize, classify, extract from, translate and redact a text | The llm pack's model | `llm` | The nlp module: a summary, labels, fields and a translation from the model, each answer checked, and redaction by patterns, which asks no model; `TextService` for your own modules; `/text-tools`; no table | None of its own (the llm pack's) |
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -199,6 +201,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `rerank`: passages in the order of how well each answers a question, through Cohere, Voyage, Jina or a server of your own <!-- pack:rerank -->
   - `scholar`: scholarly works through OpenAlex, Crossref or Semantic Scholar, and their citations <!-- pack:scholar -->
   - `app_search`: one search over the rows each module says how to find <!-- pack:app-search -->
+  - `nlp`: a text summarized, sorted into labels, read for fields, translated or redacted <!-- pack:nlp -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

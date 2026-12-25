@@ -89,6 +89,7 @@ _ENV_PREFIXES = (
     "RAG_",  # pack:rag
     "OUTGOING_WEBHOOKS_",  # pack:outgoing-webhooks
     "RERANK_",  # pack:rerank
+    "NLP_",  # pack:nlp
 )
 
 

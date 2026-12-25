@@ -369,6 +369,12 @@ Language models for the app's features, optional ([features/llm.md](features/llm
 Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, sign in and open `/assistant` ("What time is it?" shows a call of a tool). With a provider (S11), each message goes to it with the conversation and what the tools return ([features/assistant.md](features/assistant.md)).
 
 <!-- pack:assistant:end -->
+<!-- pack:nlp:start -->
+### Text tools
+
+Optional. With `LLM_MODE=mock`, the default, they need no account: run the app, sign in and open `/text-tools`. Each tab answers in the mock's own words, and Redact asks no model at all. With a provider (S11), each text goes to it with its labels and its fields ([features/nlp.md](features/nlp.md)).
+
+<!-- pack:nlp:end -->
 <!-- pack:files:start -->
 ### File store
 

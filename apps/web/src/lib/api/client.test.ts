@@ -440,6 +440,60 @@ describe("api client", () => {
     },
   );
   // pack:scholar:end
+  // pack:nlp:start
+  it.each([
+    ["personal", null, "/api/v1/nlp"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/nlp"],
+  ])("sends each %s text operation with the text in the body", async (_context, orgId, base) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    const text = "Write to someone?at=an.address";
+    const summary: Schemas["SummarizeRequest"] = {
+      text,
+      length: "short",
+      format: "bullets",
+      language: "es",
+      redact: true,
+    };
+    const labels: Schemas["ClassifyRequest"] = {
+      text,
+      labels: [
+        { name: "Invoice", description: "a bill to pay" },
+        { name: "Other", description: "" },
+      ],
+      multiple: false,
+      redact: false,
+    };
+    const fields: Schemas["ExtractRequest"] = {
+      text,
+      fields: [{ name: "total", type: "number", description: "", required: true, many: false }],
+      redact: false,
+    };
+    const translation: Schemas["TranslateRequest"] = { text, target: "es", source: null, redact: false };
+    const redaction: Schemas["RedactRequest"] = { text, kinds: ["email", "phone"] };
+    await client.summarizeText(orgId, summary);
+    await client.classifyText(orgId, labels);
+    await client.extractFromText(orgId, fields);
+    await client.translateText(orgId, translation);
+    await client.redactFromText(orgId, redaction);
+    // Never in the URL, which servers log.
+    expect(requestedUrls).toEqual(
+      ["summarize", "classify", "extract", "translate", "redact"].map((operation) => `${base}/${operation}`),
+    );
+    for (const [index, body] of [summary, labels, fields, translation, redaction].entries()) {
+      const request = sentRequest(fetchMock, index);
+      expect(request.method).toBe("POST");
+      expect(await request.text()).toBe(JSON.stringify(body));
+    }
+  });
+
+  it("asks for the languages of the text operations at their own path", async () => {
+    const fetchMock = mockFetch(200, { languages: [] });
+    await expect(createApiClient(async () => "t").textLanguages()).resolves.toEqual({ languages: [] });
+    expect(requestedUrls).toEqual(["/api/v1/nlp/languages"]);
+    expect(sentRequest(fetchMock).method).toBe("GET");
+  });
+  // pack:nlp:end
 
   // pack:stripe:start
   it("normalizes problem responses", async () => {
@@ -1022,6 +1076,25 @@ describe("api client", () => {
   });
 
   // pack:scholar:end
+  // pack:nlp:start
+  it("gives the text operations that wait for a model the longer deadline, and the others the default", async () => {
+    vi.stubGlobal("fetch", fetchAnswering(80, {}));
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    const text = "Some text.";
+    await expect(
+      api.summarizeText(null, { text, length: "medium", format: "paragraph", redact: false }),
+    ).resolves.toEqual({});
+    await expect(
+      api.classifyText("org_1", { text, labels: [], multiple: false, redact: false }),
+    ).resolves.toEqual({});
+    await expect(api.extractFromText(null, { text, fields: [], redact: false })).resolves.toEqual({});
+    await expect(api.translateText("org_1", { text, target: "es", redact: false })).resolves.toEqual({});
+    // No model is asked: a redaction that takes longer than any other call has failed.
+    await expect(api.redactFromText(null, { text })).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(api.redactFromText("org_1", { text })).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(api.textLanguages()).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+  // pack:nlp:end
   it("combines the caller's signal with the deadline", async () => {
     const caller = new AbortController();
     const cancelled = withDeadline(caller.signal, 1_000);
@@ -1348,6 +1421,14 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"scholarLookup">>().toEqualTypeOf<Schemas["ScholarLookupResponse"]>();
     expectTypeOf<Result<"scholarCitations">>().toEqualTypeOf<Schemas["ScholarCitationsResponse"]>();
     // pack:scholar:end
+    // pack:nlp:start
+    expectTypeOf<Result<"textLanguages">>().toEqualTypeOf<Schemas["LanguageList"]>();
+    expectTypeOf<Result<"summarizeText">>().toEqualTypeOf<Schemas["SummaryOut"]>();
+    expectTypeOf<Result<"classifyText">>().toEqualTypeOf<Schemas["ClassificationOut"]>();
+    expectTypeOf<Result<"extractFromText">>().toEqualTypeOf<Schemas["ExtractionOut"]>();
+    expectTypeOf<Result<"translateText">>().toEqualTypeOf<Schemas["TranslationOut"]>();
+    expectTypeOf<Result<"redactFromText">>().toEqualTypeOf<Schemas["RedactionOut"]>();
+    // pack:nlp:end
     // pack:notifications:start
     expectTypeOf<Result<"listNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
     expectTypeOf<Result<"unreadNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
@@ -1399,6 +1480,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
       [orgId: string | null, body: Schemas["AppSearchRequest"], readOptions?: ReadOptions]
     >();
     // pack:app-search:end
+    expectTypeOf<Args<"textLanguages">>().toEqualTypeOf<[readOptions?: ReadOptions]>(); // pack:nlp
     expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
   });
 

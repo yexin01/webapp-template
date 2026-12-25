@@ -50,6 +50,7 @@ from app.modules.files.module import build_files  # pack:files
 from app.modules.identity.domain import UserDeleted  # pack:stripe
 from app.modules.identity.module import build_identity
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
+from app.modules.nlp.domain import NLP_RUN  # pack:nlp
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
 from app.modules.rag.domain import KNOWLEDGE_ADD, KNOWLEDGE_DELETE, KNOWLEDGE_READ  # pack:rag
@@ -404,6 +405,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "scrape",  # pack:scrape
             "rerank",  # pack:rerank
             "scholar",  # pack:scholar
+            "nlp",  # pack:nlp
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.
@@ -666,6 +668,7 @@ BUILDERS = [
     "build_scholar",  # pack:scholar
     "build_llm",  # pack:llm
     "build_rag",  # pack:rag
+    "build_nlp",  # pack:nlp
     "build_outgoing_webhooks",  # pack:outgoing-webhooks
     "build_app_search",  # pack:app-search
 ]
@@ -1203,6 +1206,7 @@ def test_the_refusal_names_each_method_of_a_route_and_only_the_permission_no_mod
         WEB_SEARCH_RUN,  # pack:websearch
         RERANK_RUN,  # pack:rerank
         SCHOLAR_RUN,  # pack:scholar
+        NLP_RUN,  # pack:nlp
         Access.OWN_ACCOUNT,
         Access.ANY_MEMBER,
     ],
@@ -1354,6 +1358,7 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         KNOWLEDGE_DELETE,
         # pack:rag:end
         RERANK_RUN,  # pack:rerank
+        NLP_RUN,  # pack:nlp
     } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}
     assert UNREGISTERED not in registered

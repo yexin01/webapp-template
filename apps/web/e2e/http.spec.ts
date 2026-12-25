@@ -28,6 +28,7 @@ for (const path of [
   "/web-search", // pack:websearch
   "/scrape", // pack:scrape
   "/scholar", // pack:scholar
+  "/text-tools", // pack:nlp
   "/webhooks", // pack:outgoing-webhooks
   "/rerank", // pack:rerank
   "/search", // pack:app-search

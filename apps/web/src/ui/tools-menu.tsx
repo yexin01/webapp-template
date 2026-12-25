@@ -22,6 +22,7 @@ export const TOOLS: readonly Tool[] = [
   { href: "/web-search", label: "Web search" }, // pack:websearch
   { href: "/scrape", label: "Read a web page" }, // pack:scrape
   { href: "/scholar", label: "Scholarly works" }, // pack:scholar
+  { href: "/text-tools", label: "Text tools" }, // pack:nlp
   { href: "/files", label: "Files" }, // pack:files
   { href: "/notifications", label: "Notifications" }, // pack:notifications
   { href: "/webhooks", label: "Webhooks" }, // pack:outgoing-webhooks

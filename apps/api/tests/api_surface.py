@@ -173,3 +173,16 @@ SURFACE += Counter(
     personal_routes=1,
 )
 # pack:app-search:end
+# pack:nlp:start
+SURFACE += Counter(
+    operations=11,
+    secured=11,
+    declares_401=11,
+    pairs=77,
+    declares_422=10,
+    permissions=1,
+    served=11,
+    organization_routes=5,
+    personal_routes=6,
+)
+# pack:nlp:end

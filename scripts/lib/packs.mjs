@@ -593,6 +593,28 @@ export const PACKS = [
       /app[_-]?search|search[_-]source|\bSearch(?:Source|Hit)s?\b|\bsearch_app\b|(?<![a-z])search:run|\bSEARCH_RUN\b|\btitle_match\b|\bTitleMatch\b|\bsearch_titles\b|\/v1\/search\b|\{org_?id\}\/search\b|href[=:]\s*["']\/search\b|`\/search`/i,
   }),
   pack({
+    name: "nlp",
+    aliases: ["text-tools", "text-operations"],
+    job: "Summarize, classify, extract from, translate and redact a text",
+    provider: "The llm pack's model",
+    keys: "None of its own (the llm pack's)",
+    requires: ["llm"],
+    // The module (no table, no mode of its own: the llm pack's model does the work, and redaction needs none), the
+    // page /text-tools, their tests and the guide.
+    owns: [
+      "apps/api/app/modules/nlp/",
+      "apps/api/tests/*/test_nlp_*.py",
+      "apps/web/src/features/nlp/",
+      "apps/web/src/app/text-tools/",
+      "docs/features/nlp.md",
+    ],
+    // The pack by name, in any name that starts with it (NLP_RUN_SECONDS, NlpSettings, build_nlp, /nlp/summarize),
+    // its page, the service other modules call and the client's calls. Never "text" or "summary" alone, which every
+    // feature uses, and never `redactText` or `redact_text`, which take secrets out of what every app logs and reports.
+    identifiers:
+      /(?<![a-z])nlp|\btext[ -]tools\b|\bText(?:Service|ToolsPanel)\b|\b(?:summarize|classify|translate)Text\b|\b(?:extract|redact)FromText\b|\btextLanguages\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",

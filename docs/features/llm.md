@@ -219,6 +219,7 @@ It shows "12,400 of 500,000 tokens used today", a bar, when the count starts aga
 
 `/assistant` shows it below the conversation. <!-- pack:assistant -->
 `/knowledge` shows it after the documents. <!-- pack:rag -->
+`/text-tools` shows it below the answer. <!-- pack:nlp -->
 
 ## Take it elsewhere
 

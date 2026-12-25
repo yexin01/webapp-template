@@ -282,6 +282,13 @@ NOT_COUNTED = {
         for path in ("/api/v1/search", "/api/v1/orgs/{org_id}/search")
     },
     # pack:app-search:end
+    # pack:nlp:start
+    **{
+        ("POST", f"/api/v1{base}/nlp/{operation}"): "its own limit: NLP_CALLS_PER_USER_PER_MINUTE"
+        for base in ("", "/orgs/{org_id}")
+        for operation in ("summarize", "classify", "extract", "translate", "redact")
+    },
+    # pack:nlp:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -87,6 +87,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["rerank", ["reranker", "ranking"], "Put passages in the order of their relevance to a question", "Cohere, Voyage, Jina, or a server of your own"],
       ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
       ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
+      ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -109,6 +110,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "RERANK_PROVIDER, RERANK_API_KEY",
       "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
       "None",
+      "None of its own (the llm pack's)",
       "",
     ],
   );
@@ -641,6 +643,58 @@ test("app-search's identifiers match its module, contract, routes, page and name
     "the research of the round",
   ]) {
     assert.doesNotMatch(miss, appSearch, miss);
+  }
+});
+
+test("nlp's identifiers match its module, settings, page and names, and never the redaction of what every app logs", () => {
+  const nlp = PACKS.find((p) => p.name === "nlp").identifiers;
+  for (const hit of [
+    "NLP_RUN_SECONDS=80",
+    "nlp_max_concurrent_runs: int = Field(default=4, ge=1, le=16)",
+    "*nlp_reservations(s),",
+    "from app.modules.nlp.module import NlpModule, build_nlp",
+    "from app.modules.nlp.settings import NlpSettings",
+    "apps/api/tests/unit/test_nlp_redaction.py",
+    'client.post("/api/v1/nlp/summarize")',
+    "`/api/v1/orgs/{org_id}/nlp/translate`",
+    '"nlp:run"',
+    '"nlp.classify"',
+    "nlp:calls:<user id>",
+    "| `nlp_answer_unusable` | WARNING | `modules.nlp.service` |",
+    "service: TextService",
+    '{ href: "/text-tools", label: "Text tools" },',
+    'import { TextToolsPanel } from "@/features/nlp";',
+    "await api.summarizeText(orgId, body)",
+    "api.classifyText.mockResolvedValue(LABELS);",
+    "await client.extractFromText(orgId, fields);",
+    "await client.translateText(orgId, translation);",
+    "await client.redactFromText(orgId, redaction);",
+    "api.textLanguages({ signal })",
+    "--selection no-nlp",
+    "[the guide](docs/features/nlp.md)",
+    "the `nlp` pack",
+    "the page text tools",
+  ]) {
+    assert.match(hit, nlp, hit);
+  }
+  for (const miss of [
+    // What takes secrets out of what every app logs and reports.
+    "export function redactText(value: string, maxLength = MAX_TEXT_LENGTH): string {",
+    "def redact_text(value: str, max_length: int = MAX_TEXT_LENGTH) -> str:",
+    "    if (exception.value) exception.value = redactText(exception.value);",
+    // Words every feature uses.
+    "the text of a page",
+    "a summary of the run",
+    "the tools menu",
+    "class TextPart:",
+    "text_tool_calls",
+    "await api.summarize(orgId)",
+    "translateTextNode",
+    // Letters that hold the name by chance.
+    "unlpacked",
+    "kernlp",
+  ]) {
+    assert.doesNotMatch(miss, nlp, miss);
   }
 });
 

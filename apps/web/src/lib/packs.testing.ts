@@ -21,4 +21,5 @@ export const PACKS: readonly string[] = [
   "rerank", // pack:rerank
   "scholar", // pack:scholar
   "app-search", // pack:app-search
+  "nlp", // pack:nlp
 ];

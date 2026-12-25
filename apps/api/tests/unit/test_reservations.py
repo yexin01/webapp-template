@@ -41,6 +41,7 @@ DEFAULT_RESERVATIONS = {
     "RAG_MAX_CONCURRENT_ANSWERS": 0,
     "RAG_MAX_CONCURRENT_PAGES": 0,  # pack:scrape
     # pack:rag:end
+    "NLP_MAX_CONCURRENT_RUNS": 0,  # pack:nlp
     "ASSISTANT_MAX_CONCURRENT_RUNS": 0,  # pack:assistant
     "LLM_MAX_CONCURRENT_CALLS": 0,  # pack:llm
     "RERANK_MAX_CONCURRENT_CALLS": 0,  # pack:rerank

@@ -48,6 +48,7 @@ const RESERVED = new Set([
   "scrape", // pack:scrape
   "scholar", // pack:scholar
   "rag", // pack:rag
+  "nlp", // pack:nlp
   "notifications", // pack:notifications
   "rerank", // pack:rerank
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
