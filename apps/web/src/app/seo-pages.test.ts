@@ -8,22 +8,51 @@ import { isPublicPage } from "@/lib/page-access";
 /**
  * What a search engine may index, held to the file tree (SEO-03, SEO-04; docs/features/seo.md): every page of
  * src/app, its metadata merged over its layouts' as Next.js merges it (a key a child sets replaces the parent's),
- * in each environment. A page behind the sign-in is never indexable, a public page is indexable only in production
- * and only when it is meant to be found, and every public page says what it is: title, description, canonical
- * address and cards. The walk reads static `metadata` exports only.
+ * in each environment, and the sitemap that app/sitemap.ts answers. A page behind the sign-in is never indexable, a
+ * public page is indexable only in production and only when it is meant to be found, and every public page says
+ * what it is: title, description, canonical address and cards. A page made from data is read at every address its
+ * generateStaticParams names; a layout's metadata is read as its static export.
  */
 const ORIGIN = "https://app.example.com";
 const ENVIRONMENTS = ["local", "test", "preview", "production"] as const;
 
 type Visit = { url: string; file: string; own: Metadata; effective: Metadata };
 type Rules = { unlisted: (url: string) => boolean; listed: string[]; appEnv: string };
+type Params = Record<string, string>;
+type PageModule = {
+  metadata?: Metadata;
+  generateMetadata?: (props: { params: Promise<Params> }) => Metadata | Promise<Metadata>;
+  generateStaticParams?: () => Params[] | Promise<Params[]>;
+};
 
 afterEach(() => vi.unstubAllEnvs());
 
-async function metadataOf(file: string): Promise<Metadata> {
-  const source = (await import(/* @vite-ignore */ path.join(appDir, file))) as Record<string, unknown>;
+const load = async <T>(file: string) => (await import(/* @vite-ignore */ path.join(appDir, file))) as T;
+
+async function layoutMetadata(file: string): Promise<Metadata> {
+  const source = await load<PageModule>(file);
   if (source.generateMetadata) throw new Error(`${file} computes its metadata: extend this test to read it.`);
-  return (source.metadata ?? {}) as Metadata;
+  return source.metadata ?? {};
+}
+
+/** The addresses a page answers, each with its own metadata: one, or those a [slug] page is made at. */
+async function pagesOf(pattern: string, file: string, source: PageModule) {
+  const named = (await source.generateStaticParams?.()) ?? [];
+  if (!named.length) {
+    if (source.generateMetadata)
+      throw new Error(`${file} computes its metadata and names no address in generateStaticParams.`);
+    return [{ url: pattern, own: source.metadata ?? {} }];
+  }
+  return Promise.all(
+    named.map(async (params) => ({
+      url: pattern.replace(/\[(\w+)\]/g, (segment, name: string) =>
+        name in params ? encodeURIComponent(String(params[name])) : segment,
+      ),
+      own: source.generateMetadata
+        ? await source.generateMetadata({ params: Promise.resolve(params) })
+        : (source.metadata ?? {}),
+    })),
+  );
 }
 
 /** The layouts around a page, the root first. */
@@ -41,24 +70,21 @@ async function visit(appEnv: string) {
   vi.stubEnv("NEXT_PUBLIC_APP_ENV", appEnv);
   vi.stubEnv("NEXT_PUBLIC_SITE_ORIGIN", ORIGIN);
   vi.stubEnv("NEXT_PUBLIC_SITE_NAME", "Example App");
-  const { UNLISTED_PUBLIC_PAGES, covers, sitemapEntries } = await import("@/features/seo");
+  const { UNLISTED_PUBLIC_PAGES, covers } = await import("@/features/seo");
+  const { default: sitemap } = await import("./sitemap");
   const pages = routes().filter((route) => /(^|[\\/])page\./.test(route.file));
   const visits: Visit[] = [];
   for (const route of pages) {
-    const own = await metadataOf(route.file);
     const inherited: Metadata[] = [];
-    for (const layout of layoutsOf(route.file)) inherited.push(await metadataOf(layout));
-    visits.push({
-      url: route.pattern,
-      file: route.file,
-      own,
-      effective: Object.assign({}, ...inherited, own),
-    });
+    for (const layout of layoutsOf(route.file)) inherited.push(await layoutMetadata(layout));
+    for (const { url, own } of await pagesOf(route.pattern, route.file, await load<PageModule>(route.file))) {
+      visits.push({ url, file: route.file, own, effective: Object.assign({}, ...inherited, own) });
+    }
   }
   const rules: Rules = {
     appEnv,
     unlisted: (url) => Object.keys(UNLISTED_PUBLIC_PAGES).some((entry) => covers(entry, url)),
-    listed: sitemapEntries().map((entry) => new URL(entry.url.replaceAll("&amp;", "&")).pathname),
+    listed: (await sitemap()).map((entry) => new URL(entry.url.replaceAll("&amp;", "&")).pathname),
   };
   return { visits, rules };
 }
@@ -126,6 +152,20 @@ describe("the pages a search engine reads", () => {
       expect(problems(visits, rules)).toEqual([]);
     },
   );
+
+  // A page made from data (docs/features/seo.md): the walk reads each address it names, as a search engine would.
+  it("reads a page made from data at every address it names, with the metadata it computes for each", async () => {
+    const made = await pagesOf("/blog/[slug]", "blog/[slug]/page.tsx", {
+      generateStaticParams: () => [{ slug: "first" }, { slug: "why?" }],
+      generateMetadata: async ({ params }) => ({ title: (await params).slug }),
+    });
+    expect(made).toEqual([
+      { url: "/blog/first", own: { title: "first" } },
+      { url: "/blog/why%3F", own: { title: "why?" } },
+    ]);
+    const unnamed = pagesOf("/blog/[slug]", "blog/[slug]/page.tsx", { generateMetadata: () => ({}) });
+    await expect(unnamed).rejects.toThrow(/generateStaticParams/);
+  });
 
   it("finds what is wrong with a page that breaks the rules", () => {
     const rules: Rules = { appEnv: "production", unlisted: () => false, listed: ["/", "/gone"] };

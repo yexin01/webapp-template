@@ -47,10 +47,15 @@ describe("which builds may be indexed", () => {
     }
   });
 
-  it("an unset or unknown environment is local: not indexed", async () => {
-    const { mayBeIndexed } = await loadSeo({ appEnv: "Production" });
-    expect(mayBeIndexed("/")).toBe(false);
-  });
+  // next.config.ts hands down only an environment it validated (lib/env.server.test.ts); a build handed none, or
+  // another word, is taken for local.
+  it.each([undefined, "Production"])(
+    "a build handed %j for its environment is taken for local",
+    async (appEnv) => {
+      const { isIndexingAllowed } = await loadSeo({ appEnv });
+      expect(isIndexingAllowed()).toBe(false);
+    },
+  );
 });
 
 describe("the public pages that are not meant to be found", () => {
