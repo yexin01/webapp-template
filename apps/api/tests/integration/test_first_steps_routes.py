@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from app.kernel.authorization import authorize
+from app.kernel.errors import ForbiddenError
 from app.kernel.first_steps import FirstStep
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.identity.domain import ExternalMembership
@@ -168,6 +169,25 @@ def test_a_step_whose_module_refuses_the_read_is_left_out_and_the_rest_is_answer
     assert "projects.audit" not in [step["key"] for step in member["steps"]]
     assert "projects.audit" in [step["key"] for step in admin["steps"]]
     assert [r.step for r in caplog.records if r.message == "first_step_check_refused"] == ["projects.audit"]  # type: ignore[attr-defined]
+
+
+def test_a_check_refused_inside_its_transaction_leaves_the_rest_of_the_list(people: Harness) -> None:
+    """A module that refuses once its block is open rolls back that block, never what the list asks next."""
+    tx = people.container.kernel.transactions(lambda conn: None)
+
+    def refused(ctx: TenantContext) -> bool:
+        with tx.as_tenant(ctx):
+            raise ForbiddenError("not for this caller")
+
+    also(people, "projects.audit", PROJECT_READ, refused)
+    add_project = next(shipped.add for shipped in SHIPPED if shipped.key == "projects.create")
+    add_project(people, ALICE, ACME)
+
+    body = read(people, ALICE, ACME)
+
+    assert "projects.audit" not in [step["key"] for step in body["steps"]]
+    assert [step["done"] for step in body["steps"] if step["key"] == "projects.create"] == [True]
+    assert body["dismissed"] is False
 
 
 def test_a_check_that_fails_fails_the_request(people: Harness) -> None:

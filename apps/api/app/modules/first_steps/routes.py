@@ -4,16 +4,23 @@ organization's."""
 # No ``from __future__ import annotations`` here: FastAPI must evaluate the
 # dependency aliases defined inside the router factory at definition time.
 
+import logging
+from collections.abc import AsyncIterator
 from typing import Annotated, Any, Self
 
+import anyio
+from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from app.kernel.errors import DependencyUnavailableError
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.schemas import StrictInput, errors
 from app.kernel.tenancy import TenantContext
 from app.modules.first_steps.domain import FIRST_STEPS_USE, Checklist
 from app.modules.first_steps.service import FirstStepsService
+
+logger = logging.getLogger(__name__)
 
 # What each operation can answer besides 422, 413 and 500. An organization route also answers 404 to a caller who is
 # not a member (TEN-05). A change is also refused when its user sent too many writes (SEC-09), and a body that is not
@@ -58,13 +65,55 @@ class FirstStepsDismissal(BaseModel):
     dismissed: bool
 
 
-def build_router(service: FirstStepsService, auth: AuthDeps, request_transaction: Any, write_limit: Any) -> APIRouter:
-    # Database-only: each request, with the checks of its steps, is one request-scoped transaction. The token is
-    # verified before the request takes an admission place, and a write is counted once it has one.
-    router = APIRouter(
-        tags=["first-steps"],
-        dependencies=[Depends(auth.authenticate), Depends(request_transaction, scope="function"), write_limit],
-    )
+class Admission:
+    """At most ``places`` reads of the list at once, per event loop (an ASGI server runs one per process).
+
+    A read has no request-scoped transaction: each step's check opens its module's own, so that one refused inside it
+    rolls back that one alone, where a request-scoped transaction would be gone for every check after it. So that
+    transaction's gate does not admit a read, and this is its own, of the same size and wait (``module.py``). A read
+    past the places waits here, holding no thread and no connection; if no place frees within the wait, it gets a 503,
+    so a backlog cannot grow without bound.
+    """
+
+    def __init__(self, places: int, wait_seconds: float) -> None:
+        if places < 1:
+            raise ValueError(f"The admission of first steps needs at least one place, not {places}")
+        self.places = places
+        self.wait_seconds = wait_seconds
+        self._gates: RunVar[anyio.Semaphore] = RunVar(f"first_steps_admission_{id(self)}")
+
+    def _gate(self) -> anyio.Semaphore:
+        try:
+            return self._gates.get()
+        except LookupError:
+            gate = anyio.Semaphore(self.places)
+            self._gates.set(gate)
+            return gate
+
+    async def place(self) -> AsyncIterator[None]:
+        """Dependency: a place for one request, held until its answer is made."""
+        gate = self._gate()
+        admitted = False
+        with anyio.move_on_after(self.wait_seconds):
+            await gate.acquire()
+            admitted = True
+        if not admitted:
+            logger.warning("first_steps_admission_timeout", extra={"limit": self.places})
+            raise DependencyUnavailableError("The server is busy. Try again shortly.")
+        try:
+            yield
+        finally:
+            gate.release()
+
+
+def build_router(
+    service: FirstStepsService, auth: AuthDeps, request_transaction: Any, admission: Admission, write_limit: Any
+) -> APIRouter:
+    # The token is verified before a request takes its place. A change is database-only, one request-scoped
+    # transaction, and is counted among the user's writes once it has its place.
+    router = APIRouter(tags=["first-steps"], dependencies=[Depends(auth.authenticate)])
+    reads = [Depends(admission.place, scope="function"), requires(FIRST_STEPS_USE)]
+    changes = [Depends(request_transaction, scope="function"), write_limit, requires(FIRST_STEPS_USE)]
     Personal = Annotated[TenantContext, Depends(auth.personal)]
     Organization = Annotated[TenantContext, Depends(auth.organization)]
 
@@ -73,7 +122,7 @@ def build_router(service: FirstStepsService, auth: AuthDeps, request_transaction
         "/first-steps",
         response_model=FirstStepsChecklist,
         responses=READ_ERRORS,
-        dependencies=[requires(FIRST_STEPS_USE)],
+        dependencies=reads,
     )
     def get_first_steps(ctx: Personal) -> FirstStepsChecklist:
         """The first steps for you, each with whether it is done, and whether you put the list away."""
@@ -83,7 +132,7 @@ def build_router(service: FirstStepsService, auth: AuthDeps, request_transaction
         "/first-steps/dismissal",
         response_model=FirstStepsDismissal,
         responses=CHANGE_ERRORS,
-        dependencies=[requires(FIRST_STEPS_USE)],
+        dependencies=changes,
     )
     def set_first_steps_dismissal(body: FirstStepsDismissalChange, ctx: Personal) -> FirstStepsDismissal:
         """Put your list of first steps away, or show it again. Sent twice, it changes nothing more."""
@@ -93,7 +142,7 @@ def build_router(service: FirstStepsService, auth: AuthDeps, request_transaction
         "/orgs/{org_id}/first-steps",
         response_model=FirstStepsChecklist,
         responses={**READ_ERRORS, **NOT_A_MEMBER},
-        dependencies=[requires(FIRST_STEPS_USE)],
+        dependencies=reads,
     )
     def get_org_first_steps(ctx: Organization) -> FirstStepsChecklist:
         """The first steps in the organization that you could take, and whether you put its list away."""
@@ -103,7 +152,7 @@ def build_router(service: FirstStepsService, auth: AuthDeps, request_transaction
         "/orgs/{org_id}/first-steps/dismissal",
         response_model=FirstStepsDismissal,
         responses={**CHANGE_ERRORS, **NOT_A_MEMBER},
-        dependencies=[requires(FIRST_STEPS_USE)],
+        dependencies=changes,
     )
     def set_org_first_steps_dismissal(body: FirstStepsDismissalChange, ctx: Organization) -> FirstStepsDismissal:
         """Put your list away in this organization, or show it again. It is yours alone; sent twice, it changes

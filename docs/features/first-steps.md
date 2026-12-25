@@ -56,7 +56,7 @@ PUT /api/v1/first-steps/dismissal
 
 - `steps` are in the order the modules are composed. `complete` is true when every listed step is done, and false for a list with no step.
 - The same `PUT` twice changes nothing more and answers the same.
-- **Refusals.** `400` `INVALID_REQUEST` for a body that cannot be read. `401` without a valid token. `403` `FORBIDDEN` for a session that someone else started (impersonation), and for a role without `first_steps:use`, which every role has as shipped. `404` `NOT_FOUND` on an organization's route for a caller who is not a member. `422` `VALIDATION_FAILED` for a body that is not exactly `dismissed`. `429` `RATE_LIMITED` with `Retry-After` past the user's writes per minute (`WRITES_PER_USER_PER_MINUTE`), which a `PUT` counts among. `503` while the database does not answer or the server has no place for one more request, and on an organization's route when the caller's memberships must be read again from Clerk and cannot be.
+- **Refusals.** `400` `INVALID_REQUEST` for a body that cannot be read. `401` without a valid token. `403` `FORBIDDEN` for a session that someone else started (impersonation), and for a role without `first_steps:use`, which every role has as shipped. `404` `NOT_FOUND` on an organization's route for a caller who is not a member. `422` `VALIDATION_FAILED` for a body that is not exactly `dismissed`. `429` `RATE_LIMITED` with `Retry-After` past the user's writes per minute (`WRITES_PER_USER_PER_MINUTE`), which a `PUT` counts among. `503` while the database does not answer or the server has no place or connection free for the request in time, and on an organization's route when the caller's memberships must be read again from Clerk and cannot be.
 - A check that fails fails the whole request (`500`, or `503` for the database): the dashboard then shows no card, and the page `/first-steps` shows the error with a way to try again.
 
 ### A step from a module of your own
@@ -91,11 +91,11 @@ In `module.py`, one line of the `Contribution`:
         first_steps=[service.first_step()],
 ```
 
-That is all. In this repository the lines go between `# pack:first-steps:start` and `# pack:first-steps:end`, so that they go with the pack. <!-- pack:template -->
+That is all. In this repository the lines go between `# pack:first-steps:start` and `# pack:first-steps:end`, so that they go with the pack; a line of a web panel ends in `// pack:first-steps`. <!-- pack:template -->
 
 `done` asks **the module's own use case**, the one its list route calls, with the caller's context. Its authorization, its tenant predicates and row-level security then hold as for the list: a row of another user, or of another organization, takes no step. Do not write a query or a count for it. Ask for one row: it is read at every request of the list.
 
-**A step for admins only** names a permission that only they hold. An organization's members are then not told of it, and it is not read for them; here, neither is a personal workspace:
+**A step for admins only** names a permission that only they hold. An organization's members are then not told of it, and it is not read for them; with `personal=False`, as here, nor is it told in a personal workspace:
 
 ```python admin_step
 from app.kernel.authorization import ADMIN_ONLY, Permission
@@ -124,6 +124,7 @@ from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.first_steps import FirstStep
 
 TASK_PREFER = Permission("tasks:prefer", personal=True, org_roles=ALL_ROLES)
+TASK_CREATE = Permission("tasks:create", personal=True, org_roles=ALL_ROLES)  # as above
 
 
 def time_zone_step(self) -> FirstStep:
@@ -143,7 +144,7 @@ def habit_step(self) -> FirstStep:
         title="Add three tasks",
         description="A week's plan starts with three.",
         path="/tasks",
-        permission=TASK_PREFER,
+        permission=TASK_CREATE,
         done=lambda ctx: len(self.list(ctx, 3, None)) == 3,
     )
 ```
@@ -152,7 +153,7 @@ The rules of a declaration, which stop startup when they are broken:
 
 | Part | Rule |
 |---|---|
-| `key` | `<module>.<name>` in lower case, at most 80 characters, beginning with the declaring module's own name, declared once in the application |
+| `key` | `<module>.<name>` in lower case, at most 80 characters, beginning with the declaring module's own name (its field in the composition root's `Container`), declared once in the application |
 | `title`, `description` | Plain text on one line, 1 to 80 and 1 to 200 characters, without characters that hide or reorder text |
 | `path` | A path of this application, never another address: visible ASCII beginning with one `/`, at most 500 characters, with no empty, `.` or `..` step |
 | `permission` | A `Permission` that a module registers |
@@ -226,7 +227,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/first_steps/routes.py` (under `apps/api/app/`) | `AuthDeps`, `requires`, `errors`, `StrictInput`, the request transaction, the write limit, FastAPI | Your routes over `service.list(ctx)` and `service.set_dismissed(ctx, dismissed)`, with your authentication giving a `TenantContext` for the caller's own workspace or for one organization. Count the `PUT` among the caller's writes |
+| `modules/first_steps/routes.py` (under `apps/api/app/`) | `AuthDeps`, `requires`, `errors`, `StrictInput`, the request transaction, the write limit, FastAPI and anyio | Your routes over `service.list(ctx)` and `service.set_dismissed(ctx, dismissed)`, with your authentication giving a `TenantContext` for the caller's own workspace or for one organization. Count the `PUT` among the caller's writes. Do not put a read in one transaction of its own: a check refused inside it would take with it every check after it |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | `modules/first_steps/module.py` | `Kernel`, `Contribution`, `AuthDeps` | `steps = FirstSteps()`, then `steps.register(module_name, [...])` with every module's steps, then `FirstStepsService(transactions, steps)`. `transactions.as_tenant(ctx)` yields an object whose `.repo` is a `PgDismissalRepository` on a connection with the caller's context, and whose `.lock_my_role(org_id)` reads the caller's role under a lock, for a write in an organization |
 | `supabase/migrations/20261225000200_first_steps.sql` | `app.users`, `app.organizations`, `app.ctx_user_id()`, `app.ctx_org_id()`, the role `app_api` | One table of (user, organization or none), unique with "none" as a value, whose rows go with the user and the organization, readable and writable by their own user alone |
@@ -255,21 +256,22 @@ What to put in place elsewhere:
 ## How it works
 
 1. **At startup** the composition root registers every module's `Contribution.first_steps` in one `FirstSteps`, in the order the modules are composed, under each module's name. A key that does not begin with that name, a key declared twice, a thirteenth step, a permission that no module registers and a page that is no path of the app stop startup.
-2. **A read** has its token verified, the permission `first_steps:use` asked and, in an organization, the membership read. Then, for each step in order: the step's permission; without it, the step is left out unread. With it, `done(ctx)`: the module's use case, its authorization and one row of its list, in a transaction with the caller's context under forced row-level security. Then the caller's own dismissal of this workspace is read. All of it is one request transaction.
-3. **A change** also counts among the user's writes, and in an organization reads the caller's role again under a lock, so that a member removed meanwhile changes nothing. It inserts the caller's row, or does nothing when it is there, or deletes it.
+2. **A read** has its token verified and takes a place, as many at once as there are request transactions (past them it waits, then `503`); the permission `first_steps:use` is asked and, in an organization, the membership read. Then, for each step in order: the step's permission; without it, the step is left out unread. With it, `done(ctx)`: the module's use case, its authorization and one row of its list, in a transaction of its own with the caller's context under forced row-level security, so that one refused inside it rolls back that one alone. Then the caller's own dismissal of this workspace is read, in another.
+3. **A change** is one request transaction. It counts among the user's writes, and in an organization reads the caller's role again under a lock, so that a member removed meanwhile changes nothing. It inserts the caller's row, or does nothing when it is there, or deletes it.
 4. **The table** `app.first_steps_dismissals` holds `user_id`, `org_id` (empty for the personal workspace) and when; one row for a user and a workspace. Its row-level policies let a user read, add and delete their own rows of the workspace they are in, and in an organization only while they are a member; nobody may change a row. A row goes when its user's or organization's row is deleted.
 5. **In the browser** the card reads the list when the dashboard is shown, for the active workspace, and again when a panel says that what a step asks for appeared or went. While it reads again it keeps the last answer; if that read fails, it goes. Any failure, the card's own drawing included, leaves the dashboard without it.
 
-**What it costs.** One read of one row for each step, at most twelve, and one for the dismissal, in one transaction: each a lookup by the owner's index, as the module's list is.
+**What it costs.** One read of one row for each step, at most twelve, and one for the dismissal, each in a short transaction of its own: a lookup by the owner's index, as the module's list is.
 
 ## Edge cases handled
 
 | Case | What happens | Proved by |
 |---|---|---|
+| Many reads at once | As many run as there are request transactions; one that waits too long for its place gets `503` and takes none | `test_at_most_as_many_requests_as_places_run_at_once`, `test_a_request_that_finds_no_place_in_time_is_refused_and_takes_none`, `test_each_read_takes_a_place_of_one_gate_and_each_change_a_request_transaction` |
 | No step at all, or none the caller may take | An empty list, not complete; no card; the page says there is nothing to do first | `test_the_list_is_complete_when_it_has_a_step_and_every_step_is_done`, "is absent when there is no step", "says so when there is no step for the caller" |
 | Every step done | `complete`; the card goes; the page says so | `test_the_list_is_complete_once_every_step_is_done`, "is absent when every step is done", "says so when every step is done, and lists them still" |
 | A step whose permission the caller lacks | Not listed, and not read | `test_a_step_whose_permission_the_caller_lacks_is_neither_listed_nor_asked`, `test_a_member_is_not_told_a_step_that_needs_an_admin`, `test_an_admin_is_told_the_step_for_admins` |
-| A module whose list asks for more than the step's permission | Its step is left out, with a log line; no `403` reaches the caller of the list | `test_a_check_that_the_module_refuses_leaves_its_step_out`, `test_a_step_whose_module_refuses_the_read_is_left_out_and_the_rest_is_answered` |
+| A module whose list asks for more than the step's permission | Its step is left out, with a log line; no `403` reaches the caller of the list, whether the module refuses before its transaction or inside it | `test_a_check_that_the_module_refuses_leaves_its_step_out`, `test_a_step_whose_module_refuses_the_read_is_left_out_and_the_rest_is_answered`, `test_a_check_refused_inside_its_transaction_leaves_the_rest_of_the_list` |
 | The thing is deleted after its step was done | The step is open again | `test_a_step_is_done_while_its_row_is_there_and_open_again_when_it_is_gone` |
 | Somebody else's row, or a row of another organization of the same user | Takes no step | `test_a_personal_row_takes_the_step_in_its_owners_personal_context_alone`, `test_an_organizations_row_takes_the_step_in_that_organization_alone` |
 | Put away in one workspace | Put away there alone, for that user alone | `test_putting_the_list_away_is_the_callers_own_and_of_that_context` |

@@ -24,6 +24,8 @@ ACME = "00000000-0000-4000-8000-0000000a0001"  # alice admin, bob member
 GLOBEX = "00000000-0000-4000-8000-0000000a0002"  # bob admin only
 # A row for every user in every context they have: the personal one, and each organization of theirs.
 ROWS = [(ALICE, None), (ALICE, ACME), (BOB, None), (BOB, ACME), (BOB, GLOBEX)]
+# And one Alice left behind in an organization she is no longer in, which no context reaches.
+LEFT = (ALICE, GLOBEX)
 
 # Each context, and the one row it reaches.
 REACH = [
@@ -54,7 +56,7 @@ def kept(url: str) -> set[tuple[str, str | None]]:
 
 @pytest.fixture
 def dismissed(seeded: str) -> str:
-    for user_id, org_id in ROWS:
+    for user_id, org_id in [*ROWS, LEFT]:
         add(seeded, user_id, org_id)
     return seeded
 
@@ -76,7 +78,7 @@ def test_a_context_deletes_the_callers_own_row_of_it_alone(
         conn.execute("RESET ROLE")
         left = set(conn.execute(ALL_ROWS).fetchall())
 
-    assert left == set(ROWS) - {own}
+    assert left == {*ROWS, LEFT} - {own}
 
 
 @pytest.mark.parametrize(("context", "own"), [case for case in REACH if case.values[1] is not None])
