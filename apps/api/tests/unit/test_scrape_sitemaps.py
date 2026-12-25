@@ -6,16 +6,19 @@ from __future__ import annotations
 import gzip
 from collections.abc import Callable
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.infrastructure.public_http import Page
+from app.modules.scrape.adapters import direct as direct_reader
 from app.modules.scrape.adapters import page_tree, sitemaps
 from app.modules.scrape.adapters.direct import DirectReader
 from app.modules.scrape.adapters.robots import Robots, Rules
 from app.modules.scrape.adapters.sitemaps import MAX_SITEMAPS, SiteReader, _locations
 from app.modules.scrape.domain import MAX_SITE_PAGES, PageSource
+from tests.deadlines import StandingClock
 from tests.public_web import Authority, Names, client, redirect, reply, web_server
 
 NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -338,25 +341,41 @@ def test_a_start_page_that_cannot_be_read_is_the_answer() -> None:
         listed({"/down": reply(503)}, url="http://site.test/down")
 
 
-def test_one_deadline_covers_the_whole_listing() -> None:
-    import time
+def test_one_deadline_covers_the_whole_listing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SCR-02: every request is given what is left of the one deadline, and none is made past it. By a clock that
+    only the site moves: each answer takes ten seconds of it, and that of ``a.xml`` far more than are left."""
+    clock = StandingClock()
+    monkeypatch.setattr(sitemaps, "time", clock)
+    monkeypatch.setattr(direct_reader, "time", clock)
 
     def respond(seen):
+        clock.advance(100 if seen.path == "/a.xml" else 10)
         if seen.path == "/robots.txt":
             return reply(404)
         if seen.path == "/":
             return HOME
-        time.sleep(0.3)
         return reply(body=index("http://site.test/a.xml", "http://site.test/b.xml", "http://site.test/c.xml"), **XML)
 
+    given: list[tuple[str, float]] = []
     with web_server(respond) as site:
         http = client(Names({"site.test": ["127.0.0.1"]}), http=site)
-        direct = DirectReader(http, Robots(http, "TestReader"), max_bytes=100_000, timeout_seconds=0.5)
-        started = time.perf_counter()
+        get = http.get
+
+        def noted(url: str, **options):
+            given.append((urlsplit(url).path, options["deadline_seconds"]))
+            return get(url, **options)
+
+        monkeypatch.setattr(http, "get", noted)
+        direct = DirectReader(http, Robots(http, "TestReader"), max_bytes=100_000, timeout_seconds=60)
         found = SiteReader(direct).list_pages("http://site.test/")
 
-    assert time.perf_counter() - started < 1.5
-    assert found.source is PageSource.LINKS  # what was already read is still answered
+    assert [(path, seconds) for path, seconds in given if path != "/robots.txt"] == [
+        ("/", 60.0),
+        ("/sitemap.xml", 40.0),
+        ("/a.xml", 30.0),
+    ]
+    assert [seen.path for seen in site.requests] == ["/robots.txt", "/", "/sitemap.xml", "/a.xml"]
+    assert (found.source, found.truncated) == (PageSource.LINKS, True)  # what was already read is still answered
 
 
 def test_the_deadline_holds_for_the_reading_of_the_start_page_and_the_list_says_it_is_not_whole(

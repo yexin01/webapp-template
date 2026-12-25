@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-import time
+import threading
 
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.modules.scrape.adapters.robots import CACHE_SECONDS, MAX_ROBOTS_BYTES, Robots, parse_robots
+from tests.cpu_budget import within
+from tests.deadlines import AMPLE_SECONDS, socket_waits
 from tests.public_web import Names, client, redirect, reply, web_server
 
 PRODUCT = "PageReader"
@@ -160,10 +162,7 @@ def test_the_sitemaps_a_file_names_are_kept_whatever_group_they_stand_in() -> No
 def test_a_pattern_of_many_stars_costs_no_more_than_its_length() -> None:
     hostile = rules("Disallow: /" + "*a" * 100_000 + "*b\n")
 
-    started = time.perf_counter()
-    assert allows(hostile, "/" + "a" * 2_000)
-
-    assert time.perf_counter() - started < 2
+    assert within(2, lambda: allows(hostile, "/" + "a" * 2_000))
 
 
 @pytest.mark.parametrize("line_end", [b"\n", b"\r\n", b"\r"])
@@ -194,7 +193,7 @@ def reader(site, names: dict | None = None, **options) -> Robots:
     return Robots(client(table, http=site), PRODUCT, **options)
 
 
-def ask(robots: Robots, url: str = "http://site.test/private/x", *, deadline: float = 5.0) -> None:
+def ask(robots: Robots, url: str = "http://site.test/private/x", *, deadline: float = AMPLE_SECONDS) -> None:
     robots.require_allowed(url, deadline_seconds=deadline)
 
 
@@ -295,14 +294,20 @@ def test_what_is_remembered_is_bounded() -> None:
     assert robots.remembered_bytes <= Robots.MAX_REMEMBERED_BYTES
 
 
-def test_the_rules_are_asked_for_within_the_time_that_is_left() -> None:
+def test_the_rules_are_asked_for_within_the_time_that_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    over = threading.Event()
+
     def slow(_seen):
-        time.sleep(2)
+        over.wait(30)
         return RULES
 
+    waits = socket_waits(monkeypatch)
     with web_server(slow) as site:
-        started = time.perf_counter()
-        with pytest.raises(DependencyUnavailableError):
-            ask(reader(site), deadline=0.3)
+        try:
+            with pytest.raises(DependencyUnavailableError):
+                ask(reader(site), deadline=0.3)
+        finally:
+            over.set()
 
-    assert time.perf_counter() - started < 1.5
+    assert waits
+    assert max(waits) <= 0.3 + 1e-6  # no operation on the socket was allowed past the deadline

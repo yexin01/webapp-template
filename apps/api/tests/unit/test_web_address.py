@@ -4,13 +4,13 @@ what a browser, two parsers and a comparison read in the same way."""
 from __future__ import annotations
 
 import random
-import time
 from urllib.parse import urlsplit
 
 import httpx
 import pytest
 
 from app.kernel.web_address import MAX_ADDRESS_LENGTH, canonical_host, web_address
+from tests.cpu_budget import within
 
 
 @pytest.mark.parametrize(
@@ -207,9 +207,10 @@ def test_two_parsers_read_the_same_address_whatever_was_written() -> None:
 
 
 def test_a_long_text_costs_little() -> None:
-    started = time.perf_counter()
-    for text in ("https://" + "\u00e9" * 500_000, "https://e.example/" + "../" * 600, "https://" + "a." * 1_000):
-        for _ in range(50):
-            web_address(text)
-    canonical_host("\u00e9." * 100_000)
-    assert time.perf_counter() - started < 2
+    def read() -> None:
+        for text in ("https://" + "\u00e9" * 500_000, "https://e.example/" + "../" * 600, "https://" + "a." * 1_000):
+            for _ in range(50):
+                web_address(text)
+        canonical_host("\u00e9." * 100_000)
+
+    within(2, read)
