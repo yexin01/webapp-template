@@ -66,6 +66,67 @@ describe("provider IDs in paths (OBS-04)", () => {
   });
 });
 
+describe("addresses quoted in an event's text (OBS-02)", () => {
+  // An HTTP client's error quotes the whole URL it failed on: what a user searched for, or a signature.
+  const url = "https://files.example.com/o/a?X-Amz-Signature=CANARY1&q=CANARY2";
+  const user = "user_" + "CANARYCLERKUSER1";
+
+  it("keep no query in the exception, message, log entry, extra, tags, contexts or transaction", () => {
+    const scrubbed = scrubEvent({
+      type: undefined,
+      transaction: "/search?q=CANARY3",
+      exception: { values: [{ type: "Error", value: `Failed to load "${url}"` }] },
+      message: "see url=/search?q=CANARY4",
+      logentry: { message: "at (/search?q=CANARY5)", params: ["/search?q=CANARY6"] },
+      extra: { last: `GET /users/${user}/search?q=CANARY7 failed` },
+      tags: { page: "/search?q=CANARY8" },
+      contexts: { nextjs: { request_path: "/search?q=CANARY9" } },
+    });
+    expect(JSON.stringify(scrubbed)).not.toContain("CANARY");
+    expect(scrubbed.exception?.values?.[0]?.value).toBe('Failed to load "https://files.example.com/o/a"');
+    expect(scrubbed.extra).toEqual({ last: "GET /users/{id}/search failed" });
+    expect(scrubbed.contexts).toEqual({ nextjs: { request_path: "/search" } });
+  });
+
+  it("keep no query in a breadcrumb's message or console arguments", () => {
+    const scrubbed = scrubBreadcrumb({
+      category: "console",
+      message: `Failed: ${url}`,
+      data: { arguments: ["GET /search?q=CANARY", { href: url }], logger: "console" },
+    });
+    expect(JSON.stringify(scrubbed)).not.toContain("CANARY");
+    expect(scrubbed?.message).toBe("Failed: https://files.example.com/o/a");
+  });
+
+  // The stack of an inline script names the page's own address, which the SDK writes as app:///.
+  it("cut a frame that is the page's address, and leave a chunk's", () => {
+    const page = "app:///sign-up?__clerk_ticket=CANARY#x";
+    const chunk = "app:///_next/static/chunks/a.js?dpl=dpl_1";
+    const scrubbed = scrubEvent({
+      type: undefined,
+      exception: {
+        values: [
+          {
+            type: "Error",
+            stacktrace: {
+              frames: [
+                { filename: page, abs_path: page },
+                { filename: chunk, abs_path: chunk },
+                { filename: "apps/web/src/lib/a.ts" },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    expect(scrubbed.exception?.values?.[0]?.stacktrace?.frames).toEqual([
+      { filename: "app:///sign-up", abs_path: "app:///sign-up" },
+      { filename: chunk, abs_path: chunk },
+      { filename: "apps/web/src/lib/a.ts" },
+    ]);
+  });
+});
+
 describe("scrubber cost on long strings (OBS-06)", () => {
   const MB = 1_000_000;
   const SECRET = "sk_" + "live_CANARY1234567890";
@@ -101,7 +162,8 @@ describe("scrubber cost on long strings (OBS-06)", () => {
     };
     const [scrubbed, ms] = timed(() => scrubBreadcrumb(breadcrumb));
     expect(ms).toBeLessThan(500);
-    expect(scrubbed?.message).toBe("Failed to proxy http://127.0.0.1:8000/api/v1/x?[truncated]");
+    // The query goes, what the length limit left of it included.
+    expect(scrubbed?.message).toBe("Failed to proxy http://127.0.0.1:8000/api/v1/x");
     expect(JSON.stringify(scrubbed)).not.toContain(SECRET);
   });
 
