@@ -11,11 +11,11 @@
 // in browsers), so the check compares actual values. Values are read from the
 // environment and the root .env file and are never printed.
 //
-// What browsers receive: everything in .next/static, and the prerendered
-// pages Next serves as they are (HTML, RSC payloads, route-handler bodies,
-// their headers, and Pages Router data) under .next/server/app and
-// .next/server/pages. Server JavaScript and build manifests there never reach
-// a browser and are not scanned.
+// What browsers receive: everything in .next/static, the files of public/,
+// and the prerendered pages Next serves as they are (HTML, RSC payloads,
+// route-handler bodies, their headers, and Pages Router data) under
+// .next/server/app and .next/server/pages. Server JavaScript and build
+// manifests there never reach a browser and are not scanned.
 //
 //   node scripts/check-bundle-secrets.mjs                   scan apps/web/.next
 //   node scripts/check-bundle-secrets.mjs --require-values  also fail when no value was available to compare
@@ -65,6 +65,13 @@ const SECRET_PATTERNS = [
   /\bsk-proj-[A-Za-z0-9_-]{20,}/, // project API keys in the sk-proj- form
   /\bsntrys_[A-Za-z0-9+/=_-]{20,}/, // auth tokens in the sntrys_ form
   /\bph[xsar]_[A-Za-z0-9]{20,}/, // personal, secret and OAuth keys in the ph[xsar]_ form (a public project token has another)
+  // The rest of the shapes .gitleaks.toml names. A digit is asked of the re_ form, so that a long identifier in
+  // minified code is not read as a key.
+  /\bre_(?=[A-Za-z0-9_]*\d)(?:[A-Za-z0-9]{6,12}_[A-Za-z0-9]{20,}|[A-Za-z0-9]{30,})\b/, // email API keys in the re_ form
+  /\bsb_secret_[A-Za-z0-9_-]{20,}/, // database platform secret keys (not the publishable sb_publishable_ ones)
+  /\bsbp_[0-9a-fA-F]{40}\b/, // database platform access tokens in the sbp_ form
+  /\btvly-(?:[a-z]+-)?[A-Za-z0-9]{24,}\b/, // API keys in the tvly- form
+  /\bfc-[0-9a-f]{32}\b/, // API keys in the fc- form
   /postgres(?:ql)?:\/\/[^\s"']+:[^\s"'@]+@/, // database URLs with a password
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
@@ -98,6 +105,8 @@ const NEXT_SERVER_FILES = new Set([
 /** Browser-facing outputs of a Next build directory, each with the files to scan. */
 const TARGETS = [
   { dir: "static", include: (entry) => /\.(js|mjs|css|json|html|map|rsc|txt)$/.test(entry) },
+  // public/ is served as it is; a build step can write into it what no secret scan of the sources sees.
+  { dir: "../public", include: (entry) => /\.(js|mjs|css|json|html|map|txt|xml|svg|webmanifest)$/.test(entry) },
   ...["server/app", "server/pages"].map((dir) => ({
     dir,
     // Prerendered HTML, RSC payloads (including .segments/), route-handler
@@ -229,6 +238,8 @@ function selfTest() {
     const staticDir = path.join(nextDir, "static");
     const appDir = path.join(nextDir, "server", "app");
     const pagesDir = path.join(nextDir, "server", "pages");
+    const publicDir = path.join(dir, "public");
+    mkdirSync(publicDir);
     mkdirSync(path.join(staticDir, "chunks"), { recursive: true });
     mkdirSync(path.join(appDir, "pricing"), { recursive: true });
     mkdirSync(pagesDir, { recursive: true });
@@ -264,6 +275,11 @@ function selfTest() {
       sntrys_: `${"sntrys"}_${token(40)}`,
       "ph[xsar]_": `${"phx"}_${token(40)}`,
       "[sr]k_": `${"sk"}_${"live"}_${token(24)}`,
+      "re_": `${"re"}_${token(8)}_1${token(24)}`,
+      "sb_secret_": `${"sb"}_${"secret"}_${token(30)}`,
+      sbp_: `${"sbp"}_${token(40)}`,
+      "tvly-": `${"tvly"}-dev-${token(32)}`,
+      "fc-": `${"fc"}-${token(32)}`,
       whsec_: `${"whsec"}_${token(24)}`,
       "postgres": `postgresql://app:${token(16)}@db.example.internal/app`,
     };
@@ -300,6 +316,7 @@ function selfTest() {
       [path.join(pagesDir, "x.html"), html],
       [path.join(pagesDir, "x.json"), json],
       [path.join(pagesDir, "manifest.json"), json],
+      [path.join(publicDir, "env.js"), (value) => `window.__config = ${JSON.stringify(value)};\n`],
     ];
     for (const [file, render] of plantings) {
       const where = path.relative(root, file);

@@ -390,5 +390,6 @@ test("CI's compose job runs every preset with --e2e and --install, inside the te
   assert.doesNotMatch(job.join("\n"), /^\s+(include|exclude):/m, "every preset runs the same command");
   // A runner's caches start empty, so every copy locks and installs with the network.
   const commands = job.map((line) => line.trim()).filter((line) => line.startsWith("run: ") && line.includes("scripts/test-compose.mjs"));
-  assert.deepEqual(commands, ["run: node scripts/test-compose.mjs --selection ${{ matrix.selection }} --e2e --install"]);
+  // Through ci-run, which names a failed gate on the run's page.
+  assert.deepEqual(commands, ['run: node scripts/ci-run.mjs "Selection ${{ matrix.selection }}" node scripts/test-compose.mjs --selection ${{ matrix.selection }} --e2e --install']);
 });
