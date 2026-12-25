@@ -340,6 +340,15 @@ class MembershipOnlyAgents(Agents):
         return super().organization(dataclasses.replace(agent, granted_org_ids=frozenset({org_id})), org_id)
 
 
+# How long a call is held at its gate at most, how long an answer that should come while it is held is waited for, and the
+# longest wait for a place that the setting takes. None of them is what a test proves: a test goes on as soon as what it
+# waits for happens, so a busy machine cannot make it fail, and they only end a test whose product is broken. The wait
+# for a place outlasts the wait for an answer, so that an answer that waited for a place is not taken for one that came.
+HELD_SECONDS = 60.0
+ANSWER_SECONDS = 20.0
+PLACE_SECONDS = 30.0
+
+
 @dataclass
 class Gate:
     """Holds the call that reaches it in its thread until the test lets it go, as a slow database call would."""
@@ -350,7 +359,7 @@ class Gate:
 
     def hold(self) -> None:
         self.entered.set()
-        self.release.wait(10)  # the test lets go at once; the timeout only ends a test whose event loop this blocked
+        self.release.wait(HELD_SECONDS)  # the test lets go; this only ends a test whose event loop the call blocked
         self.left.set()
 
 
@@ -531,7 +540,7 @@ def answered_while_held(module: McpModule, gate: Gate, held: Sent, other: Sent) 
 
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(send_held)
-                await anyio.to_thread.run_sync(gate.entered.wait, 10)
+                await anyio.to_thread.run_sync(gate.entered.wait, HELD_SECONDS)
                 statuses["other"] = await post(client, other)
                 while_held = not gate.left.is_set()
                 gate.release.set()
@@ -556,10 +565,11 @@ class Overlap:
 
 
 def overlapping(
-    module: McpModule, gate: Gate, held: Sent, other: Sent, *, look: Callable[[], Any], within: float = 0.5
+    module: McpModule, gate: Gate, held: Sent, other: Sent, *, look: Callable[[], Any], within: float = ANSWER_SECONDS
 ) -> Overlap:
-    """Send ``held``; once its call waits at ``gate``, send ``other``, give it ``within`` seconds, note what ``look``
-    sees, and only then let ``held`` go. Both run on one event loop, as an ASGI server runs a process's requests."""
+    """Send ``held``; once its call waits at ``gate``, send ``other``, wait up to ``within`` seconds for its answer,
+    note what ``look`` sees, and only then let ``held`` go. A test that expects the answer keeps the default; one that
+    expects none says how long it looks. Both run on one event loop, as an ASGI server runs a process's requests."""
     app = app_for(module)
 
     async def main() -> Overlap:
@@ -575,7 +585,7 @@ def overlapping(
 
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(send, "held", held)
-                await anyio.to_thread.run_sync(gate.entered.wait, 10)
+                await anyio.to_thread.run_sync(gate.entered.wait, HELD_SECONDS)
                 tasks.start_soon(send, "other", other)
                 with anyio.move_on_after(within):
                     await other_answered.wait()
@@ -923,7 +933,7 @@ def held_tool(gate: Gate) -> AgentTool:
     return tool("held", NoArguments, Widgets, held)
 
 
-def admitting(places: int, wait_seconds: float = 5.0) -> CoreSettings:
+def admitting(places: int, wait_seconds: float = PLACE_SECONDS) -> CoreSettings:
     """Settings whose request transactions, and so the MCP endpoint, admit ``places`` requests at once."""
     return make_settings(database_pool_max_size=places, database_connect_timeout_seconds=wait_seconds)
 
@@ -944,6 +954,7 @@ def test_requests_past_the_places_wait_at_the_endpoint_and_are_counted_only_once
         (mcp.token, "tools/call", {"name": "held"}),
         (bob, "tools/list", None),
         look=lambda: mcp.counters.hits(BOB),
+        within=0.5,  # no answer is expected: this is how long it is looked for
     )
     assert (seen.answered_while_held, seen.seen_while_held) == (False, 0)  # Bob waited for the place, uncounted
     assert (seen.held.status_code, seen.other.status_code) == (200, 200)
@@ -1021,7 +1032,7 @@ def test_a_body_that_is_slow_to_arrive_holds_no_place(make_endpoint: Callable[..
 
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(send_stalled)
-                with anyio.fail_after(10):
+                with anyio.fail_after(HELD_SECONDS):
                     await reading.wait()
                 statuses["other"] = (await _post(client, (bob, "tools/list", None))).status_code
                 rest.set()
