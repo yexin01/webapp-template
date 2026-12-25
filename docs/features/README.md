@@ -254,6 +254,7 @@ A feature's files rely on a few things that sit around them. An app made from th
 | A provider's `mock` and `sandbox` modes are refused in production, and `live` outside it | `mode_problems` (`kernel/infrastructure/config.py`) | Refuse to start. A mock in production answers real people with made-up data |
 | No secret of the server is in the browser's bundle | Only `NEXT_PUBLIC_*` variables are built into it; `scripts/check-bundle-secrets.mjs` searches the bundle for the values of the secrets it names, so add a new one there, and for the shapes of providers' keys | Give no secret a name that starts with `NEXT_PUBLIC_`, and read it in server code only |
 | A user's writes are bounded per minute | `kernel.limit_writes(auth)` on a router (`WRITES_PER_USER_PER_MINUTE`) | Limit `POST`, `PUT`, `PATCH` and `DELETE` per user |
+| The rate limiter's old counters are deleted | The `prune-expired` job, daily at 05:00 UTC (`app/bootstrap.py`, `vercel.json`), which calls `RateLimiter.prune` (`kernel/application/rate_limit.py`) | Delete them on a schedule. Each window a limit was used in is a row, nothing else removes one, and the table only grows |
 | Every query made for a user names its owner, and the database enforces that too | A `TenantContext` in every such call; row-level security, forced, on every table of a user or an organization | Keep both the owner in the `WHERE` and the policy: the policy is what holds when a query forgets |
 
 The two handlers, for an app that has none:
