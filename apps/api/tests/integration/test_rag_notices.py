@@ -428,8 +428,10 @@ def test_the_job_tells_the_code_it_stored_not_the_one_it_listed(
     age(h)
     listing = PgKnowledgeRepository.unchanged_for
 
-    def noted_after(repository: PgKnowledgeRepository, hours: int, limit: int) -> list[Document]:
-        found = listing(repository, hours, limit)
+    def noted_after(
+        repository: PgKnowledgeRepository, hours: int, limit: int, after: Document | None = None
+    ) -> list[Document]:
+        found = listing(repository, hours, limit, after)
         superuser_query(h.database_url, "UPDATE app.rag_documents SET code = 'budget_exceeded'")
         return found
 

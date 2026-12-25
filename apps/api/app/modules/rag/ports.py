@@ -112,6 +112,11 @@ class KnowledgeRepository(Protocol):
         """Record how far the vectors are, raise the step and return it."""
         ...
 
+    def renew(self, document_id: UUID) -> int:
+        """Raise the step, for a new event, and return it. The document has not moved: when it last did, and what it
+        waits for, stay."""
+        ...
+
     def finish(self, document_id: UUID) -> None:
         """Ready: searched from now on."""
         ...
@@ -137,6 +142,7 @@ class KnowledgeRepository(Protocol):
         """Whether any document was completed, or given a vector, in the last ``hours``, by the database's clock."""
         ...
 
-    def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
-        """Documents that have waited or been processed for ``hours`` without a change, by the database's clock."""
+    def unchanged_for(self, hours: int, limit: int, after: Document | None = None) -> builtins.list[Document]:
+        """Documents that have waited or been processed for ``hours`` without a change, by the database's clock, the
+        longest so first; ``after`` the last one of the page before."""
         ...
