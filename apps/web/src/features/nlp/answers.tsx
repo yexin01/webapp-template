@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, useState, type Ref } from "react";
+import { useId, type Ref } from "react";
 
 import type { Schemas } from "@/lib/api/client";
-import { useAction } from "@/ui/use-action";
+import { CopyButton } from "@/ui/copy-button";
 
 import {
   counted,
@@ -78,7 +78,7 @@ function Given({ outcome, languages }: { outcome: Outcome; languages: readonly L
             <p>No label fits the text.</p>
           ) : (
             <>
-              <Copy label="Copy labels" text={labels.join("\n")} />
+              <CopyButton label="Copy labels" text={labels.join("\n")} />
               {/* The labels are the words of whoever offered them: the list takes its direction from the first. */}
               <ul className={styles.found} dir="auto">
                 {labels.map((label) => (
@@ -96,7 +96,7 @@ function Given({ outcome, languages }: { outcome: Outcome; languages: readonly L
         <>
           <Run run={run} />
           <Removed counts={removed} />
-          <Copy label="Copy as JSON" text={JSON.stringify(values, null, 2)} />
+          <CopyButton label="Copy as JSON" text={JSON.stringify(values, null, 2)} />
           <table className={styles.values}>
             <caption className="visually-hidden">The value of each field</caption>
             <thead>
@@ -186,39 +186,11 @@ function Removed({ counts }: { counts: Schemas["RedactionCounts"] | null }) {
   );
 }
 
-function Copy({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState("");
-  const copy = useAction((value: string) => navigator.clipboard.writeText(value));
-
-  async function onCopy() {
-    setCopied("");
-    const result = await copy.run(text);
-    if (result) setCopied(result.ok ? "Copied." : "Copying did not work. Select the text and copy it.");
-  }
-
-  return (
-    <>
-      <button
-        type="button"
-        className="button button-small"
-        onClick={() => void onCopy()}
-        disabled={copy.pending}
-      >
-        {label}
-      </button>
-      <span className="muted" role="status">
-        {" "}
-        {copied}
-      </span>
-    </>
-  );
-}
-
 /** A text as it came back, with a button that copies it. */
 function Written({ name, copy, text }: { name: string; copy: string; text: string }) {
   return (
     <>
-      <Copy label={copy} text={text} />
+      <CopyButton label={copy} text={text} />
       {/* A region that scrolls is reachable by keyboard. */}
       <div className={styles.answer} dir="auto" tabIndex={0} role="region" aria-label={name}>
         {text}

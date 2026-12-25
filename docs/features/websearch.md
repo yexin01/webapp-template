@@ -191,7 +191,7 @@ The web part is under `apps/web/src/`, and every file of it uses the template's 
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/websearch/index.ts`, `features/websearch/web-search-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `OutsideLink`, `ApiError`, the state views and the generated types | Your fetch call and your form; the rules to keep are [below](#edge-cases-handled) |
+| `features/websearch/index.ts`, `features/websearch/web-search-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `OutsideLink` and `isWebAddress` of `ui/outside-link.tsx`, `ApiError`, the state views and the generated types | Your fetch call and your form; the rules to keep are [below](#edge-cases-handled) |
 | `features/websearch/web-search.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `list`, `list-item`, `inline-form`, `button`, `button-primary`, `notice`, `notice-warning`, `muted`, `page-heading`, `new-tab-words` and `visually-hidden`: without the last, the line that announces the results shows on the screen; `new-tab-words` is where `OutsideLink` says to a screen reader that a link opens in a new tab) | Your own styles |
 | `app/web-search/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `webSearch` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your route |

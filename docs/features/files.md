@@ -306,7 +306,7 @@ The web part, apart from `use-leave-warning.ts`:
 |---|---|---|
 | `features/files/upload.ts`, `upload-queue.ts`, `describe.ts` and `xhr.testing.ts` | The generated types, `ApiError`, `hasCode` and `formErrors`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your types and error type: `upload-queue.ts` needs only the calls of its port |
 | `lib/api/use-processing-refresh.ts`, a hook of the core that `/files` asks with | `useApi` and `hasCode` | Your own asking again while a file is read |
-| The rest of `features/files/` and `app/files/page.tsx` | React, `next/link` and `usePathname`; `useApi`, `useAction`, the paged list, the list panel, focus and state helpers, `PanelBoundary`, `TenantScope`, `presentError`, `signInUrlFor`, the shared classes | Your own list and calls |
+| The rest of `features/files/` and `app/files/page.tsx` | React, `next/link` and `usePathname`; `isWebAddress` of `ui/outside-link.tsx`; `useApi`, `useAction`, the paged list, the list panel, focus and state helpers, `PanelBoundary`, `TenantScope`, `presentError`, `signInUrlFor`, the shared classes | Your own list and calls |
 
 Tests that stay behind, and what to test in their place:
 
