@@ -14,12 +14,12 @@ model named without its tag is listed with ``:latest``.
 from __future__ import annotations
 
 import hashlib
-import json
 import time
 from typing import Any
 
 import httpx
 
+from app.kernel.infrastructure.provider_http import attempt_timeout, parsed
 from app.modules.llm.adapters.chat_completions import ChatCompletionsModel
 from app.modules.llm.adapters.errors import ProviderError, Verdict
 from app.modules.llm.adapters.http import BrokenAnswerError, read_bounded
@@ -93,7 +93,7 @@ class OpenAICompatibleProvider(ChatCompletionsModel):
     def _listed(self, deadline: float) -> bool:
         try:
             remaining = max(deadline - time.monotonic(), 0.001)
-            with self._client.stream("GET", "/models", timeout=remaining) as response:
+            with self._client.stream("GET", "/models", timeout=attempt_timeout(remaining)) as response:
                 if response.status_code != 200:
                     return False
                 found = _read_json(response, deadline)
@@ -104,8 +104,4 @@ class OpenAICompatibleProvider(ChatCompletionsModel):
 
 def _read_json(response: httpx.Response, deadline: float) -> Any:
     """The body of an answer to the check, within the bounds of every body; None if it is not JSON."""
-    read = b"".join(read_bounded(response, deadline, _MAX_LIST_BYTES))
-    try:
-        return json.loads(read)
-    except (ValueError, RecursionError):
-        return None
+    return parsed(b"".join(read_bounded(response, deadline, _MAX_LIST_BYTES)))

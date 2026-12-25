@@ -280,7 +280,7 @@ Write or adapt these:
 
 | Web files, under `apps/web/src/` | Needs | In their place |
 |---|---|---|
-| `features/notifications/`, `app/notifications/page.tsx` | React and Next.js; the typed API client (six methods in `lib/api/client.ts`); `useApi`, `usePagedList`, `useResource`, `useAction`, `useListPanel` (with its `rowOf` argument); `ApiError`, `PanelBoundary`, the state views, `NavLink` and the classes of `globals.css`; `useAuth` of `@clerk/nextjs`, for who is signed in and which organization is active | Your own data loading, list and header bell |
+| `features/notifications/`, `app/notifications/page.tsx` | React and Next.js; `lib/app-path.ts`; the typed API client (six methods in `lib/api/client.ts`); `useApi`, `usePagedList`, `useResource`, `useAction`, `useListPanel` (with its `rowOf` argument); `ApiError`, `PanelBoundary`, the state views, `NavLink` and the classes of `globals.css`; `useAuth` of `@clerk/nextjs`, for who is signed in and which organization is active | Your own data loading, list and header bell |
 
 Tests that stay behind, and what to test in their place:
 

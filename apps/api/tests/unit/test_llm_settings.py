@@ -131,6 +131,9 @@ def test_an_address_that_is_accepted(url: str) -> None:
         "https://gateway.example.com /v1",
         "https:///v1",
         "http://[::1/v1",
+        "http://[::ffff:127.0.0.1]:11434/v1",  # an IPv4 address written as an IPv6 one: some releases call it loopback
+        "https://10.0.0.256/v1",  # no address, though it has the shape of one
+        "https://r\u00e9seau.internal.example/v1",  # a name in another script is written in its xn-- form
     ],
 )
 def test_an_address_that_is_refused_without_repeating_it(url: str) -> None:

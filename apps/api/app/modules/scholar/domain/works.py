@@ -20,10 +20,10 @@ from itertools import islice
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shown_line
 from app.kernel.web_address import web_address
 from app.modules.scholar.domain.doi import doi_address, doi_or_none, is_doi
-from app.modules.scholar.domain.text import as_text, plain_text, settled
+from app.modules.scholar.domain.text import as_text, plain_text
 
 # Anyone signed in may search: a search reads nothing of a tenant, and its cost is bounded by limits.
 SCHOLAR_RUN = Permission("scholar:run", personal=True, org_roles=ALL_ROLES)
@@ -85,9 +85,9 @@ class WorkType(StrEnum):
 
 
 def normalize_query(text: str) -> str:
-    """``text`` as it is searched: without the characters that hide or reorder text (``kernel.text.visible``),
-    composed (NFC), each run of whitespace one space."""
-    return " ".join(unicodedata.normalize("NFC", visible(text)).split())
+    """``text`` as it is searched: one line without the characters that hide or reorder text
+    (``kernel.text.shown_line``), composed (NFC). "" where nothing of it can be seen."""
+    return unicodedata.normalize("NFC", shown_line(text))
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,7 +236,7 @@ class Author:
             whole = text(name, MAX_NAME_LENGTH) or text(given, MAX_NAME_LENGTH)
             return cls(name=whole, orcid=read_orcid(orcid)) if whole else None
         given_name, name_suffix = text(given, MAX_NAME_LENGTH), text(suffix, MAX_SUFFIX_LENGTH)
-        whole = settled(" ".join(part for part in (given_name, family_name, name_suffix) if part), MAX_NAME_LENGTH)
+        whole = as_text(" ".join(part for part in (given_name, family_name, name_suffix) if part), MAX_NAME_LENGTH)
         if not whole:
             return None
         return cls(name=whole, family=family_name, given=given_name, suffix=name_suffix, orcid=read_orcid(orcid))
@@ -441,7 +441,7 @@ class Work:
             retracted=retracted if isinstance(retracted, bool) else None,
             volume=_detail(volume, text),
             issue=_detail(issue, text),
-            pages=settled(page_range(_detail(pages, text), _detail(last_page, text)), MAX_DETAIL_LENGTH),
+            pages=as_text(page_range(_detail(pages, text), _detail(last_page, text)), MAX_DETAIL_LENGTH),
             publisher=text(publisher, MAX_PUBLISHER_LENGTH),
         )
 

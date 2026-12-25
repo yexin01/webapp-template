@@ -5,7 +5,8 @@ import { Fragment, useId, useRef, useState, type FormEvent, type ReactNode } fro
 import type { Schemas } from "@/lib/api/client";
 import { hasCode, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
-import { OutsideLink } from "@/ui/outside-link";
+import { saveFile } from "@/lib/save-file";
+import { isWebAddress, OutsideLink } from "@/ui/outside-link";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-views";
 import { TenantScope } from "@/ui/tenant-scope";
@@ -54,8 +55,6 @@ const STYLES: readonly (readonly [Style, string])[] = [
 ];
 /** The file that "Download all" saves: BibTeX, which every reference manager reads. */
 const FILE_NAME = "scholarly-works.bib";
-/** How long a saved file keeps its address: the browser reads it after the click that saves it. */
-const REVOKE_AFTER_MS = 60_000;
 
 /**
  * Find scholarly works, look one up by its DOI, and copy or download their citations. Mounts anew per signed-in user
@@ -353,26 +352,6 @@ function announcement({ ask, works }: Found): string {
 /** A work as it is sent to be cited: as the index returned it, but for its abstract, which no citation holds. */
 const cited = (work: Work): Schemas["ScholarCitedWork"] => ({ ...work, abstract: "" });
 
-/** Only a web address is made a link: an index's record may hold any text where an address belongs. */
-const isWeb = (address: string | null): address is string =>
-  address !== null && /^https?:\/\//i.test(address);
-
-/**
- * Saves `text` as a file. The file is made here, in the browser, of what the API answered: no address of another
- * site is followed, and nothing is opened in this page.
- */
-function save(text: string, mediaType: string, name: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: mediaType }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  // The browser reads the file after the click: its address is given up once it has had the time to.
-  window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
-}
-
 /** The works that were found, and what cites them: the style of a copy, and all of them as one file. */
 function WorkList({
   orgId,
@@ -404,7 +383,7 @@ function WorkList({
       return;
     }
     try {
-      save(answer.value.text, answer.value.media_type, FILE_NAME);
+      saveFile(new Blob([answer.value.text], { type: answer.value.media_type }), FILE_NAME);
       setDownloaded(`Downloaded ${works.length} ${works.length === 1 ? "citation" : "citations"}.`);
     } catch (error) {
       setFailure(error);
@@ -519,7 +498,13 @@ function WorkRow({ orgId, work, style }: { orgId: string | null; work: Work; sty
   return (
     <li className="list-item">
       <article className={styles.work}>
-        <h3 dir="auto">{isWeb(work.url) ? <OutsideLink href={work.url}>{name}</OutsideLink> : name}</h3>
+        <h3 dir="auto">
+          {work.url !== null && isWebAddress(work.url) ? (
+            <OutsideLink href={work.url}>{name}</OutsideLink>
+          ) : (
+            name
+          )}
+        </h3>
         {work.retracted && (
           <p>
             <span className={`badge ${styles.retracted}`}>Retracted or withdrawn</span>
@@ -555,7 +540,7 @@ function WorkRow({ orgId, work, style }: { orgId: string | null; work: Work; sty
           >
             Copy citation
           </button>
-          {isWeb(work.open_access_url) && (
+          {work.open_access_url !== null && isWebAddress(work.open_access_url) && (
             <OutsideLink href={work.open_access_url}>
               {/* The space stands outside the hidden words: a name is put together of their text without its edges. */}
               Free copy <span className="visually-hidden">of {title}</span>

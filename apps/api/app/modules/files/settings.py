@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, SecretStr
 
-from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
+from app.kernel.infrastructure.config import (
+    CoreSettings,
+    Mode,
+    key_problems,
+    may_be_sent,
+    mode_problems,
+    scheme_and_host,
+    secret,
+)
 from app.kernel.infrastructure.reservations import Reservation
 
 _BUCKET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _REGION = re.compile(r"[a-z0-9-]{1,40}")
 # Printable ASCII but "/": it goes into a header, as one segment of a signature's credential.
 _ACCESS_KEY = re.compile(r"[!-.0-~]{3,256}")
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 LARGEST_FILE_BYTES = 100_000_000  # the most FILES_MAX_BYTES can be set to
@@ -43,21 +49,10 @@ class FilesSettings(BaseModel):
 
 
 def _endpoint_problem(value: str) -> str | None:
-    try:
-        split = urlsplit(value)
-        split.port  # noqa: B018 - raises ValueError for a port that is not a number
-    except ValueError:
+    found = scheme_and_host(value)
+    if found is None or found[0] not in ("http", "https"):
         return "FILES_S3_ENDPOINT must be a URL such as https://<account>.r2.cloudflarestorage.com"
-    if (
-        split.scheme not in ("http", "https")
-        or not split.hostname
-        or split.query
-        or split.fragment
-        or split.username is not None
-        or any(c.isspace() for c in value)
-    ):
-        return "FILES_S3_ENDPOINT must be a URL such as https://<account>.r2.cloudflarestorage.com"
-    if split.scheme == "http" and split.hostname not in _LOCAL_HOSTS:
+    if not may_be_sent(value):
         return "FILES_S3_ENDPOINT must use https (http is accepted for a store on this machine only)"
     return None
 
@@ -81,10 +76,8 @@ def files_problems(s: FilesSettings, core: CoreSettings) -> list[str]:
         problems.append("FILES_S3_REGION must be a region name such as auto or eu-central-1")
     if (key := secret(s.files_s3_access_key_id)) and not _ACCESS_KEY.fullmatch(key):
         problems.append("FILES_S3_ACCESS_KEY_ID must be an access key ID, without spaces or slashes")
-    # It is never sent, but a pasted space or line break would make every signature wrong.
-    if not all("!" <= c <= "~" for c in secret(s.files_s3_secret_access_key)):
-        problems.append("FILES_S3_SECRET_ACCESS_KEY must be printable ASCII without spaces or line breaks")
-    return problems
+    # It is never sent, but it signs every request.
+    return problems + key_problems("FILES_S3_SECRET_ACCESS_KEY", secret(s.files_s3_secret_access_key))
 
 
 def files_reservations(s: FilesSettings) -> list[Reservation]:

@@ -116,8 +116,16 @@ def test_the_provider_is_sent_what_is_left_of_a_call_once_it_is_bounded() -> Non
 def test_only_empty_documents_are_no_call_and_count_against_nothing() -> None:
     """Design §5: nothing is sent, so nothing is paid for; they come back in their own order."""
     limiter, reranker = Limiter(), Reranker()
-    ranking = service(reranker, limiter).rerank(context(), "a question", ["", "  ", "\u200b"])
-    assert ranking == (Ranked(0, 0.0), Ranked(1, 0.0), Ranked(2, 0.0))
+    ranking = service(reranker, limiter).rerank(context(), "a question", ["", "  ", "\u200b", "\u200d", "\u2800"])
+    assert ranking == (Ranked(0, 0.0), Ranked(1, 0.0), Ranked(2, 0.0), Ranked(3, 0.0), Ranked(4, 0.0))
+    assert (limiter.hits, reranker.calls) == ([], [])
+
+
+def test_a_query_of_which_nothing_can_be_seen_is_no_call_and_counts_against_nothing() -> None:
+    """RRK-02: it is refused before a place is taken or the minute counted."""
+    limiter, reranker = Limiter(), Reranker()
+    with pytest.raises(InvalidRequestError):
+        service(reranker, limiter).rerank(context(), "\u200d\u200d", ["a document"])
     assert (limiter.hits, reranker.calls) == ([], [])
 
 

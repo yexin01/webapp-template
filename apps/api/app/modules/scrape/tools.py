@@ -5,14 +5,10 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from app.kernel.http.schemas import StrictInput
-from app.kernel.model_tools import ModelTool
+from app.kernel.model_tools import MAX_RESULT_CHARACTERS, ModelTool
 from app.kernel.tenancy import TenantContext
 from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN, cut_markdown, page_form
 from app.modules.scrape.service import ScrapeService
-
-# The most one result is as JSON, so that one page cannot fill a model's context, and under what the assistant keeps of
-# a result: a longer one would be cut there, with what says that the page goes on.
-MAX_RESULT_CHARACTERS = 18_000
 
 
 class ReadWebPage(StrictInput):

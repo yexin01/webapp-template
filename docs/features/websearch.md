@@ -131,6 +131,9 @@ files:
   apps/api/app/kernel/events.py
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
@@ -154,6 +157,8 @@ tests:
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/unit/test_text.py
   apps/api/tests/unit/test_web_address.py
   apps/api/tests/unit/test_websearch_adapters.py
@@ -173,7 +178,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/websearch/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `websearch_mode` (`mock`, `sandbox`, `live`, `disabled`), `websearch_provider`, `websearch_api_key: SecretStr \| None`, the timeout and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key in `sandbox` or `live`. Refuse a key that is not printable ASCII without spaces: it goes into a header, and the error would quote it |
+| `modules/websearch/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `key_problems`, `Reservation` | Your configuration with the same fields: `websearch_mode` (`mock`, `sandbox`, `live`, `disabled`), `websearch_provider`, `websearch_api_key: SecretStr \| None`, the timeout and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key in `sandbox` or `live`. Refuse a key that is not printable ASCII without spaces: it goes into a header, and the error would quote it |
 | `modules/websearch/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `engine = TavilySearch(api_key=key, timeout_seconds=10.0)` (or `BraveSearch`, `ExaSearch`, `MockSearch()`, `None` for `disabled`), then `WebSearchService(engine, limiter, searches_per_user_per_minute=10, searches_per_user_per_day=200, searches_global_per_day=1000, max_concurrent_searches=4)`. Call `engine.close()` at shutdown (`MockSearch` and `None` have none) |
 | `modules/websearch/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and, with `threads = OwnThreads(4)` made once when the router is built (one per request would bound nothing), `await threads.run(lambda: service.search(ctx, WebSearch(query=body.query, count=body.count)))`. `WebSearch`, of `domain.py`, checks and normalizes what it is given |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
@@ -186,7 +191,7 @@ The web part is under `apps/web/src/`, and every file of it uses the template's 
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/websearch/index.ts`, `features/websearch/web-search-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `OutsideLink`, `ApiError`, the state views and the generated types | Your fetch call and your form; the rules to keep are [below](#edge-cases-handled) |
+| `features/websearch/index.ts`, `features/websearch/web-search-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `OutsideLink` and `isWebAddress` of `ui/outside-link.tsx`, `ApiError`, the state views and the generated types | Your fetch call and your form; the rules to keep are [below](#edge-cases-handled) |
 | `features/websearch/web-search.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `list`, `list-item`, `inline-form`, `button`, `button-primary`, `notice`, `notice-warning`, `muted`, `page-heading`, `new-tab-words` and `visually-hidden`: without the last, the line that announces the results shows on the screen; `new-tab-words` is where `OutsideLink` says to a screen reader that a link opens in a new tab) | Your own styles |
 | `app/web-search/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `webSearch` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your route |
@@ -207,7 +212,7 @@ Around the files, do what the index lists under [What the template does around e
 
 1. The route checks the session, the permission and the request's bounds, then gives the search to one of `WEBSEARCH_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow provider holds no request thread and no database transaction.
 2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute and today, everyone's searches today. Only then is the provider called. A search the provider refused still counts. The log says `websearch_budget_exhausted` once on a day whose searches for everyone are used up.
-3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429`, `500`, `502`, `503` or `504`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so a provider that answers in trickles can hold a call past it.
+3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429`, `500`, `502`, `503` or `504`. Before it does it waits as long as a `Retry-After` asks, in seconds or as a date, and without one up to half a second, then up to a second; it does not wait more than 5 seconds or past the deadline, but fails the call. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (connecting to each address of the provider's name takes at most 3 s of what is left, each later wait at most what was left when the attempt started), so a provider that answers in trickles can hold a call past it.
 4. Each item becomes a `SearchResult` or is dropped (`SearchResult.from_provider`), then `filter_results` applies the domain filters, drops duplicates and cuts to `count`.
 
 | | Tavily | Brave | Exa |
@@ -230,7 +235,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | Markup, entities, scripts and comments in a title or snippet | Plain text | `test_markup_is_removed_and_entities_are_read`, `test_scripts_styles_and_comments_go_and_what_never_ends_is_text` |
 | Invisible or reordering characters, written plainly or as entities | Removed from text (a single joiner or direction mark stays, for the scripts that need it); escaped in an address | `test_nothing_invisible_is_left_in_a_result_and_in_an_address_it_is_escaped`, `test_a_run_of_joiners_is_one_however_it_is_written` |
 | The largest inputs: one character repeated, a mark that never ends, combining marks | The work grows no faster than the text | `TestTheLargestInputs`, `test_a_tag_that_holds_only_space_is_read_in_one_pass` |
-| A hidden element or tag cut off by the length limit | What it would have hidden goes | `test_a_hidden_element_that_ends_past_the_cut_is_dropped`, `test_a_tag_that_the_cut_splits_is_dropped` |
+| A hidden element, a tag or an entity cut off by the length limit | What it would have hidden or split goes, and the text ends in "…": it is only the start of the value | `test_a_hidden_element_that_ends_past_the_cut_is_dropped`, `test_a_tag_that_the_cut_splits_is_dropped`, `test_a_value_read_only_in_part_ends_in_an_ellipsis_and_keeps_nothing_the_cut_split` |
 | Somebody types on while a search is under way | The results arrive and the keyboard stays in the box | panel: "leaves the keyboard in the box" |
 | No address, or a `javascript:`, `data:` or credential-bearing one | The result is dropped; the page links only `http(s)` | `test_anything_else_is_dropped`; panel: "makes no link of the address" |
 | An address written another way (capitals, a default port, `..`, a space) | Kept in the one ASCII form of `app/kernel/web_address.py`; a name in another script shows as `xn--` | `test_an_http_address_with_a_host_is_kept_in_its_one_form`, `test_a_space_in_a_path_or_a_query_is_escaped` |

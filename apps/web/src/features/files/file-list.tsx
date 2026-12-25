@@ -4,6 +4,7 @@ import { useId } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
+import { isWebAddress } from "@/ui/outside-link";
 import { useAction } from "@/ui/use-action";
 
 import { downloadable, formatBytes, statusLabel } from "./describe";
@@ -13,7 +14,7 @@ import { downloadable, formatBytes, statusLabel } from "./describe";
  * and the store is told nothing about where the person came from.
  */
 function download(url: string, name: string) {
-  if (!/^https?:\/\//i.test(url)) throw new Error("The download address is not a web address.");
+  if (!isWebAddress(url)) throw new Error("The download address is not a web address.");
   const link = document.createElement("a");
   link.href = url;
   // Ignored for another origin, where the store's Content-Disposition names the file.

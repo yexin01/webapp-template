@@ -14,27 +14,13 @@ import contextlib
 import html
 import re
 
-from app.kernel.text import one_line
+from app.kernel.text import one_line, without_hidden
 
 # What is read of a value, as a multiple of what is kept of it. The markup of one formula is many times its text.
 TEXT_READ_FACTOR = 8
 # No abstract has this many words: an index that names a place past it is not read.
 MAX_INDEX_POSITIONS = 100_000
 
-# Where a comment, a script or a style element starts.
-_HIDDEN_START = re.compile(r"<!--|<(script|style)(?![a-z0-9-])", re.IGNORECASE)
-_HIDDEN_END = {
-    "": re.compile(r"-->"),
-    "script": re.compile(r"</script(?![a-z0-9-])", re.IGNORECASE),
-    "style": re.compile(r"</style(?![a-z0-9-])", re.IGNORECASE),
-}
-# How often the kernel's rule for a line is applied again to what it returned, until it changes nothing more. Once
-# more settles a line under the rule as it is; the rest is for a rule that changes.
-_SETTLING_PASSES = 4
-# A tag that a cut splits: what follows it in the value closes it. And an entity that a cut splits.
-_CUT_TAG = re.compile(r"<(?:[a-zA-Z/!?][^<>]*+)?+\Z")
-_CUT_ENTITY = re.compile(r"&#?+[a-zA-Z0-9]{0,40}+\Z")
-_ELLIPSIS = "\u2026"
 # What has the shape of a tag: a name, with the prefix of a namespace or without one, and what stands before its end.
 # Each quantifier keeps what it took, so a "<" that opens no tag is passed once.
 _TAG = re.compile(r"</?+([a-zA-Z][a-zA-Z0-9_.-]*+(?::[a-zA-Z][a-zA-Z0-9_.-]*+)?+)(?:\s[^<>]*+)?+/?+>")
@@ -79,16 +65,14 @@ def plain_text(value: object, limit: int) -> str:
         return ""
     read = limit * TEXT_READ_FACTOR
     cut = len(value) > read
-    text = _without_hidden(value[:read], cut=cut)
-    if cut:
-        text = _CUT_ENTITY.sub("", _CUT_TAG.sub("", text))
+    text = without_hidden(value[:read], cut=cut)
     if "<![CDATA[" in text:  # the marks around a formula's source, whose content is text
         text = text.replace("<![CDATA[", "").replace("]]>", "")
     text = _TAG.sub(_without_tag, text)
     # An entity with a number of thousands of digits, which Python refuses to read, stays as text.
     with contextlib.suppress(ValueError):
         text = html.unescape(text)
-    return _line(text, limit, cut=cut)
+    return one_line(text, limit, cut=cut)
 
 
 def as_text(value: object, limit: int) -> str:
@@ -97,7 +81,7 @@ def as_text(value: object, limit: int) -> str:
     if not isinstance(value, str):
         return ""
     read = limit * TEXT_READ_FACTOR
-    return _line(value[:read], limit, cut=len(value) > read)
+    return one_line(value[:read], limit, cut=len(value) > read)
 
 
 def abstract_from_index(index: object, limit: int) -> str:
@@ -133,32 +117,6 @@ def abstract_from_index(index: object, limit: int) -> str:
     return " ".join(kept)
 
 
-def settled(text: str, limit: int) -> str:
-    """``text`` on one line of at most ``limit`` characters that the kernel's rule for such a line
-    (``kernel.text.one_line``) leaves as it is: the rule, applied until it changes nothing more.
-
-    ``Work`` and ``Author`` check their texts with that rule, and applied once it does not always return what it
-    would leave alone: a character that shows nothing can lose its reason to stay when the space before it becomes a
-    plain one. A text that does not settle is not kept: empty, and never one that a work would refuse.
-    """
-    line = one_line(text, limit)
-    for _ in range(_SETTLING_PASSES):
-        again = one_line(line, limit)
-        if again == line:
-            return line
-        line = again
-    return ""
-
-
-def _line(text: str, limit: int, *, cut: bool) -> str:
-    """``text`` on one line of at most ``limit`` characters (``settled``). Where it is only the start of a longer
-    value (``cut``), it ends in an ellipsis, as a line that is cut at the limit does."""
-    line = settled(text, limit)
-    if cut and line and not line.endswith(_ELLIPSIS):
-        line = settled(line[: limit - 1].rstrip() + _ELLIPSIS, limit)
-    return line
-
-
 def _without_tag(tag: re.Match[str]) -> str:
     """What stands in place of ``tag``: nothing or a space for an element that is known, the tag itself otherwise."""
     name = tag[1].lower()
@@ -168,28 +126,3 @@ def _without_tag(tag: re.Match[str]) -> str:
     if name in _BLOCK:
         return " "
     return "" if name in _INLINE else tag[0]
-
-
-def _without_hidden(text: str, *, cut: bool) -> str:
-    """``text`` without its comments, scripts and style elements, content included. One that never ends is left as
-    text, unless ``text`` was ``cut`` from a longer value: then its end may lie past the cut, and all that follows its
-    start goes. In one pass: an end that is missing is looked for once."""
-    kept: list[str] = []
-    done = position = 0  # what is copied, and where the next start is looked for
-    missing: set[str] = set()
-    while start := _HIDDEN_START.search(text, position):
-        element = (start[1] or "").lower()
-        position = start.end()
-        if element in missing:
-            continue
-        end = _HIDDEN_END[element].search(text, position)
-        close = -1 if end is None else (end.end() if not element else text.find(">", end.end()) + 1)
-        if close <= 0:
-            if cut:
-                return " ".join([*kept, text[done : start.start()]])
-            missing.add(element)
-            continue
-        kept.append(text[done : start.start()])
-        done = position = close
-    kept.append(text[done:])
-    return " ".join(kept)

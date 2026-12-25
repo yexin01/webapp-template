@@ -10,11 +10,11 @@ import pytest
 
 from app.bootstrap import build_container
 from app.kernel.errors import InvalidRequestError, NotConfiguredError, NotFoundError, RateLimitedError
-from app.kernel.model_tools import ModelTool
+from app.kernel.model_tools import MAX_RESULT_CHARACTERS, ModelTool
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
 from app.modules.rag.domain import KNOWLEDGE_READ
-from app.modules.rag.tools import MAX_RESULT_CHARACTERS, SearchKnowledge, build_model_tools
+from app.modules.rag.tools import SearchKnowledge, build_model_tools
 from tests.conftest import Harness, make_settings
 from tests.model_tool_rules import assert_result_is_kept_whole
 from tests.rag_helpers import add_text, added

@@ -150,6 +150,8 @@ files:
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
   apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/infrastructure/public_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
@@ -178,6 +180,8 @@ tests:
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/unit/test_public_http.py
   apps/api/tests/unit/test_public_http_send.py
   apps/api/tests/unit/test_scrape_cost.py
@@ -208,7 +212,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/scrape/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key where Firecrawl needs one. Refuse a `SCRAPE_USER_AGENT` that is not printable ASCII beginning with a name of letters, `-` or `_`: that name is what a site's `robots.txt` is matched against |
+| `modules/scrape/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `key_problems`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key where Firecrawl needs one. Refuse a `SCRAPE_USER_AGENT` that is not printable ASCII beginning with a name of letters, `-` or `_`: that name is what a site's `robots.txt` is matched against |
 | `modules/scrape/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `http = PublicHttp(user_agent)`, `direct = DirectReader(http, Robots(http, product_token), max_bytes=…, timeout_seconds=…)` (or `FirecrawlReader(api_key=…, http=http, robots=…, timeout_seconds=…)` to read), `SiteReader(direct)` to list a site, then `ScrapeService(reader, lister, limiter, clock, pages_per_user_per_minute=…, pages_per_user_per_day=…, pages_global_per_day=…, max_concurrent_pages=…)`. `MockReader(http)` is both in `mock`, `None` in `disabled`. Call `reader.close()` at shutdown, where there is a reader |
 | `modules/scrape/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving a `TenantContext`, request models that inherit `StrictInput`, and `await OwnThreads(places).run(lambda: …)` around `service.read(ctx, url)` and `service.list_pages(ctx, url)` |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
@@ -231,7 +235,7 @@ The web part is under `apps/web/src/`:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `OutsideLink`, `ApiError`, `ErrorState`, `LoadingState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only a web address (`http` or `https`) becomes a link |
+| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `OutsideLink` and `isWebAddress` of `ui/outside-link.tsx`, `ui/copy-button.tsx`, `ApiError`, `ErrorState`, `LoadingState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only a web address (`http` or `https`) becomes a link |
 | `features/scrape/scrape.module.css` | CSS modules and the shared classes (`card`, `stack`, `inline-form`, `notice`) | Your own styles |
 | `app/scrape/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `scrapePage` and `listSitePages` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your routes |
@@ -244,7 +248,7 @@ The web part is under `apps/web/src/`:
 3. The `direct` provider reads the site's `robots.txt` before every request it makes to it, redirects included (kept ten minutes per site), then asks for the page with `PublicHttp`, checks what came back by its `Content-Type` and its first bytes, finds the character set (byte order mark, header, `<meta>`, else UTF-8), and writes the Markdown.
 4. `PublicHttp` puts the address into one form (`web_address`), refuses anything but `http` and `https` on their own ports with no credentials, looks the host up itself, refuses it when **any** of its addresses is not on the public internet, and connects to an address it has just checked, never to the name again. It does this again at every redirect (at most 5, never from `https` to `http`), checks the certificate against the host name, decompresses in bounded steps, and cuts the whole exchange at one deadline, however slowly the bytes arrive. It reads no proxy from the environment and sends no cookie, credential or `Referer`.
 5. The converter reads the page into a tree of bounded depth and size (`adapters/page_tree.py`) and writes the Markdown (`adapters/markdown.py`): it takes the page's `<main>`, else its one `<article>`, else its densest block, leaves out scripts, styles, forms, navigation and what is hidden, but for what React streamed late (a `<div hidden id="S:…">`, which its script moves into place: it is written after the chosen part), and writes headings, lists, tables, code, quotes, links and image alternatives, at most 100,000 characters.
-6. With `firecrawl`, the address gets the same checks and the same `robots.txt` before it is handed over, Firecrawl is asked for the page's cleaned HTML and links, the address it ended at is checked the same way, and the Markdown is written as for a page the API fetched itself. An answer is read raw, up to 8 MB.
+6. With `firecrawl`, the address gets the same checks and the same `robots.txt` before it is handed over, Firecrawl is asked for the page's cleaned HTML and links, the address it ended at is checked the same way, and the Markdown is written as for a page the API fetched itself. An answer is read raw, up to 8 MB. Connecting to one address of Firecrawl's name takes at most 3 s of the read's time.
 
 ## Edge cases handled
 

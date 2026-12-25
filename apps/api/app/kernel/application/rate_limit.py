@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from app.kernel.application.outbox import prune_in_batches
-from app.kernel.errors import RateLimitedError
+from app.kernel.errors import BudgetExceededError, RateLimitedError
 from app.kernel.ports import Clock, KernelStore, Transactions
 
 _RETENTION = timedelta(days=2)
 _PRUNE_BATCH = 1_000
 _WRITE_WINDOW_SECONDS = 60
+_MINUTE, _DAY = 60, 86_400
 
 
 class RateLimiter:
@@ -40,6 +43,57 @@ class RateLimiter:
                 return t.repo.prune_counters(cutoff, _PRUNE_BATCH)
 
         return prune_in_batches(batch, _PRUNE_BATCH, time_budget_seconds)
+
+
+class DailyBudget:
+    """The limits of a paid call: the caller's calls of a minute, their calls of a day, then everyone's calls of a day,
+    counted in this order, so that a call past the caller's own uses none of what is everyone's (DEC-011).
+
+    The counters are ``<name>:user:<id>``, ``<name>:user-day:<id>`` and ``<name>:global``. The first call that finds
+    everyone's day used up is logged on ``log`` as ``<name>_budget_exhausted``, once a day on every instance together.
+    """
+
+    def __init__(
+        self,
+        limiter: RateLimiter,
+        name: str,
+        *,
+        per_user_per_minute: int,
+        per_user_per_day: int,
+        global_per_day: int,
+        own_day_message: str,
+        log: logging.Logger,
+        own_day_error: type[BudgetExceededError] = BudgetExceededError,
+    ) -> None:
+        self._limiter = limiter
+        self._name = name
+        self._per_minute = per_user_per_minute
+        self._per_day = per_user_per_day
+        self._global = global_per_day
+        self._own_day_message = own_day_message
+        self._own_day_error = own_day_error
+        self._log = log
+
+    def count(self, user_id: UUID) -> None:
+        """Count one call of ``user_id``. ``RateLimitedError`` past their minute, ``own_day_error`` with
+        ``own_day_message`` past their day, ``BudgetExceededError`` past everyone's."""
+        self._limiter.hit(f"{self._name}:user:{user_id}", self._per_minute, _MINUTE)
+        try:
+            self._limiter.hit(f"{self._name}:user-day:{user_id}", self._per_day, _DAY)
+        except RateLimitedError as refusal:
+            raise self._own_day_error(refusal.retry_after_seconds, self._own_day_message) from refusal
+        try:
+            self._limiter.hit(f"{self._name}:global", self._global, _DAY)
+        except RateLimitedError as refusal:
+            self._say_exhausted(refusal.retry_after_seconds)
+            raise BudgetExceededError(refusal.retry_after_seconds) from refusal
+
+    def _say_exhausted(self, seconds: int) -> None:
+        try:
+            self._limiter.hit(f"{self._name}:exhausted", 1, _DAY)
+        except RateLimitedError:
+            return  # said today
+        self._log.warning(f"{self._name}_budget_exhausted", extra={"scope": "global", "retry_after_seconds": seconds})
 
 
 def hit_write_limit(limiter: RateLimiter, external_user_id: str, per_minute: int) -> None:

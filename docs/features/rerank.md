@@ -68,7 +68,7 @@ Content-Type: application/json
 }
 ```
 
-`query` has 1 to 1,000 characters once the characters that hide or reorder text are removed and each run of whitespace is one space, and at most 4,000 as it is sent. `documents` holds 1 to 100 texts; each loses the same characters and the whitespace around it, keeps its line breaks, and is cut to `RERANK_MAX_DOCUMENT_CHARACTERS` from its start. `top_n` is optional, 1 to 100: only the best that many.
+`query` has 1 to 1,000 characters once the characters that hide or reorder text are removed and each run of whitespace is one space, and at most 4,000 as it is sent; one of which nothing can be seen is refused. `documents` holds 1 to 100 texts; each loses the same characters and the whitespace around it, keeps its line breaks, and is cut to `RERANK_MAX_DOCUMENT_CHARACTERS` from its start. `top_n` is optional, 1 to 100: only the best that many.
 
 The mock answers:
 
@@ -84,7 +84,7 @@ The mock answers:
 }
 ```
 
-`results` names every document exactly once, by its `index` in the list you sent, best first. A document that shows nothing is not sent and comes last. The same text twice is sent once, and its copies come side by side with the one score. No text is repeated in the answer: read it from your own list. `model` is empty when a server of your own chose it.
+`results` names every document exactly once, by its `index` in the list you sent, best first. A document of which nothing can be seen (empty, spaces, joiners or marks alone) is not sent and comes last. The same text twice is sent once, and its copies come side by side with the one score. No text is repeated in the answer: read it from your own list. `model` is empty when a server of your own chose it.
 
 **A score is the provider's own.** It orders the documents of one call, and compares with nothing across calls, models or providers:
 
@@ -210,6 +210,9 @@ files:
   apps/api/app/kernel/events.py
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
@@ -233,6 +236,8 @@ tests:
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/unit/test_rerank_adapters.py
   apps/api/tests/unit/test_rerank_domain.py
   apps/api/tests/unit/test_rerank_service.py
@@ -250,7 +255,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/rerank/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `rerank_mode` (`mock`, `sandbox`, `live`, `disabled`), `rerank_provider`, `rerank_api_key: SecretStr \| None`, `rerank_model`, `rerank_base_url`, the timeout, the cut and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, without a key in `sandbox` or `live` (a server of your own may have none) and without the address of such a server. Refuse a key that is not printable ASCII without spaces (it goes into a header, and the error would quote it) and an address for which `may_be_sent(url)` of `adapters/http.py` says no |
+| `modules/rerank/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `key_problems`, `Reservation` | Your configuration with the same fields: `rerank_mode` (`mock`, `sandbox`, `live`, `disabled`), `rerank_provider`, `rerank_api_key: SecretStr \| None`, `rerank_model`, `rerank_base_url`, the timeout, the cut and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, without a key in `sandbox` or `live` (a server of your own may have none) and without the address of such a server. Refuse a key that is not printable ASCII without spaces (it goes into a header, and the error would quote it) and an address for which `may_be_sent(url, plain_http=…)` of `kernel/infrastructure/provider_address.py` says no (`plain_http` true in local and test only) |
 | `modules/rerank/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `reranker = CohereReranker(api_key=key, model="rerank-v5.0-pro", timeout_seconds=10.0)` (or `VoyageReranker`, `JinaReranker`, `CompatibleReranker(base_url=…, api_key=None, model="", timeout_seconds=10.0)`, `MockReranker()`, `None` for `disabled`), then `RerankService(reranker, limiter, max_document_characters=4000, calls_per_user_per_minute=60, calls_per_user_per_day=2000, calls_global_per_day=20000, max_concurrent_calls=4)`. Call `reranker.close()` at shutdown (`MockReranker` and `None` have none) |
 | `modules/rerank/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and `await OwnThreads(4).run(lambda: service.rerank(ctx, body.query, body.documents, body.top_n))`. `rerank` checks and cleans what it is given itself; the checks of the request model make a refusal a `422` that names the field |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
@@ -283,7 +288,7 @@ Around the files, do what the index lists under [What the template does around e
 ## How it works
 
 1. The route checks the session, the permission and the request's bounds, then gives the call to one of `RERANK_MAX_CONCURRENT_CALLS` threads of its own, so that a slow provider holds no request thread and no database transaction.
-2. `RerankService` checks the permission and the bounds, and sets aside what is not worth a call: each text is cleaned and cut, an empty one is not sent, the same text is sent once. Then, in this order: that reranking is enabled, a free place, the caller's calls this minute and today, everyone's calls today. Only then is the provider called. A call the provider refused still counts; a call of only empty documents is none. The log says `rerank_budget_exhausted` once on a day whose calls for everyone are used up.
+2. `RerankService` checks the permission and the bounds, and sets aside what is not worth a call: each text is cleaned and cut, one of which nothing can be seen is empty and not sent, the same text is sent once. Then, in this order: that reranking is enabled, a free place, the caller's calls this minute and today, everyone's calls today. Only then is the provider called. A call the provider refused still counts; a call of only empty documents is none. The log says `rerank_budget_exhausted` once on a day whose calls for everyone are used up.
 3. The adapter calls the provider with one deadline for all its attempts: `RERANK_TIMEOUT_SECONDS`, or the caller's time where that is less. A call is paid for, so it is sent again, at most twice, only where the provider surely did not accept it: the connection failed before the request left, or the answer was `429` or `503`. Before it is sent again it waits as long as a `Retry-After` asks, and without one up to half a second, then up to a second; where the wait does not fit before the deadline, the call fails without it. It is never sent again after a timeout while the answer is read, a lost connection, another `5xx`, or a `200` that cannot be used. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline is not a watchdog: connecting to each address of the provider's name takes at most 3 s of what is left, each later wait at most what was left when the attempt started, and looking the name up has no bound of the call's. So a name with several silent addresses, a slow lookup or a provider that answers in trickles can hold a call past it; a request that goes out late is still run, may be billed, and its answer is dropped.
 4. The answer is checked before it is used (`domain.checked`): each text that was sent named exactly once, by a whole number, with a finite score. Anything else is the provider's failure, never a wrong order. `domain.ordered` then gives every document of the caller its place: copies side by side, the empty ones last.
 
@@ -304,11 +309,11 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_rerank
 
 | Case | What happens | Test |
 |---|---|---|
-| A question of spaces or control characters, or of more than 1,000 characters once cleaned | Refused; nothing counts | `TestAQuery`; `unit/test_rerank_service.py`: `test_a_call_out_of_bounds_is_refused_before_anything_is_counted` |
+| A question of which nothing can be seen (spaces, control characters, joiners or marks alone), or of more than 1,000 characters once cleaned | Refused; nothing counts | `TestAQuery`; `unit/test_rerank_service.py`: `test_a_call_out_of_bounds_is_refused_before_anything_is_counted`, `test_a_query_of_which_nothing_can_be_seen_is_no_call_and_counts_against_nothing` |
 | No document, or more than 100 | Refused; nothing counts | `test_a_call_has_1_to_100_documents` |
 | One document | One call, and an order of one | `unit/test_rerank_service.py`: `test_one_document_is_still_a_call` |
 | Only empty documents | No call and nothing counted; they come back in their own order, each with the score 0 | `test_only_empty_documents_come_back_in_their_own_order`; `unit/test_rerank_service.py`: `test_only_empty_documents_are_no_call_and_count_against_nothing` |
-| An empty document among others | Not sent; it comes last, with the lowest score of the call, or 0 where that is higher | `test_an_empty_document_is_not_sent`, `test_an_empty_document_scores_no_more_than_any_other` |
+| An empty document among others, one of which nothing can be seen included | Not sent; it comes last, with the lowest score of the call, or 0 where that is higher | `test_an_empty_document_is_not_sent`, `test_a_document_of_which_nothing_can_be_seen_is_not_sent`, `test_an_empty_document_scores_no_more_than_any_other` |
 | The same text twice | Sent once; the copies stand side by side with one score | `test_the_same_text_is_sent_once`, `test_names_every_document_once_with_equal_ones_side_by_side_and_empty_ones_last` |
 | A document longer than `RERANK_MAX_DOCUMENT_CHARACTERS` | Cut from its start; texts that differ only past the cut are one text | `test_a_document_is_cleaned_and_cut`, `test_texts_that_differ_only_past_the_cut_are_the_same_text` |
 | A text still too long for the provider's model | The hosted providers cut it; a server that refuses it answers `400 INVALID_REQUEST` | `test_what_voyage_is_sent`, `test_what_each_status_means` |

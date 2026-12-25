@@ -12,11 +12,12 @@ from pydantic import ValidationError
 
 from app.kernel.authorization import is_allowed
 from app.kernel.errors import RateLimitedError
-from app.kernel.model_tools import ModelTool, model_tool_problems
-from app.kernel.search_sources import MAX_KIND_LENGTH, MAX_PATH_LENGTH, MAX_TITLE_LENGTH, Found, SearchSource
+from app.kernel.model_tools import MAX_RESULT_CHARACTERS, ModelTool, model_tool_problems
+from app.kernel.notices import MAX_LINK_LENGTH
+from app.kernel.search_sources import MAX_KIND_LENGTH, MAX_TITLE_LENGTH, Found, SearchSource
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.app_search.domain import MAX_LIMIT, SEARCH_RUN
-from app.modules.app_search.tools import MAX_RESULT_CHARACTERS, SearchTheApp
+from app.modules.app_search.tools import SearchTheApp
 from app.modules.identity.domain import ExternalMembership
 from app.modules.projects.domain import PROJECT_READ
 from tests.conftest import Harness, superuser_query
@@ -180,7 +181,7 @@ def test_what_it_returns_is_never_more_than_the_assistant_keeps(harness: Harness
     """AST-04: as many kinds as fit a search's time, each with the most hits, the longest titles and paths, in
     characters that take two places in JSON. What has no room is counted, not cut in the middle."""
     title = '"' * MAX_TITLE_LENGTH
-    page = "/" + "p" * (MAX_PATH_LENGTH - 1)
+    page = "/" + "p" * (MAX_LINK_LENGTH - 1)
 
     def everything(ctx: TenantContext, query: str, limit: int) -> list[Found]:
         return [Found(str(number), title, harness.clock.now()) for number in range(limit)]

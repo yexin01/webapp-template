@@ -11,9 +11,9 @@ import logging
 import threading
 from collections.abc import Callable, Sequence
 
-from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.application.rate_limit import DailyBudget, RateLimiter
 from app.kernel.authorization import authorize
-from app.kernel.errors import BudgetExceededError, NotConfiguredError, RateLimitedError
+from app.kernel.errors import NotConfiguredError, RateLimitedError
 from app.kernel.tenancy import TenantContext
 from app.modules.scholar.domain import (
     SCHOLAR_RUN,
@@ -27,7 +27,6 @@ from app.modules.scholar.domain import (
 from app.modules.scholar.ports import ScholarIndex
 
 _log = logging.getLogger(__name__)
-_MINUTE, _DAY = 60, 86_400
 
 
 class ScholarService:
@@ -42,10 +41,15 @@ class ScholarService:
         max_concurrent_searches: int,
     ) -> None:
         self._index = index
-        self._rate_limiter = rate_limiter
-        self._per_user = searches_per_user_per_minute
-        self._per_user_day = searches_per_user_per_day
-        self._per_day = searches_global_per_day
+        self._budget = DailyBudget(
+            rate_limiter,
+            "scholar",
+            per_user_per_minute=searches_per_user_per_minute,
+            per_user_per_day=searches_per_user_per_day,
+            global_per_day=searches_global_per_day,
+            own_day_message="Your searches for scholarly works are used up for today. Try again later.",
+            log=_log,
+        )
         # Calls to the index in flight, per instance, whoever makes them: as many as the setting allows, and never
         # more than the index takes from one caller.
         at_once = max_concurrent_searches
@@ -102,30 +106,7 @@ class ScholarService:
         if not self._in_flight.acquire(blocking=False):
             raise RateLimitedError(retry_after_seconds=1)
         try:
-            self._count(ctx)
+            self._budget.count(ctx.user_id)
             return call()
         finally:
             self._in_flight.release()
-
-    def _count(self, ctx: TenantContext) -> None:
-        """The caller's search, against their minute, their day and then everyone's day: one past their own uses none
-        of what is everyone's."""
-        self._rate_limiter.hit(f"scholar:user:{ctx.user_id}", self._per_user, _MINUTE)
-        try:
-            self._rate_limiter.hit(f"scholar:user-day:{ctx.user_id}", self._per_user_day, _DAY)
-        except RateLimitedError as exc:
-            message = "Your searches for scholarly works are used up for today. Try again later."
-            raise BudgetExceededError(exc.retry_after_seconds, message) from exc
-        try:
-            self._rate_limiter.hit("scholar:global", self._per_day, _DAY)
-        except RateLimitedError as exc:
-            self._say_exhausted(exc.retry_after_seconds)
-            raise BudgetExceededError(exc.retry_after_seconds) from exc
-
-    def _say_exhausted(self, seconds: int) -> None:
-        """One warning a day, on every instance together, however many searches the used-up day then refuses."""
-        try:
-            self._rate_limiter.hit("scholar:exhausted", 1, _DAY)
-        except RateLimitedError:
-            return  # said today
-        _log.warning("scholar_budget_exhausted", extra={"scope": "global", "retry_after_seconds": seconds})

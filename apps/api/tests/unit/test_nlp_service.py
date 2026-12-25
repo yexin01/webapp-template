@@ -328,6 +328,7 @@ def test_the_permission_comes_first(monkeypatch: pytest.MonkeyPatch, run: Operat
     ("run", "said"),
     [
         (lambda t: t.summarize(CTX, " \u200b\n"), "The text is empty."),
+        (lambda t: t.redact(CTX, "\u200d \u0301"), "The text is empty."),
         (lambda t: t.summarize(CTX, "x" * 200_001), "The text is longer than 200,000 characters."),
         (lambda t: t.summarize(CTX, REPORT, language="tlh"), "This is not a language of the list."),
         (lambda t: t.classify(CTX, "x" * 20_001, LABELS), "The text is longer than 20,000 characters."),

@@ -11,10 +11,9 @@ import logging
 import threading
 from collections.abc import Sequence
 
-from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.application.rate_limit import DailyBudget, RateLimiter
 from app.kernel.authorization import authorize
 from app.kernel.errors import (
-    BudgetExceededError,
     DependencyUnavailableError,
     DomainError,
     ForbiddenError,
@@ -36,7 +35,6 @@ from app.modules.rerank.domain import (
 from app.modules.rerank.ports import Reranker
 
 _log = logging.getLogger(__name__)
-_MINUTE, _DAY = 60, 86_400
 _UNAVAILABLE = "The reranker is temporarily unavailable. Try again shortly."
 # The reason a search's log line gives where the error's code says less: a refused key has the code of a reranker
 # that is turned off.
@@ -56,11 +54,16 @@ class RerankService:
         max_concurrent_calls: int,
     ) -> None:
         self._reranker = reranker
-        self._rate_limiter = rate_limiter
+        self._budget = DailyBudget(
+            rate_limiter,
+            "rerank",
+            per_user_per_minute=calls_per_user_per_minute,
+            per_user_per_day=calls_per_user_per_day,
+            global_per_day=calls_global_per_day,
+            own_day_message="Your reranking calls for today are used up. Try again later.",
+            log=_log,
+        )
         self._max_characters = max_document_characters
-        self._per_user = calls_per_user_per_minute
-        self._per_user_day = calls_per_user_per_day
-        self._per_day = calls_global_per_day
         # Calls to the provider in flight, per instance, whoever makes them.
         self._in_flight = threading.BoundedSemaphore(max_concurrent_calls)
 
@@ -107,7 +110,7 @@ class RerankService:
             if not self._in_flight.acquire(blocking=False):
                 raise RateLimitedError(retry_after_seconds=1)
             try:
-                self._count(ctx)
+                self._budget.count(ctx.user_id)
                 ranking = self._reranker.rerank(query, prepared.sent, timeout_seconds=timeout_seconds)
             finally:
                 self._in_flight.release()
@@ -158,29 +161,6 @@ class RerankService:
             _skipped(logging.ERROR, "fault", error_type=type(error).__name__)
             return None
         return (*(ranked.index for ranked in ranking), *range(len(first), len(texts)))
-
-    def _count(self, ctx: TenantContext) -> None:
-        """The caller's call, against their minute, their day and then everyone's day: one past their own uses none
-        of what is everyone's."""
-        self._rate_limiter.hit(f"rerank:user:{ctx.user_id}", self._per_user, _MINUTE)
-        try:
-            self._rate_limiter.hit(f"rerank:user-day:{ctx.user_id}", self._per_user_day, _DAY)
-        except RateLimitedError as exc:
-            message = "Your reranking calls for today are used up. Try again later."
-            raise BudgetExceededError(exc.retry_after_seconds, message) from exc
-        try:
-            self._rate_limiter.hit("rerank:global", self._per_day, _DAY)
-        except RateLimitedError as exc:
-            self._say_exhausted(exc.retry_after_seconds)
-            raise BudgetExceededError(exc.retry_after_seconds) from exc
-
-    def _say_exhausted(self, seconds: int) -> None:
-        """One warning a day, on every instance together, however many calls the used-up day then refuses."""
-        try:
-            self._rate_limiter.hit("rerank:exhausted", 1, _DAY)
-        except RateLimitedError:
-            return  # said today
-        _log.warning("rerank_budget_exhausted", extra={"scope": "global", "retry_after_seconds": seconds})
 
 
 def _skipped(level: int, reason: str, **more: str) -> None:

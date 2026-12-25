@@ -11,9 +11,11 @@ from typing import Any
 import httpx
 import pytest
 
+from app.kernel.errors import ProviderRejectedError
 from app.kernel.infrastructure.observability import JsonFormatter
-from app.modules.llm.adapters import AnthropicProvider, MockLLMProvider, OpenAIProvider
+from app.modules.llm.adapters import AnthropicProvider, MockLLMProvider, OpenAICompatibleProvider, OpenAIProvider
 from app.modules.llm.adapters import check as llm_adapters
+from app.modules.llm.domain import ChatRequest, Message
 from app.modules.llm.module import _provider, build_llm
 from tests.conftest import make_settings
 
@@ -67,6 +69,9 @@ class TestLLMProviders:
             # Retry-After takes ASCII digits only: other digits are no guidance, never an error.
             (lambda: httpx.Response(429, headers=[(b"retry-after", b"\xb2")]), 1, "rate_limited"),
             (lambda: httpx.Response(503, headers=[(b"retry-after", "\u0663".encode())]), 1, "unavailable"),
+            # A date is guidance too: one that has passed asks for no wait.
+            (lambda: httpx.Response(429, headers={"retry-after": "Wed, 21 Oct 2015 07:28:00 GMT"}), 3, "rate_limited"),
+            (lambda: httpx.Response(429, headers={"retry-after": "Fri, 01 Jan 2100 00:00:00 GMT"}), 1, "rate_limited"),
         ],
     )
     def test_retries_only_with_retry_guidance(self, response: Any, calls: int, error: str) -> None:
@@ -115,7 +120,25 @@ class TestLLMProviders:
         assert provider.check().ok
         left = 30.0 - 25.0 - 1.0
         assert [t["read"] for t in timeouts] == [pytest.approx(30.0), pytest.approx(left)]
-        assert all(timeouts[1][phase] == pytest.approx(left) for phase in ("connect", "write", "pool"))
+        assert all(timeouts[1][phase] == pytest.approx(left) for phase in ("write", "pool"))
+        assert [t["connect"] for t in timeouts] == [3.0, 3.0]  # one address may take no more of what is left
+
+    def test_connecting_to_one_address_has_a_bound_of_its_own(self) -> None:
+        """LLM-03: a name's addresses are tried one after another, so a silent one leaves time for the next: in a
+        check, in a compatible server's list of models, and in a call for an answer."""
+        connects: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            connects.append(request.extensions["timeout"]["connect"])
+            return httpx.Response(404 if request.method == "GET" else 401, stream=httpx.ByteStream(b""))
+
+        openai = self.make(OpenAIProvider, handler)
+        assert openai.check().error_code == "invalid_request"
+        compatible = self.make(OpenAICompatibleProvider, handler, base_url="https://llm.invalid/v1")
+        assert compatible.check().error_code == "invalid_request"
+        with pytest.raises(ProviderRejectedError):
+            openai.complete(ChatRequest(messages=(Message.user("hi"),)))
+        assert connects == [3.0, 3.0, 3.0, 3.0]
 
     def test_the_response_body_is_never_read(self) -> None:
         """A slow or endless body cannot hold the check: only the status and headers matter."""

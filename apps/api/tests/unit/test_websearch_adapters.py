@@ -509,6 +509,39 @@ class TestCalls:
             answering("tavily", handler, timeout=3.0).search(WebSearch(query="x"))
         assert calls == 1
 
+    @pytest.mark.parametrize(
+        ("date", "calls", "waits"),
+        [
+            ("Wed, 21 Oct 2015 07:28:00 GMT", 3, [0.0, 0.0]),  # passed: nothing left to wait for
+            ("Fri, 01 Jan 2100 00:00:00 GMT", 1, []),  # too long to wait for
+        ],
+    )
+    def test_a_wait_given_as_a_date_is_read(self, date: str, calls: int, waits: list[float]) -> None:
+        """WEB-03: ``Retry-After`` may be a date."""
+        asked: list[float] = []
+        made = 0
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal made
+            made += 1
+            return httpx.Response(429, headers={"retry-after": date})
+
+        with pytest.raises(DependencyUnavailableError):
+            answering("tavily", handler, sleep=asked.append).search(WebSearch(query="x"))
+        assert (made, asked) == (calls, waits)
+
+    def test_connecting_to_one_address_has_a_bound_of_its_own(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """WEB-03: a name's addresses are tried one after another, so a silent one leaves time for the next."""
+        monkeypatch.setattr(adapter_http, "time", SimpleNamespace(monotonic=lambda: 1_000.0, sleep=lambda _s: None))
+        timeouts: list[dict[str, float]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            timeouts.append(request.extensions["timeout"])
+            return httpx.Response(200, json={"results": []})
+
+        answering("tavily", handler).search(WebSearch(query="x"))
+        assert timeouts == [{"connect": 3.0, "read": 10.0, "write": 10.0, "pool": 10.0}]
+
     @pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError])
     def test_a_network_failure_is_tried_again_and_then_an_outage(self, error: type[httpx.TransportError]) -> None:
         """WEB-06: a provider that is down affects only what searches."""
@@ -668,3 +701,16 @@ def test_neither_the_key_nor_the_query_reaches_a_log_or_an_error(
         assert "websearch_request_failed" in written
     for secret in ("CANARY", "rare", "neighbour", KEY, "search.invalid"):  # the host alone: each path differs
         assert secret not in written, f"{secret} was written for {provider}, {outcome}"
+
+
+@pytest.mark.parametrize("provider", ENGINES)
+def test_a_refusal_that_is_one_string_is_not_read_as_a_code(provider: str, log_output: Callable[[], str]) -> None:
+    """WEB-05: a code is read only where the provider names one. A body that is one bare string, which could quote the
+    query in the shape of a code, is never logged."""
+    with pytest.raises(DomainError):
+        answering(provider, lambda _request: httpx.Response(400, json="CANARY_QUERY_ECHOED")).search(
+            WebSearch(query=QUERY)
+        )
+    written = log_output()
+    assert "websearch_request_failed" in written
+    assert "CANARY" not in written

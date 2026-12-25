@@ -30,6 +30,7 @@ from app.kernel.errors import (
     ProviderRejectedError,
     WebhookSignatureError,
 )
+from app.kernel.infrastructure.provider_address import trust_env_for
 from app.kernel.tenancy import VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership, is_valid_external_user_id, role_from_external
 from app.modules.identity.ports import (
@@ -487,11 +488,14 @@ class ClerkMembershipDirectory:
         clock: Callable[[], float] = time.monotonic,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        # An http address is this machine's (the settings see to it): a proxy the environment names would be sent the
+        # secret key in clear text.
         self._client = httpx.Client(
             base_url=api_url.rstrip("/"),
             headers={"Authorization": f"Bearer {secret_key}"},
             timeout=timeout_seconds,
             transport=transport,
+            trust_env=trust_env_for(api_url),
         )
         self._clock = clock
         self._unavailable_until = float("-inf")

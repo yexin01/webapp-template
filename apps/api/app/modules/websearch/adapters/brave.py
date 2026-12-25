@@ -25,7 +25,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.kernel.errors import DomainError, ProviderRejectedError
-from app.modules.websearch.adapters.http import HttpSearchEngine, Refusal, seconds, used_up
+from app.kernel.infrastructure.provider_http import whole_seconds
+from app.modules.websearch.adapters.http import HttpSearchEngine, Refusal, used_up
 from app.modules.websearch.domain import MAX_RESULTS, Freshness, SearchResult, WebSearch
 
 _FRESHNESS = {Freshness.DAY: "pd", Freshness.WEEK: "pw", Freshness.MONTH: "pm", Freshness.YEAR: "py"}
@@ -79,11 +80,11 @@ class BraveSearch(HttpSearchEngine):
             return ProviderRejectedError()
         if refusal.status == 429 and code == "QUOTA_LIMITED":
             resets = _resets(refusal)
-            return used_up(seconds(resets[1]) if len(resets) > 1 else None)
+            return used_up(whole_seconds(resets[1]) if len(resets) > 1 else None)
         return used_up() if refusal.status == 402 else None
 
     def wait_hint(self, refusal: Refusal) -> float | None:
-        return seconds(_resets(refusal)[0]) or super().wait_hint(refusal)
+        return whole_seconds(_resets(refusal)[0]) or super().wait_hint(refusal)
 
     def search(self, search: WebSearch) -> tuple[SearchResult, ...]:
         # The domains are asked for in the query and filtered here all the same, so the most results are asked for.

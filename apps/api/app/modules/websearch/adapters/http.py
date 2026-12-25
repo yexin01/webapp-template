@@ -1,9 +1,9 @@
 """What every search adapter's call shares: one deadline, at most two retries, a bounded answer, no redirect, and the
 same kernel error for the same kind of failure.
 
-The deadline is not a watchdog: each wait to connect and for the answer's headers is bounded by the time left when
-the attempt starts, not their sum, so a provider that sends them in trickles can hold a call past it. The body is
-checked against it between its pieces.
+The deadline is not a watchdog: connecting to one address of the provider's name takes at most ``CONNECT_SECONDS``
+of the time left, each later wait at most what was left when the attempt started, so a provider that sends in trickles
+can hold a call past it. The body is checked against it between its pieces.
 
 Nothing here logs an address, a body or a header: they hold the query and the key (WEB-05). A log line names the
 provider, the status and the provider's short error code.
@@ -11,10 +11,7 @@ provider, the status and the provider's short error code.
 
 from __future__ import annotations
 
-import json
 import logging
-import random
-import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -29,6 +26,16 @@ from app.kernel.errors import (
     InvalidRequestError,
     ProviderRejectedError,
 )
+from app.kernel.infrastructure.provider_address import trust_env_for
+from app.kernel.infrastructure.provider_http import (
+    UnreadAnswerError,
+    attempt_timeout,
+    equal_jitter,
+    parsed,
+    read_bounded,
+    refusal_code,
+    retry_after,
+)
 from app.modules.websearch.domain import SearchResult
 
 logger = logging.getLogger(__name__)
@@ -41,7 +48,6 @@ _RETRYABLE = frozenset({429, 500, 502, 503, 504})
 # A longer wait that a provider asks for is not made: the caller hears of the failure instead.
 _MAX_WAIT_SECONDS = 5.0
 _BACKOFF_SECONDS = 0.5
-_CODE = re.compile(r"[A-Z0-9_]{1,64}")
 
 REFUSED_QUERY = "The search provider refused the query. Try a shorter or simpler one."
 PLAN_USED_UP = "The search provider's plan is used up. Try again later."
@@ -49,17 +55,6 @@ UNAVAILABLE = "The search provider is temporarily unavailable. Try again shortly
 _PLAN_USED_UP_WAIT_SECONDS = 3_600
 # The longest wait believed: the month a plan may have left.
 _LONGEST_PLAN_WAIT_SECONDS = 31 * 86_400
-
-
-def equal_jitter(delay: float) -> float:
-    """Half of ``delay`` and a random part of the other half, so that instances do not retry together."""
-    return delay / 2 + random.SystemRandom().uniform(0, delay / 2)
-
-
-def seconds(value: str) -> float | None:
-    """A header's whole number of seconds, or ``None``."""
-    value = value.strip()
-    return float(value) if value.isascii() and value.isdigit() else None
 
 
 def used_up(retry_after: float | None = None) -> BudgetExceededError:
@@ -77,23 +72,9 @@ class Refusal:
     headers: Mapping[str, str]
 
     def code(self, *path: str) -> str:
-        """The provider's error code at ``path`` of the body, or "". Only a code is read, never free text, which can
-        quote the query."""
-        value = self.body
-        for name in path:
-            value = value.get(name) if isinstance(value, dict) else None
-        return value if isinstance(value, str) and _CODE.fullmatch(value) else ""
-
-
-def _parsed(content: bytes) -> Any:
-    try:
-        return json.loads(content)
-    except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
-        return None
-
-
-class _UnreadableError(Exception):
-    """An answer that is not read: compressed although asked not to be, or larger than any search's."""
+        """The provider's error code at ``path`` of the body, or "" (also where the provider names no path). Only a
+        code is read, never free text, which can quote the query."""
+        return refusal_code(self.body, path)
 
 
 class HttpSearchEngine:
@@ -117,7 +98,9 @@ class HttpSearchEngine:
         self._jitter = jitter
         # An answer is not to be compressed: what unpacks would be counted only after it was unpacked.
         headers = {**headers, "Accept-Encoding": "identity"}
-        self._client = httpx.Client(base_url=base_url, headers=headers, follow_redirects=False)
+        self._client = httpx.Client(
+            base_url=base_url, headers=headers, follow_redirects=False, trust_env=trust_env_for(base_url)
+        )
 
     def close(self) -> None:
         self._client.close()
@@ -130,20 +113,20 @@ class HttpSearchEngine:
 
     def wait_hint(self, refusal: Refusal) -> float | None:
         """The seconds the provider asked to wait before another attempt."""
-        return seconds(refusal.headers.get("retry-after", ""))
+        return retry_after(refusal.headers)
 
     # -- The call ---------------------------------------------------------------------------------------------------
 
     def _fetch(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         """The provider's JSON object for a POST of ``body``. ``timeout_seconds`` is for all attempts together, with
-        the exception the module's docstring names: connecting, and waiting for the answer's headers."""
+        the exception the module's docstring names: waits that add up."""
         deadline = time.monotonic() + self._timeout
         attempt = 0
         while True:
             try:
                 status, headers, content = self._send(path, body, deadline)
-            except _UnreadableError as exc:
-                self._failed(reason=str(exc))
+            except UnreadAnswerError as exc:
+                self._failed(reason=f"answer_{exc.why}")
                 raise DependencyUnavailableError(UNAVAILABLE) from None
             except httpx.HTTPError as exc:
                 if self._pause(attempt, None, deadline):
@@ -153,11 +136,11 @@ class HttpSearchEngine:
                 self._failed(reason=type(exc).__name__)
                 raise DependencyUnavailableError(UNAVAILABLE) from None
             if status == 200:
-                found = _parsed(content)
+                found = parsed(content)
                 if isinstance(found, dict):
                     return found
                 raise self._unexpected()
-            refusal = Refusal(status, _parsed(content), headers)
+            refusal = Refusal(status, parsed(content), headers)
             error = self.final_error(refusal)
             if error is None and status in _RETRYABLE and self._pause(attempt, self.wait_hint(refusal), deadline):
                 attempt += 1
@@ -167,17 +150,9 @@ class HttpSearchEngine:
 
     def _send(self, path: str, body: dict[str, Any], deadline: float) -> tuple[int, Mapping[str, str], bytes]:
         left = max(deadline - time.monotonic(), 0.001)
-        with self._client.stream("POST", path, json=body, timeout=left) as response:
-            if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-                raise _UnreadableError("answer_compressed")
-            content = bytearray()
-            for chunk in response.iter_raw():
-                content += chunk
-                if len(content) > MAX_RESPONSE_BYTES:
-                    raise _UnreadableError("answer_too_large")
-                if time.monotonic() > deadline:
-                    raise httpx.ReadTimeout("the answer took too long")
-            return response.status_code, response.headers, bytes(content)
+        with self._client.stream("POST", path, json=body, timeout=attempt_timeout(left)) as response:
+            content = b"".join(read_bounded(response, deadline, MAX_RESPONSE_BYTES, clock=time.monotonic))
+            return response.status_code, response.headers, content
 
     def _pause(self, attempt: int, asked: float | None, deadline: float) -> bool:
         """Waits before another attempt, if one may be made: at most two, none that would not fit in the deadline."""

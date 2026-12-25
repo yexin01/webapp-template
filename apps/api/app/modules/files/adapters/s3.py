@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.kernel.errors import DependencyUnavailableError, ProviderRejectedError
+from app.kernel.infrastructure.provider_address import may_be_sent, trust_env_for
 from app.kernel.ports import Clock
 from app.modules.files.adapters import sigv4
 from app.modules.files.domain import DOWNLOAD_TYPE, ObjectInfo, SignedRequest
@@ -41,8 +42,6 @@ _ERROR_CODE = re.compile(rb"<Code>([A-Za-z0-9]{1,64})</Code>")
 _RETRIED_CODES = frozenset({"InternalError", "SlowDown", "ServiceUnavailable", "RequestTimeout"})
 _UNAVAILABLE = "The file store is temporarily unavailable."
 _DEFAULT_PORTS = {"http": 80, "https": 443}
-# This machine: the only one whose store may be spoken to without TLS. The settings hold the same three.
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _answer(response: httpx.Response, deadline: float) -> bytes:
@@ -107,10 +106,10 @@ class S3FileStore:
         read_timeout_seconds: float = 30.0,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        split = urlsplit(endpoint)
         # The settings refuse this too. An application that has settings of its own is held to it here.
-        if split.scheme == "http" and split.hostname not in _LOCAL_HOSTS:
+        if not may_be_sent(endpoint):
             raise ValueError("A store's endpoint is https; http is accepted only to this machine.")
+        split = urlsplit(endpoint)
         netloc = split.netloc
         if split.port is not None and split.port == _DEFAULT_PORTS.get(split.scheme):
             netloc = netloc.rsplit(":", 1)[0]  # a client leaves a default port out of Host, which is signed
@@ -125,7 +124,9 @@ class S3FileStore:
         self._timeout = timeout_seconds
         self._read_timeout = read_timeout_seconds
         self._sleep = sleep
-        self._client = httpx.Client(follow_redirects=False, timeout=timeout_seconds)
+        # An http endpoint is this machine's (above): a proxy the environment names would be sent a file's bytes and
+        # its signed addresses in clear text.
+        self._client = httpx.Client(follow_redirects=False, timeout=timeout_seconds, trust_env=trust_env_for(endpoint))
 
     def close(self) -> None:
         self._client.close()

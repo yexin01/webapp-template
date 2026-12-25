@@ -5,9 +5,9 @@ since no deadline is checked while works are made of them.
 A lookup is tried again after any failure that may pass. A search can be billed (OpenAlex), so it is sent again only
 after a failure that shows the index did not take it: a connection that was not made, a 429 or a 503.
 
-The deadline is not a watchdog: each wait to connect and for the answer's headers is bounded by the time left when
-the attempt starts, not their sum, so an index that sends them in trickles can hold a call past it. The body is
-checked against it between its pieces.
+The deadline is not a watchdog: connecting to one address of the index's name takes at most ``CONNECT_SECONDS`` of
+the time left, each later wait at most what was left when the attempt started, so an index that sends in trickles can
+hold a call past it. The body is checked against it between its pieces.
 
 Nothing here logs an address, a body or a header (SCH-06): the address holds the query or the DOI, a header the key
 and the operator's contact address, and a body can repeat any of them. A log line names the provider, the status
@@ -18,9 +18,7 @@ in its place neither is chained to one nor has one as its context.
 
 from __future__ import annotations
 
-import json
 import logging
-import random
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -34,6 +32,15 @@ from app.kernel.errors import (
     DomainError,
     InvalidRequestError,
     ProviderRejectedError,
+)
+from app.kernel.infrastructure.provider_address import trust_env_for
+from app.kernel.infrastructure.provider_http import (
+    UnreadAnswerError,
+    attempt_timeout,
+    equal_jitter,
+    parsed,
+    read_bounded,
+    retry_after,
 )
 from app.modules.scholar.domain import NOT_A_DOI, Work, WorkPartError, doi_in_path, is_doi
 
@@ -60,17 +67,6 @@ UNAVAILABLE = "The scholarly index is temporarily unavailable. Try again shortly
 _PLAN_USED_UP_WAIT_SECONDS = 3_600
 # The longest wait believed: the month a plan may have left.
 _LONGEST_PLAN_WAIT_SECONDS = 31 * 86_400
-
-
-def equal_jitter(delay: float) -> float:
-    """Half of ``delay`` and a random part of the other half, so that instances do not retry together."""
-    return delay / 2 + random.SystemRandom().uniform(0, delay / 2)
-
-
-def seconds(value: str) -> float | None:
-    """A header's whole number of seconds, or ``None``."""
-    value = value.strip()
-    return float(value) if value.isascii() and value.isdigit() else None
 
 
 def used_up(retry_after: float | None = None) -> BudgetExceededError:
@@ -111,17 +107,6 @@ class Refusal:
         return value if isinstance(value, str) and value in known else ""
 
 
-def _parsed(content: bytes) -> Any:
-    try:
-        return json.loads(content)
-    except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
-        return None
-
-
-class _UnreadableError(Exception):
-    """An answer that is not read: compressed although asked not to be, or larger than any index's."""
-
-
 @dataclass(frozen=True)
 class _NoAnswer:
     """An attempt that brought no answer: why, in a word that can be logged, whether another may help, and whether
@@ -157,7 +142,9 @@ class HttpScholarIndex:
         self._jitter = jitter
         # An answer is not to be compressed: what unpacks would be counted only after it was unpacked.
         headers = {"Accept": "application/json", **headers, "Accept-Encoding": "identity"}
-        self._client = httpx.Client(base_url=base_url, headers=headers, follow_redirects=False)
+        self._client = httpx.Client(
+            base_url=base_url, headers=headers, follow_redirects=False, trust_env=trust_env_for(base_url)
+        )
 
     def close(self) -> None:
         self._client.close()
@@ -170,7 +157,7 @@ class HttpScholarIndex:
 
     def wait_hint(self, refusal: Refusal) -> float | None:
         """The seconds the index asked to wait before another attempt."""
-        return seconds(refusal.headers.get("retry-after", ""))
+        return retry_after(refusal.headers)
 
     # -- The call ---------------------------------------------------------------------------------------------------
 
@@ -178,8 +165,8 @@ class HttpScholarIndex:
         """The index's JSON object for a GET of ``path``, or ``None`` when a ``lookup`` asks for a work the index
         does not have (``no_such_work``).
 
-        ``timeout_seconds`` is for all attempts together, with the exception the module's docstring names:
-        connecting, and waiting for the answer's headers.
+        ``timeout_seconds`` is for all attempts together, with the exception the module's docstring names: waits
+        that add up.
         """
         deadline = time.monotonic() + self._timeout
         retryable = _RETRYABLE if lookup else _NOT_TAKEN
@@ -194,13 +181,13 @@ class HttpScholarIndex:
                 raise DependencyUnavailableError(UNAVAILABLE)
             status, headers, content = answer
             if status == 200:
-                found = _parsed(content)
+                found = parsed(content)
                 if isinstance(found, dict):
                     return found
                 raise self._unexpected()
             if lookup and status in self.no_such_work:
                 return None
-            refusal = Refusal(status, _parsed(content), headers, lookup)
+            refusal = Refusal(status, parsed(content), headers, lookup)
             error = self.final_error(refusal)
             if error is None and status in retryable and self._pause(attempt, self.wait_hint(refusal), deadline):
                 attempt += 1
@@ -217,8 +204,8 @@ class HttpScholarIndex:
         a header."""
         try:
             return self._send(path, params, deadline)
-        except _UnreadableError as exc:
-            return _NoAnswer(str(exc))
+        except UnreadAnswerError as exc:
+            return _NoAnswer(f"answer_{exc.why}")
         except httpx.InvalidURL:  # no transport error: an address that httpx would not write
             return _NoAnswer("InvalidURL")
         except httpx.HTTPError as exc:
@@ -226,17 +213,9 @@ class HttpScholarIndex:
 
     def _send(self, path: str, params: Mapping[str, str], deadline: float) -> tuple[int, Mapping[str, str], bytes]:
         left = max(deadline - time.monotonic(), 0.001)
-        with self._client.stream("GET", path, params=params, timeout=left) as response:
-            if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-                raise _UnreadableError("answer_compressed")
-            content = bytearray()
-            for chunk in response.iter_raw():
-                content += chunk
-                if len(content) > MAX_RESPONSE_BYTES:
-                    raise _UnreadableError("answer_too_large")
-                if time.monotonic() > deadline:
-                    raise httpx.ReadTimeout("the answer took too long")
-            return response.status_code, response.headers, bytes(content)
+        with self._client.stream("GET", path, params=params, timeout=attempt_timeout(left)) as response:
+            content = b"".join(read_bounded(response, deadline, MAX_RESPONSE_BYTES, clock=time.monotonic))
+            return response.status_code, response.headers, content
 
     def _pause(self, attempt: int, asked: float | None, deadline: float) -> bool:
         """Waits before another attempt, if one may be made: at most two, none that would not fit in the deadline."""

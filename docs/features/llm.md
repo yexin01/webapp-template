@@ -77,7 +77,7 @@ LLM_MODEL=<that chat model>
 LLM_EMBEDDING_MODEL=bge-m3
 ```
 
-- No key is needed. `http` is accepted to a loopback host, and only while `APP_ENV` is `local` or `test`: a server elsewhere needs `https`.
+- No key is needed. `http` is accepted to a loopback host, and only while `APP_ENV` is `local` or `test`: a server elsewhere needs `https`. An `http` call is made directly, never through a proxy of the environment (`HTTP_PROXY`, `ALL_PROXY`), which would be sent the key and the prompt in clear text.
 - Ollama cuts silently what does not fit: the default context is as little as 4,000 tokens (hence `OLLAMA_CONTEXT_LENGTH`), and a text too long for the embedding model is shortened rather than refused. Keep what you embed well under its limit.
 - The vectors of a model with fewer than 1,024 numbers are filled with zeros, which changes no similarity; a model with more, and no way to ask for fewer, is refused.
 
@@ -242,6 +242,9 @@ files:
   apps/api/app/kernel/events.py
   apps/api/app/kernel/http/__init__.py
   apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/provider_address.py
+  apps/api/app/kernel/infrastructure/provider_http.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
   apps/api/app/kernel/tenancy.py
@@ -292,6 +295,8 @@ tests:
   apps/api/tests/unit/test_llm_service.py
   apps/api/tests/unit/test_llm_usage_meter.py
   apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_provider_address.py
+  apps/api/tests/unit/test_provider_http.py
   apps/api/tests/waiting.py
 packages:
   anyio
@@ -308,7 +313,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/llm/settings.py` | `CoreSettings`, `AppEnv`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and in `sandbox` or `live` without a model and a key; `openai_compatible` needs `LLM_BASE_URL` and no key. Refuse an `LLM_BASE_URL` or `LLM_EMBEDDING_BASE_URL` that is not `https`, or holds credentials, a query or a fragment (`http` only to loopback, in local or test): keys and users' words would cross the network in the clear. Never send the chat key to another provider or address: embeddings there take `LLM_EMBEDDING_API_KEY` |
+| `modules/llm/settings.py` | `CoreSettings`, `AppEnv`, `Mode`, `mode_problems`, `secret`, `key_problems`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and in `sandbox` or `live` without a model and a key; `openai_compatible` needs `LLM_BASE_URL` and no key. Refuse an `LLM_BASE_URL` or `LLM_EMBEDDING_BASE_URL` that is not `https`, or holds credentials, a query or a fragment (`http` only to loopback, in local or test): keys and users' words would cross the network in the clear. Never send the chat key to another provider or address: embeddings there take `LLM_EMBEDDING_API_KEY` |
 | `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | The block under this table. Call its `close` at shutdown, and `meter.prune(60)` once a day |
 | `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | A `GET` over `meter.today(ctx)`, the signed-in user's own counts. A check of the provider is optional: `LLMService(provider, rate_limiter, analytics, transactions=…, checks_per_user_per_minute=…, checks_global_per_day=…)` with the `provider` the block returns, then `check_as_operator(ctx, request_id)`, for your operators alone. `analytics` needs `capture(user_id, event, properties)`, and `as_tenant(ctx)` of `transactions=` needs `audit(entry)`, which the block's `transactions` do not have |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
@@ -406,7 +411,7 @@ Around the files, do what the index lists under [What the template does around e
 
 - **One vocabulary.** `domain.py` holds `ChatRequest`, `ChatResult`, `Message`, `ToolSpec` and the events of a stream. Each file of `adapters/` translates them to and from one provider, over plain HTTP: no SDK.
 - **Before a call** (LLM-17), in this order: the size of what is sent, a place among the calls in flight, the user's calls of the minute, the day's budgets. Only then is the provider asked. A batch of embeddings goes through the same, without the minute: it holds a place for its own request and gives it back before its vectors are handed over.
-- **Retries.** A chat call is sent again only when the provider surely did not run it (the connection failed, or `429`, `503`, or the `529` of Anthropic and of compatible servers), at most twice, never after a read timeout and never once a stream has begun. An embedding call is also sent again after a timeout or a lost connection: computing a vector twice changes nothing.
+- **Retries.** A chat call is sent again only when the provider surely did not run it (the connection failed, or `429`, `503`, or the `529` of Anthropic and of compatible servers), at most twice, never after a read timeout and never once a stream has begun. Connecting to one address of the provider's name takes at most 3 s, and a slower one counts as a connection that failed. An embedding call is also sent again after a timeout or a lost connection: computing a vector twice changes nothing.
 - **The count** is written after the call, in a transaction of its own by the worker. It stays when the work that made the call fails afterwards, and no connection is held while the provider works.
 - **What is counted** is what the provider reports. Where it says nothing, about three characters are a token. A call that ends without its answer (a stream its reader closes, a timeout, a lost connection) counts as input what the provider had reported, or the estimate of what was sent when that is more, and as output the most of: what had been reported, what was written, and what the time it ran allows (100 tokens a second, at most `max_output_tokens`). A model that thinks before it writes is billed even when nothing has arrived. Anthropic and Gemini say what a stream has used while it is written, as does a server that puts `usage` into a chunk before its last; OpenAI says it only at the end, so its broken streams are counted by the estimate.
 - **Which failures count.** Those of a call that may have run: the ones above, an answer or stream that says it failed (with what it says was used), and a `502`, `504` or `520` to `524`, by which something in between says that it lost the answer of a request it had passed on. A `500`, `503` or `529` is the provider's own word that it failed or did not start, and nothing is counted, as for a request it refuses (a wrong one, a rate limit, a used-up quota). A stream may also end in such a refusal: with no word of the answer passed on and no figure of usage said by then it counts nothing, and with either it is counted as a broken stream is. A batch of embeddings with one attempt lost is counted once, whatever the later attempts say.

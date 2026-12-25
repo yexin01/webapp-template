@@ -27,12 +27,11 @@ repeated, at most twice; all of it shares one deadline. No log line holds the ke
 
 from __future__ import annotations
 
-import json
 import logging
 import math
-import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -43,6 +42,15 @@ from app.kernel.errors import (
     DependencyUnavailableError,
     InvalidRequestError,
     ProviderRejectedError,
+)
+from app.kernel.infrastructure.provider_address import trust_env_for
+from app.kernel.infrastructure.provider_http import (
+    UnreadAnswerError,
+    attempt_timeout,
+    equal_jitter,
+    parsed,
+    read_bounded,
+    retry_after,
 )
 from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.text import one_line
@@ -77,12 +85,6 @@ _ANSWERED_BY_DATA_BROKERS = ("linkedin.com", "instagram.com", "tiktok.com", "x.c
 _SITE_FAILURES = frozenset(
     {"SCRAPE_SITE_ERROR", "SCRAPE_SSL_ERROR", "SCRAPE_ALL_ENGINES_FAILED", "SCRAPE_DNS_RESOLUTION_ERROR"}
 )
-# Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
-_RANDOM = random.SystemRandom()
-
-
-def _equal_jitter(delay: float) -> float:
-    return _RANDOM.uniform(delay / 2, delay)
 
 
 class FirecrawlReader:
@@ -95,7 +97,7 @@ class FirecrawlReader:
         timeout_seconds: float,
         base_url: str = FIRECRAWL_API,
         sleep: Callable[[float], None] = time.sleep,
-        jitter: Callable[[float], float] = _equal_jitter,
+        jitter: Callable[[float], float] = equal_jitter,
     ) -> None:
         self._http = http
         self._robots = robots
@@ -107,6 +109,7 @@ class FirecrawlReader:
             # Uncompressed, so that the bound on what is read holds for what is held in memory.
             headers={"Authorization": f"Bearer {api_key}", "Accept-Encoding": "identity"},
             follow_redirects=False,
+            trust_env=trust_env_for(base_url),
         )
 
     def check_url(self, url: str) -> str:
@@ -124,7 +127,7 @@ class FirecrawlReader:
     def remaining_credits(self) -> int | None:
         """The account's credits, or ``None`` if Firecrawl does not say (``GET /v2/team/credit-usage``)."""
         try:
-            status, _retry_after, body = self._call("GET", "/v2/team/credit-usage", time.monotonic() + self._timeout)
+            status, _headers, body = self._call("GET", "/v2/team/credit-usage", time.monotonic() + self._timeout)
         except (_TooLargeError, DependencyUnavailableError):
             raise ProviderUnavailableError(_UNAVAILABLE) from None
         except httpx.HTTPError as error:
@@ -204,7 +207,7 @@ class FirecrawlReader:
     def _attempt(self, url: str, deadline: float, attempt: int) -> tuple[tuple[dict[str, Any], int] | None, float]:
         """One request for the page: its data and size, or else how long to wait before another."""
         try:
-            status, retry_after, body = self._post(url, deadline)
+            status, headers, body = self._post(url, deadline)
         except _TooLargeError:
             raise NoPageError(_TOO_LARGE, None) from None  # trying again would cost a credit and change nothing
         except (httpx.ConnectError, httpx.ConnectTimeout) as error:
@@ -219,12 +222,12 @@ class FirecrawlReader:
         if status == 200:
             return (_data(body), len(body)), 0.0
         logger.warning("firecrawl_request_failed", extra={"http_status": status})
-        delay = self._guidance(retry_after, attempt) if status in (429, 503) else None
+        delay = self._guidance(headers, attempt) if status in (429, 503) else None
         if delay is None:
             raise _refusal(status, body)
         return None, delay
 
-    def _post(self, url: str, deadline: float) -> tuple[int, str, bytes]:
+    def _post(self, url: str, deadline: float) -> tuple[int, Mapping[str, str], bytes]:
         request = {
             "url": url,
             "formats": ["html", "links"],
@@ -236,34 +239,34 @@ class FirecrawlReader:
         }
         return self._call("POST", "/v2/scrape", deadline, json=request)
 
-    def _call(self, method: str, path: str, deadline: float, **request: Any) -> tuple[int, str, bytes]:
-        """One call: the status, ``Retry-After`` and the body, read as it arrives and no further than a bound.
+    def _call(self, method: str, path: str, deadline: float, **request: Any) -> tuple[int, Mapping[str, str], bytes]:
+        """One call: the status, the headers and the body, read as it arrives and no further than a bound.
 
         An encoded body is refused: none was asked for, and a small one can unpack without end (SCR-02).
         """
         left = deadline - time.monotonic()
         if left <= 0:  # the checks of the page's address took all of our time
             raise DependencyUnavailableError(_UNAVAILABLE)
-        with self._client.stream(method, path, timeout=left, **request) as response:
-            if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-                raise ProviderUnavailableError(_UNAVAILABLE)
-            body = bytearray()
-            for piece in response.iter_raw():
-                body += piece
-                if len(body) > MAX_ANSWER_BYTES:
-                    raise _TooLargeError
-                if time.monotonic() > deadline:
-                    raise DependencyUnavailableError(_UNAVAILABLE)
-            return response.status_code, response.headers.get("retry-after", ""), bytes(body)
+        late = partial(DependencyUnavailableError, _UNAVAILABLE)
+        with self._client.stream(method, path, timeout=attempt_timeout(left), **request) as response:
+            try:
+                pieces = read_bounded(response, deadline, MAX_ANSWER_BYTES, clock=time.monotonic, late=late)
+                body = b"".join(pieces)
+            except UnreadAnswerError as exc:
+                if exc.why == "too_large":
+                    raise _TooLargeError from None
+                raise ProviderUnavailableError(_UNAVAILABLE) from None
+            return response.status_code, response.headers, body
 
     def _backoff(self, attempt: int) -> float:
         return self._jitter(min(0.5 * 2.0**attempt, _MAX_BACKOFF_SECONDS))
 
-    def _guidance(self, retry_after: str, attempt: int) -> float | None:
+    def _guidance(self, headers: Mapping[str, str], attempt: int) -> float | None:
         """Firecrawl's own wait if it gave one that is short enough, else an exponential one; ``None`` if too long."""
-        if not (retry_after.isascii() and retry_after.isdigit()):
+        asked = retry_after(headers)
+        if asked is None:
             return self._backoff(attempt)
-        return float(retry_after) if float(retry_after) <= _MAX_BACKOFF_SECONDS else None
+        return asked if asked <= _MAX_BACKOFF_SECONDS else None
 
 
 class _TooLargeError(Exception):
@@ -271,11 +274,8 @@ class _TooLargeError(Exception):
 
 
 def _json(body: bytes) -> dict[str, Any]:
-    try:
-        parsed = json.loads(body)
-    except (ValueError, RecursionError):
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
+    found = parsed(body)
+    return found if isinstance(found, dict) else {}
 
 
 def _data(body: bytes) -> dict[str, Any]:
