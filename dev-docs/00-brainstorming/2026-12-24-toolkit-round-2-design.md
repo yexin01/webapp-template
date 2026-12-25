@@ -248,6 +248,7 @@ A second way into the API: a person makes a key, and a program that sends it rea
 | A key of a user removed from the organization, or deleted | Checked on each request, within DEC-009's 300 s; `user.deleted` deletes the user's keys |
 | A key of a user banned, locked or deprovisioned at Clerk, who has no session any more | Clerk is read before the key is honoured, at most DEC-009's 300 s old; `503` when it cannot be read past that |
 | A lock forced by failed sign-ins, to stop a user's keys | Accepted: keys are refused while the account is locked (fail closed); Clerk's lockout settings bound it |
+| A key whose owner Clerk fails to answer for, taking sessions down with it | The read for keys opens a breaker of its own, so a session's membership read is never refused for it; both kinds of read share the bound on reads in flight |
 | A role that grows or shrinks | The intersection at use |
 | A key on another organization's path, or a personal one on an organization's | The same `401` |
 | A route that does not take keys; a write on a route that does | The same `401` without a lookup; PostgreSQL refuses the write |

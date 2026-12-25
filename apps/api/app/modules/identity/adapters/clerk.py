@@ -495,6 +495,7 @@ class ClerkMembershipDirectory:
         )
         self._clock = clock
         self._unavailable_until = float("-inf")
+        self._users_unavailable_until = float("-inf")  # pack:api-keys
 
     def list_user_memberships(self, external_user_id: str) -> list[ExternalMembership]:
         if self._clock() < self._unavailable_until:
@@ -554,14 +555,17 @@ class ClerkMembershipDirectory:
         Built from Clerk's Backend User object (https://clerk.com/docs/reference/backend/types/backend-user) and its
         Backend API specification, operation ``GetUser``
         (https://github.com/clerk/openapi-specs/blob/main/bapi/2026-11-18.yml), both read 2026-12-25; never observed
-        against a real instance. It shares the breaker of the membership reads.
+        against a real instance.
+
+        Its failures open a breaker of its own, so that no read for a key makes a session's membership read fail; the
+        membership reads' breaker holds it back too, as a provider that is down does.
         """
-        if self._clock() < self._unavailable_until:
+        if self._clock() < max(self._unavailable_until, self._users_unavailable_until):
             raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
         try:
             return self._read_user(external_user_id)
         except DependencyUnavailableError:
-            self._unavailable_until = self._clock() + _DIRECTORY_COOLDOWN_SECONDS
+            self._users_unavailable_until = self._clock() + _DIRECTORY_COOLDOWN_SECONDS
             raise
 
     def _read_user(self, external_user_id: str) -> bool:

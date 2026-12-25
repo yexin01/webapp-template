@@ -115,7 +115,7 @@ def test_an_answer_that_does_not_say_is_an_outage_never_a_yes(response: httpx.Re
 
 
 def test_a_timeout_is_an_outage_and_the_reads_that_follow_fail_fast() -> None:
-    """The breaker of the membership reads covers these too: a provider that is down costs one timeout, not one each."""
+    """A provider that is down costs one timeout, not one for each request with a key."""
     calls: list[httpx.Request] = []
 
     def slow(request: httpx.Request) -> httpx.Response:
@@ -126,6 +126,34 @@ def test_a_timeout_is_an_outage_and_the_reads_that_follow_fail_fast() -> None:
     for _ in range(3):
         with pytest.raises(DependencyUnavailableError):
             clerk.user_may_sign_in("user_1")
+    assert len(calls) == 1
+
+
+def test_a_membership_read_that_failed_holds_back_the_reads_for_keys_too() -> None:
+    calls: list[httpx.Request] = []
+
+    def down(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(500, text="oops")
+
+    clerk = directory(down)
     with pytest.raises(DependencyUnavailableError):
         clerk.list_user_memberships("user_1")
+    with pytest.raises(DependencyUnavailableError):
+        clerk.user_may_sign_in("user_1")
     assert len(calls) == 1
+
+
+def test_a_failing_user_read_never_holds_back_the_reads_a_session_needs() -> None:
+    """The read that only keys make opens a breaker of its own: no key can make a session's membership read fail."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/users/user_1":
+            return httpx.Response(500, text="oops")
+        return httpx.Response(200, json={"data": []})
+
+    clerk = directory(handler)
+    with pytest.raises(DependencyUnavailableError):
+        clerk.user_may_sign_in("user_1")
+
+    assert clerk.list_user_memberships("user_1") == []
