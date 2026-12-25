@@ -198,7 +198,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    pnpm --silent pack:show <name> <path>      # one shared file's regions, with their text
    ```
 
-   Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm contracts` and `pnpm verify`.
+   Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm format`, `(cd apps/api && uv run ruff check --fix app tests)` (merged imports may not be in order), `pnpm contracts` and `pnpm verify`.
 
 3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. These commands copy a block's files from a clone of this repository:
 
