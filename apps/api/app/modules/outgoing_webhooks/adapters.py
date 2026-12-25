@@ -39,9 +39,14 @@ _DELIVERY = (
     "id, endpoint_id, event_name, status, attempts, response_status, failure, duration_ms, created_at, "
     "last_attempt_at, redeliveries"
 )
-# Whether the organization of the endpoint ``e`` is marked deleted, as the identity module marks one that Clerk has
-# deleted: nobody can act for it any more, and nothing is sent in its name (HOOK-02). A user's own endpoint has none.
-_ORGANIZATION_DELETED = "EXISTS (SELECT 1 FROM app.organizations o WHERE o.id = e.org_id AND o.deleted_at IS NOT NULL)"
+# Whether the owner of the endpoint ``e`` is marked deleted, as the identity module marks an organization or a user
+# that Clerk has deleted: nobody can act for it any more, and nothing is sent in its name (HOOK-02). The mark is
+# what counts for a user too: their endpoints are deleted by ``forget_user``, on an event of its own that is handled
+# after the mark is committed, and that may wait or fail.
+_OWNER_DELETED = (
+    "(EXISTS (SELECT 1 FROM app.organizations o WHERE o.id = e.org_id AND o.deleted_at IS NOT NULL)"
+    " OR EXISTS (SELECT 1 FROM app.users u WHERE u.id = e.owner_user_id AND u.deleted_at IS NOT NULL))"
+)
 
 
 def _endpoint(row: Mapping[str, Any]) -> Endpoint:
@@ -227,7 +232,7 @@ class PgWebhookRepository:
         column, value = ("org_id", owner.org_id) if owner.org_id else ("owner_user_id", owner.user_id)
         sql = f"""
             SELECT id FROM app.webhook_endpoints e
-            WHERE {column} = %s AND disabled_reason IS NULL AND %s = ANY (events) AND NOT {_ORGANIZATION_DELETED}
+            WHERE {column} = %s AND disabled_reason IS NULL AND %s = ANY (events) AND NOT {_OWNER_DELETED}
         """  # noqa: S608 - the column is one of two constants
         return [row["id"] for row in self._rows(sql, (value, event_name))]
 
@@ -237,14 +242,14 @@ class PgWebhookRepository:
             return None
         delivery = _delivery(rows[0])
         sql = f"""
-            SELECT {_ENDPOINT}, {_ORGANIZATION_DELETED} AS organization_deleted
+            SELECT {_ENDPOINT}, {_OWNER_DELETED} AS owner_deleted
             FROM app.webhook_endpoints e WHERE id = %s
         """  # noqa: S608 - fragments are constants
         endpoints = self._rows(sql, (delivery.endpoint_id,))
         if not endpoints:
             return None
         endpoint = endpoints[0]
-        return DueDelivery(delivery, rows[0]["body"], _endpoint(endpoint), endpoint["organization_deleted"])
+        return DueDelivery(delivery, rows[0]["body"], _endpoint(endpoint), endpoint["owner_deleted"])
 
     def finish(
         self,

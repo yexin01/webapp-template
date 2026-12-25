@@ -482,6 +482,51 @@ def test_a_delivery_waiting_when_its_organization_is_marked_deleted_is_not_sent(
     assert [seen.target for seen in receiver.requests] == ["/in", "/in", "/own"]
 
 
+def test_a_delivery_waiting_when_its_user_is_marked_deleted_is_not_sent(harness: Harness, receiver: Receiver) -> None:
+    """HOOK-02: as for an organization, and by the mark alone. What deletes the endpoints of a deleted user
+    (``forget_user``) is an event of its own, handled after the mark is committed, and it may wait or fail. Until
+    then what was asked for by hand does not go out, what is given up is not held against the endpoint, an event of
+    the user that is handled later makes no delivery, and an organization's endpoint is as before."""
+    alice, bob = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    register(harness, alice, receiver.url.replace("/in", "/acme"), path=IN_ACME)
+    receiver.statuses = [500, 500]
+    make_project(harness, alice)
+    assert harness.client.post(f"{PERSONAL}/{endpoint}/test", headers=alice).status_code == 200
+    assert [seen.target for seen in receiver.requests] == ["/in", "/in"]
+
+    [(user_id,)] = superuser_query(
+        harness.database_url, "SELECT owner_user_id FROM app.webhook_endpoints WHERE id = %s", (endpoint,)
+    )
+    # The mark without the event, as it stands between the identity module's commit and the handling of UserDeleted.
+    with harness.container.kernel.transactions(PgIdentityRepository).as_system() as t:
+        t.repo.mark_user_deleted(user_id, harness.clock.now())
+    drain(harness)
+
+    assert len(receiver.requests) == 2
+    assert superuser_query(harness.database_url, "SELECT status, failure, attempts FROM app.webhook_deliveries") == [
+        ("failed", "endpoint_off", 1),
+        ("failed", "endpoint_off", 1),
+    ]
+    assert superuser_query(
+        harness.database_url,
+        "SELECT consecutive_failures, disabled_reason FROM app.webhook_endpoints WHERE id = %s",
+        (endpoint,),
+    ) == [(0, None)]
+
+    # Something of the user recorded before the mark, or by a job, may be handled after it.
+    with harness.container.kernel.transactions(PgIdentityRepository).as_system() as t:
+        t.record(ProjectCreated(project_id=uuid.uuid4(), user_id=user_id, org_id=None, context=ContextKind.PERSONAL))
+    drain(harness)
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.webhook_deliveries") == [(2,)]
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.outbox WHERE status <> 'processed'") == [
+        (0,)
+    ]
+
+    make_project(harness, bob, path=f"/api/v1/orgs/{ACME}/projects")
+    assert [seen.target for seen in receiver.requests] == ["/in", "/in", "/acme"]
+
+
 def test_an_event_handled_twice_makes_one_delivery(harness: Harness, receiver: Receiver) -> None:
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]

@@ -94,7 +94,7 @@ class Failure(StrEnum):
     STATUS = "status"  # another status that is not 2xx
     GONE = "gone"  # 410: the endpoint asks to be sent nothing more
     PAUSED = "paused"  # given up without ever being sent: the endpoint was left alone until it was too old
-    # The endpoint was turned off, or its organization marked deleted, before the delivery was sent.
+    # The endpoint was turned off, or its owner marked deleted, before the delivery was sent.
     ENDPOINT_OFF = "endpoint_off"
     SENDING_OFF = "sending_off"  # OUTGOING_WEBHOOKS_MODE=disabled
 
@@ -156,13 +156,13 @@ class Delivery:
 
 @dataclass(frozen=True, slots=True)
 class DueDelivery:
-    """A delivery with what it takes to send it: its body, its endpoint as it is now, and whether the organization the
-    endpoint belongs to is marked deleted."""
+    """A delivery with what it takes to send it: its body, its endpoint as it is now, and whether the organization or
+    the user the endpoint belongs to is marked deleted."""
 
     delivery: Delivery
     body: str
     endpoint: Endpoint
-    organization_deleted: bool
+    owner_deleted: bool
 
 
 @dataclass(frozen=True, slots=True)

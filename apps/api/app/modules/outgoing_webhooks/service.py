@@ -263,11 +263,12 @@ class WebhookService:
             return  # done, or asked for again since: that redelivery has an event of its own
         if self.sending is Sending.OFF:
             self._close(delivery, DeliveryStatus.FAILED, None, Failure.SENDING_OFF)
-        elif due.organization_deleted or (
+        elif due.owner_deleted or (
             not due.endpoint.enabled and not sent_by_hand(delivery.event_name, delivery.redeliveries)
         ):
-            # An organization marked deleted has nobody to act for it: nothing leaves in its name, also what was asked
-            # for by hand. Like an endpoint that is off, it ends with no attempt, and nothing is counted (HOOK-02).
+            # An organization or a user marked deleted has nobody to act for it: nothing leaves in its name, also
+            # what was asked for by hand. Like an endpoint that is off, it ends with no attempt, and nothing is
+            # counted (HOOK-02).
             self._close(delivery, DeliveryStatus.FAILED, None, Failure.ENDPOINT_OFF)
         elif self.sending is Sending.MOCK:
             self._close(delivery, DeliveryStatus.MOCKED, self._clock.now(), None)
