@@ -191,6 +191,13 @@ class PublicHttp:
         self._ports = dict(ports)
         self._ssl_context = ssl_context
 
+    def _tls(self) -> ssl.SSLContext:
+        """What proves a site's name. Made at the first request, then shared by all: reading the trusted certificates
+        takes some 10 ms of processor, which httpcore's own pool pays once too."""
+        if self._ssl_context is None:
+            self._ssl_context = httpcore.default_ssl_context()
+        return self._ssl_context
+
     def normalize_url(self, url: str) -> str:
         """The form in which an address is requested; ``InvalidRequestError`` for one that never is.
 
@@ -392,7 +399,7 @@ class PublicHttp:
         # A bare connection, not a pool or a client: it reads no proxy from the environment and keeps no cookie.
         connection = httpcore.HTTPConnection(
             request.url.origin,
-            ssl_context=self._ssl_context,
+            ssl_context=self._tls() if request.url.scheme == b"https" else None,
             network_backend=_CheckedBackend(self._addresses, deadline),
         )
         try:

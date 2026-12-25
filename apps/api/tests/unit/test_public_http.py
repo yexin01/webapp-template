@@ -11,6 +11,7 @@ import gzip
 import ipaddress
 import random
 import socket
+import ssl
 import threading
 import time
 import tracemalloc
@@ -1148,6 +1149,24 @@ def test_the_certificate_is_checked_against_the_host_name() -> None:
 
     assert secure.server_names == ["site.test"]
     assert secure.requests[0].headers["host"] == "site.test"
+
+
+def test_the_trusted_certificates_are_loaded_once_not_for_every_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Loading them takes some 10 ms of processor: a client, not each of its requests, pays for it."""
+    authority = Authority()
+    made: list[ssl.SSLContext] = []
+
+    def trusted() -> ssl.SSLContext:
+        made.append(authority.client_context())
+        return made[-1]
+
+    monkeypatch.setattr(public_http.httpcore, "default_ssl_context", trusted)
+    with web_server(lambda _seen: OK, tls=authority.server_context("site.test")) as secure:
+        http = client(Names({"site.test": ["127.0.0.1"]}), https=secure)
+
+        assert [get(http, "https://site.test/").status for _ in range(3)] == [200, 200, 200]
+
+    assert len(made) == 1
 
 
 @pytest.mark.parametrize("trusted", [True, False], ids=["a certificate for another host", "an unknown authority"])
