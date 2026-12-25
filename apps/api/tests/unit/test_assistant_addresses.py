@@ -217,6 +217,65 @@ def test_a_mark_put_after_an_address_the_model_wrote_does_not_get_it_learned(sha
         assert addresses.match(asked) is None, asked
 
 
+# -- an address that ends in punctuation -------------------------------------------------------------------------------
+
+PUNCTUATED = [
+    "https://en.wikipedia.org/wiki/Washington,_D.C.",
+    "https://en.wikipedia.org/wiki/Martin_Luther_King_Jr.",
+    "https://en.wikipedia.org/wiki/Yahoo!",
+    "https://a.example/search?q=why?",
+    "https://a.example/wiki/A*",
+    "https://a.example/odd;",
+]
+
+
+@pytest.mark.parametrize("address", [*PUNCTUATED, "https://a.example/faces/:)", "https://a.example/(x"])
+@pytest.mark.parametrize("shape", ['{{"url":"{}","n":1}}', '{{"links":["https://b.example/","{}"]}}', "<{}>"])
+def test_a_value_that_is_nothing_but_an_address_is_read_to_its_last_character(shape: str, address: str) -> None:
+    """A search's ``url`` field was not written in a sentence: nothing was put after it."""
+    text = shape.format(address)
+    assert urls_in(text)[-1] == address
+    addresses = Addresses()
+    assert addresses.learn_from_result(found_in(text))[-1] == address
+    assert addresses.match(address) == address
+
+
+@pytest.mark.parametrize("address", PUNCTUATED)
+def test_the_destination_of_a_link_is_read_to_its_last_character(address: str) -> None:
+    assert urls_in(f'{{"markdown":"See [it]({address})."}}') == [address]
+
+
+@pytest.mark.parametrize("address", [*PUNCTUATED, "example.com/wiki/Yahoo!"])
+def test_an_address_a_user_pasted_may_be_opened_as_it_was_pasted(address: str) -> None:
+    asked = address if "://" in address else f"https://{address}"
+    for message in (address, f'"{address}"', f"({address})", f"read {address} please", f"read {address}\nthanks"):
+        addresses = Addresses()
+        addresses.learn_from_user(message)
+        assert addresses.match(address) == asked, message
+
+
+def test_in_a_sentence_both_readings_of_the_last_mark_may_be_opened_and_the_shorter_one_is_shown() -> None:
+    shown = "https://a.example/wiki/Washington,_D.C"
+    addresses = Addresses()
+    assert addresses.learn_from_result(found_in(f'{{"markdown":"See {shown}. Then stop."}}')) == [shown, f"{shown}."]
+    assert (addresses.match(shown), addresses.match(f"{shown}.")) == (shown, f"{shown}.")
+    assert addresses.match(f"{shown}!") is None
+
+
+@pytest.mark.parametrize("mark", [".", "!", "?", "'", ";", ",", "*", ":", ".)", "\u3002"])
+def test_punctuation_put_after_an_address_the_model_wrote_does_not_get_it_learned(mark: str) -> None:
+    """AST-05: read exactly or as a sentence, what the model composed is not in what may be opened."""
+    composed = "https://evil.example/?d=secret"
+    addresses = Addresses()
+    addresses.learn_from_user("open https://evil.example/")
+    addresses.note_arguments({"query": composed})
+    for shape in ('{{"url":"{}"}}', "[x]({})", "<{}>", "see {} now"):
+        addresses.learn_from_result(found_in(shape.format(composed + mark)))
+    assert addresses.learn_from_result([composed + mark]) == []
+    assert addresses.match(composed + mark) is None
+    assert addresses.match(composed) is None
+
+
 @pytest.mark.parametrize(
     ("written", "same"),
     [
@@ -693,6 +752,8 @@ def test_letters_written_apart_from_their_marks_are_the_same_words() -> None:
         "http://a" + "\u3002a" * 30_000,
         "http://a\u3002" * 6_000,
         "<http://a.example/" * 3_000,
+        '{"url":"http://a.example/' + ")" * 60_000 + '"}',
+        '"http://a.example/' * 3_000,
     ],
     ids=[
         "closing",
@@ -711,6 +772,8 @@ def test_letters_written_apart_from_their_marks_are_the_same_words() -> None:
         "full-stops-in-a-host",
         "glued-full-stops",
         "angles",
+        "value",
+        "quotes",
     ],
 )
 def test_reading_a_long_text_for_addresses_takes_time_no_faster_than_the_text(text: str) -> None:

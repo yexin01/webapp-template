@@ -36,12 +36,14 @@ write; and what this cannot catch is a page that encodes what it was sent into t
 An address is ``http`` or ``https``. In what the user wrote, a domain with a path counts too ("example.com/pricing");
 in what a tool returned only an address with its scheme does.
 
-Where an address ends in a text is not always said. It ends at a space, at what no address holds, and at a bracket
-that closes around it, wherever that stands: the ")" of a Markdown link ends it whatever follows. A sentence may also
-go on at once in a script that needs no space: after "。" or a closing quotation mark, or with the next word. There the
-text reads two ways. The shorter is shown, the longer may be opened too, since an address can be written in its own
-letters, and nothing else is made of it: no shorter one than the text allows ("caf" of "café" is none). The longer one
-is refused whenever the shorter one is.
+Where an address ends in a text is not always said. A text may set it apart: a value of a result that is nothing but
+the address, ``<…>``, the destination of a Markdown link. Nothing was put after it then, and it is read to its last
+character. In running text it ends at a space, at what no address holds, and at a bracket that closes around it,
+wherever that stands. There a sentence's "." may follow it, and a sentence may go on at once in a script that needs no
+space: after "。" or a closing quotation mark, or with the next word. Then the text reads two ways. The shorter is
+shown, the longer may be opened too, since an address can end in a "." or be written in its own letters, and nothing
+else is made of it: no shorter one than the text allows ("caf" of "café" is none). A longer one is refused whenever
+the shorter one is.
 
 Of a conversation's past only the newest addresses are read (``MAX_REPLAYED_ADDRESSES``): one from long ago can be
 opened once it is written again.
@@ -197,30 +199,42 @@ def _ends(run: str, host: int, glued: Sequence[int]) -> tuple[int, int]:
 
 
 def _readings(run: str, start: int, host: int, glued: Sequence[int] = ()) -> tuple[str, tuple[str, ...], int]:
-    """The address of ``run`` that begins at ``start``, its host at ``host``: as it is shown, the other readings its
-    text allows, and where it ends."""
+    """The address of ``run`` that begins at ``start``, its host at ``host``, as running text reads: as it is shown, the
+    other readings its text allows, and where it ends."""
     end, sooner = _ends(run, host, glued)
     shown = _trimmed(run[start:sooner])
-    longer = _trimmed(run[start:end])
-    return shown, () if longer == shown else (longer,), end
+    others = dict.fromkeys((run[start:sooner], _trimmed(run[start:end]), run[start:end]))
+    others.pop(shown, None)
+    return shown, tuple(others), end
 
 
-def _in_text(text: str) -> Iterator[tuple[int, str, tuple[str, ...], int]]:
+def _in_text(text: str, values: bool = False) -> Iterator[tuple[int, str, tuple[str, ...], int]]:
     """Each address with a scheme in ``text``, in order: where it begins, how it is shown, the other readings its text
-    allows, and where it ends. Each character is read once, however many addresses a run holds."""
+    allows, and where it ends. Each character is read once, however many addresses a run holds. With ``values``,
+    ``text`` is a tool's result, where a string that is nothing but an address stands between its quotes."""
     for match in _URL.finditer(text):
         run, at = match.group(), 0
+        before, after = text[max(match.start() - 2, 0) : match.start()], text[match.end() : match.end() + 1]
+        if values and after == '"' and before.endswith('"') and before != '\\"':
+            yield match.start(), run, (), match.end()
+            continue
         glued = [found.start() for found in _GLUED.finditer(run)]
         while scheme := _SCHEME.search(run, at):
-            shown, others, at = _readings(run, scheme.start(), scheme.end(), glued)
-            yield match.start() + scheme.start(), shown, others, match.start() + at
+            start = scheme.start()
+            shown, others, at = _readings(run, start, scheme.end(), glued)
+            opener = text[max(match.start() + start - 2, 0) : match.start() + start]
+            if opener.endswith("<") and after == ">":
+                shown, others, at = run[start:], (), len(run)
+            elif opener == "](" and (run[at : at + 1] or after) == ")":
+                shown, others = run[start:at], ()
+            yield match.start() + start, shown, others, match.start() + at
 
 
 def found_in(text: str, end: int | None = None) -> dict[str, tuple[str, ...]]:
     """The ``http(s)`` addresses ``text`` holds, in order: each as it is shown, with the other readings its text allows.
     With ``end``, those that end before it, so that a cut through an address does not make another one."""
     found: dict[str, dict[str, None]] = {}
-    for start, shown, others, _ in _in_text(text):
+    for start, shown, others, _ in _in_text(text, values=True):
         readings = [
             url for url in (shown, *others) if (end is None or start + len(url) <= end) and normalized(url) is not None
         ]

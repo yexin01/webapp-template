@@ -223,6 +223,20 @@ def test_a_link_of_a_page_that_words_follow_at_once_is_opened_and_shown_as_its_a
     assert [args.url for args in reads.given] == list(addresses)
 
 
+def test_an_address_of_a_result_that_ends_in_punctuation_is_the_source_and_is_opened() -> None:
+    """AST-05: the model is told to give an address exactly as it was written."""
+
+    class Pages(BaseModel):
+        urls: list[str]
+
+    address = "https://en.wikipedia.org/wiki/Washington,_D.C."
+    reads = Tool()
+    tools = gate(the_tool("find", Tool(lambda args: Pages(urls=[address]))), opener(reads))
+    assert tools.run(asks("find", {"words": "capital"})).sources == (address,)
+    assert not tools.run(asks("read_page", {"url": address}, "c2")).result.is_error
+    assert [args.url for args in reads.given] == [address]
+
+
 def test_an_address_the_model_opened_by_another_spelling_keeps_the_links_under_it() -> None:
     """The tool gets the shown spelling, so what the model wrote for that argument reaches nobody and taints nothing."""
     reads = Tool(lambda args: "next: https://docs.example.com/Guide/next")
