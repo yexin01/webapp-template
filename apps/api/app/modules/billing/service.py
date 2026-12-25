@@ -90,11 +90,11 @@ SYNC_EVENT_TYPES = frozenset(
 )
 
 
-# Why a new checkout is refused (BILL-07, DEC-013). Each sends the user to plan management.
-# So many customers that Stripe did not answer for, in one reconciliation run, are an outage and end it. Fewer are
-# those customers' own trouble, and the run goes on past them.
+# This many customers Stripe did not answer for in one reconciliation run are an outage, and end it. Fewer are those
+# customers' own trouble, and the run goes on past them.
 _OUTAGE_AFTER = 3
 
+# Why a new checkout is refused (BILL-07, DEC-013). Each sends the user to plan management.
 _CHECKOUT_REFUSALS = {
     CheckoutBlock.ALREADY_PRO: "You already have Pro. Manage your plan from the billing page.",
     CheckoutBlock.PAYMENT_REQUIRED: (
