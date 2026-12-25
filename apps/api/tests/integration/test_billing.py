@@ -659,6 +659,29 @@ def test_saving_the_session_the_row_already_holds_replaces_nothing(harness: Harn
         assert t.repo.save_open_checkout(user, other) == held.stripe_session_id  # a different one replaces it
 
 
+def test_a_session_is_remembered_when_the_row_it_met_is_removed_in_between(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One tab closes the old session just as another saves a new one. Forgotten, the new one would stay payable."""
+    from app.modules.billing.adapters.repository import PgBillingRepository
+
+    headers = harness.login("user_a")
+    start_checkout(harness, headers)
+    user = user_id_of(harness, headers)
+    newer = OpenCheckout("cs_newer", "key-newer-12345", None)
+    original = PgBillingRepository._one
+
+    def removed_meanwhile(self: PgBillingRepository, sql: str, params: Any) -> Any:
+        if "FOR UPDATE" in sql:
+            superuser_query(harness.database_url, "DELETE FROM app.billing_checkout_sessions")
+        return original(self, sql, params)
+
+    monkeypatch.setattr(PgBillingRepository, "_one", removed_meanwhile)
+    with harness.container.kernel.transactions(PgBillingRepository).as_tenant(personal(user)) as t:
+        assert t.repo.save_open_checkout(user, newer) is None
+        assert t.repo.get_open_checkout(user) == newer
+
+
 # -- Re-reading Stripe on request ---------------------------------------------
 
 
