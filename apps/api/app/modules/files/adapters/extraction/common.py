@@ -6,7 +6,8 @@ from __future__ import annotations
 import io
 import zipfile
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from typing import cast
 from xml.etree.ElementTree import Element, TreeBuilder
 from xml.parsers import expat
 
@@ -104,7 +105,8 @@ def xml_parser() -> expat.XMLParserType:
 
 def _bound_depth(parser: expat.XMLParserType) -> None:
     """The parser's element handlers, within ``MAX_XML_DEPTH``: a tree and a streamed part alike."""
-    start, end = parser.StartElementHandler, parser.EndElementHandler
+    start = cast("Callable[[str, dict[str, str]], object]", parser.StartElementHandler)
+    end = cast("Callable[[str], object]", parser.EndElementHandler)
     depth = 0
 
     def deeper(name: str, attributes: dict[str, str]) -> None:
