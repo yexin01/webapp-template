@@ -480,7 +480,7 @@ A user's search of the web. API: `apps/api/app/modules/websearch` (the `SearchEn
 | `WEBSEARCH_API_KEY` | api | Required with `sandbox` and `live`. Set a spending limit at the provider |
 | `WEBSEARCH_TIMEOUT_SECONDS`, `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE`, `WEBSEARCH_SEARCHES_PER_USER_PER_DAY`, `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`, `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | api | Limits, in [`.env.example`](../.env.example) |
 
-**The provider receives every query** of every user, and the domain filters with it (Brave: the filters are applied by the API instead). What it keeps of them, and for how long, is its terms': read them before real users search. The API logs no query, and sends it to each provider in the body of a request, not in its address. What their terms say about keeping results: [the feature's guide](features/websearch.md#what-the-providers-terms-say-about-keeping-results).
+**The provider receives every query** of every user, and the domain filters with it (Brave has no parameters for them: they go into the query as `site:` operators, and the API filters what comes back all the same). What it keeps of them, and for how long, is its terms': read them before real users search. The API logs no query, and sends it to each provider in the body of a request, not in its address. What their terms say about keeping results: [the feature's guide](features/websearch.md#what-the-providers-terms-say-about-keeping-results).
 
 The adapters' facts come from the providers' documentation, read on 2026-12-22, and no provider has been called: each adapter's docstring names its pages, and [limitations](limitations.md) lists what was not observed.
 

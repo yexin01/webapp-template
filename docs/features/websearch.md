@@ -170,9 +170,9 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/websearch/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `websearch_mode` (`mock`, `sandbox`, `live`, `disabled`), `websearch_provider`, `websearch_api_key: SecretStr \| None`, the timeout and the three bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key in `sandbox` or `live`. Refuse a key that is not printable ASCII without spaces: it goes into a header, and the error would quote it |
+| `modules/websearch/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `websearch_mode` (`mock`, `sandbox`, `live`, `disabled`), `websearch_provider`, `websearch_api_key: SecretStr \| None`, the timeout and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key in `sandbox` or `live`. Refuse a key that is not printable ASCII without spaces: it goes into a header, and the error would quote it |
 | `modules/websearch/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `engine = TavilySearch(api_key=key, timeout_seconds=10.0)` (or `BraveSearch`, `ExaSearch`, `MockSearch()`, `None` for `disabled`), then `WebSearchService(engine, limiter, searches_per_user_per_minute=10, searches_per_user_per_day=200, searches_global_per_day=1000, max_concurrent_searches=4)`. Call `engine.close()` at shutdown (`MockSearch` and `None` have none) |
-| `modules/websearch/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and `await OwnThreads(4).run(lambda: service.search(ctx, WebSearch(query=body.query, count=body.count)))`. `WebSearch`, of `domain.py`, checks and normalizes what it is given |
+| `modules/websearch/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and, with `threads = OwnThreads(4)` made once when the router is built (one per request would bound nothing), `await threads.run(lambda: service.search(ctx, WebSearch(query=body.query, count=body.count)))`. `WebSearch`, of `domain.py`, checks and normalizes what it is given |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
 | `tests/architecture/test_http_clients.py`, with an empty `tests/architecture/__init__.py` (optional; without that file: `No module named 'app'`) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else. Put your source folders and your files in the lists at its top; `modules/websearch/adapters/http.py` builds one |
@@ -261,7 +261,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 
 ## Limits and cost
 
-Each search is one call to the provider, and a retry after a failure may be charged too. The defaults allow one user 10 a minute, everyone 1,000 a day, and 4 at once per API instance; past them a caller gets `429`. The day's count is a window of the clock in PostgreSQL, so it holds across instances. Set a spending limit at the provider too: the application's limits bound its own calls only.
+Each search is one call to the provider, and a retry after a failure may be charged too. The defaults allow one user 10 a minute and 200 a day, everyone 1,000 a day, and 4 at once per API instance; past them a caller gets `429`. The day's count is a window of the clock in PostgreSQL, so it holds across instances. Set a spending limit at the provider too: the application's limits bound its own calls only.
 
 ### What the providers' terms say about keeping results
 
@@ -278,7 +278,7 @@ The assistant is such code: it keeps what its tools returned in the conversation
 
 ## What it does not do
 
-It does not open or read the pages it finds. It searches web pages only (no images or news), returns one list without further pages, keeps no history and no cache, writes no answer from the results, and the page offers no freshness or domain filters.
+It does not open or read the pages it finds. It searches web pages only (no images or news), returns one list without further pages, keeps no history and no cache, writes no answer from the results, and the page offers no freshness or domain filters. It sends no country, language or adult-content setting, so each provider's default applies: Brave searches as for the US in English, filters adult content moderately and corrects the query's spelling; Tavily and Exa filter no adult content.
 
 ## Evidence
 
