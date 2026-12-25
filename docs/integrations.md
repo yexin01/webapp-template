@@ -445,7 +445,7 @@ Before any call the service refuses a message Resend would refuse (1 to 50 recip
 | Symptom | Cause | Fix |
 |---|---|---|
 | The check fails with `domain_missing` | The domain of `EMAIL_FROM` is not in this Resend account | Add and verify it under Domains, or change `EMAIL_FROM` |
-| The check fails with `domain_not_verified` | Its DNS records are missing, or Resend has not seen them yet. A partly verified domain fails only where no test email is sent: where one is, Resend's answer to it decides | Add the records exactly as Resend lists them, then verify the domain |
+| The check fails with `domain_not_verified` | Its DNS records are missing, or Resend has not seen them yet. A partly verified domain gets this code only where no test email is sent: where one is, Resend's answer to it decides, and a refusal is reported with the domain's status | Add the records exactly as Resend lists them, then verify the domain |
 | The check fails with `testing_domain` | `EMAIL_FROM` is on `resend.dev`, which delivers only to the account's own address | Verify a domain of yours and use an address on it |
 | "Resend refused the request" (`not_configured`) | A revoked or mistyped key, or a key limited to another domain | Create a key for this environment and set `RESEND_API_KEY` |
 | "The Resend sending quota of this account is used up" | Resend's daily or monthly quota; test emails count too | Wait, or change the plan |

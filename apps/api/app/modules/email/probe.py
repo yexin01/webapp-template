@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 
 from app.kernel.diagnostics import IntegrationInfo, Outcome, Verdict
+from app.kernel.errors import DomainError
 from app.kernel.tenancy import TenantContext
 from app.modules.email.domain import (
     PARTLY_VERIFIED,
@@ -88,7 +89,16 @@ class EmailProbe:
             text="A test email from the /integrations check. Resend's test inbox receives it; nobody reads it.",
             tags=(("source", "integration_check"),),
         )
-        email_id = self._email.send(message, idempotency_key=f"integration-check-{uuid.uuid4()}")
+        try:
+            email_id = self._email.send(message, idempotency_key=f"integration-check-{uuid.uuid4()}")
+        except DomainError as exc:
+            if listed is None or listed.status not in PARTLY_VERIFIED:
+                raise
+            return Verdict(
+                Outcome.FAILED,
+                f"Resend reports the domain {domain} as {listed.status.replace('_', ' ')}. {exc.public_message}",
+                exc.code.lower(),
+            )
         return Verdict(
             Outcome.PASSED,
             f"{found} Resend accepted a test email to {TEST_RECIPIENT}: find it under Emails in the Resend dashboard.",

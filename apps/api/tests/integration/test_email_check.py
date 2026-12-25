@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from app import doctor
+from app.kernel.errors import ProviderRejectedError
 from app.modules.email.domain import TEST_RECIPIENT, DomainReport, EmailMessage, SendingDomain
 from tests.conftest import Harness
 
@@ -112,6 +113,20 @@ def test_a_partly_verified_domain_is_judged_by_the_test_email(sandbox: Callable[
     assert body["outcome"] == "passed"
     assert status.replace("_", " ") in body["summary"]
     assert len(sender.sent) == 1
+
+
+def test_a_partly_verified_domain_whose_test_email_is_refused_names_both(sandbox: Callable[..., Harness]) -> None:
+    """The refusal alone would not say that Resend has the domain down as partly verified."""
+
+    class Refusing(FakeEmailSender):
+        def send(self, sender: str, message: EmailMessage, *, idempotency_key: str) -> str:
+            raise ProviderRejectedError("Resend refused the request (validation_error).")
+
+    report = DomainReport((SendingDomain("example.com", "partially_failed", True),))
+    body = check(sandbox(email_sender=Refusing(report)), "email")
+    assert (body["outcome"], body["error_code"]) == ("failed", "not_configured")
+    assert "partially failed" in body["summary"]
+    assert "Resend refused the request (validation_error)." in body["summary"]
 
 
 def test_a_partly_verified_domain_fails_where_no_test_email_would_tell(sandbox: Callable[..., Harness]) -> None:
