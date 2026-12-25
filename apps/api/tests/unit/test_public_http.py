@@ -401,6 +401,119 @@ def test_the_metadata_address_of_the_ietf_block_is_refused_whatever_the_tables_s
     assert not is_public_address("192.0.0.192")
 
 
+# IANA's special-purpose address registries (read 2026-12-25), with multicast and Azure's host. For each block, whether
+# its first and its last address are public, then whether the address just before it and the one just after it are.
+# Written out, so that no table of the interpreter's decides what this test expects.
+_BLOCKS = [
+    ("0.0.0.0/8", False, None, True),
+    ("10.0.0.0/8", False, True, True),
+    ("100.64.0.0/10", False, True, True),
+    ("127.0.0.0/8", False, True, True),
+    ("168.63.129.16/32", False, True, True),
+    ("169.254.0.0/16", False, True, True),
+    ("172.16.0.0/12", False, True, True),
+    ("192.0.0.0/24", False, True, True),  # its own blocks too: /29, .8, .9, .10, .170, .171
+    ("192.0.2.0/24", False, True, True),
+    ("192.31.196.0/24", True, True, True),  # AS112: globally reachable
+    ("192.52.193.0/24", True, True, True),  # AMT: globally reachable
+    ("192.88.99.0/24", False, True, True),
+    ("192.168.0.0/16", False, True, True),
+    ("192.175.48.0/24", True, True, True),  # AS112: globally reachable
+    ("198.18.0.0/15", False, True, True),
+    ("198.51.100.0/24", False, True, True),
+    ("203.0.113.0/24", False, True, True),
+    ("224.0.0.0/4", False, True, False),  # multicast; 240.0.0.0/4 follows it
+    ("240.0.0.0/4", False, False, None),
+    ("::/128", False, None, False),
+    ("::1/128", False, False, False),
+    ("64:ff9b::/96", False, False, False),  # its first and last carry 0.0.0.0 and 255.255.255.255
+    ("64:ff9b:1::/48", False, False, False),
+    ("100::/64", False, False, False),
+    ("100:0:0:1::/64", False, False, False),
+    ("2000::/3", True, False, False),  # global unicast, the one part of IPv6 where an address can be public
+    ("2001::/23", False, True, True),  # its own blocks too: Teredo, 2001:2::/48 and the anycast services
+    ("2001:db8::/32", False, True, True),
+    ("2002::/16", False, True, True),  # 6to4: its first and last carry 0.0.0.0 and 255.255.255.255
+    ("2620:4f:8000::/48", True, True, True),  # AS112: globally reachable
+    ("3fff::/20", False, True, True),
+    ("5f00::/16", False, False, False),
+    ("fc00::/7", False, False, False),
+    ("fe80::/10", False, False, False),
+    ("fec0::/10", False, False, False),
+    ("ff00::/8", False, False, None),
+]
+_INSIDE_THE_IETF_BLOCKS = [
+    *("192.0.0.0", "192.0.0.7", "192.0.0.8", "192.0.0.9", "192.0.0.10", "192.0.0.170", "192.0.0.171", "192.0.0.192"),
+    *("192.88.99.1", "192.88.99.2"),
+    *("2001::1", "2001:1::1", "2001:1::2", "2001:1::3", "2001:2::1", "2001:3::1", "2001:4:112::1", "2001:10::1"),
+    *("2001:20::1", "2001:30::1", "2001:1ff::1"),
+]
+_JUDGEMENTS = (
+    "is_global",
+    "is_private",
+    "is_multicast",
+    "is_reserved",
+    "is_loopback",
+    "is_link_local",
+    "is_unspecified",
+    "is_site_local",
+)
+
+
+@pytest.fixture(params=["as it is", "saying yes to everything", "saying no to everything"])
+def any_interpreter(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``ipaddress`` as this Python has it, and as one that judges every address one way. Its tables differ between
+    patch releases, so no verdict may rest on them."""
+    if request.param == "as it is":
+        return
+    answer = request.param == "saying yes to everything"
+    for kind in (ipaddress.IPv4Address, ipaddress.IPv6Address):
+        for judgement in _JUDGEMENTS:
+            if hasattr(kind, judgement):
+                monkeypatch.setattr(kind, judgement, property(lambda _self, answer=answer: answer))
+
+
+@pytest.mark.parametrize(("block", "inside", "before", "after"), _BLOCKS, ids=[row[0] for row in _BLOCKS])
+def test_the_verdict_on_a_block_and_its_neighbours_is_the_same_on_every_python(
+    any_interpreter: None, block: str, inside: bool, before: bool | None, after: bool | None
+) -> None:
+    """SCR-01: the first and last address of each block of the registries, and the one on either side."""
+    network = ipaddress.ip_network(block)
+    first, last = network.network_address, network.broadcast_address
+
+    assert (is_public_address(str(first)), is_public_address(str(last))) == (inside, inside)
+    if before is not None:
+        assert is_public_address(str(first - 1)) is before, first - 1
+    if after is not None:
+        assert is_public_address(str(last + 1)) is after, last + 1
+
+
+@pytest.mark.parametrize("address", _INSIDE_THE_IETF_BLOCKS)
+def test_what_is_inside_the_ietfs_blocks_is_refused_on_every_python(any_interpreter: None, address: str) -> None:
+    """SCR-01: the anycast services and identifiers there, which some registry entries call reachable, are no web
+    server."""
+    assert not is_public_address(address)
+
+
+@pytest.mark.parametrize(
+    ("address", "public"),
+    [
+        ("::ffff:8.8.8.8", True),
+        ("::ffff:10.0.0.1", False),
+        ("64:ff9b::808:808", True),
+        ("64:ff9b::a00:1", False),
+        ("2002:808:808::1", True),  # 6to4 of 8.8.8.8
+        ("2002:c612:1::1", False),  # 6to4 of 198.18.0.1
+        ("2606:4700::5efe:808:808", True),  # ISATAP of 8.8.8.8
+        ("2606:4700::5efe:c058:6301", False),  # ISATAP of 192.88.99.1
+    ],
+)
+def test_an_address_that_carries_an_ipv4_one_is_judged_by_it_on_every_python(
+    any_interpreter: None, address: str, public: bool
+) -> None:
+    assert is_public_address(address) is public
+
+
 def test_the_system_resolver_gives_the_addresses_of_a_name() -> None:
     assert "127.0.0.1" in resolve_host("localhost", 80)
 
