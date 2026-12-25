@@ -3,7 +3,7 @@
 A text is written by someone else, and so are a label, a field's name and its description. Each reaches the model
 between marks that name a boundary chosen at random for the request, so that it cannot close its block and pass as
 instructions; the instructions are this file's alone, and they say that nothing between the marks is one. A language
-reaches a prompt only as a name of the table (``languages``).
+reaches a prompt only as a name of the table (``language_list``).
 
 None of this makes a model follow the rules: it narrows what a text can do. What the model answers is checked
 whatever it says (``checking``). Pure functions of their arguments, standard library and kernel only.
@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from app.kernel.text import visible
-from app.modules.nlp.domain.languages import Language
+from app.modules.nlp.domain.language_list import Language
 from app.modules.nlp.domain.model import Field, FieldType, Label, SummaryFormat
 
 # The names of the blocks.

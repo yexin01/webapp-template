@@ -3,8 +3,11 @@ limits, and what each failure answers. The model is the mock or a script: no pro
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -22,6 +25,7 @@ pytestmark = pytest.mark.db
 
 API = "/api/v1"
 ACME = "org_acme"
+GUIDE = Path(__file__).parents[4] / "docs/features/nlp.md"
 MOCK = "This is the mock model: LLM_MODE is mock, so no provider was called. You wrote: "
 TEXT = "The office opens at nine and closes at five on every working day of the year. " * 6
 LABELS = [{"name": "hours", "description": "When a place is open"}, {"name": "other"}]
@@ -99,6 +103,22 @@ def test_each_operation_answers_on_the_mock_model_and_says_that_the_mock_wrote_i
         },
         "redact": {"text": TEXT.strip(), "counts": NO_COUNTS},
     }
+
+
+def test_the_request_the_guide_shows_gets_the_answer_the_guide_shows(harness: Harness) -> None:
+    """TXT-01: readers copy the request of docs/features/nlp.md, so it is sent as it is written there, to the mock
+    model a clone starts with, and what comes back is what the guide prints under it."""
+    guide = GUIDE.read_text(encoding="utf-8")
+    [request] = re.findall(r"^```http\n(.*?)^```$", guide, re.MULTILINE | re.DOTALL)
+    [answer] = re.findall(r"^```json answer\n(.*?)^```$", guide, re.MULTILINE | re.DOTALL)
+    head, body = request.strip().split("\n\n", 1)
+    method, target = head.splitlines()[0].split(" ")
+    headers = {**member(harness), "content-type": "application/json"}
+
+    sent = harness.client.request(method, target, content=body.encode(), headers=headers)
+
+    assert sent.status_code == 200
+    assert sent.json() == json.loads(answer)
 
 
 def test_the_answers_of_a_model_are_returned_checked_and_typed(make_harness: Callable[..., Harness]) -> None:

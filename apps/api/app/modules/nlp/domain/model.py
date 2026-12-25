@@ -14,7 +14,7 @@ from enum import StrEnum
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.text import one_line, visible
-from app.modules.nlp.domain.languages import Language
+from app.modules.nlp.domain.language_list import Language
 from app.modules.nlp.domain.redaction import RedactionKind
 
 # Anyone signed in may run a text operation: it reads nothing of a tenant, and its cost is bounded by limits.

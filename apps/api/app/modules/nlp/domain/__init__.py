@@ -1,6 +1,7 @@
 """The rules of the text operations (TXT-01 to TXT-06): what they take and give (``model``), the languages
-(``languages``), how a long text is cut into parts (``splitting``), what the model is told (``prompts``), what of its
-answer is kept (``checking``), and what is taken out of a text without a model (``redaction``). No frameworks."""
+(``language_list``), how a long text is cut into parts (``splitting``), what the model is told (``prompts``), what
+of its answer is kept (``checking``), and what is taken out of a text without a model (``redaction``). No
+frameworks."""
 
 from app.modules.nlp.domain.checking import (
     Unusable,
@@ -11,7 +12,7 @@ from app.modules.nlp.domain.checking import (
     fields_schema,
     labels_schema,
 )
-from app.modules.nlp.domain.languages import LANGUAGES, MAX_TAG_LENGTH, Language, language_of
+from app.modules.nlp.domain.language_list import LANGUAGES, MAX_TAG_LENGTH, Language, language_of
 from app.modules.nlp.domain.model import (
     FIELD_NAME,
     LISTABLE,

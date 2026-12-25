@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "nlp"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -84,6 +84,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
+      ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -103,6 +104,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None of its own (the llm pack's)",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
+      "None of its own (the llm pack's)",
       "",
     ],
   );
@@ -496,6 +498,58 @@ test("outgoing-webhooks' identifiers match its module, settings and names, and n
     "def receive_clerk_webhook(request: Request) -> None:",
   ]) {
     assert.doesNotMatch(miss, webhooks, miss);
+  }
+});
+
+test("nlp's identifiers match its module, settings, page and names, and never the redaction of what every app logs", () => {
+  const nlp = PACKS.find((p) => p.name === "nlp").identifiers;
+  for (const hit of [
+    "NLP_RUN_SECONDS=80",
+    "nlp_max_concurrent_runs: int = Field(default=4, ge=1, le=16)",
+    "*nlp_reservations(s),",
+    "from app.modules.nlp.module import NlpModule, build_nlp",
+    "from app.modules.nlp.settings import NlpSettings",
+    "apps/api/tests/unit/test_nlp_redaction.py",
+    'client.post("/api/v1/nlp/summarize")',
+    "`/api/v1/orgs/{org_id}/nlp/translate`",
+    '"nlp:run"',
+    '"nlp.classify"',
+    "nlp:calls:<user id>",
+    "| `nlp_answer_unusable` | WARNING | `modules.nlp.service` |",
+    "service: TextService",
+    '{ href: "/text-tools", label: "Text tools" },',
+    'import { TextToolsPanel } from "@/features/nlp";',
+    "await api.summarizeText(orgId, body)",
+    "api.classifyText.mockResolvedValue(LABELS);",
+    "await client.extractFromText(orgId, fields);",
+    "await client.translateText(orgId, translation);",
+    "await client.redactFromText(orgId, redaction);",
+    "api.textLanguages({ signal })",
+    "--selection no-nlp",
+    "[the guide](docs/features/nlp.md)",
+    "the `nlp` pack",
+    "the page text tools",
+  ]) {
+    assert.match(hit, nlp, hit);
+  }
+  for (const miss of [
+    // What takes secrets out of what every app logs and reports.
+    "export function redactText(value: string, maxLength = MAX_TEXT_LENGTH): string {",
+    "def redact_text(value: str, max_length: int = MAX_TEXT_LENGTH) -> str:",
+    "    if (exception.value) exception.value = redactText(exception.value);",
+    // Words every feature uses.
+    "the text of a page",
+    "a summary of the run",
+    "the tools menu",
+    "class TextPart:",
+    "text_tool_calls",
+    "await api.summarize(orgId)",
+    "translateTextNode",
+    // Letters that hold the name by chance.
+    "unlpacked",
+    "kernlp",
+  ]) {
+    assert.doesNotMatch(miss, nlp, miss);
   }
 });
 

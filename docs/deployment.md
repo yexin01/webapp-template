@@ -131,6 +131,16 @@ The migration installs the PostgreSQL extension `vector` where it is missing ([f
 An answer is one request that stays open while it is written, for up to `ASSISTANT_RUN_SECONDS`: keep that under the API function's maximum duration (the root `vercel.json` sets none, so the platform's default, 300 s). That Vercel passes the stream on as it is written is NOT VERIFIED.
 
 <!-- pack:assistant:end -->
+<!-- pack:nlp:start -->
+**Text tools** (no key of their own: the model is the LLM's)
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `NLP_RUN_SECONDS`, `NLP_CALLS_PER_USER_PER_MINUTE`, `NLP_MAX_CONCURRENT_RUNS` | api | config | Optional | Optional |
+
+An operation is one request that stays open while the model answers, for up to `NLP_RUN_SECONDS` (80 s as shipped): keep that under the API function's maximum duration (the root `vercel.json` sets none, so the platform's default, 300 s) and under the 90 s the browser waits.
+
+<!-- pack:nlp:end -->
 <!-- pack:websearch:start -->
 **Web search**
 
