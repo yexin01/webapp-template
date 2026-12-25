@@ -4,7 +4,7 @@
 - **Date:** 2026-12-24
 - **Decided by:** The owner asked for the round and named its subjects. Agents chose the packs and their details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
 - **Relates to:**
-  - specification DEC-018 (§3), §10.10 to §10.15 (the requirements SCH, RRK, TXT, FIND, FLAG and SEO), the threats T-28, T-32, T-33, T-35 and T-36 (§13.2), §15.3, REPO-14 and §21;
+  - specification DEC-018 (§3), §10.10 to §10.17 (the requirements SCH, RRK, TXT, FIND, FLAG, SEO, STEP and CSV), the threats T-28, T-32, T-33 and T-35 to T-37 (§13.2), §15.3, REPO-14 and §21;
   - the design, [`00-brainstorming/2026-12-24-toolkit-round-2-design.md`](../00-brainstorming/2026-12-24-toolkit-round-2-design.md), and its plan, [`01-plans/2026-12-24-toolkit-round-2.md`](../01-plans/2026-12-24-toolkit-round-2.md);
   - [ADR-0009](0009-toolkit-features.md), whose rules these packs follow, and [ADR-0007](0007-composable-integrations.md), whose packs they are.
 - **Amends:** nothing. ADR-0009's F1 to F14 hold; where a pack of this round adds lines to a pack of the first, [G3](#g3--a-pack-that-makes-another-better) says how.
@@ -104,6 +104,26 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 4. No new setting: the site's address is `APP_BASE_URL`, which every app has and the web build already validates. Alternative: a setting of the pack's own, for a site whose public address is not the app's (a marketing site on another host); an adopter with that case adds it. Not taken: two settings that say the same thing can disagree.
 5. It ships no marketing pages. A landing page, a pricing page and legal pages are each product's own words; the pack is what every one of them needs.
 
+## G11 — `first-steps`
+
+1. A step is done while the thing exists, and the pack stores nothing about steps. Alternative: a record of each step taken, kept in step by events; not built, since it can drift from the rows, needs a backfill for the users who are already there, and would keep a step done for a thing that was deleted. Cost of reversal: a table and handlers beside the same contract.
+2. The pack's name is `first-steps`. `onboarding` is in the `resend` pack's files (the sender a new Resend account starts with), so the footprint check could not tell the two apart (G1, item 3); it is an alias.
+3. A list, not a wizard: steps that a person takes in any order, on the pages where the work is done. A wizard that a new account must walk through (name the workspace, invite people, pick a plan) depends on each product's sign-up and on Clerk's own screens, and is not built.
+4. That a user put the list away is stored on the server, for the user and the context, so that it is away on every device. Alternative: the browser's storage, with no table.
+5. A check that fails fails the request, and the card is then absent. Alternative: each check in a read of its own, as a search source has (G7, item 3); not taken: a check is one small read through a module's list, so what fails it fails the page's other reads as well.
+
+## G12 — `import-export`
+
+1. A file goes through the module's own use cases, the list for an export and the create for an import, row by row. Authorization, row-level security, validation, events and limits are then the module's, and a row written from a file is the row a request would have written. Alternative: `COPY`, or one statement for all rows: faster, and it would pass by everything a module decides about its rows. The cost: an import of 1,000 rows is 1,000 creates in one transaction, which is why a file is bounded.
+2. An import writes every row or none, and is checked first by a route that writes nothing. Alternative: write the rows that are right and report the others; not taken: a person then has a file that is half in, and no way to send the rest without doubling the first half.
+3. CSV only, read and written with the standard library, and no dependency. A spreadsheet's own format is a zipped XML document from outside, which is the `files` pack's work under its bounds; every spreadsheet reads and writes CSV.
+4. A text cell that a spreadsheet would run as a formula is written with an apostrophe in front (the remedy OWASP names for CSV injection), and an import takes exactly that apostrophe away. The cost is an apostrophe that shows in a spreadsheet before a cell such as `-5 degrees` or `+49 30 …`.
+5. The file is UTF-8 with a byte order mark, so that a spreadsheet reads the letters right; an import takes it with and without one. Alternative: no mark, which Excel reads in the machine's older encoding.
+6. Two permissions of the pack's own, `rows:export` and `rows:import`, held by every signed-in context, and then the module's: what a caller may list they may export, what they may create they may import. An adopter who wants exports for admins only changes one line.
+7. No job in the background: an import and an export are one request each, bounded so that each fits one, and a larger set is sent or fetched in parts. Alternative: a queued job with a notice when it ends; an adopter with files of a hundred thousand rows builds it on the same contract.
+8. An import only creates. Updating the rows that are already there needs a key to match them by and a rule for a row that changed meanwhile, which is each module's own decision.
+9. The pack's name is `import-export`: `csv` is a format the `files` pack reads, and is in its files (G1, item 3). `csv`, `import` and `export` are aliases.
+
 ## Open for the owner
 
 1. Are the packs of the three waves the right ones, and is the first wave first (G1)?
@@ -115,3 +135,5 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 7. Which providers do you give sandbox keys for first (DEC-006)?
 8. `feature-flags`: rules changed by the operator's command only (G9, item 2), or do you want a page for operators, which widens the operator capability (DEC-014)?
 9. `seo`: nothing but production indexed (G10, item 2)?
+10. `first-steps`: is a list on the dashboard what you mean by onboarding, or do you want a wizard that a new account walks through (G11, item 3)?
+11. `import-export`: may every member export what they can list, or only admins (G12, item 6)?

@@ -1,7 +1,7 @@
 # Toolkit Features, Round 2: Plan
 
 - **Date:** 2026-12-24
-- **Spec:** [the design](../00-brainstorming/2026-12-24-toolkit-round-2-design.md) (binding), [ADR-0010](../adr/0010-toolkit-round-2.md), the specification §10.10 to §10.15
+- **Spec:** [the design](../00-brainstorming/2026-12-24-toolkit-round-2-design.md) (binding), [ADR-0010](../adr/0010-toolkit-round-2.md), the specification §10.10 to §10.17
 - **How it is built:** one branch and worktree per lane, in parallel, merged into `r2` by the orchestrator after a review by an agent that did not write the code. A lane never merges into `r2`. `main` is not moved.
 
 | Lane | Task | Starts |
@@ -12,6 +12,8 @@
 | `app-search` | 4 | at once |
 | `feature-flags` | 5 | when one of the first four ends (at most four agents at once: ruling 6) |
 | `seo` | 6 | when one of the first four ends |
+| `first-steps` | 7 | when a place is free |
+| `import-export` | 8 | after `app-search` is merged (both give a generated module something) |
 | later packs | added below when their wave is designed | after the review round is merged, or when a place is free |
 
 ## Global Constraints
@@ -241,6 +243,49 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Done when:** the feature's tests, the web tests that hold the whole together, lint and types (through `medium`), `pnpm check:packs`, `pnpm check:links`, the removal check of `no-seo`, and one build (through `heavy`, allowed to this lane once the code is complete) whose route table shows `robots.txt`, `sitemap.xml` and the image as static, with the three as a server on a free port answers them saved in the scratch folder. After the merge, the orchestrator runs `pnpm test:compose --selection no-seo`, `pnpm build:check` and the browser tests.
 
+### Task 7: `first-steps`
+
+**Goal:** the pack of design §12: a module says what its first step is and how to tell that it was taken, and the dashboard shows the list until it is done or put away.
+
+**Read first:** design §3 and §12; ADR-0010 G3 and G11; how a pack owns a contract in the kernel and a field of `Contribution` (`app/kernel/model_tools.py` and `app/kernel/public_events.py`, `app/kernel/wiring.py`, `app/bootstrap.py`, `pnpm --silent pack:show outgoing-webhooks --summary`; `app/kernel/search_sources.py` of `app-search` when it is merged: the nearest model, with its check that a path is a path of this app); the `notifications` pack whole, the model of a pack with a table of a user's own rows, no provider and no mode (its migration, its row-level security test, `pnpm --silent pack:show notifications --summary`); the `projects` module whole, and the list use cases of `files`, `rag` and `assistant`; `app/kernel/authorization.py` and `app/kernel/http/auth.py`; `docs/architecture.md` "Request lifecycle", "Data access" and "Adding a feature"; `apps/web/AGENTS.md`, `apps/web/src/features/workspace/` with its test, `useResource` and `TenantScope`; DB-06, SEC-14 and STEP-01 to STEP-05 in the specification.
+
+**Build**
+
+1. **The contract** (`app/kernel/first_steps.py`, the pack's file): `FirstStep(key, title, description, path, permission, done)`, and the check at startup: a key is lower-case words joined by one dot, the first the declaring module's name, declared once; a title and a description are plain text of bounded length; a path is a path of this app; at most twelve steps. `Contribution.first_steps` on marked lines.
+2. **The module** `app/modules/first_steps/`: the service lists, in the order the modules were composed, the steps whose permission the caller holds in the context, and asks each `done(ctx)`; `complete` is true when there is at least one step and every listed one is done. Permission `first_steps:use`, held by every signed-in context. Routes for a person and for an organization: the list, and `PUT …/dismissal`.
+3. **Storage:** `supabase/migrations/20261225000200_first_steps.sql`: table `app.first_steps_dismissals` (the user, the organization or none, when), one row for a user and a context (uniqueness that treats "no organization" as a value), foreign keys that delete a row with its user or organization, each indexed; forced row-level security: the API's role selects, inserts and deletes the caller's own rows of the caller's context, and nothing else.
+4. **The steps,** each through its module's own list use case with a limit of one, so that there is no new query and the list's authorization and tenant predicates hold: `projects` (lines marked `pack:first-steps`), and inside both packs' markers `files`, `rag` (a document) and `assistant` (a conversation). Each has a test: open with no row, done with one, open again after a delete, and not done by a row of another owner or of another organization of the same user.
+5. **Web:** the feature `src/features/first-steps`: the card (a marked line of `workspace.tsx`, above the projects panel) and the page `/first-steps` with its line in the Tools menu. The card: a heading, "2 of 4 done" as text and as a progress element with a name, each step a link whose state a screen reader hears, and "Hide". It is absent while loading, on an error, and when the list is complete, put away or empty. A step taken on another page shows as done when the dashboard is shown again.
+6. Everything the pack touches, and `docs/features/first-steps.md` with: giving a module of yours a step (the few lines), a step for admins only (its permission), a step that is not "a row exists" (a setting chosen, a plan picked), and what the pack is not (a wizard, a tour of the screen, a record of what a user did).
+
+**Edge cases, each with a test:** design §12's list.
+
+**Requirement IDs:** STEP-01 to STEP-05 (§10.16).
+
+**Done when:** as Task 1, with the removal checks of `no-first-steps`, `no-files`, `no-rag` and `no-assistant`. After the merge, the orchestrator runs `pnpm test:compose` for those selections.
+
+### Task 8: `import-export`
+
+**Goal:** the pack of design §13: rows out as a CSV file and rows in from one, through each module's own use cases, for every module that says what its columns are.
+
+**Read first:** design §3 and §13; ADR-0010 G3 and G12; how a pack owns a contract in the kernel (as Task 7); the `projects` module whole (`page`, `ProjectService.list` and `.create`, `clean_name`, `capabilities`); `app/kernel/pagination.py`; `app/kernel/http/idempotency.py` and its tests (API-05); `app/kernel/application/rate_limit.py`, and how `websearch` counts a user's calls and holds a place for each; `RequestScope` in `app/kernel/infrastructure/db.py` (the request's one transaction: its blocks share it, and an error rolls all of it back); `app/kernel/text.py` (`visible`); how a route that does not answer JSON is declared and held to the contract (the assistant's stream, and the tests that check every response against the OpenAPI document); `scripts/templates/module/`, `scripts/new-module.mjs` and `pnpm test:new-module`; `apps/web/AGENTS.md`, `apps/web/src/features/projects/projects-panel.tsx` with its test, and the Content Security Policy (`csp.ts`) before any download is written; RFC 4180 and OWASP's page on CSV injection (read, dated and named in the code: R10); API-03, API-05, SEC-09 and CSV-01 to CSV-07 in the specification.
+
+**Build**
+
+1. **The contract** (`app/kernel/row_formats.py`, the pack's file): `Column(name, type, required, exported_only)`, `RowFormat(kind, label, columns, page, check, create)`, and the check at startup: a kind is a lower-case word, declared once; a column's name is lower-case words, each once in its format; a format with `create` has `check`; at most 50 columns. `Contribution.row_formats` on marked lines.
+2. **The domain** (pure, linear in the file's length, the standard library only): reading a file into rows (the delimiter, the header's matching, the bounds, each value by its column's type, each error with the row a spreadsheet shows and the column's name, and never an exception's own words); writing rows to a file; and the two functions for a cell that a spreadsheet would run, with a test over generated values that a file written and then read gives the same rows.
+3. **The module** `app/modules/import_export/`: the permissions `rows:export` and `rows:import`, held by every signed-in context. Routes for a person and for an organization: `GET …/row-formats` (what the caller may export and import, with the columns and the bounds), `GET …/exports/{kind}`, `POST …/imports/{kind}/check` and `POST …/imports/{kind}`. A kind nobody declared is `404`. An export pages through the format's `page` up to the bound, and names the next file in `Link` (`rel="next"`) when there are more. An import takes the pack's limit, reads the file whole, refuses it with the number of its errors when it has any, and then calls `create` row by row inside the request's one transaction; an error of the module on a row ends the import with the module's own status and message and the row's number, and the request rolls everything back. With an `Idempotency-Key` the import takes effect once.
+4. **Limits:** the settings of design §13, each with its tagged line in `.env.example`; a place for each run within `IMPORT_EXPORT_MAX_CONCURRENT_RUNS`; the kernel's write limit counts an import as one write besides.
+5. **The formats:** `projects` (core's module, lines marked `pack:import-export`): `name` in and out, `id` and `created_at` out only; its `check` is the domain's own validation of a name. The generator: `scripts/templates/module/` gains the format of a generated module and its test, marked, and `pnpm test:new-module` passes with it.
+6. **Web:** the feature `src/features/import-export`: "Export" and "Import" for a kind (a marked line of the projects panel), shown from what `row-formats` says the caller may do. The export saves the answer as a file, with the Content Security Policy unchanged. The import dialog reads the chosen file as UTF-8 with a decoder that fails on a wrong byte, refuses another encoding with what to do (the byte order marks of UTF-16 included), shows the check's report (the rows that are ready, or the errors by row and column), and sends the import only after a check without errors; after an import the list is read again. The page `/import-export`: every format the caller may use, its columns with their types, and an empty file with the header row.
+7. Everything the pack touches, and `docs/features/import-export.md` with: giving a module of yours a format (the few lines), a column that is exported only, an export for admins only (one line), a set larger than the bounds (in parts, by the next file), opening the file in a spreadsheet (the byte order mark, the semicolon, the apostrophe before a formula), and what the pack does not do (a spreadsheet's own format, updates of rows that are there, a job in the background).
+
+**Edge cases, each with a test:** design §13's list.
+
+**Requirement IDs:** CSV-01 to CSV-07 (§10.17).
+
+**Done when:** as Task 1, with the removal check of `no-import-export` (with the generator's gates, and those gates on the complete app too). After the merge, the orchestrator runs `pnpm test:compose --selection no-import-export` and `pnpm test:new-module`.
+
 ## Rulings made while the plan ran
 
 What the orchestrating session decided without asking the owner while the plan ran, in order, each with what it costs if it is wrong. The decisions about behaviour are also in [ADR-0010](../adr/0010-toolkit-round-2.md); the rest is how the work was run.
@@ -252,3 +297,4 @@ What the orchestrating session decided without asking the owner while the plan r
 5. A scratch folder of the browser tool (`.gstack/`) is ignored for every worktree through the repository's local `info/exclude`, not through `.gitignore`. Why: the owner's checkout holds an uncommitted line for it in `.gitignore`, and a committed twin would block the owner's next merge. Cost if wrong: one line for the owner to commit.
 6. At most four agents of this round run at once, lanes and reviewers together, each with one test command at a time and a look at the machine's memory before it. Why: on 2026-12-25 at 00:52 the machine ran out of memory under the two programs' agents and suites and restarted; the review round's integrator asked for it and holds its own lanes to five. The four lanes were resumed from where they had stopped; nothing committed was lost. Cost if wrong: the round takes longer.
 7. The fifth and sixth packs, `feature-flags` and `seo`, were designed while the first four were built (design §10 and §11, ADR-0010 G9 and G10, specification §10.14 and §10.15). They change no earlier pack's meaning, so they do not wait for the review round. Cost if wrong: the same as ruling 1.
+8. The seventh and eighth packs, `first-steps` and `import-export`, were designed while the first four were built (design §12 and §13, ADR-0010 G11 and G12, specification §10.16 and §10.17). `import-export` starts after `app-search` is merged: both give a generated module something, and would change the same lines of the generator. The rest of the second wave is designed later, or recorded in ADR-0010 as not built (G1, item 4). Cost if wrong: the same as ruling 1.
