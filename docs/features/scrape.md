@@ -33,7 +33,7 @@ The part that keeps requests away from your own network, `PublicHttp` (`apps/api
 | `SCRAPE_PAGES_GLOBAL_PER_DAY` | `5000` | Everyone together, 1 to 1,000,000 |
 | `SCRAPE_MAX_CONCURRENT_PAGES` | `4` | Reads in flight at once per API instance, 1 to 16 |
 
-`mock` needs no account at a provider: run `pnpm dev`, open `/scrape` and read `https://example.com/article`. The mock has that article, an empty page (`/empty`), a page that needs JavaScript (`/javascript`), no other page of `example.com`, and one sample article for every other host.
+`mock` needs no account at a provider: run `pnpm dev`, open `/scrape` and read `https://example.com/article`. The mock has that article (at `/` too), an empty page (`/empty`), a page that needs JavaScript (`/javascript`), no other page of `example.com`, and one sample article for every other host.
 
 To read real pages, set `SCRAPE_MODE=sandbox` in `.env`: the `direct` provider needs nothing else. Set `SCRAPE_USER_AGENT` to a name of your own product, so that a site can tell who reads it. For pages that draw themselves with JavaScript:
 
@@ -120,7 +120,7 @@ A read that fails raises the errors of the table above. A `503 DEPENDENCY_UNAVAI
 
 A `429 BUDGET_EXCEEDED` is one person's day or everyone's: a job that reads for many people catches `OwnDayUsedUpError` (from `scrape.api`) first and goes on with the next person, and any other `BudgetExceededError` ends its run.
 
-The call blocks while the site answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does. A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`).
+The call blocks while the site answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does, and hold no request transaction: the router of a module from `pnpm new:module` opens one for each of its routes, so give this route a router of its own without it ([architecture.md](../architecture.md#data-access), Admission and threads). A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`).
 
 ### In the UI
 
@@ -298,9 +298,9 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_public
 
 ## Extend it
 
-- **Another provider:** a class in `adapters/` with `check_url(url)`, `read(url) -> PageContent` and `close()` (`ports.py`), a value in `ScrapeProviderName`, a branch in `_providers` in `module.py`. Put its fixed host in `architecture/test_http_clients.py` with the reason, give it the same address checks and `robots.txt` as `firecrawl.py` does, and write the facts it relies on, with the date read, in its docstring.
-- **More from a page** (its headings as a list, its date): add the field to `Document` in `markdown.py`, then to `PageContent`, `ScrapedPage` and `WebPage`, and run `pnpm contracts`.
-- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `service.py` before the site is asked.
+- **Another provider:** a class in `adapters/` with `check_url(url)`, `read(url) -> PageContent` and `close()` (`ports.py`), a value in `ScrapeProviderName`, a branch in `_providers` in `module.py`. If it has a key, require it in `settings.py`. Give `describe` in `module.py` its name and `probe.py` its check, or `/integrations` calls it the API's own fetcher, with no account to check. Put its fixed host in `architecture/test_http_clients.py` with the reason, give it the same address checks and `robots.txt` as `firecrawl.py` does, and write the facts it relies on, with the date read, in its docstring.
+- **More from a page** (its headings as a list, its date): add the field to `Document` in `markdown.py`, then to `PageContent`, `ScrapedPage` and `WebPage`, hand it on where each of the four is built (`markdown.py`, `direct.py`, `firecrawl.py`, `mock.py`, `service.py`, `_page` in `routes.py`), and run `pnpm contracts`.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, passed to `ScrapeService` in `module.py`, and the check in `service.py` before the site is asked.
 - **Another request of an address a user gave** (a webhook test, a picture): `PublicHttp.get`, never a client of your own.
 
 ## Limits and cost
