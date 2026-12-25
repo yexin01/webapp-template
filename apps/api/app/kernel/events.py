@@ -388,6 +388,18 @@ class Delivered[E: DomainEvent](StoredEvent):
 EventHandler = Callable[[StoredEvent], None]
 
 
+def _declared(event_type: str) -> bool:
+    """Whether a ``DomainEvent`` subclass of this process has ``event_type``. The classes of every module that records
+    events are imported when the application is composed, so what is not found here was recorded by another release."""
+    pending: list[type[DomainEvent]] = [DomainEvent]
+    while pending:
+        event = pending.pop()
+        if getattr(event, "event_type", None) == event_type:
+            return True
+        pending.extend(event.__subclasses__())
+    return False
+
+
 class EventHandlers:
     """Subscriptions from event types to handlers, registered at composition."""
 
@@ -429,6 +441,11 @@ class EventHandlers:
         existing.append((name, deliver))
         if slow:
             self._slow.add(event.event_type)
+
+    def knows(self, event_type: str) -> bool:
+        """Whether this release knows ``event_type``: a handler is subscribed to it, or a class declares it (an event
+        may have no handler). One it does not know was recorded by another release."""
+        return event_type in self._handlers or _declared(event_type)
 
     def is_slow(self, event_type: str) -> bool:
         """Whether a handler of ``event_type`` is slow. A type nobody subscribes to is not."""
