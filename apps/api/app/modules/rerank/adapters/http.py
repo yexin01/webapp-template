@@ -14,8 +14,9 @@ of failure. An adapter only says how its provider words a request, an answer and
 - **The answer** (RRK-04) is read up to ``MAX_RESPONSE_BYTES``, never unpacked, and must be an order of the documents
   that were sent (``domain.checked``): otherwise it is the provider's failure.
 - **The address** is ``https``, or ``http`` to this machine: the key, the query and the documents are never sent in
-  the clear over a network. Which host is this machine is decided here and not by the interpreter (``may_be_sent``).
-  No redirect is followed: it would carry them to another host.
+  the clear over a network. Which host is this machine is decided here and not by the interpreter (``may_be_sent``),
+  and the environment's proxy is never asked to carry an ``http`` call there. No redirect is followed: it would carry
+  them to another host.
 
 Nothing here logs an address, a body or a header: they hold the key, the query and the documents (RRK-05). A log line
 names the provider, the status and the provider's short error code. An error says nothing of the provider's words.
@@ -232,7 +233,11 @@ class HttpReranker:
         headers = {"Accept-Encoding": "identity", "Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        self._client = httpx.Client(base_url=base_url, headers=headers, follow_redirects=False)
+        # An ``http`` address is this machine's (``may_be_sent``): a proxy from the environment would carry the key,
+        # the query and the documents over the network in clear text. An ``https`` one keeps it: a proxy only tunnels
+        # those.
+        https = base_url.lower().startswith("https:")
+        self._client = httpx.Client(base_url=base_url, headers=headers, follow_redirects=False, trust_env=https)
 
     def close(self) -> None:
         self._client.close()

@@ -44,6 +44,7 @@ DOCUMENTS = (
     "CANARYDOCUMENT the third passage of a private letter",
 )
 BEST_FIRST = (Ranked(2, 0.95), Ranked(0, 0.3), Ranked(1, 0.01))
+OWN_URL = "http://127.0.0.1:7997"  # a server of one's own, on this machine
 
 RERANKERS = {
     "cohere": CohereReranker,
@@ -392,6 +393,30 @@ class TestTheAddress:
     def test_https_anywhere_and_http_to_this_machine_are_taken(self, url: str) -> None:
         assert adapter_http.may_be_sent(url) is True
         reranker("compatible", url).close()
+
+    def test_an_http_address_is_not_sent_to_the_proxy_the_environment_names(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """RRK-01, RRK-05: an ``http`` address is this machine's; through a proxy the key, the query and the documents
+        would cross the network in clear text."""
+        with (
+            stub_server(lambda _r: (502, {})) as proxy,
+            stub_server(lambda _r: (200, ANSWERS["compatible"])) as own,
+        ):
+            for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+                monkeypatch.setenv(name, proxy.url)
+            for name in ("NO_PROXY", "no_proxy"):
+                monkeypatch.delenv(name, raising=False)
+            assert reranker("compatible", own.url).rerank(QUERY, DOCUMENTS) == BEST_FIRST
+        assert (len(own.requests), proxy.requests) == (1, [])
+
+    @pytest.mark.parametrize(
+        ("url", "read"),
+        [("https://rerank.internal.example", True), ("HTTPS://rerank.internal.example", True), (OWN_URL, False)],
+    )
+    def test_only_an_https_address_reads_the_environments_proxy(self, url: str, read: bool) -> None:
+        """An ``https`` address keeps the operator's proxy, which can only tunnel it."""
+        assert reranker("compatible", url)._client.trust_env is read
 
     @pytest.mark.parametrize(
         ("host", "this_machine"),
