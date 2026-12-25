@@ -20,7 +20,7 @@ from itertools import islice
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 from app.kernel.web_address import web_address
 from app.modules.scholar.domain.doi import doi_address, doi_or_none, is_doi
 from app.modules.scholar.domain.text import as_text, plain_text, settled
@@ -86,8 +86,9 @@ class WorkType(StrEnum):
 
 def normalize_query(text: str) -> str:
     """``text`` as it is searched: without the characters that hide or reorder text (``kernel.text.visible``),
-    composed (NFC), each run of whitespace one space."""
-    return " ".join(unicodedata.normalize("NFC", visible(text)).split())
+    composed (NFC), each run of whitespace one space. "" where nothing of it can be seen (``shows_something``)."""
+    query = " ".join(unicodedata.normalize("NFC", visible(text)).split())
+    return query if shows_something(query) else ""
 
 
 @dataclass(frozen=True, slots=True)

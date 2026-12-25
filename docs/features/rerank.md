@@ -68,7 +68,7 @@ Content-Type: application/json
 }
 ```
 
-`query` has 1 to 1,000 characters once the characters that hide or reorder text are removed and each run of whitespace is one space, and at most 4,000 as it is sent. `documents` holds 1 to 100 texts; each loses the same characters and the whitespace around it, keeps its line breaks, and is cut to `RERANK_MAX_DOCUMENT_CHARACTERS` from its start. `top_n` is optional, 1 to 100: only the best that many.
+`query` has 1 to 1,000 characters once the characters that hide or reorder text are removed and each run of whitespace is one space, and at most 4,000 as it is sent; one of which nothing can be seen is refused. `documents` holds 1 to 100 texts; each loses the same characters and the whitespace around it, keeps its line breaks, and is cut to `RERANK_MAX_DOCUMENT_CHARACTERS` from its start. `top_n` is optional, 1 to 100: only the best that many.
 
 The mock answers:
 
@@ -84,7 +84,7 @@ The mock answers:
 }
 ```
 
-`results` names every document exactly once, by its `index` in the list you sent, best first. A document that shows nothing is not sent and comes last. The same text twice is sent once, and its copies come side by side with the one score. No text is repeated in the answer: read it from your own list. `model` is empty when a server of your own chose it.
+`results` names every document exactly once, by its `index` in the list you sent, best first. A document of which nothing can be seen (empty, spaces, joiners or marks alone) is not sent and comes last. The same text twice is sent once, and its copies come side by side with the one score. No text is repeated in the answer: read it from your own list. `model` is empty when a server of your own chose it.
 
 **A score is the provider's own.** It orders the documents of one call, and compares with nothing across calls, models or providers:
 
@@ -283,7 +283,7 @@ Around the files, do what the index lists under [What the template does around e
 ## How it works
 
 1. The route checks the session, the permission and the request's bounds, then gives the call to one of `RERANK_MAX_CONCURRENT_CALLS` threads of its own, so that a slow provider holds no request thread and no database transaction.
-2. `RerankService` checks the permission and the bounds, and sets aside what is not worth a call: each text is cleaned and cut, an empty one is not sent, the same text is sent once. Then, in this order: that reranking is enabled, a free place, the caller's calls this minute and today, everyone's calls today. Only then is the provider called. A call the provider refused still counts; a call of only empty documents is none. The log says `rerank_budget_exhausted` once on a day whose calls for everyone are used up.
+2. `RerankService` checks the permission and the bounds, and sets aside what is not worth a call: each text is cleaned and cut, one of which nothing can be seen is empty and not sent, the same text is sent once. Then, in this order: that reranking is enabled, a free place, the caller's calls this minute and today, everyone's calls today. Only then is the provider called. A call the provider refused still counts; a call of only empty documents is none. The log says `rerank_budget_exhausted` once on a day whose calls for everyone are used up.
 3. The adapter calls the provider with one deadline for all its attempts: `RERANK_TIMEOUT_SECONDS`, or the caller's time where that is less. A call is paid for, so it is sent again, at most twice, only where the provider surely did not accept it: the connection failed before the request left, or the answer was `429` or `503`. Before it is sent again it waits as long as a `Retry-After` asks, and without one up to half a second, then up to a second; where the wait does not fit before the deadline, the call fails without it. It is never sent again after a timeout while the answer is read, a lost connection, another `5xx`, or a `200` that cannot be used. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline is not a watchdog: connecting to each address of the provider's name takes at most 3 s of what is left, each later wait at most what was left when the attempt started, and looking the name up has no bound of the call's. So a name with several silent addresses, a slow lookup or a provider that answers in trickles can hold a call past it; a request that goes out late is still run, may be billed, and its answer is dropped.
 4. The answer is checked before it is used (`domain.checked`): each text that was sent named exactly once, by a whole number, with a finite score. Anything else is the provider's failure, never a wrong order. `domain.ordered` then gives every document of the caller its place: copies side by side, the empty ones last.
 
@@ -304,11 +304,11 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_rerank
 
 | Case | What happens | Test |
 |---|---|---|
-| A question of spaces or control characters, or of more than 1,000 characters once cleaned | Refused; nothing counts | `TestAQuery`; `unit/test_rerank_service.py`: `test_a_call_out_of_bounds_is_refused_before_anything_is_counted` |
+| A question of which nothing can be seen (spaces, control characters, joiners or marks alone), or of more than 1,000 characters once cleaned | Refused; nothing counts | `TestAQuery`; `unit/test_rerank_service.py`: `test_a_call_out_of_bounds_is_refused_before_anything_is_counted`, `test_a_query_of_which_nothing_can_be_seen_is_no_call_and_counts_against_nothing` |
 | No document, or more than 100 | Refused; nothing counts | `test_a_call_has_1_to_100_documents` |
 | One document | One call, and an order of one | `unit/test_rerank_service.py`: `test_one_document_is_still_a_call` |
 | Only empty documents | No call and nothing counted; they come back in their own order, each with the score 0 | `test_only_empty_documents_come_back_in_their_own_order`; `unit/test_rerank_service.py`: `test_only_empty_documents_are_no_call_and_count_against_nothing` |
-| An empty document among others | Not sent; it comes last, with the lowest score of the call, or 0 where that is higher | `test_an_empty_document_is_not_sent`, `test_an_empty_document_scores_no_more_than_any_other` |
+| An empty document among others, one of which nothing can be seen included | Not sent; it comes last, with the lowest score of the call, or 0 where that is higher | `test_an_empty_document_is_not_sent`, `test_a_document_of_which_nothing_can_be_seen_is_not_sent`, `test_an_empty_document_scores_no_more_than_any_other` |
 | The same text twice | Sent once; the copies stand side by side with one score | `test_the_same_text_is_sent_once`, `test_names_every_document_once_with_equal_ones_side_by_side_and_empty_ones_last` |
 | A document longer than `RERANK_MAX_DOCUMENT_CHARACTERS` | Cut from its start; texts that differ only past the cut are one text | `test_a_document_is_cleaned_and_cut`, `test_texts_that_differ_only_past_the_cut_are_the_same_text` |
 | A text still too long for the provider's model | The hosted providers cut it; a server that refuses it answers `400 INVALID_REQUEST` | `test_what_voyage_is_sent`, `test_what_each_status_means` |

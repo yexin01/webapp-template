@@ -13,7 +13,7 @@ from enum import StrEnum
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
 from app.modules.nlp.domain.language_list import Language
 from app.modules.nlp.domain.redaction import RedactionKind
 
@@ -220,9 +220,10 @@ def whole_line(text: str) -> str:
 
 def clean_text(text: str, most: int) -> str:
     """``text`` as an operation reads it: without the characters that show nothing and the whitespace around it,
-    not empty, and no longer than ``most`` characters."""
+    with something in it that can be seen (``kernel.text.shows_something``), and no longer than ``most``
+    characters."""
     text = shown(text)
-    if not text:
+    if not shows_something(text):
         raise InvalidRequestError("The text is empty.")
     if len(text) > most:
         raise InvalidRequestError(f"The text is longer than {most:,} characters.")

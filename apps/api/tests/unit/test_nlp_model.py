@@ -75,10 +75,15 @@ def test_a_text_that_shows_nothing_is_refused(text: str) -> None:
     assert refusal(clean_text, text, 10) == "The text is empty."
 
 
-@pytest.mark.parametrize("text", ["\u200d", "\u0301"], ids=named)
-def test_a_joiner_or_an_accent_alone_is_taken_as_a_text(text: str) -> None:
-    """What the guide says the pack does not do: scripts and emoji need these between their letters, so the kernel
-    keeps one, and the pack does not ask whether anything of a text can be seen."""
+@pytest.mark.parametrize("text", ["\u200d", "\u0301\u0301", "\u2800", "\u200e \u200f"], ids=named)
+def test_a_text_of_which_nothing_can_be_seen_is_refused(text: str) -> None:
+    """A joiner, a mark or a blank braille pattern alone is kept by the kernel, but a model is paid for each text it
+    reads, so one that nobody can see is empty (``kernel.text.shows_something``)."""
+    assert refusal(clean_text, text, 10) == "The text is empty."
+
+
+@pytest.mark.parametrize("text", ["a\u200db", "e\u0301", "\U0001f469\u200d\U0001f4bb"], ids=named)
+def test_a_joiner_or_an_accent_among_what_can_be_seen_stays(text: str) -> None:
     assert clean_text(text, 10) == text
 
 

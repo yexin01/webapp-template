@@ -52,7 +52,7 @@ Content-Type: application/json
 {"query": "tides", "count": 1, "year_from": 2020, "sort": "most_cited"}
 ```
 
-`query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 25 (default 10). `year_from` and `year_to` are optional, 1000 to 2100, and the first is not after the last. `open_access` (default `false`) keeps only the works that can be read for free at an address the index names. `sort` is `relevance` (the default, which is the index's own order), `newest` or `most_cited`.
+`query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space, and one of which nothing can be seen is refused. `count` is 1 to 25 (default 10). `year_from` and `year_to` are optional, 1000 to 2100, and the first is not after the last. `open_access` (default `false`) keeps only the works that can be read for free at an address the index names. `sort` is `relevance` (the default, which is the index's own order), `newest` or `most_cited`.
 
 The years, the free copy and `count` are applied here to what the index returned, whatever the index was asked, and a work that came twice is returned once. When a year is asked for, a work that the index does not date is left out. Which filter and which order each index applies itself is in [How it works](#how-it-works).
 
@@ -312,7 +312,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_schola
 
 | Case | What happens | Test |
 |---|---|---|
-| A query of spaces or control characters | Refused; nothing counts | `unit/test_scholar_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused` |
+| A query of spaces or control characters, or of which nothing can be seen (joiners or marks alone) | Refused; nothing counts | `unit/test_scholar_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused`, `test_one_of_which_nothing_can_be_seen_is_empty_and_refused` |
 | A query too long only before it is normalized | Counted after normalization | `test_its_length_is_counted_after_normalization`; panel: "counts the characters of a query as the server does, one for an emoji and one for a run of spaces" |
 | A DOI pasted with `doi:`, as an address, in capitals, with escapes, or with the sentence's full stop | Brought to one form, which is the same when read again | `test_every_form_people_paste_is_brought_to_one`, `test_escapes_are_read_once`, `test_its_one_form_is_the_same_when_read_again` |
 | What is no DOI | `422` with one message; nothing counts and nothing is called | `test_what_is_no_doi_is_refused_with_one_message`; `unit/test_scholar_service.py`: `test_what_is_no_doi_costs_nothing`; `integration/test_scholar_routes.py`: `test_what_is_no_doi_is_refused_before_anything_counts` |

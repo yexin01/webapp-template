@@ -48,6 +48,12 @@ class TestAQuery:
             with pytest.raises(InvalidRequestError):
                 clean_query(query)
 
+    @pytest.mark.parametrize("query", ["\u200d", "\u200e \u200f", "\u0301", "\u2800"])
+    def test_of_which_nothing_can_be_seen_is_refused(self, query: str) -> None:
+        """RRK-02: a call is paid for, so what nobody can see is not sent."""
+        with pytest.raises(InvalidRequestError):
+            clean_query(query)
+
     def test_cleaned_twice_is_cleaned_once(self) -> None:
         """RRK-02: a route cleans a query and the service cleans it again. What the first reading leaves the second
         leaves too, so a query that shows nothing is refused at the first: it is never sent, nor counted."""
@@ -92,6 +98,13 @@ class TestWhatIsSent:
         assert prepared.sent == ("alpha", "beta")
         assert prepared.places == ((1,), (4,))
         assert prepared.empty == (0, 2, 3)
+
+    def test_a_document_of_which_nothing_can_be_seen_is_not_sent(self) -> None:
+        """RRK-02: joiners, marks that go on no letter, a braille pattern without a dot, and a document whose start,
+        which is what would be sent, is only such characters."""
+        nothing = ["\u200d", "\u0301\u0301", "\u2800", "\u200e \u200f", "\u0301" * CUT + "x"]
+        prepared = prepare([*nothing, "a\u200db"], CUT)
+        assert (prepared.sent, prepared.empty) == (("a\u200db",), (0, 1, 2, 3, 4))
 
     def test_the_same_text_is_sent_once(self) -> None:
         """RRK-02: the same once it is cleaned, in the place of its first copy."""

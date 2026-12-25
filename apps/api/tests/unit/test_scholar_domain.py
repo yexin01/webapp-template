@@ -91,6 +91,13 @@ class TestQuery:
         with pytest.raises(InvalidRequestError):
             WorkSearch(query=query)
 
+    @pytest.mark.parametrize("query", ["\u200d", "\u200e \u200f", "\u0301", "\u2800"])
+    def test_one_of_which_nothing_can_be_seen_is_empty_and_refused(self, query: str) -> None:
+        """SCH-02: an index is paid for each search, so what nobody can see is not sent to one."""
+        assert normalize_query(query) == ""
+        with pytest.raises(InvalidRequestError):
+            WorkSearch(query=query)
+
     def test_its_length_is_counted_after_normalization(self) -> None:
         """SCH-02: 1 to 400 characters, of what is left."""
         assert WorkSearch(query="a" * MAX_QUERY_LENGTH + "   \x00").query == "a" * MAX_QUERY_LENGTH
