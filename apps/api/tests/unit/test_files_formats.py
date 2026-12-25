@@ -3,6 +3,8 @@ T-31): the labelled parts of each, what is refused, and the bounds that a hostil
 
 from __future__ import annotations
 
+import codecs
+
 import pytest
 
 from app.modules.files.adapters.extraction import common, extract
@@ -12,6 +14,7 @@ from tests.files_documents import (
     ADOBE_OBFUSCATION,
     AES_ENCRYPTION,
     IDPF_OBFUSCATION,
+    OPF,
     archive,
     attached,
     container_xml,
@@ -28,7 +31,6 @@ from tests.files_documents import (
     ods,
     odt,
     package_xml,
-    OPF,
     packaged,
     rtf,
     text_p,
@@ -576,6 +578,21 @@ def test_bytes_are_read_in_the_code_page_of_the_document(header: str, body: str,
     assert rtf_text(body, header) == shown
 
 
+def test_a_number_that_names_no_code_page_is_not_looked_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    looked: list[str] = []
+    lookup = codecs.lookup
+
+    def noted(name: str) -> codecs.CodecInfo:
+        looked.append(name)
+        return lookup(name)
+
+    monkeypatch.setattr(codecs, "lookup", noted)
+    # The interpreter keeps every name it looks up, and a file can name a million of them.
+    header = r"\rtf1\ansi\ansicpg123456\deff0{\fonttbl{\f1\cpg654321 x;}}"
+    assert rtf_text(r"\f1 caf\'e9", header) == "café"
+    assert not {"cp123456", "cp654321"} & set(looked)
+
+
 def test_a_font_that_names_its_character_set_is_read_in_it() -> None:
     fonts = (
         r"\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fnil\fcharset204 Arial CYR;}{\f2\fcharset128 MS Mincho;}"
@@ -912,6 +929,23 @@ def test_messages_inside_messages_are_read_to_a_bound() -> None:
 def test_a_body_is_read_in_the_charset_that_is_named_when_it_can_be(charset: str, body: bytes, shown: str) -> None:
     data = message([("Content-Type", f"text/plain; charset={charset}")], body)
     assert ready(read_email(data)) == {"Body": shown}
+
+
+def test_a_file_has_only_so_many_charsets_looked_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    looked: set[str] = set()
+    lookup = codecs.lookup
+
+    def noted(name: str) -> codecs.CodecInfo:
+        looked.add(name)
+        return lookup(name)
+
+    monkeypatch.setattr(codecs, "lookup", noted)
+    # The interpreter keeps every name it looks up, and a file can name a million of them.
+    words = " ".join(f"=?x-charset-{n}?q?a?=" for n in range(300))
+    subjects = [("Subject", words), ("Subject", "=?utf-8?q?=C3=BC?=")]
+    parts = ready(read_email(message(subjects, "über")))
+    assert parts == {"Headers": f"Subject: {'a' * 300}\nSubject: ü", "Body": "über"}
+    assert len([name for name in looked if name.startswith("x-charset-")]) <= 100
 
 
 @pytest.mark.parametrize(

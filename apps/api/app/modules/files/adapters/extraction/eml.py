@@ -27,6 +27,7 @@ _MAX_DEPTH = 30  # of parts within parts; each line of the file is looked at onc
 _MAX_ENCLOSED = 5  # messages within messages
 _MAX_CONTENT_HEADER = 2_000  # characters of a Content-… header: the library's reading of its parameters can grow faster
 _MAX_HEADER = 20_000  # characters of any other
+_MAX_CHARSETS = 100  # different charsets a file may name: the interpreter keeps every name it looks up
 _SHOWN = ("Subject", "From", "To", "Cc", "Bcc", "Date")
 _TEXT_TYPES = ("text/plain", "text/html")
 _ENCLOSED = ("message/rfc822", "message/global")
@@ -78,17 +79,42 @@ def _parse(data: bytes) -> Message:
     return parser.close()
 
 
+class _Charsets:
+    """The charsets a file has named, each looked up once, and no more of them than ``_MAX_CHARSETS``."""
+
+    def __init__(self) -> None:
+        self._codecs: dict[str, str | None] = {"utf-8": "utf-8"}  # what is tried whatever a file names
+
+    def decode(self, data: bytes, charset: str) -> str | None:
+        """``data`` in ``charset``, when that names a charset that reads it."""
+        if charset not in self._codecs:
+            if len(self._codecs) > _MAX_CHARSETS:
+                return None
+            try:
+                self._codecs[charset] = codecs.lookup(charset).name
+            except (LookupError, ValueError):
+                self._codecs[charset] = None
+        codec = self._codecs[charset]
+        if codec is None or codec in _NOT_CHARSETS:
+            return None
+        try:
+            return data.decode(codec)
+        except (LookupError, ValueError):  # UnicodeError among them, and a codec that makes no text
+            return None
+
+
 class _Content:
     """What a message holds besides its body: the names of what is attached, and the messages enclosed in it."""
 
-    def __init__(self, level: int) -> None:
+    def __init__(self, level: int, charsets: _Charsets) -> None:
         self.level = level  # how many messages enclose this one
+        self.charsets = charsets
         self.attached: list[str] = []
         self.enclosed: list[Message] = []
 
     def attach(self, part: Message) -> None:
         name = _quietly(part.get_filename)
-        named = one_line(_words(_text_of(name)), MAX_LABEL_CHARACTERS) if name else ""
+        named = one_line(_words(_text_of(name), self.charsets), MAX_LABEL_CHARACTERS) if name else ""
         self.attached.append(named or f"(unnamed, {one_line(part.get_content_type(), MAX_LABEL_CHARACTERS)})")
 
 
@@ -99,13 +125,13 @@ def read_eml(data: bytes, parts: Parts) -> None:
         raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
     if data.count(b"\n") + data.count(b"\r") - data.count(b"\r\n") > _MAX_LINES:
         raise UnreadableError(FileCode.TOO_LARGE)
-    _read_message(_parse(data.removeprefix(codecs.BOM_UTF8)), 0, parts, itertools.count(1))
+    _read_message(_parse(data.removeprefix(codecs.BOM_UTF8)), _Content(0, _Charsets()), parts, itertools.count(1))
 
 
-def _read_message(message: Message, level: int, parts: Parts, numbers: Iterator[int]) -> None:
-    content = _Content(level)
+def _read_message(message: Message, content: _Content, parts: Parts, numbers: Iterator[int]) -> None:
+    level = content.level
     body = "\n\n".join(text.strip("\n") for _, text in _bodies(message, content, root=True) if shows_something(text))
-    headers = _headers(message)
+    headers = _headers(message, content.charsets)
     if level:
         attached = "Attachments:\n" + "\n".join(content.attached) if content.attached else ""
         parts.add(f"Enclosed message {next(numbers)}", "\n\n".join(filter(None, (headers, body, attached))))
@@ -113,16 +139,16 @@ def _read_message(message: Message, level: int, parts: Parts, numbers: Iterator[
         parts.add("Headers", headers)
         parts.add("Body", body)
     for enclosed in content.enclosed:
-        _read_message(enclosed, level + 1, parts, numbers)
+        _read_message(enclosed, _Content(level + 1, content.charsets), parts, numbers)
     if not level:
         parts.add("Attachments", "\n".join(content.attached))
 
 
-def _headers(message: Message) -> str:
+def _headers(message: Message, charsets: _Charsets) -> str:
     lines = []
     for name in _SHOWN:
         for value in message.get_all(name, []):
-            shown = " ".join(_words(_text_of(value)).split())
+            shown = " ".join(_words(_text_of(value), charsets).split())
             if shown:
                 lines.append(f"{name}: {shown}")
     return "\n".join(lines)
@@ -155,7 +181,7 @@ def _bodies(part: Message, content: _Content, *, root: bool = False, related: bo
         return []
     # A multipart whose boundary the file never writes is read as the text it is.
     if (kind in _TEXT_TYPES or part.get_content_maintype() == "multipart") and disposition != "attachment":
-        text = _body_text(part)
+        text = _body_text(part, content.charsets)
         return [("html", html_text(text)[0]) if kind == "text/html" else ("plain", text)]
     if not (related and part.get("content-id") and disposition != "attachment"):  # not a picture the body shows
         content.attach(part)
@@ -171,12 +197,12 @@ def _preferred(alternatives: list[list[tuple[str, str]]]) -> list[tuple[str, str
     return []
 
 
-def _body_text(part: Message) -> str:
+def _body_text(part: Message, charsets: _Charsets) -> str:
     payload = part.get_payload(decode=True)
     data = payload if isinstance(payload, bytes) else b""
     charset = _quietly(part.get_content_charset)
     for name in (charset, "utf-8"):
-        if name and (text := _decode_as(data, name)) is not None:
+        if name and (text := charsets.decode(data, name)) is not None:
             return text
     return decode_otherwise(data)
 
@@ -186,15 +212,6 @@ def _quietly(read: Callable[[], str | None]) -> str | None:
     try:
         return read()
     except (LookupError, ValueError):
-        return None
-
-
-def _decode_as(data: bytes, charset: str) -> str | None:
-    """``data`` in ``charset``, when that names a charset that reads it."""
-    try:
-        codec = codecs.lookup(charset).name
-        return None if codec in _NOT_CHARSETS else data.decode(codec)
-    except (LookupError, ValueError):  # UnicodeError among them
         return None
 
 
@@ -211,7 +228,7 @@ def _text_of(value: str) -> str:
         return data.decode("cp1252", "replace")
 
 
-def _words(value: str) -> str:
+def _words(value: str, charsets: _Charsets) -> str:
     """``value`` with its encoded words (RFC 2047) read. Words that follow each other in one charset are read together,
     since some programs cut a character in two."""
     pieces: list[str] = []
@@ -222,14 +239,14 @@ def _words(value: str) -> str:
             continue  # it stays as it is written
         between, name = value[position : word.start()], word[1].partition("*")[0].lower()
         if charset is not None and (between.strip() or name != charset):
-            pieces.append(_decode_word(bytes(pending), charset))
+            pieces.append(_decode_word(bytes(pending), charset, charsets))
             pending.clear()
         if charset is None or between.strip():
             pieces.append(between)
         pending += data
         charset, position = name, word.end()
     if charset is not None:
-        pieces.append(_decode_word(bytes(pending), charset))
+        pieces.append(_decode_word(bytes(pending), charset, charsets))
     pieces.append(value[position:])
     return "".join(pieces)
 
@@ -243,8 +260,8 @@ def _word_bytes(encoding: str, text: str) -> bytes | None:
         return None
 
 
-def _decode_word(data: bytes, charset: str) -> str:
+def _decode_word(data: bytes, charset: str, charsets: _Charsets) -> str:
     for name in (charset, "utf-8"):
-        if (text := _decode_as(data, name)) is not None:
+        if (text := charsets.decode(data, name)) is not None:
             return text
     return data.decode("cp1252", "replace")

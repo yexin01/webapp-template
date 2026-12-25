@@ -89,6 +89,9 @@ _PAGE_NAMES = {1361: "johab", 10000: "mac_roman", 65001: "utf-8"}
 
 def _codec(page: int) -> str | None:
     """The codec of a code page, if this Python has one."""
+    # No other number names one, and the interpreter keeps every name it looks up: a file can write millions of them.
+    if page not in _PAGE_NAMES and not 0 < page < 2_000:
+        return None
     name = _PAGE_NAMES.get(page, f"cp{page}")
     try:
         codecs.lookup(name)
