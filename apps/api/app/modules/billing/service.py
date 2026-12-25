@@ -743,7 +743,7 @@ class BillingService:
         Asks Stripe to end each subscription of the user's customer that is not over at the end of its period, so
         what the user paid for runs out and nothing more is charged, and to cancel one still awaiting its first
         payment at once. First it expires the customer's open Checkout Sessions: one paid after the deletion would
-        start a subscription nobody ends. A repeat finds them closed or scheduled and does nothing. Without
+        start a subscription nobody ends. A repeat finds them closed or ending and does nothing. Without
         ``cancel_on_user_deleted`` it only names them. Whatever cannot be done is an ERROR naming the customer, for
         an operator, and the handler raises, so the outbox retries.
         """
@@ -880,7 +880,14 @@ _ENDABLE_STATUSES = frozenset(
 
 
 def _scheduled_to_end(sub: SubscriptionSnapshot) -> bool:
-    return sub.cancel_at_period_end or sub.cancel_at is not None
+    """True if Stripe ends it without renewing it again.
+
+    A cancel date after the current period (set in the Dashboard, or by a subscription schedule) is not such an
+    ending: the subscription renews, and charges, until that date.
+    """
+    if sub.cancel_at_period_end:
+        return True
+    return sub.cancel_at is not None and sub.current_period_end is not None and sub.cancel_at <= sub.current_period_end
 
 
 def _busy() -> DependencyUnavailableError:
