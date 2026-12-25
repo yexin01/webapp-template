@@ -22,4 +22,5 @@ export const PACKS: readonly string[] = [
   "scholar", // pack:scholar
   "app-search", // pack:app-search
   "nlp", // pack:nlp
+  "feature-flags", // pack:feature-flags
 ];

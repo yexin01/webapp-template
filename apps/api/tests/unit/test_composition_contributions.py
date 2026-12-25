@@ -394,6 +394,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         }
         assert {
             "identity",
+            "feature_flags",  # pack:feature-flags
             "notifications",  # pack:notifications
             "billing",  # pack:stripe
             "email",  # pack:resend
@@ -657,6 +658,7 @@ def test_closing_a_built_container_runs_every_closer_once_in_order(monkeypatch: 
 # The module builders, in the order build_container calls them.
 BUILDERS = [
     "build_identity",
+    "build_feature_flags",  # pack:feature-flags
     "build_notifications",  # pack:notifications
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend

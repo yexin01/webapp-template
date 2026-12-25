@@ -347,6 +347,19 @@ describe("api client", () => {
   );
   // pack:app-search:end
 
+  // pack:feature-flags:start
+  it.each([
+    ["the caller's own", null, "/api/v1/feature-flags"],
+    ["an organization's", "org_1", "/api/v1/orgs/org_1/feature-flags"],
+  ])("reads %s feature flags", async (_whose, orgId, address) => {
+    const fetchMock = mockFetch(200, { flags: { "projects.new_board": true } });
+    const client = createApiClient(async () => "t");
+    await expect(client.featureFlags(orgId)).resolves.toEqual({ flags: { "projects.new_board": true } });
+    expect(requestedUrls).toEqual([address]);
+    expect(sentRequest(fetchMock).method).toBe("GET");
+  });
+  // pack:feature-flags:end
+
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });

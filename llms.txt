@@ -27,6 +27,7 @@ If you were asked to build a feature with this repository as the reference, read
 - [Search over the app's rows](docs/features/app-search.md): one box on every signed-in page finds what the person may list, in every module <!-- pack:app-search -->
 - [Text tools](docs/features/nlp.md): a text summarized, sorted into labels, read for fields or translated by the language model with every answer checked, and redacted by pattern without a model <!-- pack:nlp -->
 - [Public pages for search engines](docs/features/seo.md): robots.txt, a sitemap, canonical addresses, social cards and JSON-LD for the public pages, with crawlers asked to leave what is behind the sign-in alone and only a production build indexed at all <!-- pack:seo -->
+- [Feature flags](docs/features/feature-flags.md): a feature turned on for one user, one organization or a growing share of users, and off again, without a deployment <!-- pack:feature-flags -->
 - [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->
 - [Stripe](docs/integrations.md#stripe): Free and Pro subscriptions, a customer portal and a paywall <!-- pack:stripe -->
 - [Resend](docs/integrations.md#resend): transactional email <!-- pack:resend -->
