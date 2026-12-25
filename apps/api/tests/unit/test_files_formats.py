@@ -495,6 +495,35 @@ def test_an_opendocument_file_with_a_password_is_encrypted() -> None:
     refused(extract(whole, ODT), FileCode.ENCRYPTED)
 
 
+# What OpenOffice.org wrote at the top of a manifest, and TextEdit and others still write.
+_MANIFEST_TYPE = '<!DOCTYPE manifest:manifest PUBLIC "-//OpenOffice.org//DTD Manifest 1.0//EN" "Manifest.dtd">\n'
+
+
+def with_type(manifest: str, document_type: str = _MANIFEST_TYPE) -> str:
+    declaration, rest = manifest.split("?>", 1)
+    return f"{declaration}?>\n{document_type}{rest}"
+
+
+def test_a_manifest_that_names_its_document_type_is_read() -> None:
+    plain = odt(text_p("words"), extra={"META-INF/manifest.xml": with_type(odf_manifest())})
+    assert ready(extract(plain, ODT)) == {"Document": "words"}
+    locked = odt(text_p("x"), extra={"META-INF/manifest.xml": with_type(odf_manifest(["content.xml"]))})
+    refused(extract(locked, ODT), FileCode.ENCRYPTED)
+
+
+@pytest.mark.parametrize(
+    "document_type",
+    [
+        '<!DOCTYPE manifest:manifest [<!ENTITY e "x">]>',
+        '<!DOCTYPE manifest:manifest PUBLIC "p" "Manifest.dtd" [<!ATTLIST manifest:file-entry a CDATA "x">]>',
+    ],
+    ids=["an entity", "an attribute with a default"],
+)
+def test_a_manifest_whose_document_type_declares_anything_is_refused(document_type: str) -> None:
+    data = odt(text_p("x"), extra={"META-INF/manifest.xml": with_type(odf_manifest(), document_type)})
+    refused(extract(data, ODT), FileCode.UNSAFE_XML)
+
+
 @pytest.mark.parametrize("name", ["Basic/Standard/Module1.xml", "Basic/", "Scripts/python/run.py"])
 def test_an_opendocument_file_with_macros_is_unsupported(name: str) -> None:
     refused(extract(odt(text_p("x"), extra={name: "code"}), ODT), FileCode.MACROS)
@@ -683,6 +712,16 @@ def test_footnotes_and_endnotes_are_parts_of_their_own() -> None:
     )
     result = read_rtf(rtf(body))
     assert result.parts == (("Document", "Text more"), ("Footnotes", "a note\nsecond note"), ("Endnotes", "an endnote"))
+
+
+def test_a_footnote_that_a_writer_marks_as_one_to_skip_is_read_all_the_same() -> None:
+    # LibreOffice writes its notes as \*\footnote.
+    body = (
+        r"Text{\super\chftn{\*\footnote \chftn\pard\plain a note}} more"
+        r"{\*\footnote\ftnalt an endnote}{\header{\*\footnote of the header}}"
+    )
+    result = read_rtf(rtf(body))
+    assert result.parts == (("Document", "Text more"), ("Footnotes", "a note"), ("Endnotes", "an endnote"))
 
 
 def test_the_words_of_a_shape_are_read_once() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterator
 from xml.etree.ElementTree import Element
@@ -22,6 +23,10 @@ from app.modules.files.adapters.extraction.office import MAX_TAB_GAP, shown_numb
 from app.modules.files.domain import NO_PLACE_LABEL, ODP, ODS, FileCode
 
 _MANIFEST = "META-INF/manifest.xml"
+# The document type OpenOffice.org named at the top of a manifest, and TextEdit and others still name. With no
+# declarations of its own, and none loaded, it says nothing, so it is taken off before the XML is read. One with
+# declarations stays, and the parser refuses it.
+_NAMED_TYPE = re.compile(rb"<!DOCTYPE[^<>\[\]]{0,500}>")
 _CONTENT = "content.xml"
 _MACRO_FOLDERS = ("Basic/", "Scripts/")  # LibreOffice's Basic macros, and scripts in other languages
 _DRAWING = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
@@ -55,7 +60,9 @@ def _encrypted(archive: Archive) -> bool:
     """Whether the manifest says of any entry, or of the whole package, that it is encrypted."""
     if _MANIFEST not in archive.names:
         return False
-    return any(local(e.tag) == "encryption-data" for e in parse_xml(archive.chunks(_MANIFEST)).iter())
+    chunks = archive.chunks(_MANIFEST)
+    first = _NAMED_TYPE.sub(b"", next(chunks, b""), count=1)
+    return any(local(e.tag) == "encryption-data" for e in parse_xml(itertools.chain([first], chunks)).iter())
 
 
 def _body(archive: Archive, kind: str) -> Element:

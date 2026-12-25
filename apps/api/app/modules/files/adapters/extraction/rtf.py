@@ -204,6 +204,8 @@ class _Reader:
         if word == b"shptxt" and group.shape is not None:  # the text box of a shape: a line of its own
             group.into, group.shape = group.shape, None
             self._add(group.into, "\n")
+        elif word == b"footnote":  # also as \*\footnote, which is how LibreOffice writes it
+            group.into = None if group.into is None else self.footnotes
         elif ignorable or word == b"shpinst":
             if word == b"nesttableprops" and group.into is not None:  # it ends a row of a table within a table
                 self._add(group.into, "\n")
@@ -212,8 +214,6 @@ class _Reader:
             group.shape, group.into = None, None
         elif word == b"fonttbl":
             group.fonts, group.into = True, None
-        elif word == b"footnote":
-            group.into = None if group.into is None else self.footnotes
         else:
             return False
         return True
