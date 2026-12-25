@@ -10,7 +10,6 @@ import logging
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -21,7 +20,7 @@ from app.modules.files.adapters.extraction import extract
 from app.modules.files.adapters.extractor import ChildProcessExtractor
 from app.modules.files.domain import DOCX, FileCode, FileStatus
 from app.modules.files.ports import ExtractionError, ExtractionPostponedError
-from tests.files_documents import docx, paragraph, pdf, raw_pdf
+from tests.files_documents import docx, paragraph, pdf
 
 DOCUMENT = docx(paragraph("From a child", "Heading1") + paragraph("Grüße — ✓"))
 
@@ -45,25 +44,13 @@ def arrays_on_the_second_page() -> bytes:
     return pdf(["first", "second", "third"], second_page=b"/Big [" + inner * 40 + b"]")
 
 
-def map_cut_before_it_is_counted() -> bytes:
-    """A few kilobytes: a character map that pypdf 7.3.0 cuts at every ``<`` before it counts anything."""
-    return raw_pdf(b"BT /F1 12 Tf (a) Tj ET", to_unicode=b"<00>" * 6_000_000)
-
-
 @pytest.mark.skipif(sys.platform != "linux", reason="only Linux bounds the child's memory")
-@pytest.mark.parametrize(
-    ("build", "parts"),
-    [(arrays_on_the_second_page, 3), (map_cut_before_it_is_counted, 1)],
-    ids=["arrays in a page's dictionary", "a character map"],
-)
-def test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large(
-    build: Callable[[], bytes], parts: int
-) -> None:
+def test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large() -> None:
     """FILE-06, T-31: with room the file is read whole, so it is the child's limit and nothing else that ends it. It
     ends as too large, never as read with a page missing."""
-    data = build()
+    data = arrays_on_the_second_page()
     roomy = ChildProcessExtractor(timeout_seconds=120, memory_bytes=4 * 1024**3).extract(data, "application/pdf")
-    assert (roomy.status, len(roomy.parts)) == (FileStatus.READY, parts), roomy.code
+    assert (roomy.status, len(roomy.parts)) == (FileStatus.READY, 3), roomy.code
     result = ChildProcessExtractor(timeout_seconds=60).extract(data, "application/pdf")
     assert (result.status, result.code, result.parts) == (FileStatus.FAILED, FileCode.TOO_LARGE, ())
 

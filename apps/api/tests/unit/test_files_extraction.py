@@ -128,6 +128,21 @@ def test_a_line_of_millions_in_a_character_map_is_not_split_whole(cmap: bytes, c
     assert peak < 60_000_000
 
 
+def test_a_character_map_is_counted_before_it_is_cut() -> None:
+    """FILE-06, T-31: 24 KB of a PDF. pypdf before 7.3.1 cut the whole map at every ``<`` before it counted anything,
+    and asked for some 800 MB, which only Linux's limit on the reading process stopped."""
+    data = raw_pdf(b"BT /F1 12 Tf (a) Tj ET", to_unicode=b"<00>" * 6_000_000)
+    assert len(data) < 30_000
+    tracemalloc.start()
+    try:
+        result = extract(data, "application/pdf")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result.code is FileCode.TOO_LARGE, result.code
+    assert peak < 200_000_000
+
+
 # -- Word ------------------------------------------------------------------------------------------------------------
 
 

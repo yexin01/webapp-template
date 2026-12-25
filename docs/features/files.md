@@ -257,7 +257,7 @@ packages:
   httpx>=0.28,<0.29
   psycopg[binary]>=3.3,<3.4
   pydantic>=2.14,<3
-  pypdf>=7.2,<8
+  pypdf>=7.3.1,<8
   pytest>=9.1,<10
 web files:
   apps/web/src/features/files/use-leave-warning.ts
@@ -364,7 +364,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | The object replaced between the check and the copy | Not taken | `integration/test_files_api.py`: `test_an_object_replaced_between_the_check_and_the_copy_is_not_taken` |
 | Completing twice | One completion | `integration/test_files_api.py`: `test_completing_twice_is_one_completion` |
 | A hostile document: a bomb, entity expansion, a macro | `unsupported` or `failed` with a code, within the bounds | `unit/test_files_extraction.py`: `test_a_zip_bomb_stops_at_the_decompression_bound`, `test_xml_with_a_document_type_or_entities_is_refused`, `test_a_macro_document_is_unsupported` |
-| A PDF whose character map is built to take memory | `too_large`. pypdf 7.2 counts the entries of a line before it splits it; what pypdf still splits before it counts (before 7.3.1, the whole map at every `<`) is stopped by the reading process's memory limit, on Linux only | `unit/test_files_extraction.py`: `test_a_line_of_millions_in_a_character_map_is_not_split_whole`; `unit/test_files_extractor.py`: `test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large` (Linux) |
+| A PDF whose character map is built to take memory | `too_large`. pypdf counts a map's entries before it splits a line (7.2) or cuts the map at every `<` (7.3.1) | `unit/test_files_extraction.py`: `test_a_line_of_millions_in_a_character_map_is_not_split_whole`, `test_a_character_map_is_counted_before_it_is_cut` |
 | A PDF over 75 MB with a broken cross-reference table | `failed`: pypdf repairs a table only up to 75 MB, so the file is damaged or too large, by how its table is broken. Only `FILES_MAX_BYTES` above 75,000,000 lets such a file in | `unit/test_files_extraction.py`: `test_a_pdf_without_its_table_is_repaired_only_up_to_75_mb` |
 | Memory that runs out while a file is read, also where a library catches it and goes on | `too_large`, never read with a part missing. On Linux so is a reading that came within 4 MiB of its memory limit, whether or not anything said so | `unit/test_files_extractor.py`: `test_memory_that_runs_out_and_is_caught_is_still_too_large`; on Linux `test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large` and `test_a_reading_that_came_to_the_memory_limit_is_too_large_though_nothing_was_raised` |
 | No process can read a file | Retried, then `processing_failed`; the file stays | `integration/test_files_api.py`: `test_where_no_child_can_be_started_the_file_waits_and_is_then_marked_failed` |
