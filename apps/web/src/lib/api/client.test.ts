@@ -915,6 +915,23 @@ describe("api client", () => {
   });
 
   // pack:websearch:end
+  // pack:rerank:start
+  it("sends a reranking call to the personal or the organization route, under the longer deadline", async () => {
+    const answer = { results: [{ index: 0, score: 1 }], provider: "mock", model: "shared-words" };
+    const fetchMock = fetchAnswering(80, answer);
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    const body = { query: "refund", documents: ["A refund is paid within ten days."] };
+    await expect(api.rerank(null, body)).resolves.toEqual(answer);
+    await expect(api.rerank("org_acme", body)).resolves.toEqual(answer);
+    const [personal, organization] = [sentRequest(fetchMock, 0), sentRequest(fetchMock, 1)];
+    expect([personal.method, new URL(personal.url).pathname]).toEqual(["POST", "/api/v1/rerank"]);
+    expect(new URL(organization.url).pathname).toBe("/api/v1/orgs/org_acme/rerank");
+    expect(new URL(personal.url).search).toBe(""); // neither the question nor a passage is ever in an address
+    await expect(personal.clone().json()).resolves.toEqual(body);
+  });
+
+  // pack:rerank:end
   it("combines the caller's signal with the deadline", async () => {
     const caller = new AbortController();
     const cancelled = withDeadline(caller.signal, 1_000);
@@ -1223,6 +1240,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"listMessages">>().toEqualTypeOf<Schemas["MessagePage"]>();
     // pack:assistant:end
     expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
+    expectTypeOf<Result<"rerank">>().toEqualTypeOf<Schemas["RerankResponse"]>(); // pack:rerank
     // pack:scrape:start
     expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
     expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
