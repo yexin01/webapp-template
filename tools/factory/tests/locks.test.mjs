@@ -65,6 +65,13 @@ test("a second holder waits, then fails naming the first holder's purpose", asyn
   assert.deepEqual(entries(home), []);
 });
 
+test("a holder judged to be running is reported with the folder to remove, in case its process id is another process's by now", async (t) => {
+  const home = homeIn(t);
+  // the id of a process that runs, whatever it is: what the factory would see of a dead holder whose id was used again
+  plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1" });
+  await assert.rejects(acquireLock({ home, name: "heavy", purpose: "new", ...HERE }), (e) => e instanceof LockBusyError && /wait/.test(e.hint) && e.hint.includes(lockDir(home, "heavy")));
+});
+
 test("with the default wait a busy lock fails at once", async (t) => {
   const home = homeIn(t);
   const a = await acquireLock({ home, name: "feature-app-20261221-x", purpose: "first" });
