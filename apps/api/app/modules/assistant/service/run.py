@@ -30,7 +30,7 @@ from app.kernel.errors import (
 from app.kernel.model_tools import ModelTool
 from app.kernel.ports import Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
-from app.kernel.text import visible
+from app.kernel.text import shows_something, visible
 from app.modules.assistant.domain import (
     ASSISTANT_USE,
     HISTORY_CHARS,
@@ -151,7 +151,7 @@ class RunService:
         authorize(ctx, ASSISTANT_USE)
         # Before it is stored or sent: a pasted text may carry instructions that nobody sees.
         text = visible(text)
-        if not text.strip():
+        if not shows_something(text):
             raise InvalidRequestError(NO_TEXT)
         if not self.available:
             raise NotConfiguredError(NOT_AVAILABLE)
@@ -331,7 +331,7 @@ class _Run:
             self.usage = self.usage.plus(
                 result.usage.input_tokens, result.usage.output_tokens, result.usage.cached_input_tokens
             )
-            answered = bool("".join(self.pending_text).strip())
+            answered = shows_something("".join(self.pending_text))
             self._keep_text()
             if result.stop_reason is StopReason.REFUSAL:
                 yield from self._ending(MessageStatus.FAILED, ErrorCode.REFUSED)

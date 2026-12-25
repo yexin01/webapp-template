@@ -297,13 +297,38 @@ def test_a_flag_that_arrives_in_pieces_is_shown_and_stored_whole(make_harness: C
     assert messages(harness, conversation)[-1]["parts"] == [{"type": "text", "text": f"Go {england}!"}]
 
 
-def test_a_message_of_only_what_does_not_show_is_refused(make_harness: Callable[..., Harness]) -> None:
+# What ``visible`` takes out, and what it keeps for the emoji and scripts that need it, which shows nothing by itself.
+NOTHING_TO_SEE = {
+    "removed": "\u200b\U000e0041\u00ad",
+    "joiner": "\u200d",
+    "non-joiner": "\u200c",
+    "direction-marks": "\u200e\u200f",
+    "blank-braille": "\u2800\u2800",
+    "accent-alone": "\u0301",
+    "selector": "\ufe0f",
+    "with-spaces": " \u200d\n\u0301\t",
+}
+
+
+@pytest.mark.parametrize("text", NOTHING_TO_SEE.values(), ids=NOTHING_TO_SEE)
+def test_a_message_of_only_what_does_not_show_is_refused(make_harness: Callable[..., Harness], text: str) -> None:
     harness, model = harness_with(make_harness)
     conversation = start(harness)
-    refused = post(harness, conversation, "\u200b\U000e0041\u00ad")
+    refused = post(harness, conversation, text)
     assert (refused.status_code, refused.json()["code"]) == (400, "INVALID_REQUEST")
     assert messages(harness, conversation) == []
     assert model.requests == []
+
+
+@pytest.mark.parametrize("text", ["\u200d", "\u2800", " \u0301 "], ids=["joiner", "blank-braille", "accent-alone"])
+def test_an_answer_of_which_nothing_can_be_seen_is_an_empty_one(
+    make_harness: Callable[..., Harness], text: str
+) -> None:
+    harness, _ = harness_with(make_harness, says(text))
+    conversation = start(harness)
+    last = events_of(post(harness, conversation))[-1]
+    assert (last["type"], last["code"]) == ("failed", "empty_answer")
+    assert messages(harness, conversation)[-1]["status"] == "failed"
 
 
 def test_the_models_calls_are_run_for_the_caller_and_their_results_handed_back(
