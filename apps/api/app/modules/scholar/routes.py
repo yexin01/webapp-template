@@ -130,11 +130,14 @@ class ScholarLookupRequest(StrictInput):
 
     @field_validator("doi")
     @classmethod
-    def _one_form(cls, value: str) -> str:
+    def _a_doi(cls, value: str) -> str:
+        """The value as sent, once it is known to be a DOI. The service brings it to its one form: its escapes are
+        read once, and reading the one form again would read them twice."""
         try:
-            return normalize_doi(value)
+            normalize_doi(value)
         except InvalidRequestError as exc:
             raise ValueError(exc.public_message) from None
+        return value
 
 
 class ScholarAuthor(BaseModel):

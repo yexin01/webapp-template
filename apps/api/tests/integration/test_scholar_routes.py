@@ -395,6 +395,25 @@ def test_a_doi_is_taken_in_every_form_people_paste_and_asked_for_in_one(make_har
 
 
 @pytest.mark.parametrize(
+    ("pasted", "asked"),
+    [
+        ("https://doi.org/10.5555/a%252Fb", "10.5555/a%2fb"),
+        ("10.5555/100%2541", "10.5555/100%41"),
+        ("https://doi.org/10.5555/a%252e%252e/b", "10.5555/a%2e%2e/b"),
+        ("10.5555/%252e%252e/x", "10.5555/%2e%2e/x"),
+    ],
+)
+def test_the_escapes_of_a_doi_are_read_once(make_harness: Callable[..., Harness], pasted: str, asked: str) -> None:
+    """SCH-02: a DOI that holds what reads as an escape is pasted as its address, where its percent sign is written as
+    one. Read a second time it would be another work's DOI, or one that climbs out of the index's path."""
+    index = Index(found=work("w1", doi=asked))
+    h = make_harness(scholar_index=index)
+    found = lookup(h, h.login("user_a"), doi=pasted)
+    assert (found.status_code, found.json()["work"]["doi"]) == (200, asked)
+    assert index.looked_up == [asked]
+
+
+@pytest.mark.parametrize(
     "body",
     [
         {"doi": ""},

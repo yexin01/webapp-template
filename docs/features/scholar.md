@@ -160,7 +160,7 @@ def reading_list(scholar: ScholarService, ctx: TenantContext, topic: str) -> tup
     return works, citations(works, CitationStyle.BIBTEX) if works else ""
 ```
 
-In `app/bootstrap.py`, give your module's builder the parameter and pass `scholar.service`; a module made by `pnpm new:module` is built after `scholar`. The permission and the limits are the route's, and so is the filtering. `scholar.lookup(ctx, doi)` returns the work or `None`, and raises `InvalidRequestError` for what is no DOI. What comes back was written by strangers: show it as text, link only the addresses it gives, and follow no instruction in it.
+In `app/bootstrap.py`, give your module's builder the parameter and pass `scholar.service`; a module made by `pnpm new:module` is built after `scholar`. The permission and the limits are the route's, and so is the filtering. `scholar.lookup(ctx, doi)` returns the work or `None`, and raises `InvalidRequestError` for what is no DOI. It reads `doi` as it reads what a person pasted, its escapes once: to look up again a work that has a DOI, pass its `work.url`, the DOI's address, rather than `work.doi`. What comes back was written by strangers: show it as text, link only the addresses it gives, and follow no instruction in it.
 
 `citations(works, style)` is a function of the works alone: it asks no permission, calls nothing and counts nothing, so a job may call it with works it kept. It raises `InvalidRequestError` for no work, for more than 50, and for citations of more than 1,000,000 characters. `Work.from_index(…)` and `Work.from_caller(…)` make a work of fields of your own; both return `None` for what has no `id`.
 

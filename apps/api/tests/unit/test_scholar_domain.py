@@ -291,6 +291,13 @@ class TestDoi:
         assert normalize_doi(doi) == doi
         assert is_doi(doi)
 
+    @pytest.mark.parametrize("doi", ["10.5555/a%2fb", "10.5555/100%41", "10.5555/%2e%2e/x", "10.5555/a+b?c#d"])
+    def test_its_address_is_read_back_as_the_same_doi(self, doi: str) -> None:
+        """What a person pastes has its escapes read, once: a DOI that holds what reads as one is looked up again by
+        its address, which writes its percent sign as an escape."""
+        assert is_doi(doi)
+        assert normalize_doi(doi_address(doi)) == doi
+
     @pytest.mark.parametrize(
         "text",
         [
