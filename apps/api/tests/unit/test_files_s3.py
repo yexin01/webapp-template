@@ -348,6 +348,19 @@ def test_write_and_delete(stub: S3Stub) -> None:
     files.delete(KEY)  # one that is already gone is deleted
 
 
+@pytest.mark.parametrize("method", ["DELETE", "GET"])
+def test_a_404_that_names_no_missing_key_is_not_taken_for_gone(stub: S3Stub, method: str) -> None:
+    """FILE-08: a store says which key is missing (NoSuchKey), and deleting a missing one succeeds. A bare 404 comes
+    from somewhere else (an endpoint with the wrong path, a proxy): taken for gone, the queue would forget the object
+    and it would stay in the bucket."""
+    files = store(stub)
+    stub.objects[KEY] = StoredObject(b"kept", "text/plain")
+    stub.faults.append(Fault(method, status=404, code=None))
+    with pytest.raises(ProviderRejectedError):
+        files.delete(KEY) if method == "DELETE" else files.read(KEY, limit=10)
+    assert stub.objects[KEY].data == b"kept"
+
+
 @pytest.mark.parametrize(
     ("fault", "error"),
     [

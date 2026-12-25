@@ -153,10 +153,16 @@ This guard removes the escape to the table owner and to `BYPASSRLS`. It does not
 
 A dump holds no roles, which belong to the whole server. The procedure works for any target, including a Supabase project where the restoring role is not a superuser:
 
-1. Create the roles with the role blocks of the migrations (`app_api`, `app_worker`, `app_login`, `app_membership_lock`; the restore drill's `ROLES_SQL` in `scripts/restore-drill.mjs` is the reference). A restore before `app_membership_lock` exists fails: the dump grants it privileges and names it in three policies.
+1. Create the roles with the role blocks of the migrations (`app_api`, `app_worker`, `app_login`, `app_membership_lock`; the restore drill's `ROLE_BLOCKS` in `scripts/restore-drill.mjs` are the reference). A restore before `app_membership_lock` exists fails: the dump grants it privileges and names it in three policies.
+   <!-- pack:files:start -->
+   File uploads add `app_file_queue`, created the same way: without it the restore fails at the first grant to it.
+   <!-- pack:files:end -->
 2. `pg_restore --no-owner --exit-on-error --single-transaction -d "$TARGET_URL" app.dump`. Everything is then owned by the restoring role, as at the source.
-3. `psql "$TARGET_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/restore/post-restore.sql`. It hands the `SECURITY DEFINER` function `app.lock_my_membership` back to `app_membership_lock`.
-4. Check that `app.lock_my_membership(uuid)` is owned by `app_membership_lock`, then run `pnpm db:api-login`: a dump holds no role passwords.
+3. `psql "$TARGET_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/restore/post-restore.sql`. It hands the `SECURITY DEFINER` functions back to their owners, `app.lock_my_membership` to `app_membership_lock` among them.
+4. Check the owners (`SELECT proname, pg_get_userbyid(proowner) FROM pg_proc WHERE pronamespace = 'app'::regnamespace AND prosecdef`): `lock_my_membership` belongs to `app_membership_lock`. Then run `pnpm db:api-login`: a dump holds no role passwords.
+   <!-- pack:files:start -->
+   `queue_file_deletion` belongs to `app_file_queue`: owned by anyone else, deleting a file, a user or an organization fails or runs with more rights than it needs.
+   <!-- pack:files:end -->
 
 After a restore from a Supabase Dashboard backup (`psql -f`, where errors are expected), run step 3 as well. A restore that keeps the original owners fails on a target where you are not a superuser: `ALTER FUNCTION ... OWNER TO app_membership_lock` is refused with `permission denied for schema app`, an error that is hard to notice among others, and the function stays owned by the restoring role (`postgres` on Supabase). That is why steps 2 and 3 exist.
 
@@ -258,7 +264,12 @@ The root `vercel.json` holds the schedules, and a test fails if it drifts from t
   ```sql
   SELECT status, count(*) FROM app.outbox GROUP BY status;
   SELECT id, event_type, attempts, last_error FROM app.outbox WHERE status = 'dead';
+  -- Due and not taken, and when each job last started.
+  SELECT count(*), min(available_at) AS oldest_due FROM app.outbox WHERE status = 'pending' AND available_at <= now();
+  SELECT job_name, started_at FROM app.job_runs;
   ```
+
+  A drain that never runs (no schedule, a wrong `CRON_SECRET`) logs no `outbox_` line: watch the age of `oldest_due`. Older than the interval between two drains, it means the drain does not run or does not keep up.
 - **Replay a dead event** after fixing its handler: `UPDATE app.outbox SET status = 'pending', attempts = 0, available_at = now() WHERE id = '<id>';` Handlers are idempotent, so a replay is safe. An event more than 7 days old is no longer put off (`PUT_OFF_LIMIT`, counted from when it happened), so a replayed one that a handler puts off uses an attempt each round and can be `dead` again soon: with the default 10 attempts after 185 minutes where the outbox is drained every minute (`local`), and after nine days with the daily drain as shipped.
 - **Order.** A drain takes a slow event only when no other is due (below). Within each of the two kinds, it claims the events no worker has tried yet before the retries, each in the order it fell due (decided by the owner on 2026-12-16; `outbox_claim_order_idx`, migration `20261216000300`). No retry, not even one of an event that keeps killing its worker, holds back a first attempt of its kind. Among the retries the due time decides: such an event still holds back the retries due after it, one drain per attempt, until it is dead. Under a backlog of first attempts, retries wait until no first attempt is due: a drain that keeps running out of its 60 s budget (`outbox_drain_incomplete`) can leave retries waiting until the backlog clears.
 - **Which events wait for which.** An event is **slow** when a handler of its type waits for someone else's server or works for seconds ([architecture.md](architecture.md#domain-events-and-the-outbox)).
@@ -276,6 +287,7 @@ The root `vercel.json` holds the schedules, and a test fails if it drifts from t
 
   With `OUTBOX_MAX_ATTEMPTS`'s default of 10, the last attempt comes 3 h 3 min 30 s after the first when the drain runs as often as events fall due, so an outage shorter than that dead-letters nothing. The schedule sets the earliest time of each retry: at the shipped daily cadence, an event is retried once a day, at each run (the cadence is DEC-001's). The base and the cap are constants (`RETRY_BASE_SECONDS`, `RETRY_CAP_SECONDS` in `apps/api/app/kernel/application/outbox.py`), not settings.
 - **Put off.** A handler can say that it is not yet an event's time (`PutOffError`): it did not try, so no attempt is counted. The row stays `pending` with the attempts it had, `available_at` is the moment the handler named (at least a second and at most a day away), and `last_error` reads `put off by: <handler>`. No line is logged; a drain counts such rounds as `put_off`, in the job's answer too. An event older than 7 days (`occurred_at`) is no longer put off: each round then counts as a failed attempt (`outbox_handler_retry`), so it ends `dead`. A round costs three short transactions, 11 to 20 ms (`local`), for each event each time it comes due. Events that are put off for less than one lap through all of them are due again before the lap ends, and take the time of a drain or a pass from retries and other due work: in a 6 s drain, 400 events put off by 1 s took 542 rounds and a slow retry an hour overdue got no turn; put off by 60 s, it was handled within 5.2 s (`local`, 2026-12-22).
+- **A type the release does not know.** After a rollback, events that the newer release recorded stay `pending` with the attempts they had, `last_error` reads `no code of this release declares the event type`, and each round logs `outbox_event_type_unknown`. A round is due again after an hour and comes ahead of newer events: thousands of them take the 60 s of a daily drain (a round costs 11 to 20 ms, above), so drop them if the rollback is to stay. Deploying the release that knows them delivers them at the first drain after the hour each waits. To drop them instead: `DELETE FROM app.outbox WHERE status = 'pending' AND event_type = '<type>';`. After 7 days (`occurred_at`) each round counts as a failed attempt, so they end `dead`, and are replayed as any other once a release knows their type.
 - **Retention:** processed events are deleted after `OUTBOX_RETENTION_DAYS`. Dead events are kept until you replay or delete them.
 - **Leases:** `OUTBOX_LEASE_SECONDS` (default 900) must stay longer than the longest a function may run. Vercel's default is 300 s and the generally available maximum is 800 s on Pro and Enterprise (Hobby: 300 s); durations up to 1800 s are in beta and set per function in `vercel.json` ([Vercel: maximum duration](https://vercel.com/docs/functions/configuring-functions/duration), updated 2026-08-24). The root `vercel.json` sets none, so 900 s outlasts every function it configures. If you raise a function's `maxDuration` past the lease, raise the lease too, or a slow handler can lose its lease and run twice at once. `apps/api/tests/unit/test_vercel_config.py` holds both leases (the outbox's and the job guard's) against `vercel.json`: a `maxDuration` of 900 s or more on the API function fails it, and so does one under twice the jobs' 60 s time budget.
 
@@ -430,6 +442,7 @@ Loggers: `app.access` and `app.errors` are the request middleware's; every other
 | `csp_reports_suppressed` | WARNING | `kernel.http.csp_reports` | `csp_suppressed`, `csp_window_seconds` | The first report request of a minute after reports were left out (the line limit, the once-a-minute rule, or past 100 in one request): how many. |
 | `outbox_handler_failed` | ERROR, `exc_type` | `kernel.application.outbox` | `event_id`, `event_type`, `handler`, `attempt`, `duration_ms` | An outbox handler raised; the event is retried with backoff (never the payload). |
 | `outbox_handler_retry` | WARNING | `kernel.application.outbox` | `event_id`, `event_type`, `handler`, `attempt`, `duration_ms` | An outbox handler said that another system did not do its part (`RetryLaterError`: a provider or a customer's server is down); the event is retried with the same backoff. Error monitoring does not report it. |
+| `outbox_event_type_unknown` | WARNING | `kernel.application.outbox` | `event_id`, `event_type` | An event of a type that no code of this release declares was kept, not processed ([Outbox](#outbox)): a newer release was rolled back, or the class of a type was removed while events of it waited. |
 | `outbox_event_dead` | ERROR | `kernel.application.outbox` | `event_id`, `attempts`, `event_type` and `handlers` when known | An event failed its last attempt (`OUTBOX_MAX_ATTEMPTS`) and is dead-lettered. |
 | `outbox_events_exhausted` | ERROR | `kernel.application.outbox` | `events`, `max_attempts` | A drain dead-lettered events that already used every attempt. |
 | `outbox_lease_expired` | WARNING | `kernel.application.outbox` | `event_id`, `attempt` | A claimed event's lease ran out (its worker stopped); it counts as a failed attempt. |
@@ -485,6 +498,7 @@ Loggers: `app.access` and `app.errors` are the request middleware's; every other
 | `llm_call_failed` | WARNING | `modules.llm.adapters` | `provider`, `action`, `http_status` (when answered), `error_type`, `provider_request_id` (when sent) | A call to the model or an embedding failed. Never the provider's message, which can quote what was sent. | <!-- pack:llm -->
 | `llm_parameter_dropped` | WARNING | `modules.llm.adapters` | `provider`, `model`, `parameter` | A model or server refused a parameter or field, and the request was sent again without it. A model that always does is worth changing. | <!-- pack:llm -->
 | `llm_stream_dropped` | WARNING | `modules.llm.service` | `provider`, `model` | A feature let a stream of an answer go without reading it to its end or closing it: its tokens were not counted. Fix the caller. | <!-- pack:llm -->
+| `llm_object_cut` | WARNING | `modules.llm.service` | `provider`, `model` | An answer asked for as an object was cut at its token limit and did not fit, so it was not asked for again: allow a longer answer (the request's `max_output_tokens`, `LLM_MAX_OUTPUT_TOKENS`) or ask for less. | <!-- pack:llm -->
 | `llm_budget_exhausted` | WARNING | `modules.llm.service` | `scope` (`user` or `global`), `resets_at` | The first call of a day refused by a budget, once per scope and instance. `global` means everyone's calls are refused until then. | <!-- pack:llm -->
 | `llm_usage_not_recorded` | WARNING | `modules.llm.service` | `error_type`, `provider`, `tokens` | A call ran and its count could not be written (the database failed): the budgets and the user's page miss it. | <!-- pack:llm -->
 | `llm_embedding_unusable` | WARNING | `modules.llm.service` | `model`, `dimensions` | An embedding model answered with a vector that has no direction, or with more than 1,024 numbers: choose another model. | <!-- pack:llm -->
@@ -551,7 +565,7 @@ Vulnerability reports from outside the team follow [SECURITY.md](../SECURITY.md)
 - per-table row counts and content checksums;
 - row-level-security flags;
 - object owners, privileges (column grants included), and policies in the `app` schema;
-- the attributes and memberships of the `app_api`, `app_worker`, `app_login` and `app_membership_lock` roles;
+- the attributes and memberships of the roles the migrations create (`app_api`, `app_worker`, `app_login`, `app_membership_lock` among them);
 - the migration ledger.
 
 The drill proves that the dump format and this restore procedure work for this schema on a local server that you control as a superuser. It does not prove:

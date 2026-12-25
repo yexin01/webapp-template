@@ -57,7 +57,7 @@ function checkPrerendered() {
 }
 
 console.log("build:check: a scan-only build with placeholder Clerk keys and no telemetry; it is not deployable.");
-run("pnpm --filter web build", "pnpm", ["--filter", "web", "build"], buildEnv);
+run("pnpm --filter web build", "pnpm", ["--filter", "web", "--fail-if-no-match", "build"], buildEnv);
 checkPrerendered();
 run("bundle scan self-test", process.execPath, ["scripts/check-bundle-secrets.mjs", "--self-test"], scanEnv);
 run("bundle scan", process.execPath, ["scripts/check-bundle-secrets.mjs"], scanEnv);

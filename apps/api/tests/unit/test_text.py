@@ -4,11 +4,21 @@ and nothing that a script or an emoji needs."""
 from __future__ import annotations
 
 import random
-import time
+from functools import partial
 
 import pytest
 
-from app.kernel.text import one_line, visible
+from app.kernel.text import one_line, shows_something, visible
+from tests.cpu_budget import within
+
+
+def flag(subdivision: str) -> str:
+    """The flag of a part of a country: a black flag, its code in tag characters, and the tag that ends them."""
+    return "\U0001f3f4" + "".join(chr(0xE0000 + ord(letter)) for letter in subdivision) + "\U000e007f"
+
+
+# The only three that Unicode recommends for general interchange (UTS 51), and so the only ones that are emoji.
+FLAGS = [flag("gbeng"), flag("gbsct"), flag("gbwls")]
 
 # The first and the last character of each range that is removed, so that an edge cannot move unnoticed.
 REMOVED = [
@@ -65,6 +75,8 @@ def test_every_line_end_becomes_a_newline_so_that_no_words_are_joined(end: str) 
         "\u0915\u094d\u200d\u0937",  # Devanagari with a joiner
         "\u1820\u180b\u182d\u180e\u1820",  # Mongolian with a selector and its vowel separator
         "\u05e9\u05dc\u05d5\u05dd C++\u200e \u05e2\u05d5\u05dc\u05dd",  # Hebrew, a mark after ASCII
+        "".join(FLAGS),  # England, Scotland, Wales
+        f"Cup final {FLAGS[0]}\u200d and {FLAGS[1]}{FLAGS[2]}!",
     ],
 )
 def test_what_scripts_and_emoji_need_stays(needed: str) -> None:
@@ -76,6 +88,34 @@ def test_a_selector_stays_only_where_it_can_select_a_form(selector: str) -> None
     assert visible(f"\u2764{selector}") == f"\u2764{selector}"
     assert visible(f"{selector}a") == "a"
     assert visible(f"wo{selector}rd,{selector} {selector}\u2764") == "word, \u2764"
+
+
+@pytest.mark.parametrize(
+    ("hidden", "shown"),
+    [
+        (flag("send the keys"), "\U0001f3f4"),  # a message behind a black flag
+        (flag("usca"), "\U0001f3f4"),  # a code that no emoji has
+        (FLAGS[0][:-1], "\U0001f3f4"),  # a flag without its end
+        (FLAGS[0][1:], ""),  # and one without its flag
+        (FLAGS[0] + FLAGS[0][1:], FLAGS[0]),
+        ("\U0001f3f4\ufe0f" + FLAGS[0][1:], "\U0001f3f4\ufe0f"),
+        ("a\U000e007f", "a"),
+    ],
+)
+def test_tags_that_are_not_one_of_the_three_flags_are_removed(hidden: str, shown: str) -> None:
+    assert visible(hidden) == shown
+
+
+@pytest.mark.parametrize("cut", range(2, 8))
+def test_a_line_cut_inside_a_flag_leaves_none_of_its_tags(cut: int) -> None:
+    assert one_line(f"{FLAGS[0]} and more", cut) == "\U0001f3f4…"
+
+
+@pytest.mark.parametrize("space", points([0x20, 0x09, 0x0A, 0xA0, 0x1680, 0x2003, 0x202F, 0x205F, 0x3000]))
+def test_a_selector_after_a_space_of_any_kind_selects_nothing(space: str) -> None:
+    """A space that is not ASCII is one all the same: ``one_line`` writes it as a plain space, and what stood behind it
+    would then stand behind that."""
+    assert visible(f"wo{space}\ufe0frd") == f"wo{space}rd"
 
 
 def test_data_spelled_out_in_selectors_does_not_pass() -> None:
@@ -102,6 +142,7 @@ def test_cleaning_twice_changes_nothing_more() -> None:
     """What the first pass takes out never brings together something that a second one would take out."""
     chance = random.Random(20261222)
     letters = [chr(code) for code in [*REMOVED, *SELECTORS, *JOINERS, 0x0D, 0x0A, 0x61, 0x31, 0x2764, 0x0645]]
+    letters += [*FLAGS, FLAGS[0][:1], FLAGS[0][1:4], FLAGS[0][4:]]  # and flags, whole and in pieces
     for _ in range(2_000):
         once = visible("".join(chance.choices(letters, k=12)))
         assert visible(once) == once, ascii(once)
@@ -110,9 +151,57 @@ def test_cleaning_twice_changes_nothing_more() -> None:
 def test_a_long_text_takes_time_in_proportion_to_its_length() -> None:
     """A page or a file is up to millions of characters, all of one kind if its author wants: no run is read twice."""
     for text in ("\ufe0f" * 1_000_000, "\u200d" * 1_000_000, "\u2764\ufe0f" * 500_000, "\r" * 1_000_000):
-        started = time.monotonic()
-        visible(text)
-        assert time.monotonic() - started < 5
+        within(5, partial(visible, text))
+
+
+UNSEEN = [
+    "",
+    "\u200d",
+    "\u200e\u200f",
+    "\u0301",
+    "\ufe0f",
+    "\u2800",
+    " \u00a0\u2003 ",
+    "\u200d \u0301 \u2800",
+    "\u3164",
+    "\U000e0061",
+]
+SEEN = ["a", "\u00e9", "e\u0301", "\u0645\u200d", "\u2764\ufe0f", "\u2026", "-", "\u2801", "\u4e2d", "\U0001f3f4"]
+
+
+@pytest.mark.parametrize("unseen", UNSEEN, ids=ascii)
+def test_a_line_of_which_nothing_can_be_seen_is_empty(unseen: str) -> None:
+    """A joiner, a mark with no letter under it, the blank pattern of braille: a name made of them is one that nobody
+    can see or click. It is "", so that whoever writes ``one_line(name, limit) or "File"`` gets the other name."""
+    assert not shows_something(unseen)
+    assert one_line(unseen, 80) == ""
+
+
+@pytest.mark.parametrize("seen", SEEN, ids=ascii)
+def test_a_line_of_which_something_can_be_seen_stays(seen: str) -> None:
+    assert shows_something(seen)
+    assert one_line(seen, 80) == seen
+
+
+def test_whether_something_shows_is_decided_at_the_first_character_that_does() -> None:
+    """A page's text is asked too: the answer does not take reading all of it."""
+    text = "a" + "\u200d" * 2_000_000
+    # A thousand answers: reading the text once takes longer than that.
+    assert all(within(5, lambda: [shows_something(text) for _ in range(1_000)]))
+
+
+def test_a_line_cleaned_twice_changes_nothing_more() -> None:
+    """What is stored is what was shown: a name read back from the database and cleaned again is the same name."""
+    chance = random.Random(20261225)
+    spaces = [0x20, 0xA0, 0x2003, 0x3000, 0x09, 0x0A, 0x0D]
+    letters = [
+        chr(code) for code in [*REMOVED, *SELECTORS, *JOINERS, *spaces, 0x61, 0x31, 0x2764, 0x0645, 0x0301, 0x2800]
+    ]
+    letters += [*FLAGS, FLAGS[0][:1], FLAGS[0][1:4], FLAGS[0][4:]]
+    for _ in range(4_000):
+        once = one_line("".join(chance.choices(letters, k=14)), 9)
+        assert one_line(once, 9) == once, ascii(once)
+        assert once == "" or shows_something(once), ascii(once)
 
 
 def test_one_line_is_visible_text_with_single_spaces() -> None:

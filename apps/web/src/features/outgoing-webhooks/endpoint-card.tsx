@@ -56,7 +56,7 @@ export function EndpointCard({
   const [filled, setFilled] = useState(0);
   const [showingDeliveries, setShowingDeliveries] = useState(false);
   const [sent, setSent] = useState(0);
-  const [secret, setSecret] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ secret: string; version: number } | null>(null);
   const [failure, setFailure] = useState<unknown>(undefined);
   const act = useAction((run: () => Promise<void>) => run());
   const focusAfterRender = useFocusAfterRender();
@@ -66,12 +66,15 @@ export function EndpointCard({
   // How many times the page was left or hidden: an answer asked for before one of them is not shown after it.
   const left = useRef(0);
 
+  // Somebody else's rotation, learned of by reading the list again, ends what is on screen: it is the old secret.
+  const secret = shown && shown.version >= endpoint.secret_version ? shown.secret : null;
+
   // The secret is shown only while the page is: a tab that is hidden may stay open for days, a page kept for the back
   // button (bfcache) keeps its state, and so does one that React hides without unmounting.
   useEffect(() => {
     const hide = () => {
       left.current += 1;
-      setSecret(null);
+      setShown(null);
     };
     const hideWithTab = () => {
       if (document.visibilityState === "hidden") hide();
@@ -139,11 +142,11 @@ export function EndpointCard({
 
   const toggleSecret = () =>
     secret !== null
-      ? setSecret(null)
+      ? setShown(null)
       : void run(async () => {
           const asked = left.current;
           const answer = await api.openWebhookSecret(orgId, endpoint.id);
-          if (asked === left.current) setSecret(answer.secret);
+          if (asked === left.current) setShown(answer);
         });
 
   const rotate = () => {
@@ -156,7 +159,7 @@ export function EndpointCard({
     if (!window.confirm(question)) return;
     void run(async () => {
       const rotated = await api.startWebhookSecretRotation(orgId, endpoint.id, endpoint.secret_version);
-      setSecret(null); // the one on screen was the old one
+      setShown(null); // the one on screen was the old one
       onChange(rotated);
       announce(`Rotated the secret of ${rotated.url}. Show the new one and give it to your receiver.`);
     });

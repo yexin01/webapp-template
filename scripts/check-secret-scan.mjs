@@ -235,6 +235,30 @@ const FORMATS = [
     make: (r) => token(`sbp_${r.chars(HEX, 40)}`),
   },
   {
+    id: "tvly-key",
+    label: "API key with the tvly- prefix",
+    env: "TVLY_API_KEY",
+    rule: "template-tvly-api-key",
+    floor: 3.5,
+    make: (r) => token(`tvly-${r.chars(BASE62, 32)}`),
+  },
+  {
+    id: "tvly-dev-key",
+    label: "API key with the tvly-dev- prefix",
+    env: "TVLY_API_KEY",
+    rule: "template-tvly-api-key",
+    floor: 3.5,
+    make: (r) => token(`tvly-dev-${r.chars(BASE62, 32)}`),
+  },
+  {
+    id: "fc-key",
+    label: "API key with the fc- prefix (32 hex)",
+    env: "FC_API_KEY",
+    rule: "template-fc-api-key",
+    floor: 3.0,
+    make: (r) => token(`fc-${r.chars(HEX, 32)}`),
+  },
+  {
     // A default rule covers it: the control that shows the scan itself works.
     id: "stripe-sk-live",
     label: "Stripe secret key (sk_live_), a default rule",
@@ -413,6 +437,20 @@ const FORMATS = [
       const hex = r.chars(HEX, 41);
       return { value: `sbp_${hex}`, secret: `sbp_${hex.slice(0, 40)}` };
     },
+  },
+  {
+    id: "tvly-23",
+    label: "tvly- and 23 characters, one under the rule's 24",
+    env: "SEARCH_LABEL",
+    near: "template-tvly-api-key",
+    make: (r) => token(`tvly-${r.chars(BASE62, 23)}`),
+  },
+  {
+    id: "fc-31",
+    label: "fc- and 31 hex digits, one under the rule's 32",
+    env: "CRAWL_LABEL",
+    near: "template-fc-api-key",
+    make: (r) => token(`fc-${r.chars(HEX, 31)}`),
   },
   {
     // Code that checks a key's type may name this constant, and the generic rule flags it by its entropy.

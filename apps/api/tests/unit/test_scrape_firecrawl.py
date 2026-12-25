@@ -334,6 +334,16 @@ def test_a_site_firecrawl_answers_from_data_brokers_is_never_handed_over(url: st
         read((200, scraped(url=url)))  # nor is a page that ended up there answered
 
 
+@pytest.mark.parametrize("url", ["https://www.linkedin.com/in/someone", "https://x.com/someone"])
+def test_a_data_broker_address_is_refused_as_an_address_before_a_read_is_counted(url: str) -> None:
+    """The service counts a read against the caller's and everyone's limits after ``check_url``: an address that is
+    never read uses none of them."""
+    with firecrawl() as (reader, stub, _slept), pytest.raises(InvalidRequestError, match="does not read"):
+        reader.check_url(url)
+
+    assert stub.requests == []
+
+
 @pytest.mark.parametrize("url", ["http://notx.com/page", "http://x.com.other.test/page"])
 def test_a_host_that_only_looks_like_one_of_those_is_read(url: str) -> None:
     assert read(url=url)[1].requests
@@ -513,6 +523,8 @@ def test_no_connection_is_tried_again_twice() -> None:
     ("answer", "credits"),
     [
         ((200, {"success": True, "data": {"remainingCredits": 1000, "planCredits": 500000}}), 1000),
+        ((200, {"success": True, "data": {"remainingCredits": 999.5}}), 999),  # its schema says "number"
+        ((200, '{"success": true, "data": {"remainingCredits": NaN}}'), None),
         ((200, {"success": True, "data": {}}), None),
         ((200, "not json"), None),
     ],

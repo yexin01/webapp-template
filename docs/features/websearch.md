@@ -47,7 +47,7 @@ Content-Type: application/json
 {"query": "passkeys", "count": 2, "exclude_domains": ["example.net"]}
 ```
 
-`query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
+`query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space, and at least one of them can be seen. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
 
 A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here. Tavily is also asked to leave out pages that have no date, continuously updated ones (prices, weather) among them; with the other providers a result can still come without one (the mock ignores `freshness`). Brave takes at most 75 words and 600 characters, so it is sent the first 75 of a longer query, and in the room that is left your domains as its search operators (`site:`, `OR`, `NOT`): the wanted ones all together or not at all, the unwanted ones as many as fit. Before an operator, a `NOT` or `OR` at the end of your words and a quotation mark you never close are left out, so that the operator is read as one.
 
@@ -148,6 +148,7 @@ files:
   apps/api/app/modules/websearch/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
   apps/api/tests/stub_server.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
@@ -170,9 +171,9 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/websearch/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `websearch_mode` (`mock`, `sandbox`, `live`, `disabled`), `websearch_provider`, `websearch_api_key: SecretStr \| None`, the timeout and the three bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key in `sandbox` or `live`. Refuse a key that is not printable ASCII without spaces: it goes into a header, and the error would quote it |
+| `modules/websearch/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `websearch_mode` (`mock`, `sandbox`, `live`, `disabled`), `websearch_provider`, `websearch_api_key: SecretStr \| None`, the timeout and the four bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key in `sandbox` or `live`. Refuse a key that is not printable ASCII without spaces: it goes into a header, and the error would quote it |
 | `modules/websearch/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `engine = TavilySearch(api_key=key, timeout_seconds=10.0)` (or `BraveSearch`, `ExaSearch`, `MockSearch()`, `None` for `disabled`), then `WebSearchService(engine, limiter, searches_per_user_per_minute=10, searches_per_user_per_day=200, searches_global_per_day=1000, max_concurrent_searches=4)`. Call `engine.close()` at shutdown (`MockSearch` and `None` have none) |
-| `modules/websearch/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and `await OwnThreads(4).run(lambda: service.search(ctx, WebSearch(query=body.query, count=body.count)))`. `WebSearch`, of `domain.py`, checks and normalizes what it is given |
+| `modules/websearch/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and, with `threads = OwnThreads(4)` made once when the router is built (one per request would bound nothing), `await threads.run(lambda: service.search(ctx, WebSearch(query=body.query, count=body.count)))`. `WebSearch`, of `domain.py`, checks and normalizes what it is given |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
 | `tests/architecture/test_http_clients.py`, with an empty `tests/architecture/__init__.py` (optional; without that file: `No module named 'app'`) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else. Put your source folders and your files in the lists at its top; `modules/websearch/adapters/http.py` builds one |
@@ -222,7 +223,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 
 | Case | What happens | Test |
 |---|---|---|
-| A query of spaces or control characters | Refused; nothing counts | `unit/test_websearch_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused` |
+| A query of spaces or control characters, or of which nothing can be seen (a lone joiner or accent) | Refused; nothing counts | `unit/test_websearch_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused`, `test_one_of_which_nothing_can_be_seen_is_empty_and_refused` |
 | A query too long only before it is normalized | Counted after normalization | `test_its_length_is_counted_after_normalization` |
 | Markup, entities, scripts and comments in a title or snippet | Plain text | `test_markup_is_removed_and_entities_are_read`, `test_scripts_styles_and_comments_go_and_what_never_ends_is_text` |
 | Invisible or reordering characters, written plainly or as entities | Removed from text (a single joiner or direction mark stays, for the scripts that need it); escaped in an address | `test_nothing_invisible_is_left_in_a_result_and_in_an_address_it_is_escaped`, `test_a_run_of_joiners_is_one_however_it_is_written` |
@@ -232,14 +233,14 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | No address, or a `javascript:`, `data:` or credential-bearing one | The result is dropped; the page links only `http(s)` | `test_anything_else_is_dropped`; panel: "makes no link of the address" |
 | An address written another way (capitals, a default port, `..`, a space) | Kept in the one ASCII form of `app/kernel/web_address.py`; a name in another script shows as `xn--` | `test_an_http_address_with_a_host_is_kept_in_its_one_form`, `test_a_space_in_a_path_or_a_query_is_escaped` |
 | The same page twice, with tracking parameters or a fragment | Shown once | `test_duplicates_are_found_without_fragment_and_tracking_parameters` |
-| No title | The site's name | `test_a_page_without_a_title_is_named_after_its_site` |
+| No title, or one of which nothing can be seen (only joiners, marks or blanks) | The site's name; such a snippet is empty | `test_a_page_without_a_title_is_named_after_its_site`, `test_text_of_which_nothing_can_be_seen_is_empty` |
 | Dates in each provider's form, and nonsense | Read as UTC, or no date | `test_the_providers_forms_are_read_as_utc`, `test_no_date_a_provider_sends_raises` |
 | A host spelled another way (capitals, a final dot, another script) | The filters and duplicates see the name a browser opens | `TestOneSpellingOfAHost`, `TestHostsAsABrowserReadsThem` |
 | A query of more than 75 words, which Brave does not take | Its first 75 are searched | `unit/test_websearch_adapters.py`: `test_it_sends_the_first_75_words` |
 | A Brave plan that does not cover the call (`400 OPTION_NOT_IN_PLAN`) | `503 NOT_CONFIGURED`, logged for the operator, not blamed on the query | `TestBrave`: `test_what_each_answer_means` |
 | A domain filter the provider lacks | Brave is asked with its `site:` operators, and what it returns is filtered here all the same; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here`, `test_the_domains_are_asked_for_in_braves_operators_too`, `test_the_words_come_first_and_the_domains_as_far_as_q_has_room`, `test_the_users_words_do_not_take_the_operators_as_theirs`, `test_no_word_of_the_user_widens_what_the_caller_restricted` |
 | Nothing found | An empty list, and the page says so | `test_nothing_in_gives_nothing_out`, `test_a_search_that_found_nothing_is_empty`; panel: "says so when nothing was found" |
-| A `200` that is not a search's answer, such as an error | `503 DEPENDENCY_UNAVAILABLE`, never "nothing found" | `test_an_answer_of_another_shape_is_an_outage`, `test_an_answer_that_is_not_a_search_is_an_outage` |
+| A `200` that is not a search's answer, such as an error, or a list none of whose items has an address | `503 DEPENDENCY_UNAVAILABLE`, never "nothing found" | `test_an_answer_of_another_shape_is_an_outage`, `test_an_answer_that_is_not_a_search_is_an_outage`, `test_a_list_whose_items_have_no_address_is_an_outage` |
 | The provider's plan is used up | `429 BUDGET_EXCEEDED`, not an outage | `TestTavily`, `TestBrave`, `TestExa` |
 | One person searching all day | They stop at their own number for the day, and the others go on | `integration/test_websearch_routes.py`: `test_a_persons_day_is_their_own_and_comes_back_with_the_next_one` |
 | Everyone's searches of the day used up | `429 BUDGET_EXCEEDED`, and one warning in the log | `integration/test_websearch_routes.py`: `test_everyones_used_up_day_is_said_in_the_log_once_a_day` |
@@ -261,7 +262,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 
 ## Limits and cost
 
-Each search is one call to the provider, and a retry after a failure may be charged too. The defaults allow one user 10 a minute, everyone 1,000 a day, and 4 at once per API instance; past them a caller gets `429`. The day's count is a window of the clock in PostgreSQL, so it holds across instances. Set a spending limit at the provider too: the application's limits bound its own calls only.
+Each search is one call to the provider, and a retry after a failure may be charged too. The defaults allow one user 10 a minute and 200 a day, everyone 1,000 a day, and 4 at once per API instance; past them a caller gets `429`. The day's count is a window of the clock in PostgreSQL, so it holds across instances. Set a spending limit at the provider too: the application's limits bound its own calls only.
 
 ### What the providers' terms say about keeping results
 
@@ -278,7 +279,7 @@ The assistant is such code: it keeps what its tools returned in the conversation
 
 ## What it does not do
 
-It does not open or read the pages it finds. It searches web pages only (no images or news), returns one list without further pages, keeps no history and no cache, writes no answer from the results, and the page offers no freshness or domain filters.
+It does not open or read the pages it finds. It searches web pages only (no images or news), returns one list without further pages, keeps no history and no cache, writes no answer from the results, and the page offers no freshness or domain filters. It sends no country, language or adult-content setting, so each provider's default applies: Brave searches as for the US in English, filters adult content moderately and corrects the query's spelling; Tavily and Exa filter no adult content.
 
 ## Evidence
 

@@ -116,3 +116,19 @@ regex = '''\b(sbp_[0-9a-fA-F]{40})\b'''
 secretGroup = 1
 entropy = 3.0
 keywords = ["sbp_"]
+
+[[rules]]
+id = "template-tvly-api-key"
+description = "Provider API key with the tvly- prefix (and tvly-dev- and the like), which the default rules do not know"
+regex = '''\b(tvly-(?:[a-z]+-)?[A-Za-z0-9]{24,})\b'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["tvly-"]
+
+[[rules]]
+id = "template-fc-api-key"
+description = "Provider API key with the fc- prefix and 32 hex digits, which the default rules do not know"
+regex = '''\b(fc-[0-9a-f]{32})\b'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["fc-"]

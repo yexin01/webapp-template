@@ -11,6 +11,7 @@ that reads it, never an order, and what the model may do is limited where it is 
 from __future__ import annotations
 
 import re
+import unicodedata
 
 # C0 controls but tab and newline, DEL, C1 controls; the soft hyphen (U+00AD); U+200B and U+2060 to U+2064 (zero-width
 # space, word joiner, invisible operators) and U+FEFF; the bidi embeddings and overrides (U+202A to U+202E) and
@@ -58,7 +59,16 @@ _BLANK: dict[int, None] = dict.fromkeys(
         *range(0xE01F0, 0xE1000),
     ]
 )
-_REMOVED = HIDING | _BLANK
+# The tag characters spell out ASCII that shows nothing: a whole message can travel behind one letter. Emoji has one use
+# for them, after a black flag, and of those flags three are recommended (UTS 51): England, Scotland and Wales. These
+# stay, whole; every other tag goes. So the tags are not left to ``str.translate``.
+_REMOVED = {code: None for code in HIDING | _BLANK if not 0xE0000 <= code <= 0xE007F}
+_TAGS = re.compile(
+    "(\U0001f3f4\U000e0067\U000e0062"  # a black flag, then the tags "gb"
+    "(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074|\U000e0077\U000e006c\U000e0073)"  # eng, sct, wls
+    "\U000e007f)"  # and the tag that ends them
+    "|[\U000e0000-\U000e007f]+"
+)
 
 # What ends a line besides a newline, controls among them: taken out, it would join two words.
 _LINE_END = re.compile("\r\n|[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
@@ -68,24 +78,49 @@ _LINE_END = re.compile("\r\n|[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 # means nothing and can spell out hidden data, a byte or so in each.
 _SELECTORS = "\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef"
 _JOINERS = "\u061c\u180e\u200c-\u200f"
-# A selector that selects nothing: at the start, after another one or a joiner, or after an ASCII character, but for
-# those a keycap emoji starts with (0 to 9, # and *).
-_IDLE_SELECTORS = re.compile(rf"(?<![^\x00-\x22\x24-\x29\x2b-\x2f\x3a-\x7f{_SELECTORS}{_JOINERS}])[{_SELECTORS}]+")
+# A selector that selects nothing: at the start, after another one or a joiner, after a space of any kind, or after an
+# ASCII character, but for those a keycap emoji starts with (0 to 9, # and *).
+_IDLE_SELECTORS = re.compile(rf"(?<![^\x00-\x22\x24-\x29\x2b-\x2f\x3a-\x7f\s{_SELECTORS}{_JOINERS}])[{_SELECTORS}]+")
 _MORE_JOINERS = re.compile(rf"(?<=[{_JOINERS}])[{_JOINERS}]+")
 
 
 def visible(text: str) -> str:
     """``text`` without the characters that hide or reorder text, its lines ended by ``\\n`` alone.
 
-    What emoji and scripts need of them stays, one at a time. Nothing else changes: not the whitespace, not the
-    spelling. A text made only of such characters becomes empty.
+    What emoji and scripts need of them stays: a selector or a joiner, one at a time, and the tags of three flags.
+    Nothing else changes: not the whitespace, not the spelling. A text made only of such characters becomes empty.
     """
-    text = _LINE_END.sub("\n", text).translate(_REMOVED)
+    text = _without_stray_tags(_LINE_END.sub("\n", text).translate(_REMOVED))
     return _MORE_JOINERS.sub("", _IDLE_SELECTORS.sub("", text))
 
 
 def one_line(text: str, limit: int) -> str:
     """``visible(text)`` on one line, for a title, a name or an extract: each run of whitespace is one space, and what
-    is longer than ``limit`` characters is cut there and ends in an ellipsis."""
+    is longer than ``limit`` characters is cut there and ends in an ellipsis. A line of which nothing can be seen
+    (``shows_something``) is "": a name nobody can read or click is no name, and ``one_line(name, limit) or "File"``
+    then gives the other one."""
     line = " ".join(visible(text).split())
-    return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
+    if not shows_something(line):
+        return ""
+    # A cut inside a flag leaves a black flag and tags that no longer make one.
+    return line if len(line) <= limit else _without_stray_tags(line[: limit - 1]).rstrip() + "…"
+
+
+def _without_stray_tags(text: str) -> str:
+    return _TAGS.sub(lambda found: found[1] or "", text)
+
+
+# The kinds of characters of which nothing is seen when they stand alone: controls, format characters (the joiners and
+# the marks of direction among them), marks that go on a letter (the selectors among them) and spaces. The braille
+# pattern without a dot is a symbol that is blank.
+_SHOWS_NOTHING = frozenset({"Cc", "Cf", "Mn", "Me", "Zs", "Zl", "Zp"})
+_BLANK_PATTERN = "\u2800"
+
+
+def shows_something(text: str) -> bool:
+    """Whether a reader sees anything of ``text``: a letter, a digit, a sign. A text of spaces, of what ``visible``
+    takes out, and of what it keeps for the letters that need it (a joiner, a selector, an accent) shows nothing."""
+    return any(
+        char != _BLANK_PATTERN and ord(char) not in _REMOVED and unicodedata.category(char) not in _SHOWS_NOTHING
+        for char in text
+    )

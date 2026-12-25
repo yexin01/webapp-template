@@ -125,8 +125,16 @@ class KnowledgeRepository(Protocol):
         ...
 
     def of_other_models(self, model: str, limit: int) -> builtins.list[UUID]:
-        """Ready documents whose vectors another model made and whose cost can be counted to somebody, the longest
-        waiting first."""
+        """Ready documents whose vectors another model made, of owners that are not marked deleted, the longest waiting
+        first."""
+        ...
+
+    def embedding_again(self) -> int:
+        """How many documents that were ready are being embedded again, of owners that are not marked deleted."""
+        ...
+
+    def embedded_within(self, hours: int) -> bool:
+        """Whether any document was completed, or given a vector, in the last ``hours``, by the database's clock."""
         ...
 
     def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:

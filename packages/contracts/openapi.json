@@ -323,11 +323,16 @@
           },
           "document": {
             "$ref": "#/components/schemas/DocumentOut"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
           "document",
-          "already_added"
+          "already_added",
+          "truncated"
         ],
         "title": "CreatedDocument",
         "type": "object"
@@ -2489,7 +2494,7 @@
             "type": "array"
           },
           "query": {
-            "description": "1 to 400 characters once control characters are removed and each run of whitespace is one space. The search provider receives it. Brave is sent the first 75 words only.",
+            "description": "1 to 400 characters once control characters are removed and each run of whitespace is one space; at least one of them must be visible. The search provider receives it. Brave is sent the first 75 words only.",
             "maxLength": 4000,
             "minLength": 1,
             "title": "Query",
