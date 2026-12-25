@@ -120,7 +120,7 @@ POST /api/v1/rag/search
 No message of an error repeats the query or the text.
 
 <!-- pack:scrape:start -->
-`POST /api/v1/rag/pages` takes `{"url": "https://..."}`, reads the page under the limits of [page reading](scrape.md), and answers as a create does. There is no `Idempotency-Key`: a repeated request reads the page again and finds the document its content is in. It refuses a page that needs JavaScript or holds no text, and `SCRAPE_MODE=disabled` answers `503`.
+`POST /api/v1/rag/pages` takes `{"url": "https://..."}`, reads the page under the limits of [page reading](scrape.md), and answers as a create does. There is no `Idempotency-Key`: a repeated request reads the page again and finds the document its content is in. It refuses a page that needs JavaScript or holds no text, and one cut before any of its text was read, and `SCRAPE_MODE=disabled` answers `503`.
 <!-- pack:scrape:end -->
 
 ### From another module
@@ -312,6 +312,7 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 | Somebody types on while an answer is written, or a search runs | The result arrives and the keyboard stays in the box | panel: "leaves the keyboard in the box" |
 | A citation by keyboard | A button named after its document opens the passage, and a link returns | panel: "makes each citation a button named after its document, which opens that passage", "opens a citation from the keyboard" |
 | A web page longer than one read keeps (100,000 characters of Markdown, `SCRAPE_MAX_BYTES` of the page) | Its first part is added; the answer says `truncated`, and the page says so | `test_a_page_longer_than_is_read_is_added_in_its_first_part_and_says_so`; panel: "says when only the first part of a long page was added" | <!-- pack:scrape -->
+| A web page cut before any of its text was reached: a large script or picture ahead of it, or a read that ran out of time | `400 INVALID_REQUEST`, saying that none of its text could be read; it is not said to hold none, or to need its scripts | `test_a_page_cut_before_any_of_its_text_is_not_said_to_hold_none` | <!-- pack:scrape -->
 | The page a web page came from is refused, or the knowledge base is full | Nothing is added; a full one reads no page | `test_a_page_that_cannot_be_added_adds_nothing`, `test_a_page_counts_against_the_limits_of_reading`, `test_a_full_knowledge_base_reads_no_page` | <!-- pack:scrape -->
 | The assistant's model asks to search | The caller's own passages only, bounded, no error repeating the query | `integration/test_rag_model_tools.py` | <!-- pack:assistant -->
 
