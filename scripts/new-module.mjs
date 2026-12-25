@@ -151,9 +151,11 @@ const POSTGRES_RESERVED = new Set([
   "variadic", "verbose", "when", "where", "window", "with",
 ]);
 
+const USAGE = "Usage: pnpm new:module <name> [--entity EntityName] [--dry-run]   e.g. pnpm new:module notes";
+
 function fail(message) {
   console.error(message);
-  console.error("Usage: pnpm new:module <name> [--entity EntityName] [--dry-run]   e.g. pnpm new:module notes");
+  console.error(USAGE);
   process.exit(2);
 }
 
@@ -163,10 +165,30 @@ const tree = (rel) => readdirSync(path.join(root, rel), { recursive: true }).fil
 const pythonNames = (source) =>
   new Set(source.replace(/("""|''')[\s\S]*?\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#.*/g, " ").match(/\b[A-Za-z_]\w*/g));
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: { entity: { type: "string" }, "dry-run": { type: "boolean", default: false } },
-});
+// A wrong command line is a usage error: never a stack trace, and never a module other than the one asked for, which
+// reading only the first of two names, or one of two entity names, would generate.
+let values;
+let positionals;
+try {
+  ({ values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      entity: { type: "string", multiple: true },
+      "dry-run": { type: "boolean", default: false },
+      help: { type: "boolean", default: false },
+    },
+  }));
+} catch (error) {
+  fail(error.message);
+}
+if (values.help) {
+  console.log(USAGE);
+  process.exit(0);
+}
+if (positionals.length > 1) {
+  fail(`one module at a time, but got ${positionals.join(" ")}: a name of several words is joined with _ (${positionals.join("_")}).`);
+}
+if (values.entity?.length > 1) fail(`--entity is given ${values.entity.length} times: give it once.`);
 const name = positionals[0];
 const dryRun = values["dry-run"];
 
@@ -184,7 +206,7 @@ if (RESERVED.has(name)) fail(`"${name}" is reserved.`);
 const pascal = (snake) => snake.split("_").map((p) => p[0].toUpperCase() + p.slice(1)).join("");
 const snake = (pascalName) => pascalName.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase();
 
-let Entity = values.entity;
+let Entity = values.entity?.[0];
 if (Entity === undefined) {
   const words = name.split("_");
   const one = singularOf(words.at(-1));
