@@ -150,6 +150,16 @@ describe("notification bell", () => {
     expect(bell()).toHaveAccessibleName("Notifications, 3 unread");
   });
 
+  // A machine's clock is set back by hand or by its time server: the next ask must not wait that long.
+  it("goes on asking once a minute when the clock is set back", async () => {
+    await show();
+    vi.setSystemTime(Date.now() - 60 * MINUTE);
+    await tab("hidden");
+    await tab("visible");
+    await pass(MINUTE);
+    expect(api.unreadNotifications).toHaveBeenCalledTimes(2);
+  });
+
   it("never shows one user another's count", async () => {
     api.unreadNotifications.mockReturnValue(new Promise(() => undefined));
     act(() => publishUnread("user_1", { unread: 7, more_unread: false }));

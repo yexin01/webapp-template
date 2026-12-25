@@ -324,6 +324,7 @@ What to put in place elsewhere:
 | A kind the deployment no longer declares | Its notifications are still listed; it has no switch | `test_a_kind_this_deployment_does_not_know_is_still_listed_and_has_no_switch` |
 | Two tabs | Each asks for itself, only while visible; a tab seen again after a minute asks at once | "asks nothing while its tab is hidden, and at once when it is seen again after a minute" |
 | The bell's ask is answered after a newer count, such as that of "Mark all as read" | The late answer is dropped: the badge does not come back | "drops an answer that a newer count overtook" |
+| The machine's clock is set back | The bell still asks once a minute | "goes on asking once a minute when the clock is set back" |
 | Something read elsewhere while the list is open | Among the newest page (20), it stops showing as unread; older rows of the list do when nothing is unread, or at the next load of the page | "stops showing as unread what was read elsewhere, when the count falls" |
 | A mark is answered while the list is being read | What arrived still comes in | "shows what the bell announced when … is answered before the list is read" |
 | That read fails | It is tried again at the bell's next answer | "reads again at the bell's next answer when a read failed" |

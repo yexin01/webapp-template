@@ -55,7 +55,8 @@ function Bell({ user }: { user: string }) {
           void ask(read.signal);
           schedule();
         },
-        Math.max(0, asked + ASK_EVERY_MS - Date.now()),
+        // Never more than a minute: a clock that was set back must not put the next ask off by as much.
+        Math.min(ASK_EVERY_MS, Math.max(0, asked + ASK_EVERY_MS - Date.now())),
       );
     };
     schedule();
