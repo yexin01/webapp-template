@@ -6,6 +6,8 @@ import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 
 import { ApiKeysPanel } from "./api-keys-panel";
+import { KeyForm } from "./key-form";
+import { NewKey } from "./new-key";
 
 const api = vi.hoisted(() => ({
   listApiKeys: vi.fn(),
@@ -96,6 +98,7 @@ describe("API keys panel", () => {
     expect(item).toHaveTextContent("Last used never");
     expect(item).toHaveTextContent(new Date("2026-12-30T12:00:00Z").toLocaleDateString());
     expect(screen.queryByText("Expired")).not.toBeInTheDocument();
+    expect(item).not.toHaveTextContent("yours"); // whose key it is goes without saying in one's own workspace
   });
 
   it("links the reference of what a key can call", async () => {
@@ -117,7 +120,12 @@ describe("API keys panel", () => {
     expect(screen.getByRole("heading", { name: "Keys of this organization" })).toBeInTheDocument();
     const [item] = screen.getAllByRole("listitem");
     expect(item).toHaveTextContent("Organization, a member's");
-    expect(item).toHaveTextContent("Expired");
+    const on = (value: string) => new Date(value).toLocaleDateString();
+    expect(within(item!).getByText("Expired", { selector: "span" })).toBeInTheDocument();
+    expect(item).toHaveTextContent(
+      `Created ${on("2026-10-01T12:00:00Z")}. Last used ${on("2026-10-02T12:00:00Z")}. ` +
+        `Expired ${on("2026-12-30T12:00:00Z")}.`,
+    );
     expect(api.listApiKeys).toHaveBeenCalledWith("org_1", null, expect.anything());
   });
 
@@ -245,6 +253,49 @@ describe("API keys panel", () => {
     await waitFor(() => expect(screen.queryByDisplayValue(KEY)).not.toBeInTheDocument());
   });
 
+  it("clears the form once the key is made", async () => {
+    await renderPanel();
+    await userEvent.selectOptions(screen.getByLabelText("Expires after"), "365");
+    await makeKey();
+    expect(screen.getByLabelText("Name of the new key")).toHaveValue("");
+    expect(screen.getByRole("checkbox", { name: "project:read" })).not.toBeChecked();
+    expect(screen.getByLabelText("Expires after")).toHaveValue("90");
+  });
+
+  it("takes a name of 120 characters as the server counts them, and not one more", async () => {
+    await renderPanel();
+    await userEvent.click(screen.getByRole("checkbox", { name: "project:read" }));
+    const field = screen.getByLabelText("Name of the new key");
+    await userEvent.click(field);
+    await userEvent.paste("x".repeat(121));
+    await userEvent.click(screen.getByRole("button", { name: "Make key" }));
+    expect(screen.getByText("Use at most 120 characters.")).toBeInTheDocument();
+    expect(api.createApiKey).not.toHaveBeenCalled();
+
+    await userEvent.clear(field);
+    await userEvent.paste("😀".repeat(120)); // 240 units of UTF-16
+    await userEvent.click(screen.getByRole("button", { name: "Make key" }));
+    expect(api.createApiKey).toHaveBeenCalledWith(null, expect.objectContaining({ name: "😀".repeat(120) }));
+  });
+
+  it("sends no scope whose box was unchecked again", async () => {
+    await renderPanel();
+    await userEvent.click(screen.getByRole("checkbox", { name: "project:read" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "project:read" }));
+    await userEvent.type(screen.getByLabelText("Name of the new key"), "ci");
+    await userEvent.click(screen.getByRole("button", { name: "Make key" }));
+    expect(screen.getByText("Choose at least one scope.")).toBeInTheDocument();
+    expect(api.createApiKey).not.toHaveBeenCalled();
+  });
+
+  it("revokes once, however long it takes", async () => {
+    api.deleteApiKey.mockReturnValue(new Promise(() => undefined));
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Revoke Nightly export" }));
+    expect(screen.getByRole("button", { name: /Nightly export/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Nightly export/ })).toHaveTextContent("Revoking…");
+  });
+
   it("says that keys are turned off, and offers no form", async () => {
     api.listApiKeys.mockResolvedValue(
       page([key()], { enabled: false, can: { create: false, manage_all: false } }),
@@ -298,5 +349,30 @@ describe("API keys panel", () => {
     render(<ApiKeysPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Nightly export")).toBeInTheDocument();
+  });
+});
+
+describe("the form of a new key", () => {
+  it("sends no scope that is no longer offered", async () => {
+    const submit = vi.fn(async () => undefined);
+    const view = render(<KeyForm offered={["project:read", "project:delete"]} submit={submit} />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "project:delete" }));
+    view.rerender(<KeyForm offered={["project:read"]} submit={submit} />); // a role that changed
+    await userEvent.type(screen.getByLabelText("Name of the new key"), "ci");
+    await userEvent.click(screen.getByRole("button", { name: "Make key" }));
+    expect(screen.getByText("Choose at least one scope.")).toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe("a new key", () => {
+  it("has each copy said, the second one too", async () => {
+    const user = userEvent.setup();
+    const announce = vi.fn();
+    render(<NewKey made={made("ci")} announce={announce} onDone={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: "Copy key" }));
+    await user.click(screen.getByRole("button", { name: "Copy key" }));
+    // A live region says a text when it changes, so it is emptied first.
+    expect(announce.mock.calls.flat()).toEqual(["", "Copied the key.", "", "Copied the key."]);
   });
 });
