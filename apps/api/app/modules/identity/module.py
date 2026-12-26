@@ -17,6 +17,7 @@ from app.kernel.http.auth import AuthDeps
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.jobs import Job
 from app.kernel.wiring import Contribution, Kernel, pick
+from app.modules.identity.api import KnownUsers  # pack:api-keys
 from app.modules.identity.adapters.clerk import (
     ClerkInstanceKeys,
     ClerkMembershipDirectory,
@@ -45,6 +46,7 @@ from app.modules.identity.routes import (
     build_webhook_router,
 )
 from app.modules.identity.service import ContextResolver, IdentitySyncService, MembershipReconciler
+from app.modules.identity.service import UserIds  # pack:api-keys
 from app.modules.identity.settings import IdentitySettings, normalize_pem
 
 # The placeholders .env.example ships: the current pair, and the older "replace_me" one.
@@ -58,6 +60,7 @@ class IdentityModule:
     sync: IdentitySyncService
     reconciler: MembershipReconciler
     contribution: Contribution
+    users: KnownUsers  # pack:api-keys
     # pack:mcp:start
     # The MCP endpoint's authentication for the resource it is given, refusing an access token that lives longer than
     # the number of seconds it is given (DEC-016); called only while MCP is enabled.
@@ -121,6 +124,7 @@ def build_identity(
         sync=sync,
         reconciler=reconciler,
         contribution=contribution,
+        users=UserIds(tx),  # pack:api-keys
         agent_auth=agent_auth,  # pack:mcp
     )
 

@@ -54,11 +54,12 @@ Keys that programs send in place of a session token (the `api-keys` pack, KEY-01
 13. **A new key stays on screen when its tab is hidden**, unlike a webhook's signing secret, because it cannot be shown again; leaving the page or "Done" drops it. The `curl` example reads the key with `read -rs`, so that it is not typed into a command the shell records.
 14. **The secret-scan rule and its samples are in every app**, not in the pack's marked lines: `.gitleaks.toml` and `scripts/check-secret-scan.mjs` are files the trimming never rewrites, and a rule for a shape no app makes costs nothing. Alternative: let the trimming edit them.
 15. **A run of the assistant that a key starts** is offered only the tools that name a permission the key holds; a tool that names an access kind is withheld.
+16. **An operator revokes one user's keys with a command** (`app.cli api-keys revoke`), every context's at once, naming the user by the identity provider's ID. No user's route reaches another's personal keys. Audited with no actor, so no user's audit page shows it. Alternative: an action in the operators' console. Reversal: remove the command.
 
 **Questions for the owner:**
 
 - Should some permissions never be a scope (billing, webhooks), or should routes opt in (item 4)?
-- A user whom the identity provider locks or bans keeps their keys until they expire, and nobody else can revoke their personal ones in the app (an operator [deletes them in the database](../../docs/features/api-keys.md#stop-a-users-keys-at-once)): should the Clerk webhook's ban revoke them (not built: the template does not read it), or an operator get a command for it?
+- A user whom the identity provider locks or bans keeps their keys until an operator [revokes them from the command line](../../docs/features/api-keys.md#stop-a-users-keys-at-once). Should a ban revoke them by itself? It would take subscribing to Clerk's `user.updated` event, which carries names and addresses the application does not receive today (not built).
 - A member who is removed and later added again finds their keys working: should removal delete them?
 
 ## G3 — Reading the audit log

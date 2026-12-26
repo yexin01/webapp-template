@@ -62,6 +62,7 @@ _PRUNE_BATCH = 1_000
 _TARGET = "api_key"
 _OFF = "API keys are turned off in this environment."
 _REVOKE = "api_key:delete"  # the action of a revocation in the audit log; anyone may revoke their own
+_REVOKE_ALL = "api_key:revoke_all"  # an operator's, of every key of a user: its target is that user
 
 
 class ApiKeyService:
@@ -252,6 +253,16 @@ class ApiKeyService:
         """Outbox handler: a deleted user's keys go."""
         with self._tx.as_system() as t:
             t.repo.forget_user(delivered.event.user_id)
+
+    def revoke_all(self, user_id: UUID) -> int:
+        """Delete every key of one user, in every context: an operator's act, for a user who must lose access at once
+        (the CLI's ``api-keys revoke``). No user of the application does it, so its audit entry names no actor."""
+        with self._tx.as_system() as t:
+            revoked = t.repo.forget_user(user_id)
+            if revoked:
+                t.audit(AuditEntry(None, None, _REVOKE_ALL, "user", str(user_id), "succeeded", None))
+        logger.info("api_keys_revoked_by_operator", extra={"user_id": str(user_id), "revoked": revoked})
+        return revoked
 
     def prune(self, time_budget_seconds: float) -> int:
         """Delete keys 30 days after they expired, in batches, each its own short transaction."""

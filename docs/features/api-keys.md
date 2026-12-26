@@ -12,6 +12,7 @@ A key is a password that does not wait for its user: whoever holds it can do wha
 - `GET /api/v1/api-keys/current` tells a key what it is.
 - A notice in the app when a key is made in the user's name, where the notifications pack is kept. <!-- pack:notifications -->
 - A job, `prune-api-keys`, deletes a key 30 days after it expired.
+- An operator's command that [deletes every key of one user](#stop-a-users-keys-at-once).
 
 ## Use it
 
@@ -36,18 +37,15 @@ curl -H "Authorization: Bearer $API_KEY" http://localhost:3000/api/v1/projects
 
 ### Stop a user's keys at once
 
-For a user who must lose access now, one the identity provider has banned or whose account was taken over:
+For a user who must lose access now, one the identity provider has banned or whose account was taken over, an operator runs, in `apps/api`:
 
-1. Delete their keys in the database, as its owner and a role that bypasses row-level security (Supabase's SQL editor runs as one). `user_…` is the identity provider's ID of the user:
+```bash
+uv run python -m app.cli api-keys revoke --user user_…
+```
 
-   ```sql
-   DELETE FROM app.api_keys WHERE user_id = (SELECT id FROM app.users WHERE clerk_user_id = 'user_…');
-   ```
+`user_…` is the identity provider's ID of the user, as Clerk's dashboard shows it. Every key of that user is deleted, personal ones and every organization's, and the next request with one is refused. The answer is one line, `{"revoked": 3}`, after the log lines: no name and no key. A user without keys answers `{"revoked": 0}`; an ID the application has never seen is said on stderr, with exit status 1, and nothing changes. The command connects as the API does (`DATABASE_URL`, with the API's whole configuration) and refuses a database that is not local without `--allow-remote`. It leaves one log line, `api_keys_revoked_by_operator`, with the internal user ID and the count, and, where a key was deleted, one audit entry, `api_key:revoke_all`, with no actor: no user of the application did it, so the application shows it to nobody.
 
-   The next request with any of those keys is refused. The statement says how many rows it deleted; a role that does not bypass row-level security deletes none and says `0`. It writes no audit entry: note what you did.
-2. Ban or delete the user at the identity provider as well: while they can still sign in, their session makes new keys.
-
-`API_KEYS_ENABLED=false` instead refuses every key of everybody, from the next start of the API. Deleting the user at the identity provider stops theirs too, once the `user.deleted` webhook has arrived.
+Ban or delete the user at the identity provider as well: while they can still sign in, their session makes new keys. `API_KEYS_ENABLED=false` instead refuses every key of everybody, from the next start of the API. Deleting the user at the identity provider stops theirs too, once the `user.deleted` webhook has arrived.
 
 ### HTTP
 
@@ -196,7 +194,7 @@ Write or adapt these:
 |---|---|---|
 | Where a request is signed in (`modules/identity` under `apps/api/app/`, and `kernel/http/auth.py`) | `AccessKeys` of `kernel/access_keys.py`, which is in the list, and `admit_key` | Before your session verifier: `recognizes(token)`, then `verify(token)`, hold the key to the route, then `count(identity.key)`. A route takes a key only if it declares a permission that `identity.key.scopes` names and its path's organization is `identity.key.external_org_id`. Refuse every other route: a list of what is allowed, never of what is refused. Then read the user's membership as for a session |
 | What decides a permission (`kernel/authorization.py`, in the list) | `TenantContext.scopes` | Build the context of a request with a key with `scopes=identity.key.scopes`, and decide with `is_allowed` everywhere. A use case that reads the role alone gives a key more than it was made for |
-| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Job`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, notifier, permissions=registered, enabled=True, requests_per_minute=120)`, where `registered` returns your permissions when called. Connect it to the sign-in, send `ApiKeyCreated` to `service.tell_created` and `UserDeleted` to `service.forget_user`, and call `service.prune(30)` once a day |
+| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Job`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, notifier, permissions=registered, enabled=True, requests_per_minute=120)`, where `registered` returns your permissions when called. Connect it to the sign-in, send `ApiKeyCreated` to `service.tell_created` and `UserDeleted` to `service.forget_user`, call `service.prune(30)` once a day, and give an operator a command that calls `service.revoke_all(user_id)` |
 | `modules/api_keys/routes.py` | `AuthDeps`, `requires`, the write limit, the page cursors, FastAPI | Your router: `service.create(ctx, name, scopes, days, request_id)`, `listing(ctx, limit, after)`, `current(ctx, key_id)`, `revoke(ctx, key_id, request_id)`, `abilities(ctx)` and `scopes_offered(ctx)`. None of the routes that manage keys may take a key. The answer with the key says `Cache-Control: no-store`. Take no `Idempotency-Key` on creation if your store keeps answers: it would keep the key |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The transactions and `supabase/migrations/20261226000100_api_keys.sql` | `adapters.py` asks a psycopg connection; the migration names the template's users, organizations, memberships, roles, outbox and `app.ctx_*()` functions | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgApiKeyRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`. Keep the lookup narrow: one function that returns the row of one digest, owned by a role that owns nothing else, and no read of the digest for the role that serves requests |
@@ -219,6 +217,7 @@ Tests that stay behind, and what to test in their place:
 |---|---|---|
 | `tests/unit/test_api_keys_in_this_repository.py` | Reads this repository's secret-scan rules and its log redaction, and compares with a project name's rule | Your logs take a key out, and no provider's key shape begins as yours does |
 | `tests/integration/test_api_keys.py` | The app harness and the database | Each refusal of the status table by a failing request; the database, the logs and the audit log hold no key |
+| `tests/integration/test_api_keys_cli.py` | The template's command line, app harness and database | The operator's command refuses every key of one user and no other's |
 | `tests/integration/test_api_keys_sweep.py` | The app harness, the database and every route of the template | Every route your app has, called with another tenant's keys, changes and shows nothing of anyone else |
 | `tests/integration/test_api_keys_rls.py` | The database and the template's migration | The request role reads no digest, and the lookup role reaches one key by its digest and nothing else |
 | `tests/integration/test_api_keys_document.py` | The template's OpenAPI document | Your document says which operations take a key, as your app decides it |

@@ -576,6 +576,7 @@ The scheduler of the container stack (the `jobs` service) is not the API and wri
 | `key_rejected` | WARNING | `modules.api_keys.service` | `cause` (`turned_off`, `malformed`, `unknown`, `expired`), `key_id` (when expired) | A bearer token written as a key was not accepted; the caller gets one `401` whatever the cause. Never the token. | <!-- pack:api-keys -->
 | `key_refused` | WARNING | `kernel.http.auth` | `key_id`, `cause` (`no_keys`, `scope`, `context`) | A good key asked for what it may not: the operation takes no key, the scope is missing, or the context is another. `403`. | <!-- pack:api-keys -->
 | `key_creation_refused` | WARNING | `modules.api_keys.service` | `cause` (`actor_session`), `user_id` | A session someone else started (an impersonation) tried to make a key. | <!-- pack:api-keys -->
+| `api_keys_revoked_by_operator` | INFO | `modules.api_keys.service` | `user_id`, `revoked` | `api-keys revoke` deleted every key of a user (the count may be 0). | <!-- pack:api-keys -->
 | `mcp_admission_timeout` | WARNING | `modules.mcp.routes` | `limit` | No MCP place came free in time; the request gets `503`. | <!-- pack:mcp -->
 | `flag_read_failed` | WARNING | `modules.flags.service` | `error_type`, `flags` (the keys asked) | The stored rules could not be read; each flag answered its default. Never the database's message. | <!-- pack:flags -->
 | `flag_override_changed` | INFO | `modules.flags.service` | `flag`, `everyone`, `percentage`, `users`, `organizations` (how many) | An operator set a flag's rule, or emptied it. | <!-- pack:flags -->
@@ -585,6 +586,7 @@ The scheduler of the container stack (the `jobs` service) is not the API and wri
 
 1. **Contain**: revoke or rotate exposed credentials ([Key rotation](#key-rotation)), and disable affected features through configuration.
    A user's API key that leaked: they revoke it on `/api-keys`, or an administrator of its organization does; `API_KEYS_ENABLED=false` refuses every key at once. `key_request` lines name the key that made each request. <!-- pack:api-keys -->
+   A user banned at the identity provider, or whose account was taken over, keeps their keys: in `apps/api`, `uv run python -m app.cli api-keys revoke --user <Clerk user ID>` deletes all of them, with `--allow-remote` for a database that is not local ([guide](features/api-keys.md#stop-a-users-keys-at-once)). <!-- pack:api-keys -->
 2. **Assess**: start from a request ID. A user who hits a `5xx` sees `Reference: <request ID>`; it is the `X-Request-ID` response header, also present in the logs.
    Sentry's events carry it too. <!-- pack:sentry -->
    Then:
