@@ -546,6 +546,359 @@
         "title": "AuditOutcome",
         "type": "string"
       },
+      "BackofficeDeadEvent": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "due_at": {
+            "description": "When its last attempt fell due",
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureClass"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The class of its last failure, never the failure's text"
+          },
+          "handlers": {
+            "description": "The handlers that failed, by the names this release registers",
+            "items": {
+              "type": "string"
+            },
+            "title": "Handlers",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "event_type",
+          "attempts",
+          "occurred_at",
+          "due_at",
+          "failure",
+          "handlers"
+        ],
+        "title": "BackofficeDeadEvent",
+        "type": "object"
+      },
+      "BackofficeDeadEventPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeDeadEvent"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "BackofficeDeadEventPage",
+        "type": "object"
+      },
+      "BackofficeJob": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The class of what the last run raised, never its message",
+            "title": "Error Type"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "Five-field cron expression, UTC",
+            "title": "Schedule",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState",
+            "description": "How its last run ended, or that there is none"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "schedule",
+          "state",
+          "started_at",
+          "ended_at",
+          "error_type",
+          "error_code"
+        ],
+        "title": "BackofficeJob",
+        "type": "object"
+      },
+      "BackofficeJobs": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeJob"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BackofficeJobs",
+        "type": "object"
+      },
+      "BackofficeMigration": {
+        "properties": {
+          "applied_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MigrationState"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "state",
+          "applied_at"
+        ],
+        "title": "BackofficeMigration",
+        "type": "object"
+      },
+      "BackofficeMigrations": {
+        "properties": {
+          "files_present": {
+            "description": "Whether this deployment carries the migration files",
+            "title": "Files Present",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeMigration"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Migrations not applied yet; null where the files are not there",
+            "title": "Pending"
+          }
+        },
+        "required": [
+          "files_present",
+          "pending",
+          "items"
+        ],
+        "title": "BackofficeMigrations",
+        "type": "object"
+      },
+      "BackofficeOutbox": {
+        "properties": {
+          "oldest_pending_age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Pending Age Seconds"
+          },
+          "oldest_pending_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the oldest pending event occurred",
+            "title": "Oldest Pending At"
+          },
+          "states": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeStateCount"
+            },
+            "title": "States",
+            "type": "array"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeTypeCount"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "states",
+          "types",
+          "oldest_pending_at",
+          "oldest_pending_age_seconds"
+        ],
+        "title": "BackofficeOutbox",
+        "type": "object"
+      },
+      "BackofficeStateCount": {
+        "properties": {
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "more": {
+            "description": "Counting stopped there: there are this many events or more",
+            "title": "More",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/EventState"
+          }
+        },
+        "required": [
+          "state",
+          "events",
+          "more"
+        ],
+        "title": "BackofficeStateCount",
+        "type": "object"
+      },
+      "BackofficeTypeCount": {
+        "properties": {
+          "dead": {
+            "title": "Dead",
+            "type": "integer"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "leased": {
+            "title": "Leased",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event_type",
+          "pending",
+          "leased",
+          "processed",
+          "dead"
+        ],
+        "title": "BackofficeTypeCount",
+        "type": "object"
+      },
       "BillingState": {
         "description": "What the UI shows. Derived here so every surface agrees (BILL-20).",
         "enum": [
@@ -1186,6 +1539,16 @@
         "title": "ErrorCode",
         "type": "string"
       },
+      "EventState": {
+        "enum": [
+          "pending",
+          "leased",
+          "processed",
+          "dead"
+        ],
+        "title": "EventState",
+        "type": "string"
+      },
       "FailedEvent": {
         "properties": {
           "code": {
@@ -1225,6 +1588,17 @@
           "sending_off"
         ],
         "title": "Failure",
+        "type": "string"
+      },
+      "FailureClass": {
+        "enum": [
+          "handler_failed",
+          "lease_expired",
+          "unknown_event_type",
+          "attempts_exhausted",
+          "other"
+        ],
+        "title": "FailureClass",
         "type": "string"
       },
       "FieldError": {
@@ -1744,6 +2118,17 @@
         "title": "IntegrationsReport",
         "type": "object"
       },
+      "JobState": {
+        "enum": [
+          "never",
+          "running",
+          "unfinished",
+          "succeeded",
+          "failed"
+        ],
+        "title": "JobState",
+        "type": "string"
+      },
       "KnowledgeCapabilities": {
         "properties": {
           "add": {
@@ -2024,6 +2409,15 @@
         ],
         "title": "MessageSend",
         "type": "object"
+      },
+      "MigrationState": {
+        "enum": [
+          "applied",
+          "pending",
+          "not_in_release"
+        ],
+        "title": "MigrationState",
+        "type": "string"
       },
       "NewDocumentRequest": {
         "additionalProperties": false,
@@ -5458,6 +5852,361 @@
         "summary": "Export Audit Log",
         "tags": [
           "audit log"
+        ]
+      }
+    },
+    "/api/v1/backoffice/job-runs": {
+      "get": {
+        "description": "Each registered job, with its schedule and how its last run ended. Operators only.",
+        "operationId": "list_job_outcomes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeJobs"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Job Outcomes",
+        "tags": [
+          "backoffice"
+        ]
+      }
+    },
+    "/api/v1/backoffice/migrations": {
+      "get": {
+        "description": "The migrations the database applied against those this deployment carries. Operators only.",
+        "operationId": "list_migrations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeMigrations"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Migrations",
+        "tags": [
+          "backoffice"
+        ]
+      }
+    },
+    "/api/v1/backoffice/outbox": {
+      "get": {
+        "description": "The outbox's events by state and type, and how old the oldest pending one is. Operators only.",
+        "operationId": "get_outbox_counts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeOutbox"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Outbox Counts",
+        "tags": [
+          "backoffice"
+        ]
+      }
+    },
+    "/api/v1/backoffice/outbox/dead-events": {
+      "get": {
+        "description": "The outbox's dead events, the most recent first, without their payloads. Operators only.",
+        "operationId": "list_dead_events",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeDeadEventPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Dead Events",
+        "tags": [
+          "backoffice"
         ]
       }
     },
