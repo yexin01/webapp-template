@@ -78,7 +78,8 @@ export function FilterForm({ onApply }: { onApply: (filters: Filters) => void })
           value={draft.actor}
           onChange={(value) => set("actor", value)}
           error={errors.actor}
-          maxLength={36}
+          // Not the 36 of an ID: a paste with a space before it would lose its last character before it is trimmed.
+          maxLength={200}
           autoComplete="off"
         />
       </div>

@@ -206,6 +206,25 @@ describe("the audit log", () => {
     expect(screen.getByLabelText("Action")).toHaveValue("");
   });
 
+  it("takes a user ID pasted with a space before it", async () => {
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await screen.findByText("project:delete");
+
+    await user.click(screen.getByLabelText("User ID"));
+    await user.paste(` ${ACTOR}`);
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() =>
+      expect(api.listAuditLog).toHaveBeenLastCalledWith(
+        null,
+        { actor: ACTOR, limit: 20 },
+        { signal: expect.any(AbortSignal) },
+      ),
+    );
+  });
+
   it.each([
     ["a user ID that is none", "User ID", "someone", "Enter a user ID as the entries show it."],
     ["a last day before the first", "To", "2026-10-01", "Choose a day on or after “From”."],
