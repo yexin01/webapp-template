@@ -471,6 +471,7 @@ def test_the_prune_reads_no_notification_that_it_keeps(app: Harness) -> None:
         # with whole-table and bitmap scans off, each statement must have an index that holds only what it deletes.
         conn.execute("SET LOCAL enable_seqscan = off")
         conn.execute("SET LOCAL enable_bitmapscan = off")
+        assert len(statements.sent) == 2  # the read ones, and the old ones
         for query, params in statements.sent:
             [(explained,)] = conn.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + query, params).fetchall()  # type: ignore[arg-type]
             assert rows_read_past(explained[0]["Plan"]) == 0, query

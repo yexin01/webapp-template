@@ -214,6 +214,7 @@ def test_what_a_server_says_of_a_failure_reaches_the_model_as_data_then_and_late
         conversation, _events = ask(harness)
         events_of(post(harness, conversation, "and now?"))
 
+    assert len(model.requests) == 3  # the call, its answer, and the later run that reads it back
     for request in model.requests[1:]:
         [result] = results_sent(request)
         assert result.is_error
