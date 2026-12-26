@@ -118,6 +118,12 @@ describe("the stylesheet, beyond color (FE-01)", () => {
     },
   );
 
+  // A paragraph's own margin doubled the space above and below it: 37px in five cards, 21px in every other one.
+  it("gives a card the same space whatever it starts and ends with", () => {
+    expect(values(always, ".card > :first-child", "margin-top")).toEqual(["0"]);
+    expect(values(always, ".card > :last-child", "margin-bottom")).toEqual(["0"]);
+  });
+
   it("sets the link to the current page in bold, so that its color is not all that marks it (WCAG 1.4.1)", () => {
     expect(values(always, '.nav-links a[aria-current="page"]', "font-weight").at(-1)).toBe("700");
   });

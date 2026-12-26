@@ -240,6 +240,15 @@ a:has(> .new-tab-words) {
   padding: 1.25rem;
   background: var(--bg);
 }
+/* The padding is the card's space: a paragraph's own margin at either end would add to it. */
+.card > :first-child {
+  margin-top: 0;
+}
+
+.card > :last-child {
+  margin-bottom: 0;
+}
+
 .card h2 {
   margin-top: 0;
   font-size: 1.15rem;
