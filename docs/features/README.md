@@ -210,7 +210,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    pnpm pack:take <name ...> --to <folder> --dry-run   # what it would copy; then without --dry-run
    ```
 
-   API files go to `<folder>/api/` and web files to `<folder>/web/` (`--api-dir` and `--web-dir` name other folders inside `<folder>`). A file that is already there is left and named; nothing is written outside `<folder>`, or inside this repository. It ends with the packages to install and what the guides say is left to write (`--json` for data). Without Node, these commands copy one guide's block:
+   API files go to `<folder>/api/` and web files to `<folder>/web/` (`--api-dir` and `--web-dir` name other folders inside `<folder>`). A file that is already there is left and named; nothing is written outside `<folder>`, or inside this repository. It ends with the packages to install and what the guides say is left to write (`--json` for data, run as `pnpm --silent pack:take`, so that pnpm adds no lines of its own). A relative `<folder>` is meant from where you run the command. Without Node, these commands copy one guide's block:
 
    ```bash
    take() {  # take <api|web> <your folder>

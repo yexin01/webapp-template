@@ -227,7 +227,7 @@ function settingsText(root, settings) {
       }
       const tags = [setting.kind, setting.need && `need=${setting.need}`].filter(Boolean).join(", ");
       const value = setting.default ? ` = ${setting.default}` : "";
-      return [`${setting.name}${value} (${tags})`, ...comment.map((line) => `  ${line}`.trimEnd())].join("\n");
+      return [`${setting.name}${value}${tags ? ` (${tags})` : ""}`, ...comment.map((line) => `  ${line}`.trimEnd())].join("\n");
     })
     .join("\n");
 }

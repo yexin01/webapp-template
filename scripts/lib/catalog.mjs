@@ -199,9 +199,40 @@ const described = (rows) => rows.map(({ feature, inApp, reach, docs }) => ({ fea
 
 // ------------------------------------------------------------------------------------------------ the settings
 
+const TAG_LINE = /^# > (.+)$/;
+const SECTION_DEFAULT = /\((apps=[^,)]*)/;
+const ASSIGNS = /^(?:# )?[A-Z][A-Z0-9_]*=/;
+
+/**
+ * The tags of each variable of .env.example, by the line it stands on (from 1): the tag line in the comment block above
+ * it, or else the one that its section's title gives in brackets. These are the rules of the file's legend, as
+ * apps/api/tests/unit/test_env_example.py reads them.
+ */
+function tagsByLine(text) {
+  const lines = text.split("\n");
+  const tags = new Map();
+  let fallback = null;
+  lines.forEach((line, index) => {
+    if (lines[index - 1]?.startsWith("# =====") && line.startsWith("# ")) fallback = SECTION_DEFAULT.exec(line)?.[1] ?? null;
+    if (!ASSIGNS.test(line)) return;
+    let tag = fallback;
+    for (let above = index - 1; above >= 0; above--) {
+      const comment = lines[above];
+      if (!comment.startsWith("# ") || comment.startsWith("# =====") || ASSIGNS.test(comment)) break;
+      const found = TAG_LINE.exec(comment);
+      if (found) {
+        tag = found[1];
+        break;
+      }
+    }
+    tags.set(index + 1, tag);
+  });
+  return tags;
+}
+
 /** A variable of .env.example as the catalogue lists it. A secret's placeholder is not repeated. */
-function setting(variable) {
-  const tag = Object.fromEntries([...(variable.tag ?? "").matchAll(/\b(apps|kind|need|scopes)=(\S+)/g)].map((found) => [found[1], found[2]]));
+function setting(variable, tags) {
+  const tag = Object.fromEntries([...(tags.get(variable.line) ?? "").matchAll(/\b(apps|kind|need|scopes)=(\S+)/g)].map((found) => [found[1], found[2]]));
   return {
     name: variable.name,
     ...(tag.kind === undefined ? {} : { kind: tag.kind }),
@@ -217,7 +248,7 @@ const byName = (a, b) => byText(a.name, b.name);
 // ------------------------------------------------------------------------------------------------ the catalogue
 
 function packEntry(root, pack, context) {
-  const { packs, needs, variables, api, rows } = context;
+  const { packs, needs, variables, tags, api, rows } = context;
   const info = describePack(root, pack.name, packs);
   const keeps = sorted(needs.get(pack.name));
   const take = takeOf(root, pack.name);
@@ -235,7 +266,7 @@ function packEntry(root, pack, context) {
     guide: readGuide(root, pack.name) === null ? null : guidePath(pack.name),
     pages,
     api: api.get(pack.name),
-    settings: variables.filter((variable) => variable.packs.has(pack.name)).map(setting).sort(byName),
+    settings: variables.filter((variable) => variable.packs.has(pack.name)).map((variable) => setting(variable, tags)).sort(byName),
     migrations: [...info.migrations].sort(byText),
     dependencies: {
       python: sorted(pack.python),
@@ -256,10 +287,12 @@ export function buildCatalog(root, packs = PACKS) {
   const chosen = packs.filter((pack) => pack.name !== TEMPLATE).sort(byName);
   const templateOwns = packs.find((pack) => pack.name === TEMPLATE)?.owns ?? [];
   const files = sourceFiles(root).filter((rel) => !ownedBy(rel, templateOwns));
-  const env = files.includes(ENV_FILE) ? envVariables(read(root, ENV_FILE), names) : [];
+  const envText = files.includes(ENV_FILE) ? read(root, ENV_FILE) : "";
+  const env = envVariables(envText, names);
+  const tags = tagsByLine(envText);
   const api = apiPaths(root, files, chosen, names);
   const rows = featureRows(root);
-  const context = { packs, needs: requirements(packs), variables: env, api, rows };
+  const context = { packs, needs: requirements(packs), variables: env, tags, api, rows };
   const unowned = files.filter((rel) => !chosen.some((pack) => ownedBy(rel, pack.owns)));
   return {
     $schema: `./${SCHEMA_FILE}`,
@@ -295,7 +328,7 @@ export function buildCatalog(root, packs = PACKS) {
       features: described(rows.filter((row) => row.pack === null)),
       pages: sorted(unowned.map(webPath).filter(Boolean)),
       api: api.get("core"),
-      settings: env.filter((variable) => variable.packs.size === 0).map(setting).sort(byName),
+      settings: env.filter((variable) => variable.packs.size === 0).map((variable) => setting(variable, tags)).sort(byName),
       migrations: unowned.filter((rel) => MIGRATION.test(rel)).sort(byText),
     },
     packs: chosen.map((pack) => packEntry(root, pack, context)),

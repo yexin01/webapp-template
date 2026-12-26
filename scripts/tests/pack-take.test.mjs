@@ -286,6 +286,26 @@ test("a link at a file's place is left, never written through or read through; a
   assert.equal(readFileSync(path.join(it.host, "shared-web/alpha.ts"), "utf8"), FILES["apps/web/src/alpha.ts"]);
 });
 
+test("a relative --to is meant from where the command was called, which pnpm says in INIT_CWD", (t) => {
+  const called = mkdtempSync(path.join(realpathSync.native(tmpdir()), "pack-take-called-"));
+  t.after(() => rmSync(called, { recursive: true, force: true }));
+  const [name] = WITH_LIST;
+  const taken = (cwd, env, to) => {
+    const found = spawnSync(process.execPath, [script, name, "--to", to, "--dry-run", "--json"], { cwd, env: { ...process.env, ...env }, encoding: "utf8" });
+    assert.equal(found.status, 0, found.stderr);
+    return JSON.parse(found.stdout).to;
+  };
+  // As pnpm runs it: in the repository's root, called from elsewhere.
+  assert.equal(taken(repoRoot, { INIT_CWD: called }, "mine"), path.join(called, "mine"));
+  assert.equal(taken(repoRoot, { INIT_CWD: called }, "."), called);
+  // Run by hand from a folder, what another tool left in INIT_CWD does not count.
+  assert.equal(taken(called, { INIT_CWD: tmpdir() }, "mine"), path.join(called, "mine"));
+  // From inside the repository a relative folder stays refused.
+  const inside = spawnSync(process.execPath, [script, name, "--to", "mine"], { cwd: repoRoot, env: { ...process.env, INIT_CWD: repoRoot }, encoding: "utf8" });
+  assert.equal(inside.status, 2);
+  assert.match(inside.stderr, /inside this repository/);
+});
+
 test("--api-dir and --web-dir stay inside --to, and two files never share a place", (t) => {
   const it = setup(t);
   for (const dir of ["..", "../x", "a/../../x", path.join(it.outside, "x")]) {

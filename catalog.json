@@ -275,6 +275,9 @@
       },
       {
         "name": "CLERK_MAX_CONCURRENT_READS",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "8",
         "commentedOut": false
       },
@@ -301,21 +304,33 @@
       },
       {
         "name": "DATABASE_CONNECT_TIMEOUT_SECONDS",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "5",
         "commentedOut": false
       },
       {
         "name": "DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "0",
         "commentedOut": false
       },
       {
         "name": "DATABASE_POOL_MAX_SIZE",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "5",
         "commentedOut": false
       },
       {
         "name": "DATABASE_STATEMENT_TIMEOUT_MS",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "10000",
         "commentedOut": false
       },
@@ -328,6 +343,9 @@
       },
       {
         "name": "DATABASE_WORKER_POOL_MAX_SIZE",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "3",
         "commentedOut": false
       },
@@ -349,36 +367,57 @@
       },
       {
         "name": "DIAGNOSTICS_RUNS_GLOBAL_PER_DAY",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "1000",
         "commentedOut": false
       },
       {
         "name": "DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "20",
         "commentedOut": false
       },
       {
         "name": "JOB_MIN_SPACING_SECONDS",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "60",
         "commentedOut": false
       },
       {
         "name": "LOG_LEVEL",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "INFO",
         "commentedOut": false
       },
       {
         "name": "MAX_REQUEST_BODY_BYTES",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "1000000",
         "commentedOut": false
       },
       {
         "name": "MEMBERSHIP_MAX_STALENESS_SECONDS",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "300",
         "commentedOut": false
       },
       {
         "name": "MEMBERSHIP_RECONCILE_BATCH_SIZE",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "50",
         "commentedOut": false
       },
@@ -407,21 +446,33 @@
       },
       {
         "name": "OUTBOX_LEASE_SECONDS",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "900",
         "commentedOut": false
       },
       {
         "name": "OUTBOX_MAX_ATTEMPTS",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "10",
         "commentedOut": false
       },
       {
         "name": "OUTBOX_RETENTION_DAYS",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "7",
         "commentedOut": false
       },
       {
         "name": "WRITES_PER_USER_PER_MINUTE",
+        "kind": "config",
+        "need": "optional",
+        "apps": "api",
         "default": "60",
         "commentedOut": false
       }
@@ -553,21 +604,33 @@
         },
         {
           "name": "ASSISTANT_MAX_CONCURRENT_RUNS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "4",
           "commentedOut": false
         },
         {
           "name": "ASSISTANT_MAX_STEPS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "8",
           "commentedOut": false
         },
         {
           "name": "ASSISTANT_RUNS_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "10",
           "commentedOut": false
         },
         {
           "name": "ASSISTANT_RUN_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "120",
           "commentedOut": false
         }
@@ -703,6 +766,9 @@
       "settings": [
         {
           "name": "FILES_EXTRACT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "60",
           "commentedOut": false
         },
@@ -716,16 +782,25 @@
         },
         {
           "name": "FILES_MAX_BYTES",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "20000000",
           "commentedOut": false
         },
         {
           "name": "FILES_MAX_CONCURRENT_STORE_CALLS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "8",
           "commentedOut": false
         },
         {
           "name": "FILES_MAX_TOTAL_BYTES_PER_OWNER",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "1000000000",
           "commentedOut": false
         },
@@ -777,16 +852,25 @@
         },
         {
           "name": "FILES_UPLOADS_PER_USER_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "500",
           "commentedOut": false
         },
         {
           "name": "FILES_UPLOADS_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "20",
           "commentedOut": false
         },
         {
           "name": "FILES_URL_TTL_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "600",
           "commentedOut": false
         },
@@ -856,6 +940,9 @@
       "settings": [
         {
           "name": "LLM_ANSWER_TIMEOUT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "120",
           "commentedOut": false
         },
@@ -876,16 +963,25 @@
         },
         {
           "name": "LLM_CALLS_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "60",
           "commentedOut": false
         },
         {
           "name": "LLM_CHECKS_GLOBAL_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "200",
           "commentedOut": false
         },
         {
           "name": "LLM_CHECKS_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "5",
           "commentedOut": false
         },
@@ -922,21 +1018,33 @@
         },
         {
           "name": "LLM_MAX_CONCURRENT_CALLS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "8",
           "commentedOut": false
         },
         {
           "name": "LLM_MAX_CONCURRENT_CHECKS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "4",
           "commentedOut": false
         },
         {
           "name": "LLM_MAX_INPUT_CHARACTERS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "400000",
           "commentedOut": false
         },
         {
           "name": "LLM_MAX_OUTPUT_TOKENS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "8192",
           "commentedOut": false
         },
@@ -966,16 +1074,25 @@
         },
         {
           "name": "LLM_TIMEOUT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "30",
           "commentedOut": false
         },
         {
           "name": "LLM_TOKENS_GLOBAL_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "5000000",
           "commentedOut": false
         },
         {
           "name": "LLM_TOKENS_PER_USER_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "500000",
           "commentedOut": false
         }
@@ -1034,6 +1151,9 @@
       "settings": [
         {
           "name": "MCP_ACCESS_TOKEN_MAX_LIFETIME_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "86400",
           "commentedOut": false
         },
@@ -1047,6 +1167,9 @@
         },
         {
           "name": "MCP_REQUESTS_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "60",
           "commentedOut": false
         }
@@ -1469,31 +1592,49 @@
       "settings": [
         {
           "name": "RAG_ANSWER_MIN_SIMILARITY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "0.2",
           "commentedOut": false
         },
         {
           "name": "RAG_MAX_CONCURRENT_ANSWERS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "4",
           "commentedOut": false
         },
         {
           "name": "RAG_MAX_CONCURRENT_PAGES",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "4",
           "commentedOut": false
         },
         {
           "name": "RAG_MAX_CONCURRENT_SEARCHES",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "8",
           "commentedOut": false
         },
         {
           "name": "RAG_MAX_DOCUMENTS_PER_OWNER",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "1000",
           "commentedOut": false
         },
         {
           "name": "RAG_SEARCHES_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "20",
           "commentedOut": false
         }
@@ -1553,6 +1694,9 @@
         },
         {
           "name": "EMAIL_MAX_CONCURRENT_SENDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "2",
           "commentedOut": false
         },
@@ -1574,6 +1718,9 @@
         },
         {
           "name": "EMAIL_TIMEOUT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "10",
           "commentedOut": false
         },
@@ -1657,6 +1804,9 @@
       "settings": [
         {
           "name": "RAG_MAX_CONCURRENT_PAGES",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "4",
           "commentedOut": false
         },
@@ -1669,11 +1819,17 @@
         },
         {
           "name": "SCRAPE_MAX_BYTES",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "2000000",
           "commentedOut": false
         },
         {
           "name": "SCRAPE_MAX_CONCURRENT_PAGES",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "4",
           "commentedOut": false
         },
@@ -1687,16 +1843,25 @@
         },
         {
           "name": "SCRAPE_PAGES_GLOBAL_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "5000",
           "commentedOut": false
         },
         {
           "name": "SCRAPE_PAGES_PER_USER_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "1000",
           "commentedOut": false
         },
         {
           "name": "SCRAPE_PAGES_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "20",
           "commentedOut": false
         },
@@ -1710,6 +1875,9 @@
         },
         {
           "name": "SCRAPE_TIMEOUT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "15",
           "commentedOut": false
         },
@@ -1922,6 +2090,9 @@
       "settings": [
         {
           "name": "BILLING_MAX_CONCURRENT_STRIPE_CALLS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "4",
           "commentedOut": false
         },
@@ -1951,21 +2122,33 @@
         },
         {
           "name": "BILLING_RECONCILE_BATCH_SIZE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "200",
           "commentedOut": false
         },
         {
           "name": "BILLING_SYNCS_PER_USER_PER_HOUR",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "30",
           "commentedOut": false
         },
         {
           "name": "CHECKOUTS_PER_USER_PER_HOUR",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "10",
           "commentedOut": false
         },
         {
           "name": "PORTAL_SESSIONS_PER_USER_PER_HOUR",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "20",
           "commentedOut": false
         },
@@ -2081,6 +2264,9 @@
         },
         {
           "name": "WEBSEARCH_MAX_CONCURRENT_SEARCHES",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "4",
           "commentedOut": false
         },
@@ -2102,21 +2288,33 @@
         },
         {
           "name": "WEBSEARCH_SEARCHES_GLOBAL_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "1000",
           "commentedOut": false
         },
         {
           "name": "WEBSEARCH_SEARCHES_PER_USER_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "200",
           "commentedOut": false
         },
         {
           "name": "WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "10",
           "commentedOut": false
         },
         {
           "name": "WEBSEARCH_TIMEOUT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
           "default": "10",
           "commentedOut": false
         }

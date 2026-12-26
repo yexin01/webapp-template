@@ -133,6 +133,12 @@ test("the schema refuses a catalogue that lacks a field, has one of its own, or 
   assert.match(changed((c) => (c.core.settings[0].need = "sometimes")).join(), /is none of/);
 });
 
+// An agent reads from here what a combination needs filled in: a setting without its tags would not say.
+test("every setting says what kind it is, when it is needed and which app reads it, its section's title counting", () => {
+  const settings = [catalog.core, ...catalog.packs].flatMap((part) => part.settings);
+  assert.deepEqual(settings.filter((each) => !each.kind || !each.need || !each.apps).map((each) => each.name), []);
+});
+
 test("no secret's placeholder is repeated in the catalogue", () => {
   const settings = [catalog.core, ...catalog.packs].flatMap((part) => part.settings);
   assert.ok(settings.some((setting) => setting.kind === "secret"), "no secret setting at all");
@@ -250,7 +256,16 @@ const FILES = {
     "# > apps=api kind=secret need=mode scopes=all pack=alpha",
     "ALPHA_KEY=",
     "# > apps=web kind=public need=always scopes=all",
+    "# A comment between a tag line and its variable.",
     "CORE_KEY=public-value",
+    "",
+    "# =====",
+    "# TUNING (apps=api kind=config need=optional scopes=all, unless noted)",
+    "# =====",
+    "",
+    "CORE_LIMIT=5",
+    "# > apps=api kind=secret need=optional scopes=all",
+    "CORE_SEED=not-to-be-repeated",
     "",
   ]),
   "docs/features/README.md": join([
@@ -293,7 +308,11 @@ test("each fact of a pack comes from the tree: paths, pages, settings, migration
     { name: "ALPHA_KEY", kind: "secret", need: "mode", apps: "api", commentedOut: false },
     { name: "ALPHA_MODE", kind: "config", need: "mode", apps: "api", default: "mock", commentedOut: false },
   ]);
-  assert.deepEqual(found.core.settings, [{ name: "CORE_KEY", kind: "public", need: "always", apps: "web", default: "public-value", commentedOut: false }]);
+  assert.deepEqual(found.core.settings, [
+    { name: "CORE_KEY", kind: "public", need: "always", apps: "web", default: "public-value", commentedOut: false },
+    { name: "CORE_LIMIT", kind: "config", need: "optional", apps: "api", default: "5", commentedOut: false },
+    { name: "CORE_SEED", kind: "secret", need: "optional", apps: "api", commentedOut: false },
+  ]);
   assert.deepEqual([alpha.migrations, found.core.migrations], [["supabase/migrations/20260101000000_alpha.sql"], ["supabase/migrations/20250101000000_core.sql"]]);
   assert.deepEqual(alpha.dependencies, { python: ["alpha-sdk"], npm: [{ file: "apps/web/package.json", names: ["alpha-web"] }] });
   assert.deepEqual([alpha.guide, alpha.take], ["docs/features/alpha.md", { needs: [] }]);

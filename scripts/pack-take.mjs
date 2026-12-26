@@ -8,7 +8,10 @@
  *   pnpm pack:take <name ...> --to <folder>              API files under <folder>/api, web files under <folder>/web
  *   ... --api-dir <dir> --web-dir <dir>                  other folders inside <folder> ("." for <folder> itself)
  *   ... --dry-run                                        says what it would do and changes nothing
- *   ... --json                                           the same as data, for an agent
+ *   ... --json                                           the same as data, for an agent (`pnpm --silent`, which
+ *                                                        keeps pnpm's own lines out of it)
+ *
+ * A relative --to is meant from the folder the command was called in.
  *
  * Exit 0: copied, or shown. Exit 1: the repository or the folder could not be read or written; what was copied by then
  * stays, and running the command again counts it as the same and copies the rest. Exit 2: wrong usage, no such
@@ -29,7 +32,7 @@ Copies the named features, and what they need, into another codebase, and says w
   --to       the folder to write into; API files go under its api/, web files under its web/
   --api-dir  another folder for the API files, inside --to ("." for --to itself); --web-dir for the web files
   --dry-run  says what would be done and changes nothing
-  --json     the same as data, for an agent
+  --json     the same as data, for an agent: run it as pnpm --silent pack:take, so that pnpm adds no lines
 
 Exit 0: copied, or shown. Exit 1: a file could not be read or written. Exit 2: wrong usage, no such feature, or a
 target that is refused; nothing was changed.`;
@@ -116,14 +119,19 @@ export function main(argv, io = {}) {
   }
   try {
     if (values.to === undefined) throw new Refusal("--to <folder> is required");
+    if (!values.to) throw new Refusal("--to must name a folder");
     const requested = packNames(positionals, manifest);
-    const plan = planTake(root, requested, { to: values.to, apiDir: values["api-dir"], webDir: values["web-dir"] });
+    // pnpm runs a script in the repository's root and says in INIT_CWD where it was called from: a relative --to is
+    // meant from there.
+    const from = (process.cwd() === root && process.env.INIT_CWD) || process.cwd();
+    const to = path.resolve(from, values.to);
+    const plan = planTake(root, requested, { to, apiDir: values["api-dir"], webDir: values["web-dir"] });
     const dryRun = values["dry-run"] ?? false;
-    const result = takeResult(root, plan, { requested, to: values.to, dryRun });
+    const result = takeResult(root, plan, { requested, to, dryRun });
     if (!dryRun) {
       applyTake(root, plan);
       // A file that appeared between the plan and the copy was left: say so.
-      Object.assign(result, takeResult(root, plan, { requested, to: values.to, dryRun }));
+      Object.assign(result, takeResult(root, plan, { requested, to, dryRun }));
     }
     log(values.json ? JSON.stringify(result, null, 2) : renderResult(result));
     return 0;
