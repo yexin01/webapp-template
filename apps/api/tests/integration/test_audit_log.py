@@ -232,7 +232,7 @@ def test_the_strings_of_a_row_are_shown_without_what_hides_or_reorders_text(app:
     assert (item["action"], item["target_type"], item["target_id"], item["request_id"]) == ("abc done!",) * 4
 
 
-# -- Filters (AUD-01) -------------------------------------------------------------------------------------------------
+# -- Filters (AUD-04) -------------------------------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -286,6 +286,13 @@ def test_the_entries_are_filtered(mixed: Harness, params: dict[str, Any], found:
 
     assert actions(mixed, **given) == found
     assert [row["action"] for row in rows(exported(mixed, **given)["content"])] == found
+
+
+def test_the_furthest_times_that_can_be_written_are_filters_like_any(app: Harness) -> None:
+    write(app, "thing:done", by="user_a")
+
+    ends = {"since": "0001-01-01T00:00:00+14:00", "until": "9999-12-31T23:59:59-14:00"}
+    assert actions(app, **ends) == ["thing:done"]
 
 
 def test_the_personal_log_cannot_be_filtered_into_another_users(app: Harness) -> None:
@@ -503,6 +510,15 @@ def test_an_export_holds_what_hides_or_reorders_text_in_no_cell(app: Harness) ->
 
 def moment(h: Harness, **ago: float) -> str:
     return (h.clock.now() - timedelta(**ago)).isoformat()
+
+
+def test_an_export_with_no_end_holds_what_the_database_dates_a_little_after_the_applications_now(
+    app: Harness,
+) -> None:
+    """The database dates the entries, by its own clock: an end that nobody gave must not cut them off."""
+    write(app, "just-done", ago=timedelta(seconds=-30))
+
+    assert [row["action"] for row in rows(exported(app)["content"])] == ["just-done"]
 
 
 def test_an_export_covers_the_last_31_days_when_no_range_is_given(app: Harness) -> None:

@@ -267,6 +267,20 @@ describe("an export", () => {
     expect(screen.queryByRole("button", { name: "Download the next part" })).toBeNull();
   });
 
+  it("ends the offer of a next part when other filters are applied", async () => {
+    api.exportAuditLog.mockResolvedValue(answer({ more: true, next_cursor: "after" }));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+    await screen.findByRole("button", { name: "Download the next part" });
+
+    await user.type(screen.getByLabelText("Action"), "file:delete");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Download the next part" })).toBeNull());
+    expect(screen.queryByText(/^Downloaded/)).toBeNull();
+  });
+
   it("cannot be started twice at once, and says that it is under way", async () => {
     api.exportAuditLog.mockReturnValue(new Promise(() => undefined));
     const user = userEvent.setup();

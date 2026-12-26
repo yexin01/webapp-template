@@ -1,4 +1,4 @@
-"""Reading the audit log (AUD-01 to AUD-07): who may, where a page ends, and what an entry shows and exports.
+"""Reading the audit log (AUD-01 to AUD-08): who may, where a page ends, and what an entry shows and exports.
 
 The kernel and other modules write the entries (ADM-01); this module only reads them, and knows no action by name.
 Every string of a row is treated as text from outside when it is shown or exported (``app.kernel.text``).

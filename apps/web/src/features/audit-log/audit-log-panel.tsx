@@ -89,7 +89,8 @@ function AuditLog({ orgId }: { orgId: string | null }) {
         {orgId ? "What was done in this organization" : "What you did in your personal workspace"}
       </h2>
       <FilterForm onApply={apply} />
-      <ExportButtons orgId={orgId} filters={filters} />
+      {/* A part that was offered belongs to the filters it was asked with: new filters end it. */}
+      <ExportButtons key={JSON.stringify(filters)} orgId={orgId} filters={filters} />
       {panel.failure && (
         <div ref={failureRef}>
           <ErrorState error={panel.failure.error} onRetry={panel.failure.retry} />
