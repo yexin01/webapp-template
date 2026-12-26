@@ -156,8 +156,9 @@ class ToolGate:
         content = visible(value.model_dump_json() if isinstance(value, BaseModel) else str(value))
         # Before anything is learned from the result: a tool that cannot say its documents failed.
         documents = () if tool.documents is None else document_titles(tool.documents(value))
-        # Before the cut, so that an address cut through is not read as another one.
-        found = found_in(content, end=MAX_RESULT_CHARS, most=MAX_STORED_LINKS)
+        # Before the cut, so that an address cut through is not read as another one. A tool that cannot promise that
+        # its result repeats no argument teaches nothing, and no address of it is listed as one it returned.
+        found = found_in(content, end=MAX_RESULT_CHARS, most=MAX_STORED_LINKS) if tool.teaches_addresses else ()
         learned = self._addresses.learn_from_result(found)
         shown = {opened(url) for url in found}
         links = tuple(url for url in learned if url in shown)

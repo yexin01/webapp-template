@@ -164,3 +164,67 @@ def test_a_registered_job_keeps_what_it_declares() -> None:
     assert [dict(job.run()) for job in registry.all()] == [{"n": 1}, {"n": 2}]
     assert registry.get("a-job") is registry.all()[0]
     assert registry.get("missing") is None
+
+
+class Recorded:
+    """A recorder that keeps what it is told, in the order it is told."""
+
+    def __init__(self) -> None:
+        self.told: list[tuple[str, str, BaseException | None]] = []
+
+    def started(self, name: str) -> Callable[[Exception | None], None]:
+        self.told.append(("started", name, None))
+        return lambda error: self.told.append(("ended", name, error))
+
+
+def test_a_connected_recorder_hears_of_each_start_and_end_of_jobs_registered_before_it() -> None:
+    registry = JobRegistry()
+    order: list[str] = []
+    registry.register(Job("sample-job", "A job of the test.", SCHEDULE, lambda: order.append("ran") or {"n": 1}))
+    recorder = Recorded()
+    registry.connect(recorder)
+    job = registry.get("sample-job")
+    assert job is not None
+
+    assert dict(job.run()) == {"n": 1}
+
+    assert recorder.told == [("started", "sample-job", None), ("ended", "sample-job", None)]
+    assert order == ["ran"]
+
+
+def test_a_connected_recorder_hears_what_a_failed_run_raised_and_the_exception_goes_on() -> None:
+    registry = JobRegistry()
+    error = ConflictError("a run of the test failed")
+
+    def run() -> JobSummary:
+        raise error
+
+    registry.register(Job("sample-job", "A job of the test.", SCHEDULE, run))
+    recorder = Recorded()
+    registry.connect(recorder)
+    job = registry.get("sample-job")
+    assert job is not None
+
+    with pytest.raises(ConflictError) as raised:
+        job.run()
+
+    assert raised.value is error
+    assert recorder.told == [("started", "sample-job", None), ("ended", "sample-job", error)]
+
+
+def test_an_interrupted_run_has_a_start_and_no_end() -> None:
+    registry = JobRegistry()
+
+    def run() -> JobSummary:
+        raise KeyboardInterrupt
+
+    registry.register(Job("sample-job", "A job of the test.", SCHEDULE, run))
+    recorder = Recorded()
+    registry.connect(recorder)
+    job = registry.get("sample-job")
+    assert job is not None
+
+    with pytest.raises(KeyboardInterrupt):
+        job.run()
+
+    assert recorder.told == [("started", "sample-job", None)]

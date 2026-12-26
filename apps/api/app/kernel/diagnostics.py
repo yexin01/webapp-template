@@ -30,6 +30,7 @@ class IntegrationKey(StrEnum):
     LLM = "llm"  # pack:llm
     FILES = "files"  # pack:files
     WEB_SEARCH = "web_search"  # pack:websearch
+    CONNECTORS = "connectors"  # pack:connectors
     SCRAPE = "scrape"  # pack:scrape
     ANALYTICS = "analytics"  # pack:posthog
     ERROR_REPORTING = "error_reporting"  # pack:sentry

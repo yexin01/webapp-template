@@ -1,0 +1,18 @@
+# What the API's images may see of the repository: everything is left out unless a line lets it in. The last lines keep
+# environment files and caches out of what was let in.
+**
+!pnpm-workspace.yaml
+!vercel.json
+!apps/api/pyproject.toml
+!apps/api/uv.lock
+!apps/api/index.py
+!apps/api/app
+!supabase/migrations/*.sql
+!docker/api/scheduler.py
+**/.env*
+**/__pycache__
+**/*.py[cod]
+**/.DS_Store
+**/*.pem
+**/*.key
+**/*.crt

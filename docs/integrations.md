@@ -19,6 +19,7 @@ Each integration has a mode in `.env`:
 | `EMAIL_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:resend -->
 | `LLM_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:llm -->
 | `WEBSEARCH_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:websearch -->
+| `CONNECTORS_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:connectors -->
 | `SCRAPE_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scrape -->
 | `FILES_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:files -->
 | `OUTGOING_WEBHOOKS_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:outgoing-webhooks -->
@@ -48,6 +49,7 @@ Status in this repository on 2026-12-22. Nothing has been run against a real pro
 | LLM provider | Adapter and limits against loopback stubs. Real model-metadata call | `mocked`. Call `NOT RUN` | `pnpm check:setup` (the model's check only reads) | <!-- pack:llm -->
 | Knowledge base: the LLM pack's models and pgvector | Adding, processing, search, cited answers and tenant isolation on local PostgreSQL with the mock models (`apps/api/tests/unit/test_rag_*.py`, `tests/integration/test_rag_*.py`); the page with its tests and axe. A real embedding model and a real language model | `mocked` and `local`. Real models `NOT RUN` | `LLM_MODE=sandbox` with an embedding model, then add a text and search on `/knowledge` | <!-- pack:rag -->
 | Web search (Tavily, Brave, Exa) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the cleaning of results and the privacy of the query (`apps/api/tests/unit/test_websearch_adapters.py`, `test_websearch_domain.py`, `tests/integration/test_websearch_routes.py`). A real search | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (one search, with `WEBSEARCH_MODE=sandbox`) | <!-- pack:websearch -->
+| Tools of other systems (the servers you name) | The client against servers on the loopback address that speak both eras of the protocol, its bounds and refusals, which tools are offered, the limits and the assistant's runs (`apps/api/tests/unit/test_connectors_*.py`, `tests/integration/test_connectors_assistant.py`). A real server | `mocked` and `local`. Real servers `NOT RUN` | `CONNECTORS_MODE=sandbox` with `CONNECTORS_SERVERS`, then `pnpm check:setup` | <!-- pack:connectors -->
 | Web page reading: the API's own fetcher, Firecrawl | `PublicHttp` against HTTP and TLS servers on the loopback address; the converter, `robots.txt` and sitemaps; the Firecrawl adapter's requests, retries and refusals against a stub (`apps/api/tests/unit/test_public_http.py`, `test_scrape_*.py`). A real page and a real Firecrawl read | `mocked` and `local`. Real requests `NOT RUN` | `SCRAPE_MODE=sandbox`, then read a page on `/scrape`; with Firecrawl, `pnpm check:setup` checks the key | <!-- pack:scrape -->
 | File store (S3-compatible) | The adapter's signatures and requests against a loopback stub and AWS's published examples, the local store, the three steps of an upload, deletion, and the check (`apps/api/tests/unit/test_files_s3.py`, `test_files_local.py`, `test_files_probe.py`, `tests/integration/test_files_api.py`); the page (`apps/web/src/features/files/*.test.*`). A real store | `mocked` and `local`. Real store `NOT RUN` | `pnpm check:setup` (writes and deletes a small object, with `FILES_MODE=sandbox`) | <!-- pack:files -->
 | Outgoing webhooks (your customers' servers; no provider) | Signing against the Standard Webhooks test vector; delivery, retries and turning off against HTTPS servers on the loopback address (`apps/api/tests/unit/test_outgoing_webhooks_*.py`, `tests/integration/test_outgoing_webhooks.py`). A real receiver | `mocked` and `local`. A real receiver `NOT RUN` | A delivery to an address of yours that is public, in `sandbox` mode | <!-- pack:outgoing-webhooks -->
@@ -82,6 +84,7 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | Resend | Reads the account's domains (up to 1,000, a page at a time) and fails when the domain of `EMAIL_FROM` is missing (`domain_missing`), not verified (`domain_not_verified`), not allowed to send (`sending_disabled`), or `resend.dev` (`testing_domain`). A key with sending access only cannot read them, and the result says so, as it does for an account with more domains than it reads. Then sends one email to `delivered@resend.dev` and shows Resend's ID of it | One email to Resend's test inbox: it reaches no person and counts toward the quota. `pnpm check:setup` sends it only with `--send-test-events` | <!-- pack:resend -->
 | LLM provider | Retrieves the model's metadata (no tokens generated) | None; counts toward the LLM check limits | <!-- pack:llm -->
 | Web search | Searches for the word `example` and shows that the provider accepted the key | One search of your provider's plan, counted against the application's limits | <!-- pack:websearch -->
+| Tools of other systems | Asks each server of `CONNECTORS_SERVERS` for its tools and says which of the listed ones it offers, and why not the others. It calls none | A request or a few to each server, counted against the diagnostics limits | <!-- pack:connectors -->
 | Web pages | With Firecrawl, asks for the account's credits, which fails on a refused key. With the API's own fetcher there is no account to check: Skipped. No page is read | None | <!-- pack:scrape -->
 | File store | Writes, reads, copies and deletes a small object, checks that a copy conditional on an ETag is refused for another object, and reads a small text in the process that reads files | One small object, deleted again; counts against the diagnostics limits | <!-- pack:files -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
@@ -499,6 +502,29 @@ The adapters' facts come from the providers' documentation, read on 2026-12-22, 
 | `DEPENDENCY_UNAVAILABLE` | The provider did not answer in time, failed, or answered something that is not a search's answer | `reason` in the log line says which |
 
 <!-- pack:websearch:end -->
+<!-- pack:connectors:start -->
+## Tools of other systems
+
+The [assistant](features/assistant.md) can use read-only tools of servers an operator names, over the Model Context Protocol. API: `apps/api/app/modules/connectors` (the client, the built-in server of `mock` mode and the check); there is no web part. Which tools are offered, the settings and the bounds: [features/connectors.md](features/connectors.md).
+
+- `mock` (the default): two made-up tools, `office_hours` and `service_status`, in the API's own process. No connection is made.
+- `sandbox` and `live`: the servers of `CONNECTORS_SERVERS`, each with the tools listed for it and, where it wants one, its static token from `CONNECTORS_TOKENS`. Name in `sandbox` a server you may try things on: nothing in the application can tell.
+- `disabled`: the assistant has none of these tools.
+
+**Each named server receives the arguments the model wrote for a call**, which can repeat anything said in the conversation, and nothing else about the person who asked: no ID, name or email. Every request comes from the API's own address with the server's token.
+
+What the check or the log says of a server:
+
+| It says | Cause |
+|---|---|
+| `access refused (HTTP 401)` or `(HTTP 403)` | The token in `CONNECTORS_TOKENS` is missing or wrong |
+| `redirected` | Redirects are not followed: set the `url` to the address it redirects to |
+| `certificate`, `unreachable`, `timeout` | The address, its certificate or the network between |
+| `refused` with another status | Often a `url` that is not the server's endpoint |
+| `unsupported`, `unreadable`, `too large` | The server speaks no revision or form of the protocol that is spoken here, or an answer of it is over 1,000,000 bytes |
+| `Not offered: …, as the server does not declare it read-only` | The server declares no `readOnlyHint: true` for that tool: ask whoever runs it, and do not ask for the declaration where the tool changes something |
+
+<!-- pack:connectors:end -->
 <!-- pack:scrape:start -->
 ## Reading web pages
 

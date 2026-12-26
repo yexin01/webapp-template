@@ -28,7 +28,8 @@
  *   6  a JSON file with a match is one of the pack's `edits` (or the package.json of one of its `npm` dirs), and then it
  *      is checked after the edits: the pack's edits and npm removals are applied to the parsed file in memory, and every
  *      match they leave is a problem naming its JSON path and its line in the file as it is;
- *   7  every ALLOW entry has a reason (else the check throws) and matches a tracked file.
+ *   7  every ALLOW entry has a reason (else the check throws) and matches a tracked file, unless a pack that is absent
+ *      owns the entry's path.
  * The manifest itself is validated too: `requires` names packs that exist, never the pack itself, the template's own
  * tooling or a cycle (else the check throws), `owns` entries are normalised, a `deleteWhere` has a match, an `npm`
  * dir is `.` or `apps/web`, no edited file lies inside the pack's own folders, an edited JSON file is in the canonical
@@ -506,6 +507,8 @@ export function footprintReport(root, options = {}) {
 
   if (hasTemplate) {
     for (const entry of allow) {
+      // An entry for files that go with an absent pack: its removal deleted them, so there is nothing to exempt.
+      if (gone.some((pack) => ownedBy(entry.path, pack.owns))) continue;
       if (!files.some((rel) => ownedBy(rel, [entry.path]))) add(MANIFEST, 1, null, `ALLOW entry "${entry.path}" matches no tracked file: remove it from ALLOW in ${MANIFEST}`);
     }
   }
