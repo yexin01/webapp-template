@@ -197,7 +197,8 @@ async function main() {
     };
     writeFileSync(path.join(work, "docker/.env"), envFile(example, values), { mode: 0o600 });
 
-    const bundle = path.join(scratch, "extra-ca.pem");
+    // In the project, where the guide says to keep it: Buildx refuses to read a secret from elsewhere.
+    const bundle = path.join(work, "docker/extra-ca.pem");
     const callerCa = process.env.DOCKER_BUILD_CA_FILE ? readFileSync(process.env.DOCKER_BUILD_CA_FILE, "utf8") : "";
     const caCanary = `canary-ca-${canary}`;
     writeFileSync(bundle, `${callerCa}\n# ${caCanary}\n${CANARY_CERTIFICATE}`);
@@ -313,7 +314,11 @@ async function main() {
     }
     const served = await apiSays("test");
     expect("the API image does not serve with APP_ENV=test", served.includes("APP_ENV must be preview or production"), served.trim().split("\n").at(-1));
-    const built = await compose(["build", "--build-arg", "APP_ENV=test", "web"]).then(() => "", (error) => error.output);
+    // Built without the extra bundle, as most are.
+    const plain = { ...env };
+    delete plain.DOCKER_BUILD_CA_FILE;
+    const built = await compose(["build", "--build-arg", "APP_ENV=test", "web"], { env: plain }).then(() => "", (error) => error.output);
+    expect("a build without an extra certificate bundle reads no file outside the project", !built.includes("additional privileges requested"), built.trim().split("\n").at(-1));
     expect("the web image is not built for APP_ENV=test", built.includes("APP_ENV must be preview or production"), built.trim().split("\n").at(-1));
 
     console.log("\n== The scheduled jobs");
@@ -457,10 +462,11 @@ async function main() {
     expect("`docker compose up -d` then starts them again", await until(ready200, 30));
 
     console.log("\n== What the images hold");
+    // Each image once. The jobs run the API's, which some versions of Docker list under one ID and others under two.
     const images = new Map();
     for (const name of ["api", "migrate", "web", "jobs"]) {
       const [info] = JSON.parse(await run("docker", ["image", "inspect", `${PROJECT}-${name}`]));
-      images.set(info.Id, { name, info });
+      if (!images.has(info.Id)) images.set(info.Id, { name, info });
     }
     for (const { name, info } of images.values()) {
       expect(`the ${name} image runs as a user that is not root`, !/^(0|root)?(:|$)/.test(info.Config.User ?? ""), `User ${JSON.stringify(info.Config.User)}`);

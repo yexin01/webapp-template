@@ -176,6 +176,20 @@ def test_every_image_compose_pulls_is_pinned_by_digest() -> None:
         assert PINNED.match(image), image
 
 
+def test_a_build_reads_no_file_outside_the_project_unless_told_to() -> None:
+    """Buildx 0.38 asks before a build reads a secret's file outside the project, and Compose (5.5 too) does not answer
+    for it: with /dev/null standing for "no certificates" every build ended with `additional privileges requested`. What
+    stands for it is an empty file of the project. A build takes any other content for a certificate bundle."""
+    declared = compose()["secrets"]
+    assert set(declared) == {"extra-ca"}
+    source = re.fullmatch(r"\$\{DOCKER_BUILD_CA_FILE:-([^}]+)\}", declared["extra-ca"]["file"])
+    assert source is not None
+    stand_in = (DOCKER / source[1]).resolve()
+    assert stand_in.is_relative_to(DOCKER), stand_in
+    assert stand_in.is_file(), stand_in
+    assert stand_in.read_bytes() == b""
+
+
 def test_the_jobs_run_the_crons_of_vercel_json() -> None:
     """One schedule: the image holds vercel.json beside the scheduler, which reads it unless told otherwise."""
     assert services()["jobs"]["command"] == ["python", "/srv/scheduler.py"]

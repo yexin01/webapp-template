@@ -261,4 +261,5 @@ volumes:
 
 secrets:
   extra-ca:
-    file: ${DOCKER_BUILD_CA_FILE:-/dev/null}
+    # `no-extra-ca` is an empty file beside this one. Buildx refuses a secret's file outside the project, /dev/null too.
+    file: ${DOCKER_BUILD_CA_FILE:-no-extra-ca}

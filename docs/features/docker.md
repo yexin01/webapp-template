@@ -48,10 +48,10 @@ A restart and an update let what runs end: the API has 90 seconds (`stop_grace_p
 
 **Two copies on one host** (a staging stack beside production, say): the stack's name comes from `name:` in `docker/compose.yaml`, not from the folder, so a second copy started as above takes over the first one's containers **and database**. Give it a name of its own before its first start, `COMPOSE_PROJECT_NAME=<name>` in its `docker/.env` (or `-p <name>` on every command), and its own `WEB_PORT`.
 
-Behind a company proxy, or with a certificate authority of your own, the build takes the usual `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables, and the bundle named by `DOCKER_BUILD_CA_FILE`; set `DOCKER_BUILD_NETWORK=host` when the proxy listens on this machine's loopback. The bundle is a build secret: no layer of an image holds it.
+Behind a company proxy, or with a certificate authority of your own, the build takes the usual `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables, and the bundle named by `DOCKER_BUILD_CA_FILE`; set `DOCKER_BUILD_NETWORK=host` when the proxy listens on this machine's loopback. The bundle is a build secret: no layer of an image holds it. Keep it in the project's folder, where git ignores every `*.pem` and no build copies one: Buildx 0.38 and later refuse a secret from outside it (`additional privileges requested`).
 
 ```bash
-DOCKER_BUILD_CA_FILE=/path/to/company-ca.pem docker compose -f docker/compose.yaml up --build --wait
+DOCKER_BUILD_CA_FILE="$PWD/company-ca.pem" docker compose -f docker/compose.yaml up --build --wait
 ```
 
 ### Over HTTP
@@ -133,6 +133,7 @@ Another application needs what the stack expects of it:
 | A setting that a deployment needs and the stack's files leave out | `test_the_api_starts_with_the_stacks_settings_file`, `test_the_api_starts_in_production_with_every_integration_off`, `test_every_setting_a_deployment_needs_reaches_the_container_that_reads_it` |
 | A job that runs while the API is stopped | `test_a_stop_lets_a_running_job_end`; `pnpm test:docker` |
 | A secret, a certificate, a proxy address or an `.env` file in an image | `pnpm test:docker`; its search: `scripts/tests/docker-stack.test.mjs` |
+| Buildx refuses to read a file outside the project | `test_a_build_reads_no_file_outside_the_project_unless_told_to`; `pnpm test:docker` |
 | A provider's webhook through the web app, body unchanged | `pnpm test:docker` |
 | A restart of the whole stack, of the API, or of the service that holds the network | `pnpm test:docker`, `test_a_restart_of_the_stack_restarts_each_service_after_the_one_it_joins` |
 | A build argument or a mode that the stack's files forget | `test_the_web_build_takes_every_setting_it_bakes_in_and_no_secret`, `test_the_stacks_settings_file_names_every_integration_mode` |
