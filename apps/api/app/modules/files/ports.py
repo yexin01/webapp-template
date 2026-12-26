@@ -166,6 +166,13 @@ class FileRepository(Protocol):
         """Note that an extraction starts; False when the file is not being processed (or gone)."""
         ...
 
+    # pack:ocr:start
+    def has_owner(self, file_id: UUID) -> bool:
+        """Whether the file is there and its owner, a person or an organization, is not marked deleted (identity)."""
+        ...
+
+    # pack:ocr:end
+
     def finish(
         self,
         file_id: UUID,

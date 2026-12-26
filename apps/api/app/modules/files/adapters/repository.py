@@ -204,6 +204,17 @@ class PgFileRepository:
         )
         return started.rowcount == 1
 
+    # pack:ocr:start
+    def has_owner(self, file_id: UUID) -> bool:
+        statement = """
+            SELECT 1 FROM app.files f
+            LEFT JOIN app.users u ON u.id = f.owner_user_id
+            LEFT JOIN app.organizations o ON o.id = f.org_id
+            WHERE f.id = %s AND u.deleted_at IS NULL AND o.deleted_at IS NULL
+        """
+        return self._conn.execute(statement, (file_id,)).fetchone() is not None
+
+    # pack:ocr:end
     def finish(
         self,
         file_id: UUID,

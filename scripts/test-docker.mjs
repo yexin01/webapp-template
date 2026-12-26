@@ -3,11 +3,13 @@
  * The container stack, built and run (`pnpm test:docker`, spec §10.24; local evidence, no hosting platform).
  *
  * On a copy of the tracked files it builds the images of docker/compose.yaml, starts the stack with random secrets,
- * and checks: the refusal of a missing secret and of a development APP_ENV, health and readiness through the web app,
- * the applied migrations, a job called over HTTP by the scheduler, the home page, a signed webhook through the web app,
- * that the processes are not root and their file systems read-only, that the database is not published, that the stack,
- * the API and the service that holds the network can restart, and that no layer, setting or history of an image holds an
- * environment file, a secret, a certificate or a proxy address. It then removes what it made, whatever happened.
+ * with every integration that has one in the mode that needs no account, and checks: the refusal of a missing secret and
+ * of a development APP_ENV, health and readiness through the web app, the applied migrations, every job of vercel.json
+ * called over HTTP by the scheduler, the home page, a signed webhook through the web app, the app signed in with a
+ * session key of the test's own, that the processes are not root and their file systems read-only, that the database is
+ * not published, that the stack, the API (while a job runs) and the service that holds the network can restart, and that
+ * no layer, setting or history of an image holds an environment file, a secret, a certificate or a proxy address. It
+ * then removes what it made, whatever happened. No provider is called: api.clerk.com resolves to the loopback address.
  *
  *   pnpm test:docker
  *   DOCKER_TEST_PORT=<port> pnpm test:docker       the published port (default: a free one from 4700 to 4799)
@@ -34,6 +36,7 @@ import {
   proxyNeedles,
   requiredVariables,
   scanSavedImage,
+  sessionKey,
   signedWebhook,
 } from "./lib/docker-stack.mjs";
 import { copyTrackedFiles, gitRepositoryProblem, untrackedFilesProblem } from "./lib/tracked-copy.mjs";
@@ -62,6 +65,12 @@ rTmmL2BHs23GucTsBtnp9piljqK3H4g/4XZxhaL716l9c4FlMcAnlCgWHQSNqA5/
 HRzRW4iilOF7KD2k/g==
 -----END CERTIFICATE-----
 `;
+// The modes that have no "mock": their integrations stay off.
+const NO_MOCK = new Set([
+  "ANALYTICS_MODE", // pack:posthog
+  "ERROR_REPORTING_MODE", // pack:sentry
+]);
+const USER = "user_dockerTest0001";
 const PROJECT = `docker-test-${process.pid}-${randomBytes(3).toString("hex")}`;
 const WAIT_SECONDS = 300;
 
@@ -163,7 +172,12 @@ async function main() {
 
     const port = await freePort();
     const clerk = fakeClerkKeys(randomBytes(24).toString("hex"));
+    const signer = sessionKey();
+    const example = readFileSync(path.join(work, "docker/.env.example"), "utf8");
+    // Every integration on, where it can be without an account, so that its code runs in the containers.
+    const mocked = [...example.matchAll(/^(\w+_MODE)=/gm)].map(([, name]) => name).filter((name) => !NO_MOCK.has(name));
     const values = {
+      ...Object.fromEntries(mocked.map((name) => [name, "mock"])),
       APP_ENV: "preview",
       APP_BASE_URL: `http://localhost:${port}`,
       WEB_BIND: "127.0.0.1",
@@ -174,8 +188,13 @@ async function main() {
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerk.publishable,
       CLERK_SECRET_KEY: clerk.secret,
       CLERK_WEBHOOK_SIGNING_SECRET: `whsec_${randomBytes(32).toString("base64")}`,
+      CLERK_JWT_KEY: signer.jwtKey,
+      API_KEYS_ENABLED: "true", // pack:api-keys
+      // For the restart while a job runs: its statement waits for a lock longer than the default allows, and a job may
+      // be run again at once.
+      DATABASE_STATEMENT_TIMEOUT_MS: "30000",
+      JOB_MIN_SPACING_SECONDS: "0",
     };
-    const example = readFileSync(path.join(work, "docker/.env.example"), "utf8");
     writeFileSync(path.join(work, "docker/.env"), envFile(example, values), { mode: 0o600 });
 
     const bundle = path.join(scratch, "extra-ca.pem");
@@ -208,8 +227,12 @@ async function main() {
     ];
     secrets = [values.POSTGRES_PASSWORD, values.API_DB_PASSWORD, values.CRON_SECRET, values.CLERK_SECRET_KEY, values.CLERK_WEBHOOK_SIGNING_SECRET];
 
+    // No request of the test leaves for Clerk: its host name is the loopback address, which the services that join the
+    // network of `app` take from it.
+    const offline = path.join(scratch, "offline.yaml");
+    writeFileSync(offline, 'services:\n  app:\n    extra_hosts:\n      - "api.clerk.com:127.0.0.1"\n');
     compose = (args, options = {}) =>
-      run("docker", ["compose", "--project-name", PROJECT, "--file", "docker/compose.yaml", ...args], { cwd: work, env, ...options });
+      run("docker", ["compose", "--project-name", PROJECT, "--file", "docker/compose.yaml", "--file", offline, ...args], { cwd: work, env, ...options });
 
     console.log(`== A secret that is missing stops the stack (project ${PROJECT}, port ${port})`);
     const required = requiredVariables(composeFile);
@@ -239,10 +262,11 @@ async function main() {
 
     console.log("\n== Over HTTP, through the web app");
     const base = `http://127.0.0.1:${port}`;
-    const get = async (route, headers = {}, body = undefined) => {
-      const response = await fetch(base + route, { method: body === undefined ? "GET" : "POST", body, headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
+    const send = async (method, route, headers = {}, body = undefined) => {
+      const response = await fetch(base + route, { method, body, headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
       return { status: response.status, headers: response.headers, text: await response.text() };
     };
+    const get = (route, headers = {}, body = undefined) => send(body === undefined ? "GET" : "POST", route, headers, body);
     /** Asks until `probe` is true, for at most `seconds`. */
     const until = async (probe, seconds = 120) => {
       for (const deadline = Date.now() + seconds * 1000; ; ) {
@@ -297,9 +321,90 @@ async function main() {
     const listed = JSON.parse((await exec("jobs", "python", "/srv/scheduler.py", "--list")).trim().split("\n").at(-1));
     const crons = cronList(JSON.parse(readFileSync(path.join(work, "vercel.json"), "utf8")));
     expect("the scheduler runs the crons of vercel.json", JSON.stringify(listed) === JSON.stringify(crons) && crons.length > 0, JSON.stringify(listed));
-    const once = await exec("jobs", "python", "/srv/scheduler.py", "--once", "drain-outbox").catch((error) => error.output);
-    expect("a job runs over HTTP with CRON_SECRET", /job \/api\/v1\/jobs\/drain-outbox answered 200/.test(once), once.trim().split("\n").at(-1));
-    expect("the scheduler's log holds no secret", !needlesIn(once, needles).length);
+    let ran = "";
+    for (const { path: route } of crons) ran += await exec("jobs", "python", "/srv/scheduler.py", "--once", route.split("/").at(-1)).catch((error) => error.output);
+    const unanswered = crons.filter(({ path: route }) => !ran.includes(`job ${route} answered 200`)).map(({ path: route }) => route);
+    expect("every job runs over HTTP with CRON_SECRET", unanswered.length === 0, `${unanswered.join(" ")}: ${ran.trim().split("\n").slice(-3).join(" / ")}`);
+    expect("the scheduler's log holds no secret", !needlesIn(ran, needles).length);
+
+    console.log("\n== The app, signed in with a session key of the test's own");
+    // pack:seo:start
+    const robots = await get("/robots.txt");
+    expect("robots.txt of a preview asks crawlers to stay out", robots.status === 200 && /^Disallow: \/$/m.test(robots.text), `${robots.status} ${robots.text.slice(0, 200)}`);
+    const sitemap = await get("/sitemap.xml");
+    expect("sitemap.xml lists pages at APP_BASE_URL", sitemap.status === 200 && sitemap.text.includes(`<loc>${values.APP_BASE_URL}/</loc>`), `${sitemap.status} ${sitemap.text.slice(0, 200)}`);
+    const card = await get("/opengraph-image/card.png");
+    expect("the card is a picture", card.status === 200 && card.headers.get("content-type") === "image/png", `${card.status} ${card.headers.get("content-type")}`);
+    expect("the home page names it at APP_BASE_URL", home.text.includes(`content="${values.APP_BASE_URL}/opengraph-image/card.png"`));
+    // pack:seo:end
+    const authorization = `Bearer ${signer.sign({ issuer: clerk.issuer, origin: values.APP_BASE_URL, user: USER })}`;
+    const call = (method, route, body = undefined, headers = {}) =>
+      send(method, route, { authorization, ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers }, body && JSON.stringify(body));
+    const says = (answer) => `${answer.status} ${answer.text.slice(0, 200)}`;
+    const me = await call("GET", "/api/v1/me");
+    expect("the API takes the session", me.status === 200, says(me));
+    const signedIn = await get("/dashboard", { authorization, accept: "text/html" });
+    const signedOut = await get("/dashboard", { accept: "text/html" });
+    expect("the web app serves the dashboard to the session, and to nobody else", signedIn.status === 200 && signedOut.status === 307, `${signedIn.status} and ${signedOut.status}`);
+    const project = await call("POST", "/api/v1/projects", { name: "Docker project" }, { "idempotency-key": "docker-test-project" });
+    expect("a project is made", project.status === 201, says(project));
+    // pack:app-search:start
+    const found = await call("POST", "/api/v1/search", { query: "Docker" });
+    expect("search over the app's rows finds it", found.status === 200 && found.text.includes("Docker project"), says(found));
+    // pack:app-search:end
+    // pack:import-export:start
+    const csv = await call("GET", "/api/v1/exports/projects");
+    expect("the CSV export holds it", csv.status === 200 && csv.text.includes("Docker project"), says(csv));
+    // pack:import-export:end
+    // pack:first-steps:start
+    const steps = await call("GET", "/api/v1/first-steps");
+    expect("the first steps count it as done", steps.status === 200 && /"key":"projects\.create"[^}]*"done":true/.test(steps.text), says(steps));
+    // pack:first-steps:end
+    // pack:feature-flags:start
+    const flags = await call("GET", "/api/v1/feature-flags");
+    expect("the feature flags are read", flags.status === 200, says(flags));
+    // pack:feature-flags:end
+    // pack:api-keys:start
+    // Using a key asks Clerk whether its owner may still sign in, so only a forged one is tried.
+    const key = await call("POST", "/api/v1/api-keys", { name: "docker", permissions: ["project:read"] });
+    expect("an API key is made", key.status === 201, says(key));
+    const forged = (JSON.parse(key.text).key ?? "").replace(/.$/, (last) => (last === "A" ? "B" : "A"));
+    const refusedKey = await get("/api/v1/projects", { authorization: `Bearer ${forged}` });
+    expect("a key with one character changed is refused", refusedKey.status === 401, says(refusedKey));
+    // pack:api-keys:end
+    // pack:scholar:start
+    const works = await call("POST", "/api/v1/scholar/search", { query: "containers" });
+    expect("scholarly works are searched", works.status === 200 && works.text.includes('"provider":"mock"'), says(works));
+    // pack:scholar:end
+    // pack:rerank:start
+    const ranked = await call("POST", "/api/v1/rerank", { query: "cats", documents: ["dogs", "cats"] });
+    expect("documents are reranked", ranked.status === 200 && ranked.text.includes('"provider":"mock"'), says(ranked));
+    // pack:rerank:end
+    // pack:nlp:start
+    const summary = await call("POST", "/api/v1/nlp/summarize", { text: "A container is a process with limits of its own." });
+    expect("a text is summarized", summary.status === 200 && summary.text.includes('"summary"'), says(summary));
+    // pack:nlp:end
+    // pack:files:start
+    /** Uploads a file and waits for its text to be read, which a child process of the API does. */
+    const readFileText = async (name, mediaType, bytes) => {
+      const made = await call("POST", "/api/v1/files", { name, media_type: mediaType, size_bytes: bytes.length }, { "idempotency-key": `docker-test-${name}` });
+      if (made.status !== 201) return says(made);
+      const { file, upload } = JSON.parse(made.text);
+      const target = new URL(upload.url, base);
+      await send(upload.method, target.pathname + target.search, { authorization, ...upload.headers }, bytes);
+      await call("POST", `/api/v1/files/${file.id}/complete`);
+      await until(async () => !/"status":"(pending|processing)"/.test((await call("GET", `/api/v1/files/${file.id}`)).text), 60);
+      return says(await call("GET", `/api/v1/files/${file.id}/text`));
+    };
+    const note = await readFileText("note.txt", "text/plain", Buffer.from("A note that the containers read."));
+    expect("an uploaded file's text is read", note.includes("A note that the containers read."), note);
+    // pack:files:end
+    // pack:ocr:start
+    // A picture of one pixel: a scan, which the recognizer reads.
+    const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABXvMqOgAAAABJRU5ErkJggg==";
+    const scan = await readFileText("scan.png", "image/png", Buffer.from(pixel, "base64"));
+    expect("a scan is read by the recognizer", scan.includes("Mock text of page 1"), scan);
+    // pack:ocr:end
 
     console.log("\n== The database");
     const applied = (await exec("postgres", "psql", "-U", "postgres", "-d", "app", "-tAc", "SELECT count(*) FROM public.app_schema_migrations")).trim();
@@ -327,7 +432,18 @@ async function main() {
     const restarted = await compose(["restart"]).then(() => "", (error) => error.output);
     expect("`docker compose restart` restarts the whole stack", restarted === "", restarted.trim().split("\n").at(-1));
     expect("and the web app reaches the API again", await until(ready200));
+    // The API is restarted while a job runs, which a lock on its table holds for longer than Docker's default grace of
+    // 10 s: the job ends and frees its lease (stop_grace_period).
+    const psql = (...commands) => exec("postgres", "psql", "-U", "postgres", "-d", "app", "-v", "ON_ERROR_STOP=1", "-tA", ...commands.flatMap((sql) => ["-c", sql]));
+    const count = async (query) => (await psql(`SELECT count(*) FROM ${query}`)).trim();
+    const lock = psql("BEGIN", "LOCK TABLE app.outbox IN ACCESS EXCLUSIVE MODE", "SELECT pg_sleep(16)", "COMMIT");
+    await until(async () => (await count("pg_locks WHERE relation = 'app.outbox'::regclass AND mode = 'AccessExclusiveLock' AND granted")) === "1", 20);
+    const job = exec("jobs", "python", "/srv/scheduler.py", "--once", "drain-outbox").catch((error) => error.output);
+    await until(async () => (await count("app.job_runs WHERE job_name = 'drain-outbox' AND lease_until > now()")) === "1", 20);
     await compose(["restart", "api"]);
+    const finished = await job;
+    expect("a job that runs while the API restarts is let finish", /drain-outbox answered 200/.test(finished), finished.trim().split("\n").at(-1));
+    await lock;
     expect("after a restart of the API, the web app reaches it again", await until(ready200));
     // The service that holds the network: alone, the others find no route left, end, and join its new namespace.
     await run("docker", ["restart", byName.app.Name]);
