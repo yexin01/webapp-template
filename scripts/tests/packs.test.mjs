@@ -327,10 +327,21 @@ test("llm's identifiers match its module, settings, names and providers, and nev
     "language_model: LanguageModelService,",
     "CONTEXT_TOO_LONG: (error) => ({",
     "raise ContextTooLongError()",
+    // The provider under any name of its own, however close to the agent's folder and tool below.
+    "apps/api/app/modules/llm/adapters/gemini.py",
+    "settings.gemini_api_key",
+    "the .gemini_key file",
+    "vendor/gemini/client.py",
+    "Gemini client",
   ]) {
     assert.match(hit, llm, hit);
   }
   for (const miss of [
+    // A coding agent that reads this repository, and its settings folder: not the language models an app calls.
+    ".gemini/settings.json",
+    "`.gemini/settings.json` names AGENTS.md",
+    "Gemini CLI reads it",
+    "gemini-cli",
     "if not re.fullmatch(r\"[A-Za-z]{3}\", value):",
     "_NAME.fullmatch(self.name)",
     "afterEach(() => vi.restoreAllMocks());",

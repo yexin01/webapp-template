@@ -86,3 +86,13 @@ updates:
       - dependency-name: "python"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
   # pack:docker:end
+  # The images of the dev container (.devcontainer/Dockerfile). A test holds its versions to the repository's pins,
+  # so uv moves with CI's and gitleaks with .github/pins/Dockerfile, by hand, and Node's major with .nvmrc.
+  - package-ecosystem: docker
+    directory: /.devcontainer
+    schedule: { interval: monthly }
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "astral/uv"
+      - dependency-name: "zricethezav/gitleaks"

@@ -225,6 +225,27 @@ You get: dependencies installed, a migrated local database, a passing test suite
 `pnpm check:setup` exits 0 and `pnpm verify:quick` ends without a failed step. For the checks of CI's api, web and secrets jobs (add the account-free end-to-end tests in a browser, the production build, the audits and the secret scan), install Chromium once, run `git add -A` (step 2), and run `pnpm verify`; it takes several minutes, and a step that cannot run (gitleaks not installed, or no scanner for the secret scan's self-test) is reported as skipped. CI's other jobs have their own commands: `pnpm test:vercel-build` (the deployment configuration) and `pnpm test:supabase` (Supabase's PostgreSQL image, needs Docker); the CodeQL scan runs only on GitHub. `pnpm verify --help` lists its options.
 In the template itself, CI's web job also runs `pnpm test:recipe`, which `pnpm verify` does not. <!-- pack:template -->
 
+### An agent on a new machine or in a sandbox
+
+The rules are in `AGENTS.md`. `.gemini/settings.json` (read by Gemini CLI, in a folder you trust) and `.aider.conf.yml` (read by Aider, started at the repository's root) only point to it; an agent that reads `AGENTS.md` needs no file of its own.
+
+**With the dev container** (`.devcontainer/`, for an editor or a hosted workspace that opens dev containers): Node, pnpm, uv, gitleaks and a Docker daemon of its own are there. When it is created it runs `pnpm bootstrap`, with which uv downloads Python 3.12.13, and at every start it runs `pnpm db:up`. On a folder where you had installed already, the first run replaces `node_modules` and `apps/api/.venv` with the container's: run `pnpm bootstrap` again on your own machine afterwards. Then run `pnpm db:migrate`, and `pnpm hooks:install` once. It runs privileged, for its Docker daemon, and it runs those commands of the repository when you open it: open only code you trust. Where the app is served at another address than `http://localhost:3000`, set `APP_BASE_URL` to the address the browser shows, or sign-in loops (`.env.example`).
+
+**Without it**, in this order:
+
+1. A Docker daemon: `docker info` fails where none runs. Start Docker; on a Linux machine with no service manager, `sudo dockerd >/tmp/dockerd.log 2>&1 &`. Behind a proxy, the daemon needs the proxy's variables too.
+2. `pnpm bootstrap`, with the tools of [Prerequisites](#prerequisites).
+3. `pnpm db:up`, then `pnpm db:migrate`.
+4. Fetch the scanner the commit hook runs, so that it can scan, and `pnpm verify` can test it (it never fetches one):
+
+   ```bash
+   docker pull "$(sed -n 's/^GITLEAKS_IMAGE="\(.*\)"$/\1/p' scripts/git-hooks/pre-commit)"
+   ```
+
+5. `pnpm hooks:install`.
+
+Then run one gate at a time: `pnpm verify`, `pnpm test:init-template` and the like are heavy, and two runs in one checkout share its build folders. On a small machine, `PYTEST_XDIST_AUTO_NUM_WORKERS=2` lowers the number of the API tests' workers. None of this needs an account or a key; [the checklist](#manual-steps-checklist) has what does.
+
 ### Optional: connect a coding agent to the dev server
 
 This repository ships no MCP client configuration, on purpose: a project file can start a server without asking in non-interactive agent runs, and each client trusts it differently. `.mcp.json`, `.vscode/mcp.json` and `.cursor/mcp.json` are ignored by git; keep servers in your own client configuration.

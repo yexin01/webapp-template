@@ -1,5 +1,9 @@
 # AGENTS.md
 
+<!-- pack:template:start -->
+Here to reuse a feature of this repository, in a new app or in another codebase? Start at [`llms.txt`](llms.txt): it lists every feature and the ways to take one. The rules below are for work on the repository itself.
+
+<!-- pack:template:end -->
 The authoritative specification for this repository is
 [`dev-docs/engineering-implementation-plan.md`](dev-docs/engineering-implementation-plan.md).
 Read it before making changes. Do not restate its requirements in other files; link to it.

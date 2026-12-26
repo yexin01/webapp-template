@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Here to reuse a feature of this app, or to add one? Start at [the features](docs/features/README.md): what each does and how to use or extend it. A new feature module starts with the skill `add-module` (`.agents/skills/add-module/SKILL.md`).
+
 Instructions for AI coding agents and for contributors. Add this project's own conventions and decisions below.
 
 <!-- adopter-agents -->
