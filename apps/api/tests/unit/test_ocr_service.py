@@ -11,15 +11,18 @@ from uuid import uuid4
 
 import pytest
 
+from app.kernel.authorization import ADMIN_ONLY, Permission
 from app.kernel.errors import (
     BudgetExceededError,
     DependencyUnavailableError,
+    ForbiddenError,
     InvalidRequestError,
     NotConfiguredError,
     ProviderRejectedError,
     RateLimitedError,
 )
 from app.kernel.tenancy import ContextKind, Role, TenantContext
+from app.modules.ocr import service as ocr_service
 from app.modules.ocr.domain import (
     DocumentTooLargeError,
     Recognition,
@@ -170,6 +173,16 @@ def test_what_cannot_be_read_is_refused_before_anything_is_counted(
     recognizer, limiter = Recognizer(), Limiter()
     with pytest.raises(error):
         service(recognizer, limiter).recognize(person(), data, page_count=page_count)
+    assert (recognizer.calls, limiter.counts) == ([], {})
+
+
+def test_who_may_not_run_it_is_refused_before_anything_is_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``ocr:run`` is the app's to narrow, and another module's reading asks for it as the route does."""
+    monkeypatch.setattr(ocr_service, "OCR_RUN", Permission("ocr:run", personal=True, org_roles=ADMIN_ONLY))
+    recognizer, limiter = Recognizer(), Limiter()
+    for ask in ((lambda b: b.recognize(member(), png())), (lambda b: b.usage(member()))):
+        with pytest.raises(ForbiddenError):
+            ask(service(recognizer, limiter))
     assert (recognizer.calls, limiter.counts) == ([], {})
 
 
