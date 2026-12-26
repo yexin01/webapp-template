@@ -592,6 +592,8 @@ def test_a_value_is_read_by_its_column_s_type(column: Any, cell: str, value: Any
         ("integer", "\u0661", "Use a whole number, without a thousands separator, as 1234 or -5."),
         ("integer", "9223372036854775808", "This whole number is too large."),
         ("integer", "-9223372036854775809", "This whole number is too large."),
+        # Longer than Python turns into a number at all: refused by its length, before it is one.
+        pytest.param("integer", "9" * 5_000, "This whole number is too large.", id="integer-of-5000-digits"),
         ("number", "1,5", "Use a number with a point for decimals and no thousands separator, as 1234.5."),
         ("number", "1e3", "Use a number with a point for decimals and no thousands separator, as 1234.5."),
         ("number", ".5", "Use a number with a point for decimals and no thousands separator, as 1234.5."),
