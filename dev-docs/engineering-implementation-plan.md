@@ -1224,7 +1224,14 @@ The assistant is the agent inside the application. Agents outside it reach the A
 
 ### 10.13 The operators' console (the `backoffice` pack, DEC-018)
 
-*(Requirements BKO-01 onward: the `backoffice` lane.)*
+- **BKO-01** The console's routes are for operators under the policy of the diagnostics (DEC-014), and `404` to everyone else, decided before any input is judged; a session someone else started is refused as everywhere (ADM-03). Turning the diagnostics off turns the console off. It is an operator capability (ADM-02), registered under DEC-018.
+- **BKO-02** Over HTTP the console only reads, and it shows the system and no tenant's data: no answer, log line or command output of it carries an event's payload, the text of a failure or anything a tenant or a provider wrote. It reads as the worker role (DB-06) and grants a request's role no privilege.
+- **BKO-03** It counts the outbox's events by state (pending, leased, processed, dead) and by type, and gives the age of the oldest pending one, which is exact. Counting stops at 10,000 events of a state and says so. Every count and page is a bounded read by an index, and none reads the whole table.
+- **BKO-04** It lists the dead events, the most recent first, a page at a time (at most 100): ID, type, attempts, when the event occurred, when its last attempt was due, the class of its last failure and, of the handlers that failed, the names this release registers.
+- **BKO-05** It lists each registered job with its schedule, when its last run started and ended, and how: succeeded, failed (the class of the exception and an application error's code, never a message), running, unfinished, or never run. A run is recorded however it was started, and a record that cannot be written never fails the run.
+- **BKO-06** It sets the migrations the database applied against those the deployment carries: applied, pending, or applied and not in the release. Where the deployment carries no migration files it says that it cannot tell what is pending.
+- **BKO-07** `python -m app.cli outbox dead` lists dead events and `outbox retry` puts at most 100 of them back, each audited (ADM-01; the command line has no signed-in actor and no request ID) and logged. Both are refused on a database that is not local without `--allow-remote`; `retry` changes dead events only.
+- **BKO-08** The page `/backoffice` shows each section with its loading, empty and failure states, and says to whoever is no operator that it is not available to them.
 
 ### 10.14 The public site (the `site` pack, DEC-018)
 
@@ -1398,7 +1405,7 @@ A successful scan is evidence only of the checks it performed. It is never a gua
 | T-36 | *(the `keys` lane)* | | | |
 | T-37 | *(the `audit` lane)* | | | |
 | T-38 | *(the `flags` lane)* | | | |
-| T-39 | *(the `backoffice` lane)* | | | |
+| T-39 | The operators' console discloses what a tenant wrote or a provider answered (a payload, an error's text), or lets someone who is no operator read the system | 1, 2 | BKO-01, BKO-02, BKO-05; ADM-02, DB-06. Residual: an operator sees event types, volumes, event IDs and the classes of errors, which says something about activity; one factor suffices for an operator (DEC-014); an exception class or an application error code that an adopter's code builds from data would be shown | The row of BKO-01 to BKO-08 in §21 |
 | T-40 | *(the `site` lane)* | | | |
 | T-41 | *(the `connectors` lane)* | | | |
 | T-42 | *(the `connectors` lane)* | | | |
@@ -1911,7 +1918,7 @@ The requirements are in §10.10 to §10.16 and REPO-15 to REPO-20, and the recor
 
 | Requirements | Summary | Verification | Gate | Blocked by | Status |
 |---|---|---|---|---|---|
-| *(the `backoffice` lane)* | | | | | |
+| BKO-01 to BKO-08 | The operators' console: operators only, no tenant's data, the outbox's counts and dead events, each job's last run, the migrations, the commands, the page | `tests/integration/test_backoffice.py` (BKO-01 to BKO-06: the `404` whatever is sent; a marker planted in a payload, a handler's and a job's error and `last_error` in no answer and no log line; no statement reads a payload; counts, cap, pages; each failure class written by the real dispatcher; job states and fencing; the privileges), `test_backoffice_cli.py` (BKO-07, run as a subprocess), `test_backoffice_plans.py` (BKO-03, BKO-04: 20,000 rows a state, each scan an index scan that stops at its limit; it fails without the index), `tests/unit/test_backoffice_domain.py` and `test_backoffice_release.py` (BKO-03 to BKO-06), `tests/unit/test_job_registry.py` (BKO-05: the port), `apps/web/src/features/backoffice/backoffice-panel.test.tsx` and `site-header.test.tsx` (BKO-08), `e2e/http.spec.ts` (the page and the routes refuse a visitor) | B, C, D | — | PASS (mocked IdP, local PostgreSQL). The page was not looked at by a signed-in browser, and nothing was deployed (`NOT RUN`) |
 
 #### The public site
 

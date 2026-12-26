@@ -7,6 +7,7 @@ data: a marker planted in a payload, in a handler's and a job's error, and in a 
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
@@ -321,7 +322,9 @@ def _dead_by_the_dispatcher(h: Harness) -> None:
     assert h.container.kernel.outbox.drain().dead == 1
 
 
-def test_no_answer_carries_a_payload_or_the_text_of_a_failure(make_harness: Callable[..., Harness]) -> None:
+def test_no_answer_carries_a_payload_or_the_text_of_a_failure(
+    make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
+) -> None:
     h = make_harness({**OPERATORS, "outbox_max_attempts": 1})
     _dead_by_the_dispatcher(h)
     # Stored failures that no code of this release writes, holding the marker in every place a message has.
@@ -350,11 +353,15 @@ def test_no_answer_carries_a_payload_or_the_text_of_a_failure(make_harness: Call
     )
     assert stored == [(10,)]  # the marker is there to be shown, and is not
 
+    caplog.clear()  # from here on, what reading the console logs
+    caplog.set_level(logging.DEBUG)
     answers = [h.client.get(path, headers=h.login("user_ops")) for path in (*ROUTES, f"{DEAD}?limit=1")]
     assert [a.status_code for a in answers] == [200] * len(answers)
     for answer in answers:
         assert MARKER not in answer.text
         assert MARKER not in str(answer.headers)
+    assert caplog.records, "the requests log their lines, which the next assertion reads"
+    assert MARKER not in "".join(str(record.__dict__) for record in caplog.records)
     items = read(h, f"{DEAD}?limit=100")["items"]
     assert len(items) == 7
     assert sorted((i["failure"], tuple(i["handlers"])) for i in items) == sorted(
