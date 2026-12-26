@@ -1114,3 +1114,9 @@ test("an app with API keys and no other pack is not told that its keys obtained 
     assert.doesNotMatch(rewrites.get(rel), /download link|download or upload|checkout or portal|provider's page|webhook's signing secret|endpoint that it registered|endpoint it registered/, rel);
   }
 });
+
+test("the global stylesheet of an app without billing has no rule that only the billing panel used", () => {
+  const css = "apps/web/src/app/globals.css";
+  assert.match(readFileSync(path.join(repoRoot, css), "utf8"), /^\.card-warning \{/m);
+  assert.doesNotMatch(planRemoval(repoRoot, ["stripe"]).rewrites.get(css), /card-warning/);
+});
