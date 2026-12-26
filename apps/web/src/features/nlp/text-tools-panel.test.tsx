@@ -630,6 +630,8 @@ describe("a translation", () => {
     render(<TextToolsPanel />);
     const retry = await screen.findByRole("button", { name: "Try again" });
     expect(screen.queryByRole("option", { name: "Spanish" })).toBeNull();
+    // It stands in the middle of the form: without a line of its own, nothing says what failed.
+    expect(screen.getByText("The list of languages could not be loaded.")).toBeInTheDocument();
 
     // A tab that offers no language says nothing of them.
     await actor.click(tab("Redact"));

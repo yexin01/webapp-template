@@ -78,6 +78,10 @@ it("asks again when a file finished, and keeps the last answer until the next on
 it("offers to try again when the answer fails", async () => {
   api.getOcr.mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Try later.", "req_1"));
   render(<ScanNote orgId={null} finished={0} />);
-  await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  // It stands above the page's first heading: without a line of its own, nothing says what failed.
+  expect(screen.getByText("How scans are read could not be checked.")).toBeInTheDocument();
+  await userEvent.click(retry);
   expect(await screen.findByText(/up to 42 more pages/)).toBeInTheDocument();
+  expect(screen.queryByText("How scans are read could not be checked.")).toBeNull();
 });

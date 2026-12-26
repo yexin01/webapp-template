@@ -197,14 +197,17 @@ function Tools({ orgId, Usage }: { orgId: string | null; Usage?: ComponentType<{
         <div role="tabpanel" id={panelId} aria-labelledby={tabId(open)}>
           <p className="muted">{tab.about}</p>
           {languages.error !== undefined && (open === "summarize" || open === "translate") && (
-            <ErrorState
-              error={languages.error}
-              onRetry={() => {
-                // Try again goes away with its error (FE-09): focus waits on the open tab.
-                tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-                languages.reload();
-              }}
-            />
+            <>
+              <p className="muted">The list of languages could not be loaded.</p>
+              <ErrorState
+                error={languages.error}
+                onRetry={() => {
+                  // Try again goes away with its error (FE-09): focus waits on the open tab.
+                  tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+                  languages.reload();
+                }}
+              />
+            </>
           )}
           <form onSubmit={submit} noValidate>
             <div className={styles.field}>

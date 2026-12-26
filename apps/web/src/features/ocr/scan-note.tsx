@@ -42,7 +42,12 @@ export function ScanNote({
   if (status.data && status.data !== shown) setShown(status.data);
 
   if (status.error !== undefined) {
-    return <ErrorState error={status.error} onRetry={status.reload} retryFocus={retryFocus} />;
+    return (
+      <>
+        <p className="muted">How scans are read could not be checked.</p>
+        <ErrorState error={status.error} onRetry={status.reload} retryFocus={retryFocus} />
+      </>
+    );
   }
   if (!shown?.enabled) return null;
   return (
