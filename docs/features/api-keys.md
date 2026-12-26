@@ -21,7 +21,7 @@ There is no provider: the keys are rows in your database, stored as hashes.
 
 | Variable | Default | What it is |
 |---|---|---|
-| `API_KEYS_ENABLED` | `false` | `true` makes keys and takes them. While it is `false` no token is a key, and a new key is refused with `503 NOT_CONFIGURED`; keys already made can still be listed and revoked |
+| `API_KEYS_ENABLED` | `false` | `true` makes keys and takes them. While it is `false` no token is a key, and a new key is refused with `503 NOT_CONFIGURED`; keys already made can still be listed and revoked. The API reads it when it starts: turning keys off stops them once it has restarted, or once the deployment that has the new value is out |
 | `API_KEYS_REQUESTS_PER_KEY_PER_MINUTE` | `60` | Each key's own limit, from 1 to 6000; past it, `429` with `Retry-After` |
 
 **In production, keys need `CLERK_WEBHOOK_SIGNING_SECRET`.** A key, unlike a session, does not end by itself: Clerk's `user.deleted` event is what marks a deleted user and deletes their keys, so the API refuses to start with keys on and no secret. Subscribe `user.updated` too ([integrations](../integrations.md#clerk)): a change that Clerk reports with it, such as a deprovisioning, then reaches a key at its next request, instead of within 300 seconds.

@@ -406,6 +406,9 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
   adding, changing and deleting a webhook endpoint, showing or rotating its secret, and a test or a redelivery (which have a second limit of their own), <!-- pack:outgoing-webhooks -->
   writing citations of scholarly works (a search and a lookup have limits of their own), <!-- pack:scholar -->
   exporting the audit log (which has an hourly limit of its own too), <!-- pack:audit -->
+  importing a CSV file (which has an hourly limit of its own too; checking one first has its own limit alone), <!-- pack:import-export -->
+  making and revoking an API key, <!-- pack:api-keys -->
+  putting the list of first steps away and showing it again, <!-- pack:first-steps -->
   and whatever a route you add with the same dependency does.
 - **Whose counter.** A write is counted for the signed-in user (by Clerk user ID), whatever its outcome. A new account has an allowance of its own, so the per-IP rule, not this limit, is what holds back a crowd of accounts.
 - **Not counted.** `GET` requests. Diagnostics and the other routes with a limit of their own have the limits above instead, so they are not counted twice, unless their row says so.
@@ -473,7 +476,7 @@ The `/integrations` page and `/api/v1/diagnostics/*` expose configuration facts 
 
 Every event the API logs, read from the code (`apps/api/app/**/*.py` and `apps/api/index.py`). An app lists only the events of the integrations it kept.
 The MCP module's are included. <!-- pack:mcp -->
-`git grep -nE "(logger|errors_logger)\.(debug|info|warning|error|exception|critical|log)\(" apps/api/app` lists every call; add the event here when you add one. The grep shows a call, not always its name: the one call in `_Closing.run` (`apps/api/app/bootstrap.py`, `logger.warning(self._event, ...)`) writes `startup_close_failed` or `container_close_failed`. No call logs at DEBUG or CRITICAL.
+Add an event here when you add one: `apps/api/tests/unit/test_log_events.py` fails for one that is missing, and for one that nothing writes. A name is not always beside its call: `_Closing.run` (`apps/api/app/bootstrap.py`, `logger.warning(self._event, ...)`) writes `startup_close_failed` or `container_close_failed`. No call logs at DEBUG or CRITICAL.
 
 Every line is one JSON object on stdout (`JsonFormatter`): `ts`, `level`, `logger`, `msg` (the event name), then `request_id` inside a request, the internal `user_id` and `org_id` UUIDs when the request has them, the line's own fields (redacted; a field named `request_id` is renamed `extra_request_id`), and `exc_type` when the line reports an exception (the type only: never the message or the traceback).
 An ERROR line becomes a Sentry event (at most once a minute per call site and failure per instance, OBS-07), with its `job`, `event_type`, `handler` and `error_code` fields as tags; INFO and WARNING lines go with a Sentry event as breadcrumbs. <!-- pack:sentry -->
@@ -609,7 +612,12 @@ The scheduler of the container stack (the `jobs` service) is not the API and wri
 | `mcp_admission_timeout` | WARNING | `modules.mcp.routes` | `limit` | No MCP place came free in time; the request gets `503`. | <!-- pack:mcp -->
 | `app_search_source_failed` | WARNING | `modules.app_search.service` | `kind`, `error_type`, `cause_type`, `sqlstate` (the database's code, when it gave one: `57014` for a statement that ran too long) | One kind could not be searched: its source raised, its statement took longer than two seconds, or it was not asked because the search had run eight seconds (`TimeoutError`). The answer has the other kinds. Never the query, and never an error's own words, which can quote it. | <!-- pack:app-search -->
 | `app_search_admission_timeout` | WARNING | `modules.app_search.routes` | `limit` | No place for a search came free in time; the request gets `503`. | <!-- pack:app-search -->
+| `api_key_request` | INFO | `modules.api_keys.service` | `key_id` | A request was signed in with an API key. Its route, user and organization are in the `request` line with the same request ID. | <!-- pack:api-keys -->
+| `api_key_refused` | INFO | `modules.api_keys.service` | `cause` (`route`: it takes no key; `malformed`, `unknown`, `expired`, `revoked`; `context`: another context's path; `owner_gone`: the user or the organization is deleted; `owner_barred`: at Clerk; `membership`: no longer a member), `key_id` (when the key was found) | A request with an API key got its `401`, the same whatever the cause: only this line tells it. Never the token. | <!-- pack:api-keys -->
+| `api_key_last_used_not_written` | WARNING | `modules.api_keys.service` | `key_id` | When a key was last used could not be written, so its owner's list shows an earlier time. The request went on. | <!-- pack:api-keys -->
 | `api_key_admission_timeout` | WARNING | `kernel.http.api_keys` | `limit` | A request with an API key waited longer than the connect timeout for its turn to be signed in; it gets `503`. | <!-- pack:api-keys -->
+| `first_step_check_refused` | WARNING | `modules.first_steps.service` | `step` | The check of a first step was refused (`403`) to a user who holds the step's permission: it reads something that needs another one, or a plan they lack. The step is left out of their list; give it the permission that its check needs. | <!-- pack:first-steps -->
+| `first_steps_admission_timeout` | WARNING | `modules.first_steps.routes` | `limit` | No place for a list of first steps came free in time; the request gets `503`. | <!-- pack:first-steps -->
 | `ocr_request_failed` | WARNING | `modules.ocr.adapters.mistral` | `provider`, `reason` (the provider's error code, or the kind of failure), `http_status` (when the provider answered) | A call to read a scan failed or was refused, or its answer could not be used. Never the file, its text, the key or the address. | <!-- pack:ocr -->
 | `ocr_budget_exhausted` | WARNING | `modules.ocr.service` | `scope` (`global`), `retry_after_seconds` | The first reading of a day refused because it does not fit what is left of everyone's pages, once for all instances. Until the day ends, a scan that needs more pages than are left is `scan_limit`. | <!-- pack:ocr -->
 | `files_scan_not_read` | WARNING | `modules.files.service` | `file_id`, `reason` (the error's type) | A scan that the provider refused, or that may have been billed with its answer lost, is `processing_failed` and is not sent again. | <!-- pack:ocr -->
@@ -617,6 +625,7 @@ The scheduler of the container stack (the `jobs` service) is not the API and wri
 ## Incident response
 
 1. **Contain**: revoke or rotate exposed credentials ([Key rotation](#key-rotation)), and disable affected features through configuration.
+   A leaked API key: the person whose key it is revokes it on `/api-keys`, and an operator ends every key of a user with one command ([how](features/api-keys.md#end-every-key-of-a-user)). Banning the user at Clerk stops their keys only while the ban lasts. `API_KEYS_ENABLED=false` stops everyone's, from the next start or deployment of the API. The log lines `api_key_request` name the key of each request, and `api_key_refused` the keys refused since. <!-- pack:api-keys -->
 2. **Assess**: start from a request ID. A user who hits a `5xx` sees `Reference: <request ID>`; it is the `X-Request-ID` response header, also present in the logs.
    Sentry's events carry it too. <!-- pack:sentry -->
    Then:
@@ -678,6 +687,7 @@ Current behavior:
 - `user.deleted` from Clerk revokes all of the user's organization memberships, and no membership read taken earlier can restore them. The user is marked deleted (`deleted_at`), so their remaining tokens are refused and nothing provisions them again; the mark erases nothing ([above](#a-user-deleted-in-clerk)). Application data is retained.
   Billing expires the user's open Checkout Sessions and sets the user's subscription to end at the period's end; billing records are retained. <!-- pack:stripe -->
 - Webhook ledgers store event IDs and types only, not payloads.
+- API keys: `user.deleted` deletes the user's, which are refused from the deletion mark on. A key that was revoked or has expired stays in the table until then. The audit log keeps the ID of every key, also of a deleted one. <!-- pack:api-keys -->
 - The assistant's conversations are kept until the person who started them deletes them; `user.deleted` keeps the user row, and so keeps them. Somebody who has left an organization can no longer read or delete theirs there (`404`), and no administrator sees them: they stay until the user's or the organization's row is removed. <!-- pack:assistant -->
 - Telemetry retention follows each provider's project settings.
 

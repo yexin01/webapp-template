@@ -255,6 +255,8 @@ An operation is one request that stays open while the model answers, for up to `
 | `CRON_SECRET` | api | secret | Optional, to call job routes by hand | Required for the crons: at least 32 characters, `openssl rand -hex 32`. Vercel sends it only from the Production scope |
 | `WRITES_PER_USER_PER_MINUTE` | api | config | Leave unset (60) | Leave unset (60) |
 | `JOB_MIN_SPACING_SECONDS` | api | config | Leave unset (60) | Leave unset (60); lower it only for a schedule of a minute or less |
+| `API_KEYS_ENABLED` | api | config | Leave unset (off: no token is a key), or `true` to try them | Leave unset, or `true` once `CLERK_WEBHOOK_SIGNING_SECRET` is set: the API refuses to start with keys on and without it ([API keys](features/api-keys.md#settings)) | <!-- pack:api-keys -->
+| `API_KEYS_REQUESTS_PER_KEY_PER_MINUTE` | api | config | Leave unset (60) | Leave unset (60) | <!-- pack:api-keys -->
 | `MCP_ENABLED` | api | config | Leave unset (off: the MCP endpoint answers `404`) | Leave unset; `true` only once every condition in [MCP clients](integrations.md#mcp-clients-optional) holds | <!-- pack:mcp -->
 | Other tuning (the "Advanced" section of `.env.example`) | api | config | Leave unset | Leave unset |
 

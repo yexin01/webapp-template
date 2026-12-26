@@ -40,7 +40,7 @@ def unreachable_database(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def container() -> Any:  # the runtime commands build the whole application; its database is the unreachable one
         return build_container(
-            make_settings(database_url=URL),
+            make_settings(database_url=URL, database_connect_timeout_seconds=1),  # each command waits as long
             billing_provider=InMemoryBillingProvider(),  # pack:stripe
         )
 
@@ -70,6 +70,8 @@ def test_the_commands_that_connect_as_the_schema_owner_say_where_and_what_to_do(
         ["reconcile"],  # pack:stripe
         ["flags", "list"],  # pack:feature-flags
         ["api-keys", "revoke", "--user", "user_alice"],  # pack:api-keys
+        ["outbox", "dead"],  # pack:backoffice
+        ["outbox", "retry", "00000000-0000-4000-8000-000000000001"],  # pack:backoffice
         ["job", "prune-expired"],
     ],
 )
