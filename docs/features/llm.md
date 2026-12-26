@@ -110,7 +110,7 @@ A gateway that speaks OpenAI's chat completions (a self-hosted LiteLLM proxy, or
 LLM_PROVIDER=openai_compatible
 LLM_BASE_URL=https://gateway.example.com/v1
 LLM_API_KEY=your-gateway-key
-LLM_MODEL=the-gateway's-name-of-the-model
+LLM_MODEL=the-name-the-gateway-gives-the-model
 ```
 
 A gateway that keeps a provider's own format keeps that provider: set `LLM_PROVIDER=anthropic` (or another) with `LLM_BASE_URL`. The adapter adds its own path to the address (`https://gateway.example.com/openai` becomes `…/openai/v1/responses`). Neither was run against a gateway.
