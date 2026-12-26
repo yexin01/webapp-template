@@ -217,9 +217,10 @@ export function catalog({ root, migrations = migrationFiles(root), env = process
       // CI's command: the history reachable from this commit, not every branch and stash of this clone. GITLEAKS_BIN
       // names the binary, as it does for the self-test.
       command: env.GITLEAKS_BIN || "gitleaks",
-      // --diff-merges=first-parent (git 2.31): without it `git log -p` shows no patch for a merge commit, so what the
-      // resolution of a conflict added was never read.
-      args: ["git", "--config", ".gitleaks.toml", "--log-opts=--full-history --diff-merges=first-parent HEAD", "--redact", "--no-banner", "."],
+      // --diff-merges=remerge (git 2.36): without it `git log -p` shows no patch for a merge commit, so what the
+      // resolution of a conflict added was never read. It shows only what the merge commit holds beyond git's own
+      // merge: what a branch brought stays under the commit that made it, which .gitleaksignore names.
+      args: ["git", "--config", ".gitleaks.toml", "--log-opts=--full-history --diff-merges=remerge HEAD", "--redact", "--no-banner", "."],
       cwd: ".",
       needs: ["gitleaks"],
       // gitleaks exits 0 when git cannot read the history (an option an old git does not know, a folder it refuses) and

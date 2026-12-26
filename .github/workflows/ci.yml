@@ -221,9 +221,10 @@ jobs:
         # flagged by its own rule, and no public key may be. Node is the runner's own: the script has no dependency.
         run: node scripts/check-secret-scan.mjs --self-test --require
       - name: Scan the full history reachable from this commit
-        # --diff-merges=first-parent: `git log -p` shows no patch for a merge commit without it, so what the resolution
-        # of a conflict added would never be read.
-        run: gitleaks git --config .gitleaks.toml --log-opts="--full-history --diff-merges=first-parent HEAD" --redact --no-banner .
+        # --diff-merges=remerge: `git log -p` shows no patch for a merge commit without it, so what the resolution of a
+        # conflict added would never be read. It shows that alone: what a branch brought stays under its own commit, which
+        # .gitleaksignore names, also on the merge commit a pull request is checked on.
+        run: gitleaks git --config .gitleaks.toml --log-opts="--full-history --diff-merges=remerge HEAD" --redact --no-banner .
 
   # pack:docker:start
   docker:

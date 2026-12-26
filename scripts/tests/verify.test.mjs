@@ -667,14 +667,19 @@ test("the history scan reads what the resolution of a merge added (SEC-05)", (t)
   // What gitleaks reads: the patches of `git log -p -U0` with the step's own options.
   const step = catalog({ root: repo, env: {} }).find((each) => each.id === "secrets");
   const logOptions = step.args.find((arg) => arg.startsWith("--log-opts=")).slice("--log-opts=".length).split(" ");
-  const patches = execFileSync("git", ["log", "-p", "-U0", ...logOptions], { cwd: dir, env, encoding: "utf8" });
-  assert.match(patches, /^\+typed while resolving$/m);
+  const patches = () => execFileSync("git", ["log", "-p", "-U0", ...logOptions], { cwd: dir, env, encoding: "utf8" });
+  assert.match(patches(), /^\+typed while resolving$/m);
+  // A merge that needed no resolution adds no patch of its own. A finding is listed in .gitleaksignore under the commit
+  // that made it: repeated under the merge's name, such as the one a pull request is checked on, it would fail again.
+  git("checkout", "-q", "-b", "more"), writeFileSync(path.join(dir, "b.txt"), "from a branch\n"), git("add", "b.txt"), commit("more");
+  git("checkout", "-q", "main"), git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-ff", "more", "-m", "merge more");
+  assert.equal(patches().match(/^\+from a branch$/gm).length, 1);
 });
 
 test("a history scan whose git failed is no pass, although gitleaks exits 0", () => {
   const { check } = catalog({ root: repo, env: {} }).find((each) => each.id === "secrets");
   const log = (level, message) => `\u001b[90m7:04PM\u001b[0m \u001b[31m${level}\u001b[0m \u001b[1m${message}\u001b[0m`;
-  assert.match(check([log("ERR", "[git] fatal: invalid value for '--diff-merges': 'first-parent'"), log("INF", "no leaks found")]), /not scanned/);
+  assert.match(check([log("ERR", "[git] fatal: invalid value for '--diff-merges': 'remerge'"), log("INF", "no leaks found")]), /not scanned/);
   assert.equal(check([log("INF", "1899 commits scanned."), log("INF", "no leaks found")]), undefined);
 });
 
@@ -847,7 +852,7 @@ test("without a scanner the self-test is SKIPPED with the reason, with one it ru
   assert.equal(ran.status, 0);
   assert.deepEqual(ran.calls.map((call) => [call.command, ...call.args]), [
     ["node", "scripts/check-secret-scan.mjs", "--self-test", "--require"],
-    ["gitleaks", "git", "--config", ".gitleaks.toml", "--log-opts=--full-history --diff-merges=first-parent HEAD", "--redact", "--no-banner", "."],
+    ["gitleaks", "git", "--config", ".gitleaks.toml", "--log-opts=--full-history --diff-merges=remerge HEAD", "--redact", "--no-banner", "."],
   ]);
   // The self-test without a scanner, beside a scan that runs: a PASS whose verdict names the skip.
   const alone = await runMain(t, ["--job", "secrets"], { probe: healthy({ secretScanner: () => NO_SCANNER }) });
