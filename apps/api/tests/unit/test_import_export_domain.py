@@ -172,6 +172,14 @@ def test_the_file_stops_before_the_byte_limit_but_always_holds_a_first_row() -> 
     assert not small.add({"name": "x"})
 
 
+def test_a_file_that_refused_a_row_takes_no_shorter_one_after_it() -> None:
+    writer = FileWriter(NAME, len("\ufeffname\r\n".encode()) + 2 * len('"aaaa"\r\n'))
+
+    assert writer.add({"name": "aaaa"})
+    assert not writer.add({"name": "too long for what is left"})
+    assert not writer.add({"name": "b"})  # it would fit, and the file would have skipped a row of the list
+
+
 # ------------------------------------------------------------------------------------------ nothing is evaluated (CSV-04)
 
 
