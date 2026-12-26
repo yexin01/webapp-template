@@ -54,3 +54,16 @@ test("a new page is listed in the header's menu: the next steps and the guide bo
     assert.ok(text.includes("tools-menu.tsx"), `${where} does not name the Tools menu`);
   }
 });
+
+// Step 1 applies the generated migration to the local database, and step 5 has it edited. The runner then refuses it
+// and says to write a new one, which is right for a shared database and not for this one.
+test("an edited migration that step 1 applied: the next steps and the guide both say the way out", () => {
+  const root = path.resolve(import.meta.dirname, "../..");
+  const guide = readFileSync(path.join(root, "docs/architecture.md"), "utf8");
+  const adding = guide.slice(guide.indexOf("## Adding a feature"), guide.indexOf("### Adding an error"));
+  const steps = readFileSync(script, "utf8");
+  const printed = steps.slice(steps.indexOf("const modelling"), steps.lastIndexOf("git add -A"));
+  for (const [where, text] of [["docs/architecture.md, Adding a feature, step 3", adding.slice(adding.indexOf("3. Model your real fields"), adding.indexOf("4. Declare permissions"))], ["the next steps of new:module", printed]]) {
+    assert.ok(text.includes("db:reset --yes"), `${where} does not say how to apply a changed migration locally`);
+  }
+});

@@ -479,6 +479,7 @@ const modelling = [
   `  5. Replace the placeholder description in ${api}/__init__.py and model your real fields; change the`,
   "     payloads of the module's requests in apps/api/tests/integration/test_contract_conformance.py to match.",
   `     The assistant's model reads what ${api}/tools.py returns: add a field there only if it may see it.`, // pack:assistant
+  "     After a change to the migration that step 1 applied: pnpm db:reset --yes (it deletes your local data).",
 ];
 console.log(`
 Next steps:
