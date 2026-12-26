@@ -1,5 +1,5 @@
 # What the web image's build may see of the repository: everything is left out unless a line lets it in. The last lines
-# keep dependencies, build output and environment files out of what was let in.
+# keep dependencies, build output, environment files and raw outputs that can hold tokens out of what was let in.
 **
 !package.json
 !pnpm-lock.yaml
@@ -24,3 +24,6 @@ apps/web/blob-report
 **/.secrets
 **/secrets
 **/.DS_Store
+**/*.har
+**/*.trace.zip
+**/*.log

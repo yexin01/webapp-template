@@ -164,6 +164,8 @@ It runs the stack with every integration that has one in its account-free mode, 
 - The database connection stays on a private Docker network, unencrypted. Back up the `database` volume yourself ([operations.md](../operations.md)).
 - `FILES_MODE=mock`, a mode for trying the app, keeps files in the API container's `/tmp`, which is memory: a restart of the API loses them while their records stay. Keep files with `sandbox` or `live` and a store. <!-- pack:files -->
 - Whoever can use Docker on the host can read every secret of the containers.
+- The images hold other people's software under their own licences, which apply to an image you hand to others: among them, under the GNU Lesser General Public License, the PostgreSQL driver psycopg in the API's image and the image library libvips in the web app's.
+- The web image also holds the Sentry CLI, a tool of the build that is source-available, not open source (FSL-1.1-Apache-2.0: no competing use). <!-- pack:sentry -->
 
 ## What it does not do
 
