@@ -4,6 +4,6 @@
     "ghcr.io/devcontainers/features/docker-in-docker:4.1.4@sha256:c3202a8024b7ccf5248b65c5574b5217149c77a1bec458e463ddb832a55362eb": {}
   },
   "forwardPorts": [3000, 8000],
-  "postCreateCommand": "pnpm bootstrap",
+  "postCreateCommand": "CI=true pnpm bootstrap",
   "postStartCommand": "sh .devcontainer/database.sh"
 }

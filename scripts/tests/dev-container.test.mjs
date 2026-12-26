@@ -65,7 +65,9 @@ test("gitleaks is the image the commit hook pins, in the container as a command"
 });
 
 test("the first run is the documented bootstrap and nothing else", () => {
-  assert.equal(config.postCreateCommand, "pnpm bootstrap");
+  // CI=true: where the folder was installed on the contributor's machine, pnpm would otherwise stop to ask before it
+  // replaces node_modules, and no one is there to answer (ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY).
+  assert.equal(config.postCreateCommand, "CI=true pnpm bootstrap");
   assert.ok("bootstrap" in manifest.scripts);
   assert.ok(read("docs/setup.md").includes("pnpm bootstrap"));
   // initializeCommand would run on the contributor's own machine; the others would be a first run of their own.
