@@ -148,6 +148,14 @@ def test_a_user_is_in_while_their_place_is_below_the_share_times_100(share: int,
     assert resolve(flag, rules, user_id=ALICE, org_id=None) is admitted
 
 
+def test_a_share_of_0_admits_not_even_the_user_in_the_first_place() -> None:
+    first = UUID("00000000-0000-0000-0000-00000000698d")  # found by counting up: its place for the example flag is 0
+    flag = FeatureFlag("feature_flags.example", "A flag made for a test.")
+    admitted = [resolve(flag, [Rule(flag.key, None, None, True, share)], user_id=first, org_id=None) for share in (0, 1)]
+
+    assert (place(flag.key, first), admitted) == (0, [False, True])
+
+
 USERS = [uuid.uuid5(uuid.NAMESPACE_URL, f"https://example.com/users/{n}") for n in range(10_000)]
 
 

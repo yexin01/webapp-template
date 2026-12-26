@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from app.kernel.authorization import recording_evaluations
+from app.kernel.errors import InvalidRequestError
 from app.kernel.feature_flags import FeatureFlag, FlagDeclarations, one_read_per_request
 from app.kernel.ports import Transactions
 from app.kernel.tenancy import ContextKind, Role, TenantContext
@@ -169,3 +170,9 @@ def test_the_use_case_of_the_routes_asks_for_the_permission() -> None:
         values: Any = service(Rules(), BOARD).values(ctx)
     assert values == {BOARD.key: False}
     assert "flags:read" in record
+
+
+def test_a_rule_is_not_set_for_an_organization_and_a_user_at_once() -> None:
+    """The command line refuses both by itself; a caller of the service must not get one of them silently dropped."""
+    with pytest.raises(InvalidRequestError, match="not both"):
+        service(Rules(), BOARD).set_rule(BOARD.key, on=True, organization="org_acme", user=str(ALICE))
