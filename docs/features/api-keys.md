@@ -288,7 +288,7 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 - Each request with a good key is one more query (the lookup), and one more write at most every five minutes. A mistyped key costs none.
 - Requests with keys that do not exist are not limited: a mistyped key costs no query, a made-up one with a right checksum costs one. Put a limit per address in front of the app ([limitations](../limitations.md)).
 - No provider, no charge.
-- The reference costs a build step and no request to the API. With every pack it had 84 operations on 11 pages of groups and one to start on; on 2026-12-26 a local `next build` made the first of them 66.5 kB of HTML (9.8 kB gzip) and the others 24.3 to 200.4 kB (5.0 to 12.1 kB gzip). Their scripts are the app's shared ones, and under 1 kB of their own. <!-- pack:template -->
+- The reference costs a build step and no request to the API. With every pack it had 84 operations on 11 pages of groups and one to start on; on 2026-12-26 a local `next build` (Next.js 16.5.1) made the first of them 67.8 kB of HTML (9.8 kB gzip) and the others 25.0 to 213.6 kB (5.1 to 12.9 kB gzip). Their scripts are the app's shared ones, and under 1 kB of their own. <!-- pack:template -->
 
 ## What it does not do
 
