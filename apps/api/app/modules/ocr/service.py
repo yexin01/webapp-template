@@ -35,6 +35,7 @@ from app.modules.ocr.domain import (
     is_whole_picture,
     media_type,
     page_text,
+    picture_pages,
 )
 from app.modules.ocr.ports import TextRecognizer
 
@@ -85,8 +86,8 @@ class OcrService:
         """The text of a PDF or a picture, page by page, for another module (``api.py``).
 
         ``data`` is read as its first bytes show: a PDF, of which ``page_count`` says how many pages it has, or a PNG,
-        JPEG, WebP or TIFF picture, which is one page. The first ``max_pages_per_file`` pages of a PDF are read, and
-        ``Recognition.cut`` says when it has more.
+        JPEG, WebP or TIFF picture, which is read as one page. The first ``max_pages_per_file`` pages of a PDF are
+        read; ``Recognition.cut`` says when it has more, and of a TIFF of several pages that only its first was read.
 
         Before the provider is called, in this order: ``ocr:run``, the bounds (``UnreadableDocumentError``,
         ``InvalidRequestError`` for a PDF of unknown length, ``DocumentTooLargeError``), a place among the calls in
@@ -134,7 +135,8 @@ class OcrService:
             self._in_flight.release()
         pages = [page_text(page) for page in reading.pages[:asked]]
         pages += [""] * (asked - len(pages))
-        return Recognition(tuple(pages), reading.pages_billed, cut=total > asked)
+        held = total if kind == PDF_TYPE else picture_pages(data)
+        return Recognition(tuple(pages), reading.pages_billed, cut=held > asked)
 
     def _counted(self, recognizer: TextRecognizer, data: bytes, kind: str, asked: int, user_id: UUID) -> Recognition:
         """The call, with its ``asked`` pages counted before it and corrected after it: what was billed stays counted,

@@ -170,6 +170,18 @@ def test_a_picture_is_read_as_one_page(
     assert recognizer.calls == [(detected, 1, len(content))]
 
 
+def test_of_a_tiff_of_several_pages_the_first_is_read_and_the_part_says_so(scans: Callable[..., Harness]) -> None:
+    """OCR-04: a recognizer reads one page of a picture, and the reader of the file is told what is missing."""
+    recognizer = Scripted(("Words of the first page",))
+    h = scans(recognizer)
+    alice = h.login("user_alice")
+    content = tiff(pages=3)
+    file = put_file(h, alice, name="fax.tiff", media_type="image/tiff", content=content)
+    assert status_of(h, alice, file["id"]) == ("ready", None)
+    assert parts_of(h, file["id"]) == [("Page 1 (scan), the first of 3 pages", "Words of the first page")]
+    assert recognizer.calls == [("image/tiff", 1, len(content))]
+
+
 def test_a_picture_of_twenty_megabytes_is_read(scans: Callable[..., Harness]) -> None:
     content = png() + b"\x00" * (20_000_000 - len(png()) - 1_000)  # just under FILES_MAX_BYTES
     recognizer = Scripted(("large",))

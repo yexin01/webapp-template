@@ -20,6 +20,7 @@ from app.modules.ocr.domain import (
     is_whole_picture,
     media_type,
     page_text,
+    picture_pages,
 )
 from tests.cpu_budget import within
 from tests.ocr_pictures import jpeg, png, tiff, webp
@@ -112,6 +113,23 @@ def test_bytes_that_only_begin_like_a_picture_are_not_one(data: bytes) -> None:
     """A recognizer is not paid to fail at them (OCR-02)."""
     assert media_type(data) in PICTURE_TYPES
     assert not is_whole_picture(data)
+
+
+@pytest.mark.parametrize("byte_order", [b"II", b"MM"])
+def test_a_tiff_says_how_many_pages_it_holds(byte_order: bytes) -> None:
+    """A recognizer reads one page of a picture, so a reading of a TIFF of several says that it was cut (OCR-04)."""
+    assert picture_pages(tiff(byte_order)) == 1
+    assert picture_pages(tiff(byte_order, 3)) == 3
+    assert picture_pages(tiff(byte_order, 2, thumbnail=True)) == 2  # a reduced copy is not a page
+    assert picture_pages(tiff(byte_order, 1, thumbnail=True)) == 1
+    assert picture_pages(tiff(byte_order, 2, loop=True)) == 2
+    assert picture_pages(tiff(byte_order, 3)[:-4]) == 3  # its last directory lacks the offset of a next one
+    assert picture_pages(png()) == picture_pages(jpeg()) == picture_pages(webp()) == 1
+
+
+def test_the_walk_over_a_tiff_of_many_directories_is_bounded() -> None:
+    data = tiff(pages=200_000)  # 3.6 MB of directories
+    assert within(2.0, lambda: picture_pages(data)) == 10_000
 
 
 def test_fill_bytes_and_other_segments_do_not_hide_a_jpeg_frame() -> None:

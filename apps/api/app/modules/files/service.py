@@ -87,6 +87,7 @@ from app.modules.ocr.api import (  # pack:ocr
     ScanLimitError,  # pack:ocr
     UnansweredError,  # pack:ocr
     UnreadableDocumentError,  # pack:ocr
+    picture_pages,  # pack:ocr
 )  # pack:ocr
 from app.modules.ocr.api import media_type as sniffed_type  # pack:ocr
 
@@ -439,7 +440,7 @@ class FileService:
             raise PutOffError("the text recognizer has no room", until=self._clock.now() + wait) from None
         except DependencyUnavailableError:  # surely not run: tried again, as a store that did not answer is
             raise RetryLaterError("the text recognizer did not answer") from None
-        return self._extractor.from_scan(reading.pages, of_pages=pages or 1, detected_type=kind)
+        return self._extractor.from_scan(reading.pages, of_pages=pages or picture_pages(data), detected_type=kind)
 
     # pack:ocr:end
 

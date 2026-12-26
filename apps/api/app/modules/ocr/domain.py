@@ -24,6 +24,10 @@ OCR_RUN = Permission("ocr:run", personal=True, org_roles=ALL_ROLES)
 
 PDF_TYPE = "application/pdf"
 PICTURE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/tiff")
+# The directories of a TIFF are walked to count its pages: past this many the count stops.
+_TIFF_DIRECTORIES = 10_000
+# NewSubfileType, and its bit that says a directory holds a reduced copy of another picture.
+_NEW_SUBFILE_TYPE, _REDUCED_COPY = 254, 1
 # How many segments of a JPEG are walked to find its frame: more than the profiles and the metadata of a large one fill.
 _JPEG_SEGMENTS = 10_000
 # Markers that begin a frame (SOF0 to SOF15) without the three of that range that begin something else.
@@ -146,12 +150,42 @@ def _tiff_directory(data: bytes) -> bool:
     """Whether the header of a TIFF points at a directory of at least one entry that the bytes hold."""
     if len(data) < 8:
         return False
-    order: Literal["little", "big"] = "little" if data[:2] == b"II" else "big"
-    offset = int.from_bytes(data[4:8], order)
+    order = _byte_order(data)
+    return _directory_end(data, order, int.from_bytes(data[4:8], order)) is not None
+
+
+def _byte_order(data: bytes) -> Literal["little", "big"]:
+    return "little" if data[:2] == b"II" else "big"
+
+
+def _directory_end(data: bytes, order: Literal["little", "big"], offset: int) -> int | None:
+    """Where the entries of the TIFF directory at ``offset`` end; None for one of no entry, or that ``data`` does not
+    hold."""
     if not 8 <= offset <= len(data) - 2:
-        return False
+        return None
     entries = int.from_bytes(data[offset : offset + 2], order)
-    return entries > 0 and offset + 2 + 12 * entries <= len(data)
+    end = offset + 2 + 12 * entries
+    return end if entries > 0 and end <= len(data) else None
+
+
+def picture_pages(data: bytes) -> int:
+    """The pages a picture holds: the image directories of a TIFF, each naming the next, without those that are a
+    reduced copy (a thumbnail); 1 for any other. A recognizer reads a picture as one page (OCR-04), so this says what
+    of a TIFF of several it left unread."""
+    if media_type(data) != "image/tiff" or len(data) < 8:
+        return 1
+    order = _byte_order(data)
+    offset, seen, pages = int.from_bytes(data[4:8], order), set[int](), 0
+    while offset not in seen and len(seen) < _TIFF_DIRECTORIES:
+        end = _directory_end(data, order, offset)
+        if end is None:  # 0 after the last one
+            break
+        seen.add(offset)
+        # A directory's tags stand in rising order, so this one, the lowest a reader meets, comes first.
+        reduced = int.from_bytes(data[offset + 2 : offset + 4], order) == _NEW_SUBFILE_TYPE
+        pages += not (reduced and int.from_bytes(data[offset + 10 : offset + 14], order) & _REDUCED_COPY)
+        offset = int.from_bytes(data[end : end + 4], order) if end + 4 <= len(data) else 0
+    return max(pages, 1)
 
 
 def page_text(text: str) -> str:

@@ -57,7 +57,8 @@ class ChildProcessExtractor:
             return unreadable(FileCode.NO_TEXT, detected_type)
         if of_pages > len(pages):
             label, text = parts.found[-1]
-            parts.found[-1] = (f"{label}, the first {len(pages)} of {of_pages} pages", text)
+            first = "the first" if len(pages) == 1 else f"the first {len(pages)}"
+            parts.found[-1] = (f"{label}, {first} of {of_pages} pages", text)
         return Extraction(FileStatus.READY, None, detected_type, tuple(parts.found))
 
     # pack:ocr:end

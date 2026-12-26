@@ -40,8 +40,16 @@ def webp() -> bytes:
     return b"RIFF" + struct.pack("<I", 4 + len(chunk)) + b"WEBP" + chunk
 
 
-def tiff(byte_order: bytes = b"II") -> bytes:
-    """A classic TIFF with one image file directory of one entry, the width."""
+def tiff(byte_order: bytes = b"II", pages: int = 1, *, thumbnail: bool = False, loop: bool = False) -> bytes:
+    """A classic TIFF of ``pages`` image file directories of one entry each, the width. With ``thumbnail``, one more
+    follows that says it is a reduced copy (NewSubfileType 1); with ``loop``, the last points back at the first."""
     order = "<" if byte_order == b"II" else ">"
-    entry = struct.pack(order + "HHII", 256, 4, 1, 2)
-    return byte_order + struct.pack(order + "HI", 42, 8) + struct.pack(order + "H", 1) + entry + b"\x00" * 4
+    entries = [struct.pack(order + "HHII", 256, 4, 1, 2)] * pages
+    entries += [struct.pack(order + "HHII", 254, 4, 1, 1)] if thumbnail else []
+    size = 2 + 12 + 4
+    last = len(entries) - 1
+    body = []
+    for position, entry in enumerate(entries):
+        following = (8 if loop else 0) if position == last else 8 + size * (position + 1)
+        body.append(struct.pack(order + "H", 1) + entry + struct.pack(order + "I", following))
+    return byte_order + struct.pack(order + "HI", 42, 8) + b"".join(body)

@@ -29,7 +29,7 @@ from app.modules.ocr.domain import (
     Usage,
 )
 from app.modules.ocr.service import OcrService
-from tests.ocr_pictures import png
+from tests.ocr_pictures import png, tiff
 
 PDF = b"%PDF-1.7\nbytes\n"
 USER = uuid4()
@@ -135,6 +135,16 @@ def test_a_picture_is_one_page_whatever_is_said_of_it() -> None:
     reading = service(recognizer).recognize(member(), png(), page_count=12)
     assert recognizer.calls == [("image/png", 1)]
     assert (reading.cut, len(reading.pages)) == (False, 1)
+
+
+def test_of_a_tiff_of_several_pages_the_first_is_read_and_the_reading_says_it_was_cut() -> None:
+    recognizer = Recognizer()
+    built = service(recognizer)
+    user = person()
+    reading = built.recognize(user, tiff(pages=3))
+    assert recognizer.calls == [("image/tiff", 1)]
+    assert (len(reading.pages), reading.pages_billed, reading.cut) == (1, 1, True)
+    assert built.usage(user).pages_used_today == 1
 
 
 def test_pages_the_recognizer_did_not_answer_are_empty_and_its_words_are_cleaned() -> None:

@@ -90,7 +90,7 @@ def words_of_a_picture(ocr: OcrService, ctx: TenantContext, picture: bytes) -> s
     return ocr.recognize(ctx, picture).pages[0]
 ```
 
-In `app/bootstrap.py`, give your module's builder the parameter and pass `ocr.service`; a module made by `pnpm new:module` is built after `ocr`. `recognize` reads a PNG, JPEG, WebP or TIFF picture as one page, and a PDF when you say how many pages it has (`page_count=`, as your PDF library counts them): its first `OCR_MAX_PAGES_PER_FILE`, and `Recognition.cut` says when it has more. The permission, the bounds and the pages are the caller's. What you pass is sent to the provider: pass only what the caller may read. The text that comes back is from outside: keep it as data.
+In `app/bootstrap.py`, give your module's builder the parameter and pass `ocr.service`; a module made by `pnpm new:module` is built after `ocr`. `recognize` reads a PNG, JPEG, WebP or TIFF picture as one page (of a TIFF of several pages, the first), and a PDF when you say how many pages it has (`page_count=`, as your PDF library counts them): its first `OCR_MAX_PAGES_PER_FILE`, and `Recognition.cut` says when pages were left unread. The permission, the bounds and the pages are the caller's. What you pass is sent to the provider: pass only what the caller may read. The text that comes back is from outside: keep it as data.
 
 It raises `NotConfiguredError` (reading is off, or the provider refused the key or the model), `UnreadableDocumentError` (bytes that are neither, or that the provider cannot decode), `InvalidRequestError` (a PDF without `page_count`, or a request the provider refused), `DocumentTooLargeError`, `RateLimitedError` (no free place among the calls in flight) and `BudgetExceededError` (the provider's plan), `ScanLimitError` (the pages of today), `DependencyUnavailableError` (the call did not run) and `UnansweredError`, one of those, for a call that may have run and been billed: do not send that one again.
 
@@ -206,6 +206,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `integration/test
 |---|---|---|
 | A PDF with no text layer | Read page by page, each a part `Page N (scan)` | `test_a_pdf_without_a_text_layer_is_read_page_by_page` |
 | A picture, whatever it was declared as | Read as one page, by what its bytes are | `test_a_picture_is_read_as_one_page`; `unit/test_ocr_domain.py`: `test_a_picture_is_known_by_its_first_bytes` |
+| A TIFF of several pages | Its first page is read, and the part's label says how many it has | `test_of_a_tiff_of_several_pages_the_first_is_read_and_the_part_says_so`; `unit/test_ocr_domain.py`: `test_a_tiff_says_how_many_pages_it_holds` |
 | Text declared as a picture | Read as text; the recognizer is not asked | `test_bytes_declared_a_picture_that_hold_text_are_read_as_text` |
 | A PDF with text on some pages and pictures on others | It has text, so it is not recognized: the pictures stay unread | `test_a_pdf_with_text_on_some_pages_is_not_recognized` |
 | A PDF of 400 pages | The first 50 are asked for, and the last part says so | `test_a_long_scan_is_read_up_to_the_pages_of_a_file_and_says_so` |
@@ -247,7 +248,7 @@ The provider bills each page it processes, so set a spending limit there. By def
 
 ## What it does not do
 
-It does not read the pictures of a PDF that has text, of an Office document, an EPUB or an email. It reads only the first `OCR_MAX_PAGES_PER_FILE` pages of a longer scan and the first page of a picture of several (a TIFF), and reads a file once: a change of settings reads nothing again (upload it again). The text is the markdown the provider wrote; its pictures are left out. It takes no HEIC, AVIF, GIF or BMP picture, though the provider reads them. There is no language hint, no handwriting setting and no other provider than Mistral (Azure Document Intelligence was not built: see [ADR-0010](../../dev-docs/adr/0010-toolkit-round-2.md)). No route takes a file of its own: scans are read where the files pack reads files, or by your code.
+It does not read the pictures of a PDF that has text, of an Office document, an EPUB or an email. It reads only the first `OCR_MAX_PAGES_PER_FILE` pages of a longer scan and the first page of a picture of several (a TIFF; the file's part says how many there are), and reads a file once: a change of settings reads nothing again (upload it again). The text is the markdown the provider wrote; its pictures are left out. It takes no HEIC, AVIF, GIF or BMP picture, though the provider reads them. There is no language hint, no handwriting setting and no other provider than Mistral (Azure Document Intelligence was not built: see [ADR-0010](../../dev-docs/adr/0010-toolkit-round-2.md)). No route takes a file of its own: scans are read where the files pack reads files, or by your code.
 
 ## Evidence
 
