@@ -191,7 +191,7 @@ web tests:
   apps/web/src/features/assistant/markdown.test.ts
 web packages:
   react@19.3.1
-  vitest@5.0.5
+  vitest@5.1.2
 ```
 
 `pytest tests/unit` runs these tests with no database, no key and no fixture of the template. The Markdown files take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it. `ui/outside-link.tsx` hides its words for a screen reader with the classes `visually-hidden` and `new-tab-words` of `app/globals.css`: take those two rules with it.
@@ -329,7 +329,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 
 ## Limits and cost
 
-One answer is up to `ASSISTANT_MAX_STEPS` calls of the model, each with the history (about 25,000 tokens of English at most) and the tools' results (20,000 characters each). A step runs at most 8 of the calls the model asks for (`MAX_CALLS_PER_STEP`); the others are answered that they were not run. With Anthropic, each step reads what the step before wrote to the cache; each message has a system text of its own, so nothing is read back from an earlier message, and an answer given at once pays the write for nothing ([the language models' guide](llm.md#limits-and-cost)). The limits above, and the `llm` pack's budgets, bound them per user and per instance; set a spending limit at the provider too. The page gives up if an answer has not begun after 90 seconds, or after 60 seconds of silence once it has; `next`'s proxy ends a connection silent for 95 seconds. The pings keep an answer that is slow to go on.
+One answer is up to `ASSISTANT_MAX_STEPS` calls of the model, each with the history (about 25,000 tokens of English at most) and the tools' results (20,000 characters each). A step runs at most 8 of the calls the model asks for (`MAX_CALLS_PER_STEP`); the others are answered that they were not run. With Anthropic, each step reads what the step before wrote to the cache; each message has a system text of its own, so nothing is read back from an earlier message, and an answer given at once pays the write for nothing ([the language models' guide](llm.md#limits-and-cost)). A Claude model thinks less at each step, and calls fewer tools, with a lower `LLM_EFFORT` ([Claude models](llm.md#claude-models)). The limits above, and the `llm` pack's budgets, bound them per user and per instance; set a spending limit at the provider too. The page gives up if an answer has not begun after 90 seconds, or after 60 seconds of silence once it has; `next`'s proxy ends a connection silent for 95 seconds. The pings keep an answer that is slow to go on.
 
 ## What it does not do
 

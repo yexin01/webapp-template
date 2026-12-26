@@ -252,7 +252,7 @@ web tests:
   apps/web/src/lib/app-path.test.ts
 web packages:
   react@19.3.1
-  vitest@5.0.5
+  vitest@5.1.2
 ```
 
 `pytest tests/unit` runs these tests with no database and no fixture of the template. `kernel/notices.py` holds the rule of a path of the app, which a hit's page keeps, as a notice's link does. `outbox.py`, `events.py` and `ports.py` come with the limiter that `service.py` asks. `ui/app-search-trigger.tsx` is the button, the key and whether the box is open, with React alone; it takes the class `button` of `app/globals.css`, so give it that rule or your own. `query.ts` imports only `lib/app-path.ts`, which says whether a path is a path of the app: it holds what is asked for what was typed, which hits can be opened, and the line that says what an answer holds.

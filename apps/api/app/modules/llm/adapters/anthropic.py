@@ -9,9 +9,14 @@ is sent back as it came, signature included, while a tool loop goes on; ``529`` 
 limit is a ``400`` whose message says the usage limit was reached, a plan's is ``429`` with an ``error_code``.
 
 A top-level ``cache_control`` has the API cache the request as far as its end (automatic caching), so that the next
-request that begins the same way reads it at about a tenth of the price, where writing it costs a quarter more. Only a
+request that begins the same way reads it at a tenth of the price or less, where writing it costs a quarter more. Only a
 request that lets the model call a tool is followed by one that does. Amazon Bedrock's ``bedrock-runtime`` refuses the
 field (``400``): the request then goes without it, from then on.
+
+``output_config.effort`` says how much the model thinks (Anthropic's effort page, read 2026-12-25). A model that always
+thinks, as Claude Opus 5.6 and Sonnet 5.6 do, takes no other setting for it: a budget of tokens and switching it off
+are refused. Left out, the model's own level applies, ``medium`` or ``high``. Older models have fewer levels or none
+and refuse the field (``400``): the request then goes without it, from then on.
 """
 
 from __future__ import annotations
@@ -114,13 +119,19 @@ class AnthropicProvider(HttpChatModel):
             "max_tokens": request.max_output_tokens or _DEFAULT_MAX_TOKENS,
             "messages": messages,
         }
+        output: dict[str, Any] = {}
+        if request.effort is not None and "effort" not in without:
+            output["effort"] = request.effort.value
+            carries.add("effort")
         if request.output_schema is not None:
             schema = None if "schema" in without else anthropic_schema(request.output_schema)
             if schema is None:
                 said = json_words(request.output_schema)
             else:
-                body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+                output["format"] = {"type": "json_schema", "schema": schema}
                 carries.add("schema")
+        if output:
+            body["output_config"] = output
         if said and messages:  # a request ends with the user's message: after the tool results in it
             messages[-1]["content"].append({"type": "text", "text": said})
         if request.tools:

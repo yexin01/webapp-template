@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field, SecretStr
 
@@ -44,6 +45,8 @@ class LLMSettings(BaseModel):
     llm_model: str | None = None
     # In place of the provider's own address: a gateway, a regional endpoint, or the server itself.
     llm_base_url: str | None = None
+    # How much the model thinks where a request does not say (the domain's ``Effort``); None is the model's own level.
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
     # A connectivity check, its retries included; and one attempt of an embedding call.
     llm_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     llm_answer_timeout_seconds: float = Field(default=120.0, gt=0, le=600)  # a call, its retries included
@@ -116,6 +119,8 @@ def llm_problems(s: LLMSettings, core: CoreSettings) -> list[str]:
             problems.append("LLM_MODEL is required when LLM_MODE is sandbox or live")
         if not s.llm_base_url and compatible:
             problems.append("LLM_BASE_URL is required when LLM_PROVIDER is openai_compatible")
+    if s.llm_effort is not None and s.llm_provider is not LLMProviderName.ANTHROPIC:
+        problems.append("LLM_EFFORT must be empty unless LLM_PROVIDER is anthropic: it is sent to no other provider")
     problems += _reach_problems("LLM_API_KEY", s.llm_api_key, "LLM_BASE_URL", s.llm_base_url, core.app_env)
     return problems + _embedding_problems(s, core)
 

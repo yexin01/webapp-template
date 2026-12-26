@@ -218,7 +218,7 @@ web tests:
   apps/web/src/lib/app-path.test.ts
 web packages:
   react@19.3.1
-  vitest@5.0.5
+  vitest@5.1.2
 ```
 
 `pytest tests/unit` runs these tests with no database and no fixture of the template. `kernel/notices.py` comes for the rule of a step's page, the rule of a notice's link.

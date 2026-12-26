@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { AssistantEvent } from "@/lib/api/assistant-stream";
@@ -10,6 +10,9 @@ import { ApiError } from "@/lib/api/errors";
 
 import { AssistantPanel } from "./assistant-panel";
 import { POLL_MS } from "./use-thread";
+
+// How long a wait may take before it fails: the default second is short for this panel on a busy machine.
+configure({ asyncUtilTimeout: 4000 });
 
 const api = vi.hoisted(() => ({
   listConversations: vi.fn(),

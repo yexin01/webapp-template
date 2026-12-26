@@ -137,10 +137,10 @@ web tests:
   apps/web/src/features/seo/structured-data.test.tsx
 web packages:
   @testing-library/react@16.3.3
-  next@16.4.6
+  next@16.5.1
   react@19.3.1
   react-dom@19.3.1
-  vitest@5.0.5
+  vitest@5.1.2
 ```
 
 The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data need a DOM: add `jsdom` (30.1.3 here) as a development dependency. The list leaves it out, because no file imports it.
@@ -180,7 +180,7 @@ Tests that stay behind, and what to test in their place:
 
 **Why a block of structured data passes the Content Security Policy.** The browser never runs a `<script type="application/ld+json">`, so `script-src` does not apply to it (that policy allows inline scripts anyway, for Next.js). What protects the page is `serializeJsonLd`: it writes `<`, `>`, `&`, U+2028 and U+2029 as `\uXXXX`, so that no value can end the element or open a comment. React writes a script element that it creates in the browser through `innerHTML`, which the report-only Trusted Types policy of `lib/csp.ts` watches; so the element is only ever the server's.
 
-What it does was built from the documentation of the installed Next.js 16.4.6 (`apps/web/node_modules/next/dist/docs/01-app/`): `03-api-reference/03-file-conventions/01-metadata/` (`robots.md`, `sitemap.md`, `opengraph-image.md`), `03-api-reference/04-functions/` (`generate-metadata.md`, with `metadataBase` and merging, and `generate-image-metadata.md`) and `02-guides/json-ld.md`.
+What it does was built from the documentation that came with Next.js 16.4.6, the version installed when the pack was written. The installed version keeps those pages under `apps/web/node_modules/next/dist/docs/app/`: `api-reference/file-conventions/metadata/` (`robots.md`, `sitemap.md`, `opengraph-image.md`), `api-reference/functions/` (`generate-metadata.md`, with `metadataBase` and merging, and `generate-image-metadata.md`) and `guides/json-ld.md`.
 
 ## Edge cases handled
 

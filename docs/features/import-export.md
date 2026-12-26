@@ -248,7 +248,7 @@ web files:
 web tests:
   apps/web/src/features/import-export/read-file.test.ts
 web packages:
-  vitest@5.0.5
+  vitest@5.1.2
 ```
 
 `pytest tests/unit` runs these tests with no database and no fixture of the template. `domain.py` is the file reading and writing, alone: it takes the columns and a check, and nothing of the template but the errors and the text rules. `service.py` is the three actions over the formats. `read-file.ts` is the browser's reading of a chosen file, with no import.
