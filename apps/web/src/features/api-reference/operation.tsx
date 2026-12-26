@@ -59,7 +59,7 @@ function AnswerEntry({ answer }: { answer: Answer }) {
     <li>
       <p>
         <strong>{status === "default" ? "default (any other status)" : status}</strong>{" "}
-        {description && <Inline text={description} />}
+        <Inline text={description} />
         {code && (
           <>
             {" "}
