@@ -85,7 +85,7 @@ Questions for the owner:
 
 - `.devcontainer/`, `.gemini/`, `.aider.conf.yml` and the skills say what runs on a contributor's machine or what an agent is told. `.github/CODEOWNERS` has no rule for them: add one (SEC-12)?
 
-Residual: that each agent loads these files is its own behavior, read from its documentation or source and not tried (`NOT VERIFIED`). The project file of one of them is read only in a folder its user trusts.
+Residual: that each agent loads these files is its own behavior, read from its documentation or source and not tried (`NOT VERIFIED`). Where one of those tools has its folder trust on, its project file is read only in a folder its user trusts.
 
 ## G11 — The dependency refresh
 

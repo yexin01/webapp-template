@@ -57,7 +57,28 @@ Each lane records the commands it ran on its own branch, with their last lines. 
 
 ### Skills, entry files and a dev container
 
-*(The `agent-entry` lane fills this section.)*
+Run on branch `lane/agent-entry`, on the machine of the lanes. Integration mode: `local`; nothing is `sandbox` or `live`, and no provider was called.
+
+**Formats**, read on 2026-12-26 in each project's own repository: `.gemini/settings.json` (`context.fileName`: the configuration reference and the source that sets the name; the folder-trust page); `.aider.conf.yml` (the argument definitions and the documentation: `read` takes a path from the folder the tool runs in); the Agent Skills format (`docs/specification.mdx` of `agentskills/agentskills`, and the source of its validator); `llms.txt` (revision 2.1 of `AnswerDotAI/llms-txt`); dev containers (the `docker-in-docker` feature at tag 4.1.4, its manifest in the registry, and how the dev containers CLI starts a container).
+
+**Tests** (`local`): `node --test` of `scripts/tests/agent-entry.test.mjs`, `agent-files.test.mjs`, `adopter-agents.test.mjs` and `dev-container.test.mjs`. On this branch two fail, because `llms.txt` names what the `agent-kit` lane delivers (`catalog.json`, `pnpm catalog`, `pnpm pack:take`, `scripts/toolkit-mcp.mjs`); on a trial merge with that lane's branch (`902b3b8`, its conflicts in two documents aside) all 35 passed. Each of these, made in a scratch copy, failed a test: a changed skill copy; a start script without the wait; drifting Node, pnpm and uv versions; a server entry in the settings of `.gemini/`; a tracked `CLAUDE.md`; a second command after the bootstrap; another scanner image in the setup notes.
+
+**The dev container** (`local`). `.devcontainer/Dockerfile` built, from a scratch copy that added only this machine's proxy certificate for npm; inside, as the container's user: Node 24.24.0, npm 11.21.3, pnpm 10.34.9, uv 0.11.1, gitleaks 8.30.1. The feature was not pulled from its registry: its install script of the same tag ran on that image (the engine it installed that day was 29.10.2; Compose came from the same package source, not from the release downloads), and a privileged container was started with the feature's entrypoint. In it:
+
+- `pnpm bootstrap` exit 0 (Python was mounted from this machine, not downloaded). Over a `node_modules` of another store it stopped with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`, and `CI=true pnpm bootstrap` passed.
+- `sh .devcontainer/database.sh`, run while the daemon did not answer yet, waited and ended with PostgreSQL healthy (5.5 s, the image loaded beforehand); again after a restart of the container.
+- `pnpm db:migrate` applied every migration, and `pnpm check:setup` passed PostgreSQL (`local`).
+
+**The gates**, on ``bef39e5` (the commit that adds this record changes documents only)`, each through the queue:
+
+| Command | Result |
+|---|---|
+| `pnpm test:scripts` | **FAIL**, 712 tests, 710 pass: the two named above |
+| `pnpm test:init-template` | PASS |
+| `pnpm verify --skip e2e --keep-going` | **FAIL** in one step, `scripts-tests` (the same two). Every other step that ran passed: API 10,785 passed, 9 skipped; web 3,023 passed. SKIPPED: `e2e` (left out), `secrets` (gitleaks is not installed here; the commit hook scanned each commit with the pinned image) |
+| `pnpm test:compose --selection core` | PASS (without the browser tests, not asked for) |
+
+**NOT RUN**: `devcontainer build` or `up` with the feature from its registry (this machine is refused the registry's downloads and the release downloads); uv's download of Python inside the container; `pnpm dev` and the forwarded ports in it; the reference validator of the skills format (the harness this lane ran in refused to install and run it; the tests follow its rules as read in its source); the sandbox notes' start of a daemon on a machine that has none. That each agent loads these files is `NOT VERIFIED`: it was read, not tried.
 
 ### The dependency refresh
 
