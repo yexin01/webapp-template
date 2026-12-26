@@ -8,6 +8,7 @@
 - ``outbox_claim_order_idx`` (migration ``20261216000300``) has that order. A claim reads the first due event of a
   backlog instead of sorting every due event, and one that finds nothing due stops at the first event not yet due. A
   claim of untried events alone, as the pass after each response makes, does not read the retries.
+- A claim of a request's own events names a bounded number of them, however many it recorded.
 
 The retry schedule is held in ``tests/unit/test_outbox_schedule.py`` and ``test_outbox_guards.py``.
 """
@@ -16,13 +17,13 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from app.kernel.application.outbox import OutboxDispatcher
+from app.kernel.application.outbox import CLAIM_WINDOW, OutboxDispatcher, recorded_events
 from app.kernel.events import EventHandlers, StoredEvent
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.tenancy import ContextKind, VerifiedIdentity
@@ -355,3 +356,34 @@ def test_a_claim_of_one_kind_reads_past_the_events_of_the_other_that_wait(harnes
 
     plan = explain_claim(harness, untried_since=since, only_types=["chain.slow"])["Plan"]
     assert sum(rows_read(scan) for scan in outbox_scans(plan)) <= 2, shape(plan)
+
+
+def test_the_events_of_one_request_are_claimed_without_naming_them_all_each_time(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An import records an event for each row. Claimed one at a time with every ID in each claim, the pass after the
+    response would cost the square of the rows: 400 s for 10,000. So a claim names a window of the request's events,
+    and the drain moves past a window that holds nothing to claim: events that rolled back, say."""
+    ctx = harness.container.identity.resolver.personal(VerifiedIdentity("user_import"))
+    ids: list[UUID] = [uuid4() for _ in range(CLAIM_WINDOW + 1)]  # recorded in blocks that rolled back: no rows
+    with harness.container.kernel.store.as_system() as t:
+        for _ in range(2 * CLAIM_WINDOW + 1):
+            with recorded_events() as recorded:
+                t.record(
+                    ProjectCreated(project_id=uuid4(), user_id=ctx.user_id, org_id=None, context=ContextKind.PERSONAL)
+                )
+            ids.append(recorded[0].id)
+            harness.clock.advance(seconds=1)
+    named: list[int] = []
+    claim = PgKernelStore.claim_outbox
+
+    def counted(store: PgKernelStore, **kwargs: Any) -> list[StoredEvent]:
+        named.append(len(kwargs["ids"]))
+        return claim(store, **kwargs)
+
+    monkeypatch.setattr(PgKernelStore, "claim_outbox", counted)
+    handled: list[UUID] = []
+    report = dispatcher(harness, lambda event: handled.append(event.id)).drain(ids)
+    assert handled == ids[CLAIM_WINDOW + 1 :]  # every one that exists, in the order they were recorded
+    assert (report.claimed, report.processed) == (len(handled), len(handled))
+    assert max(named) <= CLAIM_WINDOW

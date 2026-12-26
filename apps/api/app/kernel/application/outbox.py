@@ -60,6 +60,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
+from itertools import islice
 from typing import NamedTuple
 from uuid import UUID
 
@@ -84,6 +85,9 @@ RETRY_CAP_SECONDS = 3_600
 # 30 s doubled 7 times is past the cap: more doublings change nothing, so none is computed.
 _RETRY_DOUBLINGS = 7
 _PRUNE_BATCH = 1_000
+# The most IDs one claim of a request's own events names. A request may record thousands (an import records one a row),
+# and a claim takes one event: naming them all each time would cost the square of their number.
+CLAIM_WINDOW = 100
 _EXPIRED_BATCH = 100  # expired leases recorded per drain; the next drain continues
 _LEASE_EXPIRED = "lease expired: the worker stopped or timed out"
 # How long an event of a type that no code here declares waits before it is looked at again, and what its row says.
@@ -240,22 +244,23 @@ class OutboxDispatcher:
         if ids is not None and not ids:
             return report
         deadline = time.monotonic() + time_budget_seconds if time_budget_seconds is not None else None
+        left = None if ids is None else dict.fromkeys(ids)  # those not claimed yet, in the order given
         with self._tx.as_system() as t:
-            if ids is None:
+            if left is None:
                 self._expire_leases(t.repo, report)
                 self._dead_letter_exhausted(t.repo, report)
             else:  # other requests' events, whoever comes upon them
                 for_others(partial(self._expire_leases, t.repo, report))
-            event = self._claim_next(t.repo, ids, leave_slow=leave_slow)
+            event = self._claim_next(t.repo, left, leave_slow=leave_slow)
         while event is not None:
             self._handle(event, report)
-            if ids is not None and report.claimed >= len(ids):
+            if left is not None and not left:
                 break
             if deadline is not None and time.monotonic() >= deadline:
                 report.budget_spent = True
                 break
             with self._tx.as_system() as t:
-                event = self._claim_next(t.repo, ids, leave_slow=leave_slow)
+                event = self._claim_next(t.repo, left, leave_slow=leave_slow)
         if report.budget_spent:
             logger.warning("outbox_drain_incomplete", extra={**report.counts(), "budget_seconds": time_budget_seconds})
         return report
@@ -403,14 +408,28 @@ class OutboxDispatcher:
             elif self._fail(t.repo, event.id, event.attempts, _UNKNOWN_TYPE, report, event_type=event.event_type):
                 report.failures.append(f"{event.event_type}:{event.id}")
 
-    def _claim_next(self, store: KernelStore, ids: Sequence[UUID] | None, *, leave_slow: bool) -> StoredEvent | None:
-        """The next event of a drain. The job takes one that is slow only when no other is due."""
+    def _claim_next(self, store: KernelStore, left: dict[UUID, None] | None, *, leave_slow: bool) -> StoredEvent | None:
+        """The next event of a drain. The job takes one that is slow only when no other is due.
+
+        With ``left``, one of those events, which is taken out of it: asked of the first ``CLAIM_WINDOW``, then of the
+        next, until one is claimed or none is left. A window with none to claim holds none for this drain.
+        """
         slow = self._handlers.slow_types()
-        if leave_slow:
-            return self._claim(store, ids, without_types=slow)
-        if ids is None and slow:
-            return self._claim(store, None, without_types=slow) or self._claim(store, None, only_types=slow)
-        return self._claim(store, ids)
+        if left is None:
+            if leave_slow:
+                return self._claim(store, None, without_types=slow)
+            if slow:
+                return self._claim(store, None, without_types=slow) or self._claim(store, None, only_types=slow)
+            return self._claim(store, None)
+        while left:
+            window = list(islice(left, CLAIM_WINDOW))
+            event = self._claim(store, window, without_types=slow if leave_slow else ())
+            if event is not None:
+                left.pop(event.id, None)
+                return event
+            for event_id in window:
+                del left[event_id]
+        return None
 
     def _claim(
         self,
