@@ -181,6 +181,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backoffice/job-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Job Outcomes
+         * @description Each registered job, with its schedule and how its last run ended. Operators only.
+         */
+        get: operations["list_job_outcomes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backoffice/migrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Migrations
+         * @description The migrations the database applied against those this deployment carries. Operators only.
+         */
+        get: operations["list_migrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backoffice/outbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Outbox Counts
+         * @description The outbox's events by state and type, and how old the oldest pending one is. Operators only.
+         */
+        get: operations["get_outbox_counts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backoffice/outbox/dead-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Dead Events
+         * @description The outbox's dead events, the most recent first, without their payloads. Operators only.
+         */
+        get: operations["list_dead_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/billing/checkout": {
         parameters: {
             query?: never;
@@ -2075,6 +2155,134 @@ export interface components {
          * @enum {string}
          */
         AuditOutcome: "allowed" | "denied" | "succeeded" | "failed";
+        /** BackofficeDeadEvent */
+        BackofficeDeadEvent: {
+            /** Attempts */
+            attempts: number;
+            /**
+             * Due At
+             * Format: date-time
+             * @description When its last attempt fell due
+             */
+            due_at: string;
+            /** Event Type */
+            event_type: string;
+            /** @description The class of its last failure, never the failure's text */
+            failure: components["schemas"]["FailureClass"] | null;
+            /**
+             * Handlers
+             * @description The handlers that failed, by the names this release registers
+             */
+            handlers: string[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+        };
+        /** BackofficeDeadEventPage */
+        BackofficeDeadEventPage: {
+            /** Items */
+            items: components["schemas"]["BackofficeDeadEvent"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** BackofficeJob */
+        BackofficeJob: {
+            /** Description */
+            description: string;
+            /** Ended At */
+            ended_at: string | null;
+            /** Error Code */
+            error_code: string | null;
+            /**
+             * Error Type
+             * @description The class of what the last run raised, never its message
+             */
+            error_type: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Schedule
+             * @description Five-field cron expression, UTC
+             */
+            schedule: string;
+            /** Started At */
+            started_at: string | null;
+            /** @description How its last run ended, or that there is none */
+            state: components["schemas"]["JobState"];
+        };
+        /** BackofficeJobs */
+        BackofficeJobs: {
+            /** Items */
+            items: components["schemas"]["BackofficeJob"][];
+        };
+        /** BackofficeMigration */
+        BackofficeMigration: {
+            /** Applied At */
+            applied_at: string | null;
+            state: components["schemas"]["MigrationState"];
+            /** Version */
+            version: string;
+        };
+        /** BackofficeMigrations */
+        BackofficeMigrations: {
+            /**
+             * Files Present
+             * @description Whether this deployment carries the migration files
+             */
+            files_present: boolean;
+            /** Items */
+            items: components["schemas"]["BackofficeMigration"][];
+            /**
+             * Pending
+             * @description Migrations not applied yet; null where the files are not there
+             */
+            pending: number | null;
+        };
+        /** BackofficeOutbox */
+        BackofficeOutbox: {
+            /** Oldest Pending Age Seconds */
+            oldest_pending_age_seconds: number | null;
+            /**
+             * Oldest Pending At
+             * @description When the oldest pending event occurred
+             */
+            oldest_pending_at: string | null;
+            /** States */
+            states: components["schemas"]["BackofficeStateCount"][];
+            /** Types */
+            types: components["schemas"]["BackofficeTypeCount"][];
+        };
+        /** BackofficeStateCount */
+        BackofficeStateCount: {
+            /** Events */
+            events: number;
+            /**
+             * More
+             * @description Counting stopped there: there are this many events or more
+             */
+            more: boolean;
+            state: components["schemas"]["EventState"];
+        };
+        /** BackofficeTypeCount */
+        BackofficeTypeCount: {
+            /** Dead */
+            dead: number;
+            /** Event Type */
+            event_type: string;
+            /** Leased */
+            leased: number;
+            /** Pending */
+            pending: number;
+            /** Processed */
+            processed: number;
+        };
         /**
          * BillingState
          * @description What the UI shows. Derived here so every surface agrees (BILL-20).
@@ -2324,6 +2532,11 @@ export interface components {
          * @enum {string}
          */
         ErrorCode: "BUDGET_EXCEEDED" | "CONFLICT" | "CONTEXT_TOO_LONG" | "DEPENDENCY_UNAVAILABLE" | "ENTITLEMENT_REQUIRED" | "FORBIDDEN" | "HTTP_ERROR" | "IDEMPOTENCY_KEY_IN_USE" | "INTERNAL_ERROR" | "INVALID_REQUEST" | "METHOD_NOT_ALLOWED" | "NOT_CONFIGURED" | "NOT_FOUND" | "PAYLOAD_TOO_LARGE" | "RATE_LIMITED" | "UNAUTHENTICATED" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "WEBHOOK_SIGNATURE_INVALID";
+        /**
+         * EventState
+         * @enum {string}
+         */
+        EventState: "pending" | "leased" | "processed" | "dead";
         /** FailedEvent */
         FailedEvent: {
             /**
@@ -2345,6 +2558,11 @@ export interface components {
          * @enum {string}
          */
         Failure: "timeout" | "unreachable" | "certificate" | "redirect" | "status" | "gone" | "paused" | "endpoint_off" | "sending_off";
+        /**
+         * FailureClass
+         * @enum {string}
+         */
+        FailureClass: "handler_failed" | "lease_expired" | "unknown_event_type" | "attempts_exhausted" | "other";
         /** FieldError */
         FieldError: {
             /** Loc */
@@ -2512,7 +2730,7 @@ export interface components {
          * @description An external service that diagnostics can describe and check.
          * @enum {string}
          */
-        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "scrape" | "analytics" | "error_reporting";
+        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "connectors" | "scrape" | "analytics" | "error_reporting";
         /**
          * IntegrationMode
          * @enum {string}
@@ -2537,6 +2755,11 @@ export interface components {
             /** Integrations */
             integrations: components["schemas"]["IntegrationStatus"][];
         };
+        /**
+         * JobState
+         * @enum {string}
+         */
+        JobState: "never" | "running" | "unfinished" | "succeeded" | "failed";
         /** KnowledgeCapabilities */
         KnowledgeCapabilities: {
             /** Add */
@@ -2648,6 +2871,11 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * MigrationState
+         * @enum {string}
+         */
+        MigrationState: "applied" | "pending" | "not_in_release";
         /** NewDocumentRequest */
         NewDocumentRequest: {
             /**
@@ -4339,6 +4567,259 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_job_outcomes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackofficeJobs"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_migrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackofficeMigrations"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_outbox_counts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackofficeOutbox"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_dead_events: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackofficeDeadEventPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
                 };
             };
             /** @description Service Unavailable */

@@ -213,6 +213,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
         IntegrationKey.LLM: IntegrationMode.SANDBOX,  # pack:llm
         IntegrationKey.FILES: IntegrationMode.SANDBOX,  # pack:files
         IntegrationKey.WEB_SEARCH: IntegrationMode.SANDBOX,  # pack:websearch
+        IntegrationKey.CONNECTORS: IntegrationMode.SANDBOX,  # pack:connectors
         IntegrationKey.SCRAPE: IntegrationMode.SANDBOX,  # pack:scrape
         IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,  # pack:posthog
         IntegrationKey.ERROR_REPORTING: IntegrationMode.SANDBOX,  # pack:sentry

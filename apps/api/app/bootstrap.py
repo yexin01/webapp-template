@@ -60,7 +60,7 @@ from app.kernel.infrastructure.sentry import (  # pack:sentry
 )  # pack:sentry
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
-from app.kernel.model_tools import ModelTool, validate_model_tools  # pack:assistant
+from app.kernel.model_tools import ModelTool, ModelToolSource, validate_model_tools  # pack:assistant
 from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
@@ -68,7 +68,9 @@ from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.api_keys.module import ApiKeysModule, build_api_keys  # pack:api-keys
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.audit.module import AuditModule, build_audit  # pack:audit
+from app.modules.backoffice.module import BackofficeModule, build_backoffice  # pack:backoffice
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
+from app.modules.connectors.module import ConnectorsModule, build_connectors  # pack:connectors
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.files.module import FilesModule, build_files  # pack:files
@@ -110,10 +112,12 @@ class Container:
     projects: ProjectsModule
     flags: FlagsModule  # pack:flags
     llm: LLMModule  # pack:llm
+    backoffice: BackofficeModule  # pack:backoffice
     rag: RagModule  # pack:rag
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
     api_keys: ApiKeysModule  # pack:api-keys
+    connectors: ConnectorsModule  # pack:connectors
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     closers: list[Callable[[], None]] = field(default_factory=list)
@@ -190,12 +194,22 @@ class Container:
         offer, besides its own. It is no field, so its own contribution is not among theirs; ``contributions()``
         adds it."""
         return build_assistant(
-            self.settings, self.kernel, self.identity.auth, self.llm.language_model, self.model_tools
+            self.settings,
+            self.kernel,
+            self.identity.auth,
+            self.llm.language_model,
+            self.model_tools,
+            self.model_tool_sources,
         )
 
     def model_tools(self) -> list[ModelTool]:
         """The tools the modules offer to the assistant, in the order of their contributions."""
         return [tool for contribution in self.module_contributions() for tool in contribution.model_tools]
+
+    def model_tool_sources(self) -> list[ModelToolSource]:
+        """The sources of the modules' tools that are known only when a run starts, in the order of their
+        contributions."""
+        return [source for contribution in self.module_contributions() for source in contribution.model_tool_sources]
 
     # pack:assistant:end
     def contributions(self) -> list[Contribution]:
@@ -426,6 +440,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     api_keys = built.add(build_api_keys(settings, kernel, identity.auth, registered_permissions))  # pack:api-keys
+    connectors = built.add(build_connectors(settings, kernel, overrides))  # pack:connectors
     # new:module:build
     # pack:llm:start
     llm = built.add(
@@ -439,6 +454,18 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         )
     )
     # pack:llm:end
+    # pack:backoffice:start
+    backoffice = built.add(
+        build_backoffice(
+            kernel,
+            identity.auth,
+            overrides,
+            # The diagnostics operator policy (DEC-014), asked of a module that is built on first use.
+            may_use_operator_tools=lambda ctx: container.diagnostics.service.may_use(ctx),
+        )
+    )
+    jobs.connect(backoffice.service)  # it records how each run of every job ends
+    # pack:backoffice:end
     # pack:rag:start
     rag = built.add(
         build_rag(
@@ -472,10 +499,12 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         projects=projects,
         flags=flags,  # pack:flags
         llm=llm,  # pack:llm
+        backoffice=backoffice,  # pack:backoffice
         rag=rag,  # pack:rag
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
         api_keys=api_keys,  # pack:api-keys
+        connectors=connectors,  # pack:connectors
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         closers=closers,

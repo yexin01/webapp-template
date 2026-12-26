@@ -105,6 +105,19 @@ END
 $$;
 `);
 // pack:api-keys:end
+// pack:backoffice:start
+// The role that owns the function which reads the migration ledger for the operators' console.
+ROLE_NAMES.push("app_ledger_reader");
+ROLE_BLOCKS.push(`
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_ledger_reader') THEN
+    CREATE ROLE app_ledger_reader NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;
+  END IF;
+  EXECUTE format('GRANT app_ledger_reader TO %I', current_user);
+END
+$$;`);
+// pack:backoffice:end
 
 // Steps run asynchronously, so a signal is handled when it arrives: it aborts
 // the running step (killing that docker CLI process) and skips the rest,

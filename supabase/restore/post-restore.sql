@@ -38,3 +38,15 @@ BEGIN
 END
 $$;
 -- pack:api-keys:end
+-- pack:backoffice:start
+-- 20261226000400_backoffice.sql. A dump taken before that migration has no such function.
+DO $$
+BEGIN
+  IF to_regprocedure('app.applied_migrations()') IS NOT NULL THEN
+    GRANT CREATE ON SCHEMA app TO app_ledger_reader;
+    ALTER FUNCTION app.applied_migrations() OWNER TO app_ledger_reader;
+    REVOKE CREATE ON SCHEMA app FROM app_ledger_reader;
+  END IF;
+END
+$$;
+-- pack:backoffice:end

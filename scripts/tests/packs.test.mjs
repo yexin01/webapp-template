@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "audit", "site", "outgoing-webhooks", "api-keys", "flags"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "api-keys", "flags", "backoffice", "docker"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -82,12 +82,15 @@ test("the manifest holds the public packs in order, then the internal template p
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
+      ["connectors", ["mcp-client", "remote-tools"], "Tools of other systems for the assistant", "None: the servers you name"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["audit", ["audit-log", "activity"], "Administrators read their organization's audit log and export it", "None: the app's own database"],
       ["site", ["marketing", "landing", "seo"], "The public side: landing sections, legal pages, search engines and link previews", "None: static pages"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["api-keys", ["keys", "personal-access-tokens"], "Programs call the API in a user's name, with a key the user made", "None"],
       ["flags", ["feature-flags", "toggles"], "Feature flags: on or off, a percentage, or chosen users", "None: the app's own database"],
+      ["backoffice", ["ops", "operations", "admin"], "An operators' console: the outbox, the jobs and the migrations", "None: the app's own database"],
+      ["docker", ["self-host", "container"], "Run the app in containers, without Vercel", "None: Docker on your own host"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -105,11 +108,14 @@ test("the manifest holds the public packs in order, then the internal template p
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
+      "CONNECTORS_TOKENS",
       "None",
       "None",
       "None (built from APP_BASE_URL)",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "API_KEYS_ENABLED (no account)",
+      "None",
+      "None",
       "None",
       "",
     ],
@@ -321,10 +327,21 @@ test("llm's identifiers match its module, settings, names and providers, and nev
     "language_model: LanguageModelService,",
     "CONTEXT_TOO_LONG: (error) => ({",
     "raise ContextTooLongError()",
+    // The provider under any name of its own, however close to the agent's folder and tool below.
+    "apps/api/app/modules/llm/adapters/gemini.py",
+    "settings.gemini_api_key",
+    "the .gemini_key file",
+    "vendor/gemini/client.py",
+    "Gemini client",
   ]) {
     assert.match(hit, llm, hit);
   }
   for (const miss of [
+    // A coding agent that reads this repository, and its settings folder: not the language models an app calls.
+    ".gemini/settings.json",
+    "`.gemini/settings.json` names AGENTS.md",
+    "Gemini CLI reads it",
+    "gemini-cli",
     "if not re.fullmatch(r\"[A-Za-z]{3}\", value):",
     "_NAME.fullmatch(self.name)",
     "afterEach(() => vi.restoreAllMocks());",
@@ -570,8 +587,40 @@ test("audit's identifiers match its module, routes, permissions and names, and n
     "``as_tenant`` with ``audit``",
     "guarded_write audits the outcome, in the audit log",
     "def test_the_audit_trail_and_the_outbox_grant_exactly_what_the_design_needs",
+    "npm install --global --no-audit --no-fund ./pnpm.tgz",
   ]) {
     assert.doesNotMatch(miss, audit, miss);
+  }
+});
+
+test("backoffice's identifiers match its module, routes, tables, role, log lines and names, and never its aliases", () => {
+  const backoffice = PACKS.find((p) => p.name === "backoffice").identifiers;
+  for (const hit of [
+    "from app.modules.backoffice.module import BackofficeModule, build_backoffice",
+    'import { BackofficePanel } from "@/features/backoffice";',
+    '<NavLink href="/backoffice">Operations</NavLink>',
+    "await api.backofficeDeadEvents(null);",
+    'Schemas["BackofficeOutbox"]',
+    'sweep("GET", f"{api}/backoffice/outbox", 200)',
+    "CREATE TABLE app.job_outcomes (",
+    "CREATE ROLE app_ledger_reader NOLOGIN",
+    "SELECT * FROM app.applied_migrations()",
+    "CREATE INDEX outbox_status_age_idx ON app.outbox",
+    'logger.info("outbox_event_retried")',
+    "uv run pytest tests/integration/test_backoffice_plans.py",
+    "--selection no-backoffice",
+    "the `backoffice` pack",
+  ]) {
+    assert.match(hit, backoffice, hit);
+  }
+  for (const miss of [
+    "the diagnostics operator policy (DEC-014)",
+    "Administrative operations require an explicit role check",
+    "an operator's ops runbook",
+    "def applied_migrations(conn):",
+    "back office work",
+  ]) {
+    assert.doesNotMatch(miss, backoffice, miss);
   }
 });
 

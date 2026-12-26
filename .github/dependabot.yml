@@ -58,3 +58,41 @@ updates:
       # As for postgres above: a major of Supabase's image moves with Supabase, by hand.
       - dependency-name: "*supabase/postgres"
         update-types: ["version-update:semver-major"]
+  # pack:docker:start
+  # The base images of the container stack, pinned by digest. Its tests hold the Python, Node and PostgreSQL versions
+  # to the ones the rest of the repository runs, so a pull request that moves one of those alone fails until the others
+  # follow.
+  - package-ecosystem: docker
+    directory: /docker/api
+    schedule: { interval: monthly }
+    ignore:
+      # .python-version and CI name the minor release: it moves with them, by hand.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: docker
+    directory: /docker/web
+    schedule: { interval: monthly }
+    ignore:
+      # The major is .nvmrc's.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker-compose
+    directory: /docker
+    schedule: { interval: monthly }
+    ignore:
+      # As for the development database and the API image above.
+      - dependency-name: "pgvector/pgvector"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  # pack:docker:end
+  # The images of the dev container (.devcontainer/Dockerfile). A test holds its versions to the repository's pins,
+  # so uv moves with CI's and gitleaks with .github/pins/Dockerfile, by hand, and Node's major with .nvmrc.
+  - package-ecosystem: docker
+    directory: /.devcontainer
+    schedule: { interval: monthly }
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "astral/uv"
+      - dependency-name: "zricethezav/gitleaks"

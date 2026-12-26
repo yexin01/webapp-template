@@ -244,6 +244,18 @@ class TestTheMockModel:
         assert MockChatModel().complete(asking("hello", SEARCH, READ, PROJECTS)).tool_calls == ()
         assert MockChatModel().complete(asking("read that page", READ)).tool_calls == ()
 
+    def test_it_calls_a_tool_whose_schema_says_true_where_a_schema_may_stand(self) -> None:
+        """A schema written elsewhere (a tool of another system) may say ``true`` for "any value"."""
+        properties = {
+            "note": True,
+            "many": {"type": "array", "minItems": 1, "items": True},
+            "one": {"anyOf": [True, {"type": "string"}]},
+        }
+        schema = {"type": "object", "properties": properties, "required": list(properties)}
+        result = MockChatModel().complete(asking("search the web", ToolSpec("search_web", "Search.", schema)))
+        [called] = result.tool_calls
+        assert set(called.arguments) == set(properties)
+
     def test_it_obeys_the_tool_choice(self) -> None:
         none = MockChatModel().complete(asking("search the web", SEARCH, choice=ToolChoice.NONE))
         required = MockChatModel().complete(asking("hello", SEARCH, choice=ToolChoice.REQUIRED))
