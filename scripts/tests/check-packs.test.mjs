@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { footprint, footprintReport, main } from "../check-packs.mjs";
-import { ALLOW, PACKS, SELECTIONS, applyRemoval, linePacks, parseMarkers, planRemoval, resolveSelection } from "../lib/packs.mjs";
+import { ALLOW, PACKS, SELECTIONS, applyRemoval, linePacks, ownedBy, parseMarkers, planRemoval, resolveSelection, stripPacks, trackedFiles } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const script = path.join(repoRoot, "scripts/check-packs.mjs");
@@ -1068,6 +1068,27 @@ test("README: each row and module line that offers a pack is marked for it, and 
   });
   assert.deepEqual(unmarked, []);
   assert.deepEqual([...offered].sort(), [...names].sort(), "the feature table of the README offers each pack once");
+});
+
+// Markers go by the line, so a table whose every row is a pack's keeps its heading and its header in an app that kept
+// none of those packs. The core alone removes the most rows; one pack at a time brings the tables that are its own.
+test("this repository: no Markdown table of an app is left without a row", () => {
+  const files = trackedFiles(repoRoot).filter((file) => file.endsWith(".md") && !file.startsWith("dev-docs/"));
+  const names = PACKS.map((p) => p.name).filter((name) => name !== "template");
+  const empty = new Set();
+  for (const selection of ["clerk", ...names.map((name) => `clerk,${name}`)]) {
+    const removed = new Set([...resolveSelection(selection).remove, "template"]);
+    const gone = PACKS.filter((p) => removed.has(p.name)).flatMap((p) => p.owns);
+    for (const file of files.filter((candidate) => !ownedBy(candidate, gone))) {
+      const lines = stripPacks(readFileSync(path.join(repoRoot, file), "utf8"), file, removed).split("\n");
+      lines.forEach((line, index) => {
+        if (/^\|[\s:|-]+\|$/.test(line.trim()) && !(lines[index + 1] ?? "").trim().startsWith("|")) {
+          empty.add(`${file}: ${lines[index - 1].trim()}`);
+        }
+      });
+    }
+  }
+  assert.deepEqual([...empty], []);
 });
 
 // ---------------------------------------------------------------------------------------------------- the command line
