@@ -13,14 +13,16 @@ import json
 import re
 import uuid
 from collections.abc import Iterator
+from dataclasses import fields
 from datetime import timedelta
 from typing import Any
 
 import pytest
 
+from app.bootstrap import declarations
 from app.kernel.errors import ForbiddenError, NotFoundError
 from app.kernel.tenancy import Role
-from app.modules.audit.domain import AuditExportFormat, Filters
+from app.modules.audit.domain import AUDIT_EXPORT, AUDIT_READ, AuditExportFormat, Filters
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
 
@@ -726,3 +728,21 @@ def test_an_administrator_who_lost_the_role_exports_and_reads_nothing(
 
     assert service.page(context, Filters(), None, 20).entries == []
     assert [row[5] for row in records(app, "audit_log:export")] == ["denied"]
+
+
+def test_the_log_is_reached_by_its_own_routes_alone(harness: Harness) -> None:
+    """AUD-01: no other surface reads it. Whatever a module offers (a route, a tool of an agent or of the assistant,
+    a resource, a prompt, a search source, a first step, a file of rows) declares what authorizes it, and nothing but
+    the four routes declares the log's permissions; the pack itself offers its routes and nothing else."""
+    contributions = harness.container.contributions()
+
+    declaring = {where for where, needed in declarations(contributions) if needed in (AUDIT_READ, AUDIT_EXPORT)}
+
+    assert declaring == {
+        "GET /api/v1/audit-log",
+        "POST /api/v1/audit-log/export",
+        "GET /api/v1/orgs/{org_id}/audit-log",
+        "POST /api/v1/orgs/{org_id}/audit-log/export",
+    }
+    offered = harness.container.audit.contribution
+    assert [part.name for part in fields(offered) if getattr(offered, part.name)] == ["routers"]

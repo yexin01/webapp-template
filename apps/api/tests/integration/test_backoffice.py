@@ -10,6 +10,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable, Mapping
+from dataclasses import fields
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -17,6 +18,8 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
+from app.bootstrap import declarations
+from app.kernel.authorization import Access
 from app.kernel.errors import ConflictError
 from app.kernel.events import StoredEvent
 from app.kernel.infrastructure import migrations
@@ -700,3 +703,13 @@ def test_only_system_work_may_call_the_ledger_function(harness: Harness) -> None
         harness.database_url,
         "SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreaterole FROM pg_roles WHERE rolname = 'app_ledger_reader'",
     ) == [(False, False, False, False)]
+
+
+def test_the_console_is_offered_over_its_routes_alone(harness: Harness) -> None:
+    """BKO-01: the pack offers no tool to an agent or the assistant, no resource, prompt, search source or file of
+    rows: only its routes, each for operators, which no API key can be declared for."""
+    offered = harness.container.backoffice.contribution
+
+    assert [part.name for part in fields(offered) if getattr(offered, part.name)] == ["routers"]
+    routes = {needed for _, needed in declarations([offered])}
+    assert routes == {Access.OPERATOR}
