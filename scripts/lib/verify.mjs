@@ -235,13 +235,14 @@ export function catalog({ root, migrations = migrationFiles(root), env = process
  * Which steps run, in catalog order, and why the others do not. Two steps depend on the machine, and their probes
  * are asked only when the step is to run: `contractBase` (see contractBase below) gives the contract check its
  * base, a reason to skip it, or a `problem` that the preflight reports; `secretScanner` (findScanner of
- * scripts/check-secret-scan.mjs) says whether the self-test has a scanner, or why the one it has cannot run.
+ * scripts/check-secret-scan.mjs) says whether the self-test has a scanner, or why the one it has cannot run. The history
+ * scan also asks `gitVersion`: git before 2.36 has no remerge-diff, and reads merges by their first parent instead.
  * @returns {Array<{...step, skip?: string, problem?: {name: string, fix: string}, note?: string}>}
  */
 export function planSteps(
   steps,
   options,
-  { gitleaks = true, contractBase = () => ({ revision: "HEAD", description: "HEAD" }), secretScanner = () => ({}) } = {},
+  { gitleaks = true, contractBase = () => ({ revision: "HEAD", description: "HEAD" }), secretScanner = () => ({}), gitVersion = () => null } = {},
 ) {
   const unknown = [...options.only, ...options.skip].filter((id) => !steps.some((step) => step.id === id));
   if (unknown.length) throw new UsageError(`unknown step ${unknown.map((id) => `"${id}"`).join(", ")} (see pnpm verify --list)`);
@@ -254,6 +255,7 @@ export function planSteps(
     else if (options.offline && step.network) skip = "--offline: this step needs the network";
     else if (options.noDb && step.db === "required") skip = "--no-db: this step needs PostgreSQL";
     else if (step.id === "secrets" && !gitleaks) skip = "gitleaks is not installed (brew install gitleaks); CI scans on every push";
+    else if (step.id === "secrets") return readingMergesAsGitCan(step, gitVersion());
     else if (step.id === "secrets-self-test") {
       // findScanner throws when the hook that pins the image is gone or pins none. The self-test reports that as its
       // failure, as it does when run alone, so the step runs: never a crash here, and never a skip.
@@ -273,6 +275,17 @@ export function planSteps(
     }
     return skip ? { ...step, skip } : step;
   });
+}
+
+/**
+ * The history scan on a git before 2.36 (Ubuntu 22.04 has 2.34), which refuses remerge-diff: each merge is read
+ * against its first parent (git 2.31). That reads the resolutions too, and repeats what a branch brought under the
+ * merge's commit, so a finding that .gitleaksignore lists can come back there: noisy, where a scan of nothing is not.
+ */
+function readingMergesAsGitCan(step, version) {
+  const found = /\d+\.\d+/.exec(version ?? "");
+  if (!found || atLeast(found[0], [2, 36])) return step;
+  return { ...step, args: step.args.map((arg) => arg.replace("--diff-merges=remerge", "--diff-merges=first-parent")) };
 }
 
 /** `pnpm verify --list`. */
@@ -643,6 +656,7 @@ export async function main(
       gitleaks: Boolean(env.GITLEAKS_BIN) || Boolean(probe.versionOf("gitleaks", ["version"])),
       contractBase: () => probe.contractBase(),
       secretScanner: () => probe.secretScanner(),
+      gitVersion: () => probe.versionOf("git"),
     });
   } catch (problem) {
     if (!(problem instanceof UsageError)) throw problem;

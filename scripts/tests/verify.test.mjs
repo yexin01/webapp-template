@@ -676,6 +676,16 @@ test("the history scan reads what the resolution of a merge added (SEC-05)", (t)
   assert.equal(patches().match(/^\+from a branch$/gm).length, 1);
 });
 
+test("on a git without remerge-diff (before 2.36) the history scan reads merges by their first parent", () => {
+  const read = (version) =>
+    planSteps(catalog({ root: repo, env: {} }), options(["--only", "secrets"]), { gitVersion: () => version })[0].args.find((arg) => arg.startsWith("--log-opts="));
+  // Ubuntu 22.04 has 2.34: without this the step fails there, the history unread.
+  assert.equal(read("git version 2.34.1"), "--log-opts=--full-history --diff-merges=first-parent HEAD");
+  for (const version of ["git version 2.36.0", "git version 2.50.1 (Apple Git-155)", "git version 3.0.0", null]) {
+    assert.equal(read(version), "--log-opts=--full-history --diff-merges=remerge HEAD", String(version));
+  }
+});
+
 test("a history scan whose git failed is no pass, although gitleaks exits 0", () => {
   const { check } = catalog({ root: repo, env: {} }).find((each) => each.id === "secrets");
   const log = (level, message) => `\u001b[90m7:04PM\u001b[0m \u001b[31m${level}\u001b[0m \u001b[1m${message}\u001b[0m`;
