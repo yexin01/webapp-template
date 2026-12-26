@@ -849,7 +849,7 @@ export const PACKS = [
     job: "Read scanned PDFs and pictures as text",
     provider: "Mistral OCR",
     keys: "OCR_API_KEY",
-    keywords: ["optical character recognition", "scanned pdf", "image to text", "extract text from images", "text recognition", "photo of a document", "scans"],
+    keywords: ["optical character recognition", "scanned pdf", "invoices", "receipts", "image to text", "extract text from images", "text recognition", "photo of a document", "scans"],
     requires: ["files"],
     // The module (the port, the Mistral adapter and the mock), its tests and their pictures, the note of the files
     // page and the guide. The files pack's worker reads scans on marked lines; the knowledge base's test of a scan goes

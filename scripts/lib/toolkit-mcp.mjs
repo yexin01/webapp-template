@@ -166,7 +166,7 @@ const packCalled = (catalog, word) => {
 
 const COMMON = new Set([
   ..."a an and are as at be by can do for from how i in into is it me my need of on or our out so some take that the their them they this to up use using want we what when which who will with you your".split(" "),
-  ..."app add all also any better feature get give let make more new one other people".split(" "),
+  ..."app add all also any better feature get give let make more new one other people read".split(" "),
 ]);
 
 /** The words of a text as they are compared: in lower case, without a plural's s. */

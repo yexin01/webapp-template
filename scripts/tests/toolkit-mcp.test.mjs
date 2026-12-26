@@ -210,6 +210,7 @@ const FINDS = {
   "retrieval augmented generation": "rag",
   "vector search over my documents": "rag",
   "a knowledge base over PDFs": "rag",
+  "read invoices": "ocr",
   "something like ChatGPT for my users": "assistant",
   "use Claude in my app": "llm",
   "openai": "llm",
