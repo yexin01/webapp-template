@@ -109,8 +109,8 @@ class PgApiKeyRepository:
             (now, key_id, unless_after),
         )
 
-    def forget_user(self, user_id: UUID) -> None:
-        self._conn.execute("DELETE FROM app.api_keys WHERE user_id = %s", (user_id,))
+    def forget_user(self, user_id: UUID) -> int:
+        return self._conn.execute("DELETE FROM app.api_keys WHERE user_id = %s", (user_id,)).rowcount
 
     def prune(self, expired_before: datetime, limit: int) -> int:
         sql = """

@@ -63,16 +63,22 @@ export const PLACEHOLDERS = [
 
 /**
  * The text of the public site (the `site` pack) that a renamed project has to write itself: the product's description,
- * the home page's sections and the two legal pages. Every placeholder in them starts with the same words. Not options
- * of init-template (PLACEHOLDERS above): no flag can write an app's legal pages.
+ * the home page's sections and the two legal pages, whose placeholders all start with the same words, and the home
+ * page's headline. Not options of init-template (PLACEHOLDERS above): no flag can write an app's legal pages.
  */
 export const SITE_PLACEHOLDER_MARK = "[Placeholder:";
 export const SITE_PLACEHOLDERS = [
-  "apps/web/src/features/site/product.ts",
-  "apps/web/src/features/site/landing-sections.tsx",
-  "apps/web/src/app/terms/page.tsx",
-  "apps/web/src/app/privacy/page.tsx",
-].map((file) => ({ file, token: SITE_PLACEHOLDER_MARK }));
+  { file: "apps/web/src/features/site/product.ts", token: SITE_PLACEHOLDER_MARK },
+  { file: "apps/web/src/features/site/landing-sections.tsx", token: SITE_PLACEHOLDER_MARK },
+  { file: "apps/web/src/app/terms/page.tsx", token: SITE_PLACEHOLDER_MARK },
+  { file: "apps/web/src/app/privacy/page.tsx", token: SITE_PLACEHOLDER_MARK },
+  // The home page's own words are the core's, and no placeholder: they describe the template.
+  {
+    file: "apps/web/src/app/page.tsx",
+    token: "Ship your SaaS on a secure foundation",
+    note: "the headline, and the sentence under it, describe the template",
+  },
+];
 /** The pages of the web app, each of which is read for the mark too, the ones added later included. */
 export const SITE_PAGES = "apps/web/src/app";
 // pack:site:end

@@ -17,7 +17,6 @@ from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.schemas import errors
 from app.kernel.request_context import request_id_var
 from app.kernel.tenancy import TenantContext
-from app.modules.llm.domain import LLM_CHECK
 from app.modules.llm.service import LLMService, UsageMeter
 
 
@@ -52,7 +51,7 @@ def build_router(llm: LLMService, auth: AuthDeps, may_use_operator_tools: Callab
         summary="Run LLM Check",
         response_model=LLMCheck,
         responses=errors(401, 403, 404, 429, 503),
-        dependencies=[requires(LLM_CHECK)],
+        dependencies=[requires(Access.OPERATOR)],
     )
     def run_llm_check(ctx: Personal) -> LLMCheck:
         """Check that the configured LLM provider answers, generating no tokens. Operators only: 404 for others."""

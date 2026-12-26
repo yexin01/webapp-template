@@ -160,6 +160,11 @@ describe("API keys panel", () => {
     expect(example).toContain(`${window.location.origin}/api/v1/api-keys/current`);
     expect(example).toContain("Bearer $API_KEY");
     expect(example).not.toContain(KEY);
+    // Pasted as it stands into an interactive shell. zsh, the shell of macOS, reads a "#" after a command as words
+    // of that command, and an apostrophe in such a "comment" leaves the whole example waiting for its closing quote.
+    expect(example.split("\n")[0]).toBe("read -rs API_KEY");
+    expect(example).not.toContain("#");
+    expect(screen.getByText(/paste the key and press Enter/)).toBeInTheDocument();
     expect(status()).toHaveTextContent("Made “ci”. Copy the key now: it is not shown again.");
     expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("ci");
 

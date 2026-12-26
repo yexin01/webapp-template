@@ -598,6 +598,7 @@ export const PACKS = [
     owns: [
       "apps/api/app/modules/api_keys/",
       "apps/api/tests/integration/test_api_keys.py",
+      "apps/api/tests/integration/test_api_keys_cli.py",
       "apps/api/tests/integration/test_api_keys_document.py",
       "apps/api/tests/integration/test_api_keys_rls.py",
       "apps/api/tests/integration/test_api_keys_sweep.py",

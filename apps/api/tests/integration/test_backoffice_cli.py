@@ -123,7 +123,7 @@ def test_retry_puts_a_dead_event_back_and_a_drain_delivers_it(operator: Harness)
     [(event_id,)] = superuser_query(operator.database_url, "SELECT id FROM app.outbox")
     superuser_query(
         operator.database_url,
-        "UPDATE app.outbox SET status = 'dead', attempts = 10, last_error = 'handlers failed: test.ok'",
+        "UPDATE app.outbox SET status = 'dead', attempts = 10, last_error = 'handlers failed: projects.analytics'",
     )
     done = run(operator.database_url, "outbox", "retry", str(event_id))
     assert done.returncode == 0, done.stderr
@@ -134,6 +134,8 @@ def test_retry_puts_a_dead_event_back_and_a_drain_delivers_it(operator: Harness)
     assert timedelta(0) <= datetime.now(UTC) - available_at < timedelta(minutes=2)
     [line] = logged(done, "outbox_event_retried")
     assert (line["event_id"], line["event_type"]) == (str(event_id), "projects.created")
+    # What the retry clears from the row, kept in the log: how many attempts it had used, and why it was dead.
+    assert (line["attempts"], line["failure"], line["handlers"]) == (10, "handler_failed", ["projects.analytics"])
     # ADM-01: one entry for what was changed, with no actor (nobody is signed in there) and no payload.
     assert audit_rows(operator) == [(None, None, "outbox:retry", "outbox_event", str(event_id), "succeeded", None)]
     operator.clock.current = available_at + timedelta(seconds=1)

@@ -80,7 +80,9 @@ uv run python -m app.cli outbox dead            # at most 20; --limit 1..100
 uv run python -m app.cli outbox retry <ID> ...  # at most 100 IDs
 ```
 
-`dead` prints one line of JSON, `{"events": [...], "more": false}`. `retry` prints `{"retried": [...], "not_dead": [...]}` and exits 1 when an ID was not put back. A retried event is pending again, due at once, with all its attempts, and **every handler of it runs again**, those that succeeded before too, as after any retry. Each event put back is audited (`outbox:retry`, with no actor, since nobody is signed in on the command line) and logged.
+Each command answers on the last line of its output, as JSON; the lines before it are its log, JSON too. `dead` answers `{"events": [...], "more": false}`. `retry` answers `{"retried": [...], "not_dead": [...]}` and exits 1 when an ID was not put back. A retried event is pending again, due at once, with all its attempts, and **every handler of it runs again**, those that succeeded before too, as after any retry.
+
+Each event put back is logged (`outbox_event_retried`: its ID and type, and the attempts, the class of failure and the handlers that the retry clears from its row) and audited (`outbox:retry`, with no actor, since nobody is signed in on the command line). The entry names no user and no organization, so no route of the application gives it to anyone: the database's owner reads it, `SELECT occurred_at, target_id FROM app.audit_log WHERE action = 'outbox:retry'`. Note who ran the command, and why, where you record your changes: the application cannot.
 
 ### In the UI
 
@@ -158,7 +160,7 @@ Around the files, do what the index lists under [What the template does around e
 - **Reading.** Every read is a short system transaction as `app_worker`, which already reads the outbox for the drain. No grant of this pack lets a request's role read the outbox, the job records or the ledger.
 - **Counts.** One statement with a bounded read per state, each in the order of its own index: pending by `outbox_status_age_idx` (so the oldest pending event is exact), leased by `outbox_leased_idx`, processed by `outbox_processed_idx`, dead by `outbox_status_age_idx`. Each stops at 10,000 rows; a state at the limit says `more`, and then each type's count of that state is a lower bound, and a type whose events of it all lie beyond the limit is not listed.
 - **What a failure says.** `app.outbox.last_error` holds what the dispatcher writes. The console maps the dispatcher's own messages to classes, and of `handlers failed: a, b` keeps only the names this release registers for the event's type. Anything else is `other`. The payload is never read.
-- **Jobs.** `JobRegistry` calls the recorder when a run starts and ends, over HTTP or from the command line. The record is one row per job, in `app.job_outcomes`: the latest start and its outcome, with the class of the exception and an application error's code, never its message. An earlier run that ends after a later one started changes nothing. A record that cannot be written is logged (`job_record_failed`) and the run goes on.
+- **Jobs.** `JobRegistry` calls the recorder when a run starts and ends, over HTTP or from the command line. The record is one row per job, in `app.job_outcomes`: the latest start and its outcome, with the class of the exception and an application error's code, never its message. An earlier run that ends after a later one started changes nothing. A record that starts more than 15 minutes after a new run does was written by a wrong clock, and the new run replaces it. A record that cannot be written is logged (`job_record_failed`) and the run goes on.
 - **Migrations.** No runtime role may read the ledger (`public.app_schema_migrations`), so `app.applied_migrations()`, a `SECURITY DEFINER` function owned by the role `app_ledger_reader`, returns its version and time columns only (the newest 1,000), and only `app_worker` may call it. What the release carries is read from `supabase/migrations/` where the code runs from a checkout.
 
 ## Edge cases handled
@@ -172,6 +174,7 @@ Around the files, do what the index lists under [What the template does around e
 | Two events of one moment at a page's edge | Each listed once | `test_events_of_one_moment_are_each_listed_once` |
 | A process stopped mid-run | `running`, then `unfinished` after 15 minutes | `test_a_run_with_no_end_longer_than_the_guards_lease_is_unfinished` |
 | An earlier run that ends late | The later run's record stays | `test_an_earlier_run_that_ends_late_does_not_overwrite_a_later_one` |
+| A record a wrong clock dated far ahead | The next run replaces it | `test_a_record_that_a_wrong_clock_dated_far_ahead_does_not_hide_the_runs_after_it` |
 | The record cannot be written | The job runs and answers as before | `test_a_job_runs_although_its_record_cannot_be_written` |
 | A deployed bundle, which holds no migration files | It says so, and shows what is applied | `test_a_deployed_bundle_has_none_and_says_so_without_failing`, `test_where_the_files_are_not_deployed_it_says_so_and_shows_what_is_applied` |
 | Retrying what is not dead, or twice | Left alone, named in `not_dead`, exit 1 | `test_retry_leaves_what_is_not_dead_alone_and_says_so` |

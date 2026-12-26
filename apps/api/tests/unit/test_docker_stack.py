@@ -92,6 +92,17 @@ def test_the_api_the_web_app_and_the_jobs_share_one_network_namespace() -> None:
     assert services()["migrate"]["network_mode"] == "service:postgres"
 
 
+def test_a_restart_of_the_stack_restarts_each_service_after_the_one_it_joins() -> None:
+    """`docker compose restart` restarts the migration step too. Without the order, it restarts while the database
+    whose network it joins is down, and the command fails (seen on this machine, 2026-12-26)."""
+    for name, service in services().items():
+        mode = service.get("network_mode", "")
+        if not mode.startswith("service:"):
+            continue
+        holder = mode.removeprefix("service:")
+        assert service["depends_on"][holder].get("restart") is True, f"{name} restarts with {holder}, not after it"
+
+
 def test_a_container_cut_off_from_the_network_ends_itself() -> None:
     """Should the service that holds the namespace restart alone, the others are left with no route and would answer
     nobody while looking healthy: their checks end their process, and the restart policy brings them back."""
@@ -212,6 +223,21 @@ def test_the_build_context_lets_in_only_what_is_listed(name: str) -> None:
     assert lines.index("**/.env*") > last_let_in, "a later line could let an environment file back in"
 
 
+# What .gitignore keeps out of the repository as a secret.
+SECRET_FILES = (".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.crt", "*.jks", "*.keystore", ".secrets", "secrets")
+
+
+@pytest.mark.parametrize("name", DOCKERFILES)
+def test_a_build_context_leaves_out_what_git_keeps_out_as_a_secret(name: str) -> None:
+    """A build takes the folder, not the repository: a key or a keystore that git never sees would be in the image."""
+    kept_out = {line.rstrip("/") for line in (REPO_ROOT / ".gitignore").read_text().splitlines()}
+    lines = (DOCKERFILES[name].parent / "Dockerfile.dockerignore").read_text().splitlines()
+    last_let_in = max(index for index, line in enumerate(lines) if line.startswith("!"))
+    for pattern in SECRET_FILES:
+        assert pattern in kept_out, f"{pattern} is no longer a secret of .gitignore"
+        assert f"**/{pattern}" in lines[last_let_in:], f"{pattern} is let into the build"
+
+
 # -- Versions that must not drift ------------------------------------------------------------------------------------
 
 
@@ -290,6 +316,12 @@ def test_the_web_build_takes_every_setting_it_bakes_in_and_no_secret() -> None:
         "http_proxy", "https_proxy", "no_proxy", "all_proxy", "ftp_proxy",
     }  # fmt: skip
     assert given == args, "compose gives the build exactly what the image takes"
+
+
+def test_only_the_api_is_given_the_whole_settings_file() -> None:
+    """docker/.env holds every secret of the stack: each other service is given the variables it names, no more."""
+    assert {name for name, service in services().items() if "env_file" in service} == {"api"}
+    assert set(services()["jobs"]["environment"]) == {"CRON_SECRET"}
 
 
 def test_the_web_app_gets_clerks_secret_key_only_when_it_runs() -> None:

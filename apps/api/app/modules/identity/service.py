@@ -548,6 +548,22 @@ class MembershipReconciler:
         return {"checked": checked, "refreshed": refreshed, "failed": failed}
 
 
+# pack:api-keys:start
+class UserIds:
+    """``KnownUsers`` of this module's contract (``api.py``), over its own table."""
+
+    def __init__(self, tx: Transactions[IdentityRepository]) -> None:
+        self._tx = tx
+
+    def id_of(self, external_user_id: str) -> UUID | None:
+        if not is_valid_external_user_id(external_user_id):
+            return None
+        with self._tx.as_system() as t:
+            user = t.repo.find_user(external_user_id)
+        return None if user is None else user.user_id
+
+
+# pack:api-keys:end
 def _str(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 

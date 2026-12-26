@@ -311,7 +311,7 @@ Direct dependencies of the API (`apps/api/uv.lock`; the range too where it moved
 | `mypy` | 2.4.0 | 2.4.1 | |
 | `import-linter` | 2.15 | 2.17 | |
 
-In the lockfiles besides: 34 transitive Python packages moved and `six` is gone; `cross-spawn` 7.0.6 to 7.1.2, `parse5` 8.0.1 to 8.1.1 (with `entities` 9.0.0) and `glob` 13.0.6 to 13.0.7 for their advisories.
+In the lockfiles besides: 34 transitive Python packages moved and `six` is gone; `cross-spawn` 7.0.6 to 7.1.2, `parse5` 8.0.1 to 8.1.1 (with `entities` 9.0.0) and `glob` 13.0.6 to 13.0.7 for their advisories (`glob` 13.0.7 is still within GHSA-qxr8-q827-836c, fixed in 14.0.6, which its dependents do not allow: queried at the registry's bulk advisory endpoint on 2026-12-26).
 
 Commands, with their last lines. Those of the whole tree ran on the lane's final tree; the others after the group they cover.
 

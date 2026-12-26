@@ -13,6 +13,7 @@ A key is a password that does not wait for its user: whoever holds it can do wha
 - A page for whoever writes such a program, `/api-keys/reference` ("API reference", linked from `/api-keys`): [the API's reference](#the-apis-reference).
 - A notice in the app when a key is made in the user's name, where the notifications pack is kept. <!-- pack:notifications -->
 - A job, `prune-api-keys`, deletes a key 30 days after it expired.
+- An operator's command that [deletes every key of one user](#stop-a-users-keys-at-once).
 
 ## Use it
 
@@ -27,13 +28,25 @@ There is no mode: nothing is called outside the application.
 
 ### Try it
 
-Open `/api-keys` in the running app, make a key with `project:read`, copy it, and in a terminal:
+Open `/api-keys` in the running app, make a key with `project:read`, copy it, and in a terminal (bash or zsh). The first line waits: paste the key and press Enter, and it stays out of the shell's history. The lines carry no comment, since zsh, the shell of macOS, takes a `#` typed after a command for words of that command.
 
 ```bash
-read -rs API_KEY   # paste the key and press Enter: it stays out of the shell's history
+read -rs API_KEY
 curl -H "Authorization: Bearer $API_KEY" http://localhost:3000/api/v1/api-keys/current
 curl -H "Authorization: Bearer $API_KEY" http://localhost:3000/api/v1/projects
 ```
+
+### Stop a user's keys at once
+
+For a user who must lose access now, one the identity provider has banned or whose account was taken over, an operator runs, in `apps/api`:
+
+```bash
+uv run python -m app.cli api-keys revoke --user user_…
+```
+
+`user_…` is the identity provider's ID of the user, as Clerk's dashboard shows it. Every key of that user is deleted, personal ones and every organization's, and the next request with one is refused. The answer is one line, `{"revoked": 3}`, after the log lines: no name and no key. A user without keys answers `{"revoked": 0}`; an ID the application has never seen is said on stderr, with exit status 1, and nothing changes. The command connects as the API does (`DATABASE_URL`, with the API's whole configuration) and refuses a database that is not local without `--allow-remote`. It leaves one log line, `api_keys_revoked_by_operator`, with the internal user ID and the count, and, where a key was deleted, one audit entry, `api_key:revoke_all`, with no actor: no user of the application did it, so the application shows it to nobody.
+
+Ban or delete the user at the identity provider as well: while they can still sign in, their session makes new keys. `API_KEYS_ENABLED=false` instead refuses every key of everybody, from the next start of the API. Deleting the user at the identity provider stops theirs too, once the `user.deleted` webhook has arrived.
 
 ### HTTP
 
@@ -120,6 +133,13 @@ def list_widgets(ctx: Personal) -> WidgetPage: ...
 ```
 
 - The permission's name is the scope. A registered permission is offered in the form to whoever holds it (those of keys themselves, `api_key:…`, are not).
+- A use case that authorizes a second permission asks a key for that scope too, and the refusal names the one missing: make the key with both. The route and the OpenAPI document name only the first.
+- In the knowledge base, adding an uploaded file (`knowledge:add`) also reads it (`file:read`), and so does trying again one whose file was never read. <!-- pack:rag -->
+<!-- pack:rag:start -->
+<!-- pack:scrape:start -->
+- Adding a web page to the knowledge base also reads the page (`scrape:run`).
+<!-- pack:scrape:end -->
+<!-- pack:rag:end -->
 - A route that declares an `Access` kind (`Access.OWN_ACCOUNT`, `Access.ANY_MEMBER`, `Access.OPERATOR`) refuses every key. Declare one for whatever a program must not do in a user's name.
 - The use case reads `ctx` as for a session. `is_allowed(ctx, permission)` also asks whether the key names it, so a list's `can` says what this key can do. A check of your own that reads `ctx.role` alone does not know about keys: ask `is_allowed`.
 - `VerifiedIdentity.key` is set for a request made with a key, and `TenantContext.scopes` holds its scopes.
@@ -181,14 +201,14 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| Where a request is signed in (`modules/identity` under `apps/api/app/`, and `kernel/http/auth.py`) | `AccessKeys` of `kernel/access_keys.py`, which is in the list, and `admit_key` | Before your session verifier: `recognizes(token)`, then `verify(token)`, hold the key to the route, then `count(identity.key)`. A route takes a key only if it declares a permission that `identity.key.scopes` names and its path's organization is `identity.key.external_org_id`. Refuse every other route: a list of what is allowed, never of what is refused. Then read the user's membership as for a session |
+| Where a request is signed in (`modules/identity` under `apps/api/app/`, and `kernel/http/auth.py`) | `AccessKeys` of `kernel/access_keys.py`, which is in the list, and `admit_key` | Before your session verifier: `recognizes(token)`, then `verify(token)`, which has counted the request; hold the key to the route, then answer `429` if `retry_after_seconds` is set. A route takes a key only if it declares a permission that `identity.key.scopes` names and its path's organization is `identity.key.external_org_id`, `identity` being the answer's. Refuse every other route: a list of what is allowed, never of what is refused. Then read the user's membership as for a session |
 | What decides a permission (`kernel/authorization.py`, in the list) | `TenantContext.scopes` | Build the context of a request with a key with `scopes=identity.key.scopes`, and decide with `is_allowed` everywhere. A use case that reads the role alone gives a key more than it was made for |
-| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Job`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, notifier, permissions=registered, enabled=True, requests_per_minute=120)`, where `registered` returns your permissions when called. Connect it to the sign-in, send `ApiKeyCreated` to `service.tell_created` and `UserDeleted` to `service.forget_user`, and call `service.prune(30)` once a day |
+| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Job`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, notifier, permissions=registered, enabled=True, requests_per_minute=120)`, where `registered` returns your permissions when called. Connect it to the sign-in, send `ApiKeyCreated` to `service.tell_created` and `UserDeleted` to `service.forget_user`, call `service.prune(30)` once a day, and give an operator a command that calls `service.revoke_all(user_id)` |
 | `modules/api_keys/routes.py` | `AuthDeps`, `requires`, the write limit, the page cursors, FastAPI | Your router: `service.create(ctx, name, scopes, days, request_id)`, `listing(ctx, limit, after)`, `current(ctx, key_id)`, `revoke(ctx, key_id, request_id)`, `abilities(ctx)` and `scopes_offered(ctx)`. None of the routes that manage keys may take a key. The answer with the key says `Cache-Control: no-store`. Take no `Idempotency-Key` on creation if your store keeps answers: it would keep the key |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
-| The transactions and `supabase/migrations/20261226000100_api_keys.sql` | `adapters.py` asks a psycopg connection; the migration names the template's users, organizations, memberships, roles, outbox and `app.ctx_*()` functions | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgApiKeyRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`. Keep the lookup narrow: one function that returns the row of one digest, owned by a role that owns nothing else, and no read of the digest for the role that serves requests |
+| The transactions and `supabase/migrations/20261226000100_api_keys.sql` | `adapters.py` asks a psycopg connection; the migration names the template's users, organizations, memberships, roles, outbox and `app.ctx_*()` functions | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgApiKeyRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`; the limiter counts on the `as_system()` one. Keep the lookup narrow: one function that returns the row of one digest, owned by a role that owns nothing else, and no read of the digest for the role that serves requests |
 | The notices | `kernel/notices.py`, in the list | A `Notifier` that tells the user, or one that does nothing |
-| The limiter | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)`, over counters your instances share |
+| The limiter | `RateLimiter(tx, clock)` | A `count(t, bucket, limit, window_seconds)` that adds one in the open `as_system()` transaction `t` and returns the seconds to wait once over `limit`, else `None`, over counters your instances share. It raises nothing: the count commits with the lookup |
 | Logs and secret scanners | `kernel/infrastructure/redaction.py`, `.gitleaks.toml`, `scripts/check-bundle-secrets.mjs` | A rule for `\buak_[A-Za-z0-9]{49}\b` in each, or change `PREFIX` in `domain.py` and the rules together |
 
 The web part is under `apps/web/src/`, and every file of it uses the template's web kit:
@@ -210,6 +230,7 @@ Tests that stay behind, and what to test in their place:
 |---|---|---|
 | `tests/unit/test_api_keys_in_this_repository.py` | Reads this repository's secret-scan rules and its log redaction, and compares with a project name's rule | Your logs take a key out, and no provider's key shape begins as yours does |
 | `tests/integration/test_api_keys.py` | The app harness and the database | Each refusal of the status table by a failing request; the database, the logs and the audit log hold no key |
+| `tests/integration/test_api_keys_cli.py` | The template's command line, app harness and database | The operator's command refuses every key of one user and no other's |
 | `tests/integration/test_api_keys_sweep.py` | The app harness, the database and every route of the template | Every route your app has, called with another tenant's keys, changes and shows nothing of anyone else |
 | `tests/integration/test_api_keys_rls.py` | The database and the template's migration | The request role reads no digest, and the lookup role reaches one key by its digest and nothing else |
 | `tests/integration/test_api_keys_document.py` | The template's OpenAPI document | Your document says which operations take a key, as your app decides it |
@@ -224,10 +245,10 @@ Around the files, do what the index lists under [What the template does around e
 ## How it works
 
 1. A key is `uak_`, 32 random bytes in base62 and a CRC-32 of both, 53 characters. The database keeps its SHA-256, its first 8 and its last 4 characters.
-2. A request's bearer token that begins `uak_` goes to the key service, every other one to the session verifier. The service checks the shape and the checksum (a mistyped key costs no query), finds the row by the digest through `app.find_api_key`, compares the digest in constant time, and checks the expiry.
+2. A request's bearer token that begins `uak_` goes to the key service, every other one to the session verifier. The service checks the shape and the checksum (a mistyped key costs no query), finds the row by the digest through `app.find_api_key`, compares the digest in constant time, and checks the expiry. In the same transaction, a good key has the request counted against it and, at most once in five minutes, its use noted.
 3. `admit_key` holds the key to the route before any context is resolved and before the handler: the route's `requires(...)` must be a permission among the key's scopes, and the path's organization the key's. It is in one place, inside `AuthDeps.authenticate`, so no route can forget it.
 4. The user's membership and role are read as for a session (at most `MEMBERSHIP_MAX_STALENESS_SECONDS` old, TEN-07), and `is_allowed` keeps only what the key names. A removed member's key is dead, a downgraded one's narrower, without anything being done to the key.
-5. The request is counted against the key, and a write against its user.
+5. A key over its limit is answered `429`, by a route that takes it; a write is counted against the key's user too.
 
 The reference is made when the web app is built:
 
@@ -285,15 +306,19 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 
 - At most 10 keys per user and context (expired ones count until the job deletes them), 100 scopes each, 366 days.
 - One key makes at most `API_KEY_REQUESTS_PER_MINUTE` requests; its user's writes are also bounded (`WRITES_PER_USER_PER_MINUTE`).
-- Each request with a good key is one more query (the lookup), and one more write at most every five minutes. A mistyped key costs none.
+- Each request with a good key costs, beyond what a session's does, one short transaction of the worker role: the lookup, a write to the key's counter of the minute and, at most every five minutes, a write of `last_used_at`. That is 5 round trips to the database, 6 with the last (`tests/integration/test_query_counts.py`). A mistyped key costs none of them.
 - Requests with keys that do not exist are not limited: a mistyped key costs no query, a made-up one with a right checksum costs one. Put a limit per address in front of the app ([limitations](../limitations.md)).
 - No provider, no charge.
 - The reference costs a build step and no request to the API. With every pack it had 84 operations on 11 pages of groups and one to start on; on 2026-12-26 a local `next build` (Next.js 16.5.1) made the first of them 67.8 kB of HTML (9.8 kB gzip) and the others 25.0 to 213.6 kB (5.1 to 12.9 kB gzip). Their scripts are the app's shared ones, and under 1 kB of their own. <!-- pack:template -->
 
 ## What it does not do
 
-- **A key is not made shorter-lived by anything but its date and revocation.** A user whom the identity provider locks or bans keeps their keys until they expire: revoke them, or delete the user. A personal key does not ask the provider about its user, so a deletion counts once the `user.deleted` webhook arrives. A member who is removed and added again finds their keys working again.
+- **A key is not made shorter-lived by anything but its date and revocation.** A user whom the identity provider locks or bans keeps their keys until they expire. A personal key does not ask the provider about its user, so a deletion counts once the `user.deleted` webhook arrives. A member who is removed and added again finds their keys working again.
+- **Nobody revokes another user's personal keys in the app.** An organization's administrator revokes that organization's keys, any member's; a user's personal keys only that user, so [stopping them](#stop-a-users-keys-at-once) is an operator's work.
 - **What a key was used to create stays.** A download link, a checkout or portal address, or a webhook's signing secret that a key obtained outlives the key.
+- **A scope names a permission, not a wall around data.** Some reach further than their name says:
+  - `assistant:use` reads its user's conversations with the assistant in that context, and so whatever their answers quote. <!-- pack:assistant -->
+  - `webhook:manage` has the context's events sent to an address of the key holder's choosing, whatever the other scopes, and the endpoint stays when the key is revoked: look through the endpoints after a key leaked. <!-- pack:outgoing-webhooks -->
 - No refresh, no rotation in place: make a new key, switch the program, revoke the old one.
 - No key for an application of its own (a "service account"): a key is always a user's.
 - No scopes finer than the app's permissions, and no key for two organizations.

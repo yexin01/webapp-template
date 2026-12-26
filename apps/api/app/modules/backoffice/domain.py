@@ -158,14 +158,9 @@ class DeadEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class Retried:
-    id: UUID
-    event_type: str
-
-
-@dataclass(frozen=True, slots=True)
 class RetryResult:
-    retried: tuple[Retried, ...]
+    # As they were before: what the retry clears from the row (their attempts and failure) is kept only here.
+    retried: tuple[DeadEvent, ...]
     # Asked for, and not put back: no such event, or one that is not dead.
     not_dead: tuple[UUID, ...]
 

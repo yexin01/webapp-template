@@ -13,11 +13,11 @@ from enum import StrEnum
 from typing import Any, Self
 from uuid import UUID
 
-from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.tenancy import TenantContext
 
-LLM_CHECK = Permission("llm:check", personal=True, org_roles=ALL_ROLES)
+# What the audit log calls an operator's run of the check (ADM-01). No permission: the route is an operator's.
+LLM_CHECK_ACTION = "llm:check"
 
 # The check's error code while LLM_MODE=disabled: no provider is configured, so none was called.
 NOT_CONFIGURED = "not_configured"

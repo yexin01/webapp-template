@@ -29,9 +29,11 @@ test("the home page's three sections and the two legal pages say placeholder wor
 });
 
 // `check:placeholders` looks by file and by text: a placeholder that moved, or was reworded, would pass unnoticed.
-test("every file check:placeholders reads for the public site holds a placeholder that starts with the listed words", () => {
-  assert.equal(SITE_PLACEHOLDERS.length, 4);
-  for (const { file, token } of SITE_PLACEHOLDERS) assert.ok(read(file).includes(`"${token}`), `${file} holds no ${token}`);
+test("every file check:placeholders reads for the public site holds the listed words, at the start of a text", () => {
+  assert.equal(SITE_PLACEHOLDERS.length, 5);
+  for (const { file, token } of SITE_PLACEHOLDERS) {
+    assert.ok([`"${token}`, `<h1>${token}</h1>`].some((text) => read(file).includes(text)), `${file} holds no ${token}`);
+  }
 });
 
 test("the preview image the template ships is small", () => {

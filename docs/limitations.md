@@ -118,7 +118,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 
 - A deployed bundle holds the API's package and no `supabase/` folder, so the console cannot tell there which migrations are pending: it shows what the database applied and says so. `pnpm db:migrate --plan`, from a checkout of the release, tells.
 - `app.outbox` records neither when an attempt failed nor when a lease began, so the console shows when a dead event occurred and when its last attempt fell due, and no age for leased events.
-- Counting stops at 10,000 events of a state: beyond that the total reads "or more", each type's count of that state is a lower bound, and a type whose events of that state all lie beyond the limit is not listed (the pending are counted oldest first, the others newest first).
+- Counting stops at 10,000 events of a state: beyond that the total reads "or more", each type's count of that state is a lower bound, and a type whose events of that state all lie beyond the limit is not listed (the pending are counted oldest first, the processed and the dead newest first, the leased by when their lease ends, the soonest first).
 - A job's record is its last run alone, and a run that was stopped reads as running for up to 15 minutes, then as unfinished. So does a run from the command line that takes longer than that and still goes on.
 - Reading the console writes no audit entry, like the report of the Integrations page. Only `outbox retry` is audited, with no actor, since nobody is signed in on the command line.
 - The page and its routes were checked with tests and in no deployment (NOT RUN).
@@ -143,6 +143,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A user's own log holds their entries of no organization. If you delete an organization's row (the app marks an organization deleted and never deletes the row), its entries lose their organization and show in each actor's own log.
 - An export is at most 31 days and 10,000 entries or about 4 MB a time, and 10 an hour: a long history takes many, a part at a time.
 - A filter on the action, the user, the target type or the outcome is not indexed: with a rare value in a very large log, a page reads all the rows of its organization or user. Add an index for the filter your administrators use.
+- An entry's `id` is a number that the whole app counts with, so that an exported entry can be told from another: the gap between two of an organization's entries tells its administrators how many the whole app wrote in between, and nothing of what they were.
 - Nothing deletes entries: retention is your decision (DEC-004).
 - The page was checked with component tests and an accessibility scan, not signed in against Clerk in a browser (NOT RUN).
 
@@ -338,7 +339,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 <!-- pack:api-keys:start -->
 **API keys**
 
-- A key lives until its date or its revocation. A user the identity provider locks or bans keeps their keys until then. A deleted user's keys die when the `user.deleted` event arrives: a session ends by itself, a personal key does not ask the provider, so without that webhook it works until it expires. A member who is removed and later added again finds their old keys working.
+- A key lives until its date or its revocation. A user the identity provider locks or bans keeps their keys until then, and nobody but that user revokes their personal keys in the app: an operator [revokes all of them from the command line](features/api-keys.md#stop-a-users-keys-at-once). Nothing revokes them by itself when the provider bans the user. A deleted user's keys die when the `user.deleted` event arrives: a session ends by itself, a personal key does not ask the provider, so without that webhook it works until it expires. A member who is removed and later added again finds their old keys working.
 - What a key obtained outlives it: a signed download or upload address, a link to a provider's page, a webhook's signing secret, an endpoint it registered. Revoking a key refuses its next request and stops nothing a request already started.
 - Requests with keys that do not exist are not rate-limited by the application. A mistyped one is turned away without a query; one made up with a right checksum costs one lookup on the worker pool, so only the platform's per-IP rule holds back a flood of them.
 - The audit log names the user, not the key: the `key_request` log line with the same request ID names the key.

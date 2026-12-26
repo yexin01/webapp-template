@@ -26,6 +26,8 @@ Copy `docker/.env.example` to `docker/.env` (git ignores it) and set:
 | `POSTGRES_PASSWORD`, `API_DB_PASSWORD`, `CRON_SECRET` | Secrets you make: `openssl rand -hex 32` for each. `POSTGRES_PASSWORD` is set when the database is first made; changing it later does not change it in the database |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | From the Clerk Dashboard: a development instance with `APP_ENV=preview`, a production instance with `production` |
 | the `*_MODE` variables | One for each integration the app keeps, as on any deployment (ENV-03): [deployment.md](../deployment.md#containers) |
+| `DIAGNOSTICS_OPERATOR_IDS` | Optional: your Clerk user ID, to use `/integrations` and the operators' pages. A container is a deployment, so nobody is an operator until you list one (in `production` also set `DIAGNOSTICS_ENABLED=true`) |
+| `COMPOSE_PROJECT_NAME` | Optional: the stack's name. Set it for a second copy on one host (below) |
 
 Every other variable of the root `.env.example` may be added to `docker/.env`, and reaches the API. The web app's variables that are fixed at build time are build arguments ([deployment.md](../deployment.md#containers)): after changing one, build again.
 
@@ -36,7 +38,11 @@ cp docker/.env.example docker/.env     # then set the secrets and the Clerk keys
 docker compose -f docker/compose.yaml up --build --wait
 ```
 
-Open `http://localhost:3000` and `http://localhost:3000/integrations`. Stop it with `docker compose -f docker/compose.yaml down`; `down -v` also deletes the database.
+Open `http://localhost:3000`, and `http://localhost:3000/integrations` once your user ID is in `DIAGNOSTICS_OPERATOR_IDS`. Stop it with `docker compose -f docker/compose.yaml down`; `down -v` also deletes the database.
+
+**Update** to a new version with the same command, after `git pull`: it builds, applies the migrations and replaces the containers. It replaces the changed containers before the migrations run, so the API is down while they do. Should one fail, the API stays down until you fix it, or check out the previous commit and run the command again: migrations are backward compatible, so the old code runs on the newer schema.
+
+**Two copies on one host** (a staging stack beside production, say): the stack's name comes from `name:` in `docker/compose.yaml`, not from the folder, so a second copy started as above takes over the first one's containers **and database**. Give it a name of its own before its first start, `COMPOSE_PROJECT_NAME=<name>` in its `docker/.env` (or `-p <name>` on every command), and its own `WEB_PORT`.
 
 Behind a company proxy, or with a certificate authority of your own, the build takes the usual `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables, and the bundle named by `DOCKER_BUILD_CA_FILE`; set `DOCKER_BUILD_NETWORK=host` when the proxy listens on this machine's loopback. The bundle is a build secret: no layer of an image holds it.
 
@@ -47,6 +53,8 @@ DOCKER_BUILD_CA_FILE=/path/to/company-ca.pem docker compose -f docker/compose.ya
 ### Over HTTP
 
 The API is reached through the web app, at the same origin: `GET /api/v1/health` (the process is up), `GET /api/v1/ready` (the database answers too), and every route of the OpenAPI document. A provider's webhook goes to `/api/v1/webhooks/<provider>` of your address, and the web app passes its bytes through unchanged.
+
+The API's command line runs in the `api` container: `docker compose -f docker/compose.yaml exec api python -m app.cli check-config` checks the settings. A command that asks for `--allow-remote` on a hosted database asks for it here too, because the database is reached by its service name.
 
 The job routes are there too, guarded by `CRON_SECRET` as on Vercel. To run a job now:
 
@@ -100,7 +108,7 @@ Another application needs what the stack expects of it:
 - **The images.** `docker/api/Dockerfile` builds two: `api`, laid out as a deployed bundle (`/srv/index.py`, `/srv/app`), and `migrate`, laid out as a checkout (`apps/api`, `supabase/migrations`, the file that marks the root), with the same dependencies, installed from `uv.lock` by a `uv` whose wheel is pinned by hash. `docker/web/Dockerfile` installs from `pnpm-lock.yaml` with a `pnpm` whose tarball is pinned by hash, builds with `next build`, runs the bundle secret scan of the Vercel build, and copies the production dependencies, `.next`, `next.config.ts` and `src` into the image. Each build context lets in only what is listed (`Dockerfile.dockerignore`), so no `.env` file reaches a build.
 - **The network.** The `app` service holds a network namespace and publishes the web port; it only sleeps. The API, the web app and the jobs join its namespace: the API listens on its loopback address alone, which the web app and the scheduler reach and nothing else does. The web app keeps the development default `API_ORIGIN`, so no rule of its configuration changes.
 - **The database.** The `migrate` step joins the database's namespace and connects on `127.0.0.1`, the way the migration commands require of a database that is not named with `--allow-remote`. The API connects as `app_login`, which row-level security cannot be skipped by (DB-06), with its password in `PGPASSWORD`.
-- **The jobs.** `docker/api/scheduler.py`, standard library only, reads the crons of `vercel.json` (the image holds it: there is no other copy) and, at each minute in UTC, calls the due routes on threads of their own. A minute that passed while it was not running is not run later.
+- **The jobs.** `docker/api/scheduler.py`, standard library only, reads the crons of `vercel.json` (the image holds it: there is no other copy) and, at each minute in UTC, calls the due routes on threads of their own. A minute that passed while it was not running is not run later. A clock set back by more than five minutes is followed, and the minutes it repeats run again, so a job may run twice; a smaller correction repeats none.
 - **Health and recovery.** A container that loses its network, which happens when the `app` service restarts on its own, has no route left; its health check ends its process then, and the restart policy brings it back into the new namespace.
 
 ## Edge cases handled
@@ -113,13 +121,14 @@ Another application needs what the stack expects of it:
 | A job route answers with a redirect | `test_a_redirect_is_not_followed_so_the_secret_goes_nowhere_else` |
 | A proxy in the scheduler's environment | `test_the_environments_proxy_is_not_used` |
 | The machine slept across a job's minute | `test_a_minute_that_passed_while_asleep_is_not_run_later` |
+| The clock is set back, a long way or a little | `test_a_clock_set_back_is_followed_instead_of_waited_for`, `test_a_small_correction_of_the_clock_repeats_no_job` |
 | A job that is running or ran a moment ago | `test_a_job_that_does_not_answer_200_did_not_run` |
 | A schedule the scheduler cannot read | `test_a_schedule_that_cannot_be_read_stops_the_start`, `test_every_cron_of_vercel_json_is_scheduled_as_written` |
 | The API container gets the owner's password from `docker/.env` | `test_the_api_never_gets_the_database_owners_password` |
 | The database or the API reachable from outside | `test_only_the_web_port_is_published_on_the_loopback_address_by_default`; `pnpm test:docker` |
 | A secret, a certificate, a proxy address or an `.env` file in an image | `pnpm test:docker`; its search: `scripts/tests/docker-stack.test.mjs` |
 | A provider's webhook through the web app, body unchanged | `pnpm test:docker` |
-| A restart of the API, or of the service that holds the network | `pnpm test:docker` |
+| A restart of the whole stack, of the API, or of the service that holds the network | `pnpm test:docker`, `test_a_restart_of_the_stack_restarts_each_service_after_the_one_it_joins` |
 | A build argument or a mode that the stack's files forget | `test_the_web_build_takes_every_setting_it_bakes_in_and_no_secret`, `test_the_stacks_settings_file_names_every_integration_mode` |
 | Versions that drift from the rest of the repository | `test_the_api_image_runs_the_python_that_ci_runs` and its neighbours |
 
@@ -140,6 +149,7 @@ Another application needs what the stack expects of it:
 - The web image is about 1.2 GB and the API's about 370 MB: the web image holds the production dependencies of the app, Next.js's compiler among them.
 - An image holds its pinned base and its locked packages until it is built again: nothing rebuilds it when a base image has a security fix. Dependabot proposes new versions of the bases and packages.
 - The database connection stays on a private Docker network, unencrypted. Back up the `database` volume yourself ([operations.md](../operations.md)).
+- `FILES_MODE=mock`, a mode for trying the app, keeps files in the API container's `/tmp`, which is memory: a restart of the API loses them while their records stay. Keep files with `sandbox` or `live` and a store. <!-- pack:files -->
 - Whoever can use Docker on the host can read every secret of the containers.
 
 ## What it does not do

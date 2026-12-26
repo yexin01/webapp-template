@@ -109,6 +109,11 @@ class Tx(Protocol[R_co]):
         """Re-read and lock the caller's membership role for this transaction (TEN-07, NT-06)."""
         ...
 
+    def count_hit(self, bucket_key: str, window_start: datetime) -> int:
+        """Add one to a rate limit's counter of one window and return the count. Only a worker transaction
+        (``as_system``) may write the counters. Ask ``RateLimiter.count``, which knows the windows."""
+        ...
+
 
 class Transactions(Protocol[R_co]):
     """Opens transactions with the right database role and tenant context (DEC-008).

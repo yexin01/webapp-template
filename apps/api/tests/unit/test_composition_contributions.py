@@ -49,7 +49,6 @@ from app.modules.files.domain import FILE_CREATE, FILE_DELETE, FILE_READ, FileDe
 from app.modules.files.module import build_files  # pack:files
 from app.modules.identity.domain import UserDeleted  # pack:stripe
 from app.modules.identity.module import build_identity
-from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
 from app.modules.rag.domain import KNOWLEDGE_ADD, KNOWLEDGE_DELETE, KNOWLEDGE_READ  # pack:rag
@@ -89,11 +88,11 @@ HANDLERS = {
     "rag.passages_stored": ["rag.embed"],  # pack:rag
 }
 HANDLERS["files.file_failed"].append("rag.file_failed")  # pack:rag
+HANDLERS.setdefault("identity.user_deleted", []).append("flags.forget_user")  # pack:flags
 # pack:api-keys:start
 HANDLERS["api_keys.created"] = ["api_keys.tell_created"]
 HANDLERS.setdefault("identity.user_deleted", []).append("api_keys.forget_user")
 # pack:api-keys:end
-HANDLERS.setdefault("identity.user_deleted", []).append("flags.forget_user")  # pack:flags
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
 HANDLERS["files.file_deleted"].append("outgoing_webhooks.fan_out")  # pack:files
@@ -1204,7 +1203,6 @@ def test_the_refusal_names_each_method_of_a_route_and_only_the_permission_no_mod
     "requirement",
     [
         PROJECT_READ,
-        LLM_CHECK,  # pack:llm
         WEB_SEARCH_RUN,  # pack:websearch
         Access.OWN_ACCOUNT,
         Access.ANY_MEMBER,
@@ -1342,7 +1340,6 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         PROJECT_DELETE,
         BILLING_MANAGE,  # pack:stripe
         PRO_FEATURE_USE,  # pack:stripe
-        LLM_CHECK,  # pack:llm
         # pack:files:start
         FILE_READ,
         FILE_CREATE,

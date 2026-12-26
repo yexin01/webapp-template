@@ -48,16 +48,17 @@ const holds = ({ file, token }) => {
 const pages = path.join(root, SITE_PAGES);
 const otherPages = (existsSync(pages) ? readdirSync(pages, { recursive: true }) : [])
   .map((name) => `${SITE_PAGES}/${String(name).split(path.sep).join("/")}`)
-  .filter((file) => /(?<!\.test|\.testing)\.tsx?$/.test(file) && !SITE_PLACEHOLDERS.some((listed) => listed.file === file))
+  .filter((file) => /(?<!\.test|\.testing)\.tsx?$/.test(file))
   .map((file) => ({ file, token: SITE_PLACEHOLDER_MARK }))
+  .filter((page) => !SITE_PLACEHOLDERS.some((listed) => listed.file === page.file && listed.token === page.token))
   .sort((a, b) => a.file.localeCompare(b.file));
 const unwritten = [...SITE_PLACEHOLDERS, ...otherPages].filter(holds);
 
 if (unwritten.length && packageName === ORIGINAL_SLUG) {
-  console.log(`The public site's text is placeholder, as expected in the template: ${unwritten.map(({ file }) => file).join(", ")}.`);
+  console.log(`The public site's text is placeholder, or the template's own, as expected in the template: ${unwritten.map(({ file }) => file).join(", ")}.`);
 } else if (unwritten.length) {
-  console.error("Placeholder text remains. Write your own in place of every placeholder in:");
-  for (const { file, token } of unwritten) console.error(`- ${file}: ${token} …]`);
+  console.error("Placeholder text, or the template's own, remains. Write your own in its place in:");
+  for (const { file, token, note } of unwritten) console.error(`- ${file}: ${token}${note ? ` (${note})` : " …]"}`);
   process.exitCode = 1;
 }
 // pack:site:end

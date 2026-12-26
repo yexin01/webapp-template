@@ -21,7 +21,7 @@ async function accessibilityFindings(page: Page, exclude?: string): Promise<stri
 
 test("landing page renders with accessible structure", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("secure foundation");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/\S/);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   expect(await accessibilityFindings(page)).toEqual([]);
 });
@@ -131,5 +131,5 @@ test("sign-in unavailable notice and Reload appear when clerk-js cannot load", a
   const reload = page.getByRole("button", { name: "Reload" });
   await expect(reload).toBeVisible();
   await Promise.all([page.waitForEvent("load"), reload.click()]);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("secure foundation");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/\S/);
 });

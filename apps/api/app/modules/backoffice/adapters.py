@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -11,7 +12,7 @@ from psycopg.rows import dict_row
 
 from app.kernel.infrastructure import config, migrations
 from app.kernel.pagination import PageCursor
-from app.modules.backoffice.domain import EventGroup, Retried, RunRecord, StoredDeadEvent
+from app.modules.backoffice.domain import EventGroup, RunRecord, StoredDeadEvent
 
 # One statement, four bounded reads, each in the order of the index that holds its state (migrations 20261014000002,
 # 20261015000003 and 20261226000400), so none of them reads the rest of the table. The states are literals, not
@@ -45,6 +46,12 @@ _DEAD_AFTER = (
 )
 
 
+def _dead(row: dict[str, Any]) -> StoredDeadEvent:
+    return StoredDeadEvent(
+        row["id"], row["event_type"], row["attempts"], row["occurred_at"], row["available_at"], row["last_error"]
+    )
+
+
 class PgBackofficeRepository:
     def __init__(self, conn: psycopg.Connection) -> None:
         self._conn = conn
@@ -62,42 +69,39 @@ class PgBackofficeRepository:
             values |= {"after_at": after.created_at, "after_id": after.id}
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(query, values)
-            return [
-                StoredDeadEvent(
-                    row["id"],
-                    row["event_type"],
-                    row["attempts"],
-                    row["occurred_at"],
-                    row["available_at"],
-                    row["last_error"],
-                )
-                for row in cur.fetchall()
-            ]
+            return [_dead(row) for row in cur.fetchall()]
 
-    def retry_dead(self, ids: Sequence[UUID], now: datetime) -> list[Retried]:
+    def retry_dead(self, ids: Sequence[UUID], now: datetime) -> list[StoredDeadEvent]:
+        # The rows are locked as they are read, so what is given back is what the update replaced.
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                UPDATE app.outbox
+                WITH dead AS MATERIALIZED (
+                  SELECT id, event_type, attempts, occurred_at, available_at, last_error FROM app.outbox
+                  WHERE id = ANY(%(ids)s) AND status = 'dead'
+                  FOR UPDATE
+                )
+                UPDATE app.outbox AS o
                 SET status = 'pending', attempts = 0, available_at = %(now)s, locked_until = NULL,
                     processed_at = NULL, last_error = NULL
-                WHERE id = ANY(%(ids)s) AND status = 'dead'
-                RETURNING id, event_type
+                FROM dead
+                WHERE o.id = dead.id
+                RETURNING dead.*
                 """,
                 {"ids": list(ids), "now": now},
             )
-            return [Retried(row["id"], row["event_type"]) for row in cur.fetchall()]
+            return [_dead(row) for row in cur.fetchall()]
 
-    def job_started(self, name: str, started_at: datetime) -> None:
+    def job_started(self, name: str, started_at: datetime, *, stale_after: datetime) -> None:
         self._conn.execute(
             """
             INSERT INTO app.job_outcomes AS o (job_name, started_at) VALUES (%(name)s, %(started_at)s)
             ON CONFLICT (job_name) DO UPDATE
               SET started_at = EXCLUDED.started_at, ended_at = NULL, outcome = NULL, error_type = NULL,
                   error_code = NULL
-              WHERE o.started_at <= EXCLUDED.started_at
+              WHERE o.started_at <= EXCLUDED.started_at OR o.started_at > %(stale_after)s
             """,
-            {"name": name, "started_at": started_at},
+            {"name": name, "started_at": started_at, "stale_after": stale_after},
         )
 
     def job_ended(

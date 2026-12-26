@@ -551,6 +551,19 @@ def test_an_earlier_run_that_ends_late_does_not_overwrite_a_later_one(operator: 
     assert job_of(operator, "prune-expired")["state"] == "succeeded"
 
 
+def test_a_record_that_a_wrong_clock_dated_far_ahead_does_not_hide_the_runs_after_it(operator: Harness) -> None:
+    """A process whose clock is a month ahead runs a job once. The runs after it must still be recorded: a console that
+    went on showing that one would say "succeeded" about a job that has failed since."""
+    service = operator.container.backoffice.service
+    operator.clock.advance(days=30)
+    service.started("prune-expired")(None)
+    operator.clock.advance(days=-30)
+    service.started("prune-expired")(RuntimeError("since"))
+    job = job_of(operator, "prune-expired")
+    assert (job["state"], job["error_type"]) == ("failed", "RuntimeError")
+    assert instant(job["started_at"]) == operator.clock.now()
+
+
 @pytest.mark.parametrize("phase", ["job_started", "job_ended"])
 def test_a_job_runs_although_its_record_cannot_be_written(
     make_harness: Callable[..., Harness],

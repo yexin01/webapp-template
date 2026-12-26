@@ -91,6 +91,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        # `docker compose restart` restarts this too: after the database, whose network it joins.
+        restart: true
     restart: "no"
 
   # Holds the network namespace of the app and publishes the web port; it runs nothing that could stop, so that a

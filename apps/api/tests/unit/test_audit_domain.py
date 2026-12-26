@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import itertools
 import json
 import uuid
 from datetime import UTC, datetime
@@ -20,6 +22,7 @@ from app.modules.audit.domain import (
     encode_position,
     render,
 )
+from tests.cpu_budget import within
 
 
 @pytest.mark.parametrize(
@@ -37,6 +40,9 @@ from app.modules.audit.domain import (
         ("a;=1", "a;'=1"),
         ("a;  -1;+2", "a;'  -1;'+2"),
         (";=1", ";'=1"),
+        # A quote after a ";" opens a cell of its own where a line is split there: what follows it is what would run.
+        ('a;"=1', "a;'\"=1"),
+        ('a; " -1', "a;' \" -1"),
         ("a=1", "a=1"),
         ("project:create", "project:create"),
         ("", ""),
@@ -44,6 +50,21 @@ from app.modules.audit.domain import (
 )
 def test_a_quote_stands_before_what_a_spreadsheet_would_run(value: str, cell: str) -> None:
     assert csv_cell(value) == cell
+
+
+@pytest.mark.parametrize("separator", [",", ";"])
+def test_no_cell_of_the_file_starts_a_formula_wherever_a_spreadsheet_splits_its_lines(separator: str) -> None:
+    """The file is read whole, as a spreadsheet of either separator reads it: a cell of its own is what would run."""
+    pieces = ['"', ";", " ", "=", "a", ",", "'"]
+    values = ["".join(chosen) for length in range(1, 5) for chosen in itertools.product(pieces, repeat=length)]
+    # Two text cells beside each other, since a quote that one value leaves open reaches into the next.
+    entries = [entry(n, action=value, target_id=values[-n - 1]) for n, value in enumerate(values)]
+    content, count = render(AuditExportFormat.CSV, entries)
+    assert count == len(entries)
+
+    for line in content.split("\r\n"):
+        cells = next(csv.reader([line], delimiter=separator), [])
+        assert not [cell for cell in cells if cell.lstrip().startswith("=")], line
 
 
 def entry(number: int, **values: object) -> Entry:
@@ -109,3 +130,21 @@ def test_a_position_is_read_back_as_it_was_written() -> None:
 def test_text_that_is_no_position_is_refused(cursor: str) -> None:
     with pytest.raises(InvalidRequestError):
         decode_position(cursor)
+
+
+def test_an_export_of_very_long_values_takes_work_that_grows_with_their_length_only() -> None:
+    """What a row holds is a writer's, with no bound in the database. Cleaning it and guarding it against formulas go
+    over it once: a step that went over a run of spaces and quotes again for each place in it would take minutes.
+    ``shown`` cuts a value before the guard sees it, so the guard is also given one whole: it does not lean on the cut."""
+    long = ";" + ' "' * 200_000  # no sign at the end: every place in the run is one the guard could start from
+    uncut = ";" + ' "' * 20_000  # short enough that a guard with the square of it fails in seconds, not hours
+
+    def work() -> tuple[str, str]:
+        cleaned = entry(1, action=long, target_type=long, target_id=long, request_id=long)
+        whole = entry(1, action=uncut, target_type=uncut, target_id=uncut, request_id=uncut)
+        return (
+            render(AuditExportFormat.CSV, [domain.shown(cleaned)])[0],
+            render(AuditExportFormat.CSV, [whole])[0],
+        )
+
+    assert [content.count("\r\n") for content in within(1.0, work)] == [2, 2]

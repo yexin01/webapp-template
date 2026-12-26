@@ -56,7 +56,7 @@ POST /api/v1/orgs/org_2abc/audit-log/export
 
 `since` and `until` default to the last 31 days: an end left out is now, a start left out is 31 days before the end. When `more` is true, the range holds more entries than one answer (10,000, or about 4 MB of content): send the request again with `cursor` set to `next_cursor`, and `since` and `until` as the answer gives them. Each part is one of the 10 exports of the hour and one entry of the log.
 
-Refusals: `400` for a range longer than 31 days or one that ends before it starts, and for a cursor that is none; `403` for a member of an organization who is not its administrator; `404` for someone who is not a member; `429` with `Retry-After` past 10 exports an hour.
+Refusals: `400` for a range longer than 31 days and one hour or one that ends before it starts, and for a cursor that is none; `403` for a member of an organization who is not its administrator; `404` for someone who is not a member; `429` with `Retry-After` past 10 exports an hour.
 
 ### From a module of your own
 
@@ -97,6 +97,7 @@ files:
   apps/api/app/modules/audit/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_audit_domain.py
 packages:
@@ -158,10 +159,11 @@ A `GET` is not recorded, refused or not, as no other read of the app is.
 | Someone acted for the user | The entry says so; who, is not read | `test_an_entry_shows_that_someone_acted_for_the_user_and_not_who` |
 | The user of an entry was deleted | No ID, "a removed user" on the page | `test_an_entry_whose_user_is_gone_and_one_with_no_target_say_so`, "shows what each entry holds, and who" |
 | A value holds newlines, control or bidirectional characters | Shown without them | `test_the_strings_of_a_row_are_shown_without_what_hides_or_reorders_text`, `test_an_export_holds_what_hides_or_reorders_text_in_no_cell` |
-| A value a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, their full-width forms, a tab or a return first, also after a `;`) | A quote `'` stands before it in the CSV | `test_no_cell_of_an_exported_file_starts_a_formula`, `test_a_quote_stands_before_what_a_spreadsheet_would_run` |
+| A value a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, their full-width forms, a tab or a return first, also after a `;`, and past any space or double quote there, so that a file split at `;` runs nothing either) | A quote `'` stands before it in the CSV | `test_no_cell_of_an_exported_file_starts_a_formula`, `test_a_quote_stands_before_what_a_spreadsheet_would_run`, `test_no_cell_of_the_file_starts_a_formula_wherever_a_spreadsheet_splits_its_lines` |
 | Entries written while someone pages | None repeated, none missed | `test_pages_neither_repeat_nor_miss_an_entry_while_others_are_written` |
 | A cursor, a filter or a body that is none | `400` or `422`, never `500` | `test_a_cursor_that_is_not_one_is_refused`, `test_a_filter_that_cannot_be_read_is_refused_not_an_error`, `test_a_request_that_cannot_be_read_is_refused_not_an_error` |
-| A range over 31 days, or backwards | `400`, nothing exported | `test_a_range_over_31_days_or_backwards_is_refused_and_exports_nothing`, `test_exactly_31_days_is_a_range` |
+| A range over 31 days and one hour, or backwards | `400`, nothing exported | `test_a_range_over_31_days_or_backwards_is_refused_and_exports_nothing`, `test_exactly_31_days_is_a_range` |
+| 31 whole days of a calendar among which the clocks were turned back | Exported, though they last 31 days and an hour | `test_31_days_of_a_calendar_whose_clocks_were_turned_back_are_a_range` |
 | More than 10,000 entries, or long values | `more`, and the next part goes on where this one ended; the answer stays under 4.5 MB | `test_an_export_holds_at_most_10000_entries_and_says_when_there_are_more`, `test_an_export_of_long_values_stays_under_the_size_a_response_may_have`, "offers the next part of a range with more than a file holds, which goes on where it ended" |
 | An 11th export in an hour | `429` with `Retry-After`; a refused export does not count | `test_exports_are_limited_to_10_an_hour_for_each_user`, `test_a_refused_export_is_recorded_and_costs_no_export` |
 | A read | Writes nothing | `test_reading_writes_nothing` |
@@ -178,7 +180,7 @@ The API's tests are in `apps/api/tests/integration/test_audit_log.py` and `test_
 
 ## Limits and cost
 
-- An export covers at most 31 days and holds at most 10,000 entries, or about 4 MB of content, whichever comes first; at most 10 an hour for each user.
+- An export covers at most 31 days (31 days of a calendar, which can last an hour longer) and holds at most 10,000 entries, or about 4 MB of content, whichever comes first; at most 10 an hour for each user.
 - A value is shown and exported up to 1,000 characters.
 - A page is read from the index of the context (`audit_log_org_idx`, or `audit_log_personal_page_idx` of this pack). A filter on the action, the user, the target type or the outcome reads the context's rows in that order until the page is full: with a rare value in a large log, that is a scan of the context's rows. An index for it is a change of your own.
 - The log grows with every audited action, and nothing here deletes it.
