@@ -249,12 +249,12 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 - At most 10 keys per user and context (expired ones count until the job deletes them), 100 scopes each, 366 days.
 - One key makes at most `API_KEY_REQUESTS_PER_MINUTE` requests; its user's writes are also bounded (`WRITES_PER_USER_PER_MINUTE`).
 - Each request with a good key is one more query (the lookup), and one more write at most every five minutes. A mistyped key costs none.
-- Requests with keys that do not exist are not limited: the checksum turns most of them away without a query. Put a limit in front of the app if you need one ([limitations](../limitations.md)).
+- Requests with keys that do not exist are not limited: a mistyped key costs no query, a made-up one with a right checksum costs one. Put a limit per address in front of the app ([limitations](../limitations.md)).
 - No provider, no charge.
 
 ## What it does not do
 
-- **A key is not made shorter-lived by anything but its date and revocation.** A user whom the identity provider locks or bans keeps their keys until they expire: revoke them, or delete the user. A member who is removed and added again finds their keys working again.
+- **A key is not made shorter-lived by anything but its date and revocation.** A user whom the identity provider locks or bans keeps their keys until they expire: revoke them, or delete the user. A personal key does not ask the provider about its user, so a deletion counts once the `user.deleted` webhook arrives. A member who is removed and added again finds their keys working again.
 - **What a key was used to create stays.** A download link, a checkout or portal address, or a webhook's signing secret that a key obtained outlives the key.
 - No refresh, no rotation in place: make a new key, switch the program, revoke the old one.
 - No key for an application of its own (a "service account"): a key is always a user's.
