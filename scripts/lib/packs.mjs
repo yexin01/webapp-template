@@ -529,6 +529,7 @@ export const PACKS = [
       "apps/api/tests/integration/test_backoffice_cli.py",
       "apps/api/tests/integration/test_backoffice_plans.py",
       "apps/api/tests/unit/test_backoffice_domain.py",
+      "apps/api/tests/unit/test_backoffice_release.py",
       "supabase/migrations/20261226000400_backoffice.sql",
       "apps/web/src/features/backoffice/",
       "apps/web/src/app/backoffice/",

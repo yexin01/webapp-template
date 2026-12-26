@@ -1,17 +1,11 @@
-"""The console's own rules: what class a failure is, how runs and migrations read, and what a deployed bundle has."""
+"""The console's own rules: what class a failure is, and how runs and migrations read."""
 
 from __future__ import annotations
 
-import os
-import shutil
-import subprocess
-import sys
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 
-from app.modules.backoffice.adapters import CheckoutMigrations
 from app.modules.backoffice.domain import (
     Failure,
     FailureClass,
@@ -24,7 +18,6 @@ from app.modules.backoffice.domain import (
     job_state,
 )
 
-API_DIR = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
 SECRET = "tenant-text-7f3a91c4"
 
@@ -115,32 +108,3 @@ def test_without_the_files_nothing_is_said_to_be_pending() -> None:
     report = compare_migrations({"20260101000000": NOW}, None)
     assert (report.files_present, report.pending) == (False, None)
     assert [(m.version, m.state) for m in report.migrations] == [("20260101000000", MigrationState.APPLIED)]
-
-
-def test_a_checkout_has_its_migration_files() -> None:
-    versions = CheckoutMigrations().versions()
-    assert versions is not None
-    assert versions == sorted(versions)
-    assert "20261226000400" in versions
-
-
-def test_a_deployed_bundle_has_none_and_says_so_without_failing(tmp_path: Path) -> None:
-    """A bundle holds only the API package (DEC-001), so the console has nothing to compare what is applied with."""
-    task = tmp_path / "var" / "task"
-    shutil.copytree(API_DIR / "app", task / "app", ignore=shutil.ignore_patterns("__pycache__"))
-    probe = (
-        "from app.modules.backoffice.adapters import CheckoutMigrations\n"
-        f"assert __import__('app').__file__.startswith({str(task)!r})\n"
-        "print(CheckoutMigrations().versions())\n"
-    )
-    done = subprocess.run(  # noqa: S603 (fixed interpreter and script)
-        [sys.executable, "-c", probe],
-        cwd=task,
-        env={"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1"},
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr[-3000:]
-    assert done.stdout.strip() == "None"
