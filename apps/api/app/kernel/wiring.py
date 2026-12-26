@@ -19,6 +19,7 @@ from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
+from app.kernel.flags import Flag, FlagRegistry, Flags
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
 from app.kernel.http.idempotency import IdempotentCreates
@@ -46,6 +47,9 @@ class Kernel:
     # Telling a user that something happened (NTF-02): the kinds the modules declare, and where their notices go.
     notice_kinds: NoticeKinds
     notifier: Notifier
+    # Feature flags (FLAG-01): the flags the modules declare, and the port they ask through.
+    flag_registry: FlagRegistry
+    flags: Flags
     rate_limiter: RateLimiter
     store: PgTransactions[KernelStore]
     handlers: EventHandlers
@@ -110,6 +114,8 @@ class Contribution:
     # The kinds of the notices the module sends through ``Kernel.notifier``, so that a user can turn each off
     # (NTF-03). A kind that two declare stops startup.
     notice_kinds: list[NoticeKind] = field(default_factory=list)
+    # The flags the module asks about through ``Kernel.flags`` (FLAG-01). A key that two declare stops startup.
+    flags: list[Flag] = field(default_factory=list)
     # pack:mcp:start
     # Read-only operations offered to AI agents (DEC-016). The MCP module checks them at startup even while
     # MCP_ENABLED is false, and serves them only while it is true.

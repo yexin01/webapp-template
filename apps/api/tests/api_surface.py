@@ -14,15 +14,15 @@ from __future__ import annotations
 from collections import Counter
 
 SURFACE = Counter(
-    operations=14,  # the operations of the document (a method on a path)
-    secured=10,  # the operations that ask for the bearer token
-    declares_401=10,  # the operations that declare a 401
-    pairs=75,  # the (operation, status) pairs the document declares
-    declares_422=7,  # the operations that declare the validation problem
+    operations=16,  # the operations of the document (a method on a path)
+    secured=12,  # the operations that ask for the bearer token
+    declares_401=12,  # the operations that declare a 401
+    pairs=85,  # the (operation, status) pairs the document declares
+    declares_422=8,  # the operations that declare the validation problem
     permissions=3,  # the distinct permissions that the routes declare, as startup reads them
-    served=15,  # the routes the app serves, one per method
-    organization_routes=3,  # the routes that call for an organization context
-    personal_routes=5,  # the routes that call for a personal context
+    served=17,  # the routes the app serves, one per method
+    organization_routes=4,  # the routes that call for an organization context
+    personal_routes=6,  # the routes that call for a personal context
 )
 # pack:notifications:start
 SURFACE += Counter(operations=5, secured=5, declares_401=5, pairs=33, declares_422=4, served=5)

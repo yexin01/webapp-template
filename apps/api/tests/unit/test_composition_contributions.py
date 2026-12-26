@@ -409,6 +409,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         # The parts built from these (the diagnostics from their probes, for one) come after, and are not fields.
         assert [id(c) for c in container.contributions()] == [
             *map(id, found),
+            id(container.flag_values),
             id(container.diagnostics.contribution),
             id(container.mcp.contribution),  # pack:mcp
             id(container.assistant.contribution),  # pack:assistant

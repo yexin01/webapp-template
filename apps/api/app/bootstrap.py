@@ -28,6 +28,7 @@ from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import EventHandlers
+from app.kernel.flags import FlagRegistry, FlagsOutlet
 from app.kernel.http.app import (
     API_PREFIX,
     API_VERSION,  # pack:mcp
@@ -35,6 +36,7 @@ from app.kernel.http.app import (
 )
 from app.kernel.http.auth import route_requirements
 from app.kernel.http.csp_reports import build_csp_report_router
+from app.kernel.http.flags import build_flags_router
 from app.kernel.http.request_scope import AfterResponseDispatch, request_transaction
 from app.kernel.http.routes import build_health_router, build_jobs_router
 from app.kernel.infrastructure.clock import SystemClock
@@ -147,6 +149,14 @@ class Container:
         ]
 
     @cached_property
+    def flag_values(self) -> Contribution:
+        """The kernel's own routes of the flags: what a signed-in caller's browser may see (FLAG-05). They are in
+        every app, so that a module's interface can ask about a flag whether or not overrides are stored."""
+        return Contribution(
+            routers=[build_flags_router(self.kernel.flags, self.kernel.flag_registry, self.identity.auth)]
+        )
+
+    @cached_property
     def diagnostics(self) -> DiagnosticsModule:
         return build_diagnostics(self.settings, self.settings, self.kernel, self.identity.auth, self.probes)
 
@@ -185,6 +195,7 @@ class Container:
     def contributions(self) -> list[Contribution]:
         return [
             *self.module_contributions(),
+            self.flag_values,
             self.diagnostics.contribution,
             self.mcp.contribution,  # pack:mcp
             self.assistant.contribution,  # pack:assistant
@@ -332,6 +343,9 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     notice_kinds = NoticeKinds()
     # Tells nobody until a module that stores notices connects to it.
     notices = NotifierOutlet(notice_kinds, database.in_request_transaction)
+    flag_registry = FlagRegistry()
+    # Answers each flag's default until a module that stores overrides connects to it.
+    flag_outlet = FlagsOutlet(flag_registry)
     error_reporter: ErrorReporter = pick(overrides, "error_reporter", lambda: _error_reporter(settings))
     handlers = EventHandlers()
     jobs = JobRegistry()
@@ -351,6 +365,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         error_reporter=error_reporter,
         notice_kinds=notice_kinds,
         notifier=pick(overrides, "notifier", lambda: notices),
+        flag_registry=flag_registry,
+        flags=pick(overrides, "flags", lambda: flag_outlet),
         rate_limiter=rate_limiter,
         store=store,
         handlers=handlers,
@@ -454,6 +470,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     for contribution in container.contributions():
         analytics_events.register(contribution.analytics_events)
         notice_kinds.register(contribution.notice_kinds)
+        flag_registry.register(contribution.flags)
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:

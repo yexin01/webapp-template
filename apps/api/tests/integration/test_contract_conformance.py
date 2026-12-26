@@ -93,6 +93,9 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/health", 200)
     sweep("GET", f"{api}/ready", 200)
     sweep("GET", f"{api}/me", 200, headers=a)
+    sweep("GET", f"{api}/flags", 200, headers=a)
+    sweep("GET", f"{api}/orgs/{ORG}/flags", 200, headers=a)
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/flags", 404, headers=a)
     sweep("GET", f"{api}/entitlement", 200, headers=a)  # pack:stripe
     sweep("GET", f"{api}/orgs/{ORG}/entitlement", 200, headers=a)  # pack:stripe
 
