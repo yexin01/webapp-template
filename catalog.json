@@ -637,7 +637,8 @@
       ],
       "migrations": [
         "supabase/migrations/20261225000300_api_keys.sql",
-        "supabase/migrations/20261225000310_api_keys_owner_sign_in.sql"
+        "supabase/migrations/20261225000310_api_keys_owner_sign_in.sql",
+        "supabase/migrations/20261226000500_api_keys_notice.sql"
       ],
       "dependencies": {
         "python": [],

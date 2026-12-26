@@ -1,4 +1,5 @@
-"""The keys of the app's API: signing a request in with one, and a person's own list of them (KEY-01 to KEY-09).
+"""The keys of the app's API: signing a request in with one, and a person's own list of them (KEY-01 to KEY-09,
+KEY-12).
 
 A request with a key is refused, one after another, for a route that takes none, a token of the wrong form (both
 without the database), an unknown, expired or revoked key, a key of another context, its own limit (429), and an owner
@@ -31,10 +32,19 @@ from app.kernel.errors import (
     RateLimitedError,
 )
 from app.kernel.events import Delivered
+from app.kernel.notices import Notifier
 from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
 from app.kernel.tenancy import TenantContext, VerifiedIdentity
 from app.modules.api_keys import domain
-from app.modules.api_keys.domain import API_KEY_CREATE, API_KEY_READ, API_KEY_REVOKE, ApiKey, Capabilities, SignInKey
+from app.modules.api_keys.domain import (
+    API_KEY_CREATE,
+    API_KEY_READ,
+    API_KEY_REVOKE,
+    ApiKey,
+    Capabilities,
+    KeyCreated,
+    SignInKey,
+)
 from app.modules.api_keys.ports import ApiKeyRepository
 from app.modules.identity.api import UserDeleted
 
@@ -54,6 +64,7 @@ class ApiKeyService:
         tx: Transactions[ApiKeyRepository],
         clock: Clock,
         limiter: RateLimiter,
+        notifier: Notifier,
         *,
         prefix: str,
         requests_per_minute: int,
@@ -65,6 +76,7 @@ class ApiKeyService:
         self._tx = tx
         self._clock = clock
         self._limiter = limiter
+        self._notifier = notifier
         self._prefix = prefix
         self._requests_per_minute = requests_per_minute
         self.enabled = enabled
@@ -201,7 +213,7 @@ class ApiKeyService:
             t.repo.lock_owner(ctx)
             if t.repo.count_live(ctx, now) >= domain.MAX_LIVE_KEYS:
                 raise ConflictError(f"You have {domain.MAX_LIVE_KEYS} keys here already. Revoke one first.")
-            return t.repo.add(
+            key = t.repo.add(
                 ctx,
                 name=clean,
                 key_hash=domain.key_hash(token),
@@ -210,6 +222,8 @@ class ApiKeyService:
                 created_at=now,
                 expires_at=expires_at,
             )
+            t.record(KeyCreated(key_id=key.id))
+            return key
 
         key = self._audited(ctx, API_KEY_CREATE, chosen, None, request_id, add)
         return key, token
@@ -232,6 +246,14 @@ class ApiKeyService:
             for key_id, org_id in ended:
                 t.audit(AuditEntry(None, org_id, API_KEY_REVOKE.name, _TARGET, str(key_id), "succeeded", None))
         return user_id, [key_id for key_id, _ in ended]
+
+    def tell_created(self, delivered: Delivered[KeyCreated]) -> None:
+        """Outbox handler: a user learns that a key was made in their name (KEY-12), while it works. Who that is comes
+        from the key, not from the event, which a request recorded."""
+        with self._tx.as_system() as t:
+            key = t.repo.find(delivered.event.key_id)
+        if key is not None and key.revoked_at is None and key.expires_at > self._clock.now():
+            self._notifier.notify(domain.created_notice(key))
 
     def forget_user(self, delivered: Delivered[UserDeleted]) -> None:
         """Outbox handler: a deleted user's keys go, in every context. They are refused from the deletion's mark on."""

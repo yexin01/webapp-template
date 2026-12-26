@@ -483,6 +483,7 @@ export const PACKS = [
       // The packs together: it goes when any pack it needs does.
       "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/notifications/",
+      "apps/api/tests/integration/test_api_keys_notifications.py",
       "apps/api/tests/integration/test_files_notifications.py",
       "apps/api/tests/integration/test_rag_notifications.py",
       "apps/api/tests/integration/test_notifications.py",
@@ -803,6 +804,7 @@ export const PACKS = [
       "apps/api/tests/*/test_api_keys*.py",
       "supabase/migrations/20261225000300_api_keys.sql",
       "supabase/migrations/20261225000310_api_keys_owner_sign_in.sql",
+      "supabase/migrations/20261226000500_api_keys_notice.sql",
       "docs/features/api-keys.md",
       "apps/web/src/features/api-keys/",
       "apps/web/src/app/api-keys/",

@@ -13,7 +13,7 @@ from app.modules.api_keys.domain import ApiKey, SignInKey
 
 class ApiKeyRepository(Protocol):
     """Methods that take a context run as the caller, under row-level security; the others run as the system, to sign a
-    request in (there is no context yet) and to delete a deleted user's keys."""
+    request in (there is no context yet), to tell an owner of a new key and to delete a deleted user's keys."""
 
     def lock_owner(self, ctx: TenantContext) -> None:
         """Hold, until the transaction ends, every other creation of a key of this user in this context, so that the
@@ -43,6 +43,8 @@ class ApiKeyRepository(Protocol):
         ...
 
     def find_by_hash(self, key_hash: bytes) -> SignInKey | None: ...
+
+    def find(self, key_id: UUID) -> SignInKey | None: ...
 
     def note_use(self, key_id: UUID, now: datetime, unless_after: datetime) -> None:
         """Write "last used", unless it was written after ``unless_after``."""

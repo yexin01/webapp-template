@@ -8,6 +8,8 @@ A signed-in person makes a key; a program that sends it reads your app's API wit
 
 - A page, `/api-keys` ("API keys" in the Tools menu): make a key (a name, what it may read, how long it lasts), see it once, copy it, list your keys and revoke them.
 - The same over the API, at `/api/v1/api-keys` and, for an organization, at `/api/v1/orgs/{org_id}/api-keys`, with a session only: a key makes, lists and revokes no key.
+- A notice to the person when a key is made in their name, so that one that somebody else made from their open session does not go unseen.
+  The notifications pack shows it. <!-- pack:notifications -->
 - Two routes take a key: `GET /api/v1/projects` and `GET /api/v1/orgs/{org_id}/projects`. Every other route answers a key with `401`, as it answers an unknown token. [Let a route take a key](#let-a-route-take-a-key) says how to add one.
 
 There is no provider: the keys are rows in your database, stored as hashes.
@@ -146,6 +148,7 @@ files:
   apps/api/app/kernel/authorization.py
   apps/api/app/kernel/errors.py
   apps/api/app/kernel/events.py
+  apps/api/app/kernel/notices.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/tenancy.py
   apps/api/app/kernel/text.py
@@ -177,7 +180,8 @@ Write or adapt these:
 | `modules/identity/service.py` (`may_sign_in`), `modules/identity/adapters/clerk.py` (`user_may_sign_in`) and `supabase/migrations/20261225000310_api_keys_owner_sign_in.sql` | The template's Clerk adapter, its single-flight reads and the users table | A function that answers, from the user's ID in your database and at your provider, whether the user is not barred there (the template bars a banned, deprovisioned or unknown user, not a locked one), keeping the answer no longer than your staleness bound and raising when it cannot tell. `ApiKeyService` takes it as `may_sign_in` |
 | The read-only transactions | `read_only_transactions` in `kernel/infrastructure/db.py` | `BEGIN READ ONLY` for every transaction of such a request, so that the database, not your code, refuses a write |
 | `modules/api_keys/settings.py` | `CoreSettings` | `api_keys_enabled` (false) and `api_keys_requests_per_key_per_minute` (60); in production, refuse to start with keys on unless a deleted user reaches you |
-| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, prefix="yourapp_apikey_", requests_per_minute=60, enabled=True, personal=personal_context, organization=organization_context, may_sign_in=may_sign_in)`, the first two resolving a session's context as your routes do; then `service.offer(permissions)` with the permissions of the routes that take a key, and `service.forget_user(delivered)` when a user is deleted |
+| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, notifier, prefix="yourapp_apikey_", requests_per_minute=60, enabled=True, personal=personal_context, organization=organization_context, may_sign_in=may_sign_in)`, the first two resolving a session's context as your routes do; then `service.offer(permissions)` with the permissions of the routes that take a key, `service.tell_created(delivered)` once the transaction that recorded `KeyCreated` has ended, and `service.forget_user(delivered)` when a user is deleted |
+| The notices | `kernel/notices.py`, in the list | A `Notifier` whose `notify(notice)` tells the person, or one that does nothing |
 | `modules/api_keys/routes.py` | `AuthDeps`, the write limit, `request_transaction`, FastAPI | Your router: `service.list(ctx)`, `capabilities(ctx)`, `grantable(ctx)`, `create(ctx, name, permissions, expires_in_days, request_id)` and `revoke(ctx, key_id, request_id)`, with a session's context only. A request model inherits `StrictInput` |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | `supabase/migrations/20261225000300_api_keys.sql` | The template's users, organizations, roles and `app.ctx_*()` functions | Your table under the same rules: forced row-level security, the caller's own rows of the caller's context, and the worker alone reading by hash |
@@ -191,6 +195,7 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/integration/test_api_keys.py` | The app harness and the database | Every refusal is the same `401`; a key reads its context alone; a write through a route that takes it is refused; a removed member and a deleted user lose their keys; ten live keys, even with two creations at once |
+| `tests/integration/test_api_keys_notice.py`, `test_api_keys_notifications.py` | The app harness, the database and the outbox | A person is told once of a key made in their name, whoever recorded the event, and not of one that no longer works |
 | `tests/integration/test_api_keys_owner.py` | The app harness, the database and a fake provider | A barred owner's key is refused within the bound, and with `503` when the provider cannot be read past it |
 | `tests/unit/test_api_keys_account.py` | The template's Clerk adapter | Your provider's answer: a banned, deprovisioned or unknown user is barred, a locked one is not, and an answer that does not say is an outage |
 | `tests/integration/test_api_keys_command.py` | The template's command line | Your operator's command ends every key of one user, and no one else's |
@@ -253,6 +258,9 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | Revoked while a request is under way | That request ends as it began, read-only; the next is refused | `test_a_revocation_ends_the_key_from_the_next_request` |
 | The key in a log line or an error | Never; its shape is redacted where text is | `test_no_key_reaches_a_log_or_an_error`; `unit/test_redaction.py`: `test_a_key_is_redacted` |
 | The key after its creation | Shown once; stored hashed | `test_a_key_is_shown_once_and_stored_hashed` |
+| A key is made in a person's name | They are told, once; the notice does not repeat the name, which whoever made the key chose. Whose key it is comes from the key, not from the event | `integration/test_api_keys_notice.py`: `test_a_user_is_told_that_a_key_was_made_in_their_name`, `test_neither_the_event_nor_the_notice_holds_what_was_typed`, `test_an_event_tells_the_key_s_owner_whoever_recorded_it` |
+| A key revoked or expired before its notice is sent | Nobody is told | `integration/test_api_keys_notice.py`: `test_a_key_that_no_longer_works_when_its_event_is_handled_tells_nobody` |
+| The person turned the notice off, or somebody else looks | Nothing is stored for them; only the owner finds it | `integration/test_api_keys_notifications.py` | <!-- pack:notifications -->
 | Another person's key | Not seen, not revoked | `test_each_person_sees_and_revokes_only_their_own_keys`; `integration/test_api_keys_rls.py` |
 | An impersonation makes a key | `403`, audited: it would outlive the impersonation | `test_a_session_someone_else_started_makes_no_key` |
 | A name of hidden characters, 0 or 366 days, a permission you lack | Refused (`400`, `422` or `403`) | `test_a_key_is_made_only_as_asked_in_its_bounds` |
@@ -279,6 +287,6 @@ It is not how an AI agent signs in: the MCP endpoint takes OAuth tokens alone. <
 `mocked` and `local`: session tokens, the membership directory, what Clerk says of a user, and its events are stubs of the tests (which changes Clerk reports with `user.updated` was never observed; its documentation names it for a deprovisioning); the rules, the table, its row-level security and the read-only transactions run against local PostgreSQL; the page runs with its test tools and axe. **No key has been used against a deployed API** (`NOT RUN`).
 
 ```bash
-cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_account.py tests/integration/test_api_keys.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
+cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_account.py tests/integration/test_api_keys.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_notice.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
 cd ../.. && pnpm --filter web exec vitest run src/features/api-keys
 ```

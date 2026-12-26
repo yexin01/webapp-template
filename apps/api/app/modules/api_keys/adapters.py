@@ -85,15 +85,21 @@ class PgApiKeyRepository:
         return self._conn.execute(statement, (now, key_id, *values)).rowcount == 1
 
     def find_by_hash(self, key_hash: bytes) -> SignInKey | None:
+        return self._find("k.key_hash = %s", key_hash)
+
+    def find(self, key_id: UUID) -> SignInKey | None:
+        return self._find("k.id = %s", key_id)
+
+    def _find(self, where: str, value: bytes | UUID) -> SignInKey | None:
         statement = (
-            "SELECT k.id, k.name, k.hint, k.org_id, k.permissions, k.created_at, k.expires_at, k.last_used_at,"
+            "SELECT k.id, k.name, k.hint, k.org_id, k.permissions, k.created_at, k.expires_at, k.last_used_at,"  # noqa: S608 - one of two constants
             " k.revoked_at, k.user_id, u.clerk_user_id AS external_user_id, o.clerk_org_id AS external_org_id,"
             " u.deleted_at IS NOT NULL AS owner_deleted, o.deleted_at IS NOT NULL AS organization_deleted"
             " FROM app.api_keys k JOIN app.users u ON u.id = k.user_id"
-            " LEFT JOIN app.organizations o ON o.id = k.org_id WHERE k.key_hash = %s"
+            f" LEFT JOIN app.organizations o ON o.id = k.org_id WHERE {where}"
         )
         with self._conn.cursor(row_factory=dict_row) as cursor:
-            cursor.execute(statement, (key_hash,))
+            cursor.execute(statement, (value,))
             row = cursor.fetchone()
         if row is None:
             return None

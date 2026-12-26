@@ -80,6 +80,7 @@ JOBS = [
     ("sweep-files", "40 3 * * *"),  # pack:files
 ]
 HANDLERS = {
+    "api_keys.created": ["api_keys.tell_created"],  # pack:api-keys
     "billing.entitlement_changed": ["billing.analytics", "billing.notify_plan_change"],  # pack:stripe
     "files.file_deleted": ["files.delete_objects"],  # pack:files
     "files.file_failed": ["files.tell_failed"],  # pack:files
