@@ -320,6 +320,8 @@ describe("an export", () => {
     ["Export CSV", "csv", "text/csv;charset=utf-8"],
     ["Export JSON Lines", "jsonl", "application/x-ndjson"],
   ] as const)("downloads the file that %s answers", async (button, format, type) => {
+    // The file is named by the days of the machine's zone: from UTC+12 on, the answer's noons are the day after.
+    vi.stubEnv("TZ", "UTC");
     clerk.organization = { id: "org_1", name: "Acme" };
     api.exportAuditLog.mockResolvedValue(answer({ format, content: "the content", entries: 1 }));
     const user = userEvent.setup();
