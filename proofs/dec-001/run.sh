@@ -63,8 +63,10 @@ stop_dev() {
     wait "$DEV_PID" 2>/dev/null || true
     DEV_PID=""
   fi
-  # vercel dev's children (next dev, the Python server) run from the export.
-  # pkill matches a regular expression, so the path is escaped.
+  # The CLI is a launcher and a program of its own, which outlives the launcher and is known by the configuration
+  # folder it was given; its children (next dev, the Python server) run from the export.
+  # pkill matches a regular expression, so the paths are escaped.
+  pkill -f "$(regex_escape "$WORK/no-credentials")" 2>/dev/null || true
   pkill -f "$(regex_escape "$WORK/repo/")" 2>/dev/null || true
 }
 cleanup() {
