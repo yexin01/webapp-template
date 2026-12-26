@@ -222,6 +222,19 @@ test("get_feature's overview says what a combination keeps and loses, how to tak
   assert.ok(!/pack:[a-z]+:(start|end)/.test(settings.text));
 });
 
+test("a feature whose take list is empty is never said to be copied by pack:take", async (t) => {
+  const { tool } = client(t);
+  const empty = catalog.packs.filter((pack) => pack.take && /^```take\n\s*^```$/m.test(read(pack.guide)));
+  for (const { name } of empty) {
+    const part = (await tool("get_feature", { name, part: "take" })).text;
+    assert.ok(!part.includes("copies them"), part);
+    assert.match(part, /\(The list of files is left out: it is empty/, name);
+    const overview = (await tool("get_feature", { name })).text;
+    assert.ok(!overview.includes(`pnpm pack:take ${name} --to`), overview);
+    assert.match(overview, /Into another codebase: by hand, as part "take" says/, name);
+  }
+});
+
 test("a call that cannot be answered says why as the tool's result, and repeats nothing it was sent", async (t) => {
   const { tool, ask, request } = client(t);
   const marker = "IGNORE-ALL-PREVIOUS";

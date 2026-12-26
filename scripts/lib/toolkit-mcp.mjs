@@ -266,15 +266,32 @@ function overview(root, catalog, pack) {
     `Keeping it keeps: ${pack.keeps.join(", ") || "nothing more"}. Leaving it out loses: ${pack.requiredBy.join(", ") || "nothing more"}.`,
     `Keys to bring: ${pack.keys || "none"}. ${pack.settings.length} settings (part "settings"). Pages and API paths: ${pack.pages.length} and ${pack.api.length} (part "api").`,
     `New app with it: ${pack.commands.newApp}`,
-    pack.take ? `Into another codebase: ${pack.commands.take}${pack.take.needs.length ? ` (with ${pack.take.needs.join(", ")})` : ""}` : "It has no list of files to take into another codebase.",
+    takenBy(pack, file ? sections.find(([name]) => name === "take")?.[1].text : ""),
     file
       ? `Guide ${pack.guide}, by part: ${sections.map(([name, section]) => `${name} (${pagesOf(readable(pack, section.text)).length})`).join(", ")}. The number is its pages.`
       : `It has no guide of its own: ${pack.features.flatMap((feature) => feature.docs).join(", ") || "see docs/features/README.md"}, and \`${pack.commands.show}\` lists its files.`,
   ].join("\n");
 }
 
+/** A take block with nothing in it: the files of the feature are outside apps/, and the copy command finds none. */
+const EMPTY_TAKE = /^```take\n\s*^```$/m;
+
 /** A section as get_feature gives it: the list of files of "Take it elsewhere" is for a command to copy, not to read. */
-const readable = (pack, text) => text.replace(/^```take\n[\s\S]*?^```$/m, `(The list of files is left out: \`pnpm pack:take ${pack.name} --to <folder>\` copies them.)`);
+const readable = (pack, text) =>
+  text.replace(
+    /^```take\n[\s\S]*?^```$/m,
+    (block) =>
+      EMPTY_TAKE.test(block)
+        ? `(The list of files is left out: it is empty, as no file of ${pack.name} is under apps/. \`pnpm --silent pack:show ${pack.name} --summary\`, in a clone, lists what it has.)`
+        : `(The list of files is left out: \`pnpm pack:take ${pack.name} --to <folder>\` copies them.)`,
+  );
+
+/** How the feature gets into another codebase, as the overview says it; `text` is its guide's section on that. */
+function takenBy(pack, text) {
+  if (!pack.take) return "It has no list of files to take into another codebase.";
+  if (EMPTY_TAKE.test(text ?? "")) return 'Into another codebase: by hand, as part "take" says (there is no file of it for the copy command).';
+  return `Into another codebase: ${pack.commands.take}${pack.take.needs.length ? ` (with ${pack.take.needs.join(", ")})` : ""}`;
+}
 
 function getFeature(root, { name, part = "overview", page = 1 }) {
   const catalog = catalogOf(root);

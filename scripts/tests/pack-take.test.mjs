@@ -101,6 +101,30 @@ test("the command copies a feature into an empty folder, byte for byte, and says
   }
 });
 
+test("a feature whose list names no file is said to copy nothing, and its guide says what there is to take", (t) => {
+  const empty = WITH_LIST.filter((name) => Object.keys(FOLDERS).every((heading) => !takeOf(repoRoot, name)[heading].length));
+  for (const name of empty) {
+    const to = path.join(temporary(t, "take-empty-"), "host");
+    const { code, out } = run([name, "--to", to]);
+    assert.equal(code, 0, name);
+    assert.match(out, /Nothing was copied: no file of [a-z-]+ is under apps\/api or apps\/web\./, name);
+    assert.equal(existsSync(to), false, name);
+    // What the feature is made of is named, so that it can be taken by hand: at least one path of this repository.
+    const named = [...out.matchAll(/`((?:docker|scripts)\/[\w./-]+)`/g)].map((found) => found[1]);
+    assert.ok(named.some((rel) => existsSync(path.join(repoRoot, rel))), `${name}: no file of it is named:\n${out}`);
+  }
+});
+
+test("the refusal of a feature without a list names no page that is not there", (t) => {
+  const to = temporary(t, "take-none-");
+  for (const name of PUBLIC.filter((each) => !WITH_LIST.includes(each))) {
+    const { code, err } = run([name, "--to", to]);
+    assert.equal(code, 2, name);
+    assert.match(err, new RegExp(`${name} has no take list.*pack:show ${name} --summary`), name);
+    for (const [rel] of err.matchAll(/docs\/[\w./-]+\.md/g)) assert.ok(existsSync(path.join(repoRoot, rel)), `${name}: ${rel} is not there`);
+  }
+});
+
 test("--api-dir and --web-dir place the files, and the copy is what the index's shell function makes", (t) => {
   const index = readFileSync(path.join(repoRoot, "docs/features/README.md"), "utf8");
   const [, shell] = /```bash\n( *take\(\) \{[\s\S]*?)\n *```/.exec(index) ?? [];
@@ -182,6 +206,19 @@ test("what a feature needs comes with it, each file once, the needed guide first
   assert.match(out, /Lines of beta\./);
   assert.ok(!out.includes("Not part of it") && !out.includes("<!--"));
   assert.equal(leftToWrite(root, "bare"), "");
+});
+
+test("a list with no file says nothing was copied, and gives the words before and after it", (t) => {
+  const { host, take } = setup(t, {
+    "docs/features/beta.md": join(["# A guide", "", "## Take it elsewhere", "", "The files are under `tools/`: copy that folder.", "", "```take", "```", "", "Then write a setting.", ""]),
+  });
+  const { code, out } = take("beta", "--to", host);
+  assert.equal(code, 0);
+  assert.match(out, /Nothing was copied: no file of beta is under apps\/api or apps\/web\./);
+  assert.match(out, /The files are under `tools\/`: copy that folder\.[\s\S]*Then write a setting\./);
+  assert.equal(existsSync(host), false);
+  // A list with a file keeps what comes before it to itself: it is about this repository, not about the copy.
+  assert.ok(!take("alpha", "--to", host).out.includes("A guide"));
 });
 
 test("a file that is already there is left as it is and named; the same file is counted, and a second run changes nothing", (t) => {
