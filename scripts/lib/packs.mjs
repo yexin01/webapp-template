@@ -444,6 +444,25 @@ export const PACKS = [
       /(?<!\b(?:Role|Message)\.|\bdef (?=assistant\()|\ban (?=assistant message)|["'`](?=assistant["'`]))assistant(?! = "assistant")|model[ _-]?tools?\b/i,
   }),
   pack({
+    name: "connectors",
+    aliases: ["mcp-client", "remote-tools"],
+    job: "Tools of other systems for the assistant",
+    provider: "None: the servers you name",
+    keys: "CONNECTORS_TOKENS",
+    requires: ["assistant"],
+    // The module (a client of the Model Context Protocol, its settings and probe), its tests and their server, and the
+    // guide. It has no table, route or page.
+    owns: [
+      "apps/api/app/modules/connectors/",
+      "apps/api/tests/*/test_connectors_*.py",
+      "apps/api/tests/connectors_server.py",
+      "docs/features/connectors.md",
+    ],
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["CONNECTORS_MODE"] }],
+    // The module, its settings, its permission and its tools' names. The word "connector" is used for nothing else.
+    identifiers: /connector|remote[ _-]tools?\b/i,
+  }),
+  pack({
     name: "notifications",
     aliases: ["inbox"],
     job: "Notifications inside the app: a bell, a list, preferences",
@@ -726,6 +745,9 @@ export const ALLOW = [
   { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "packages/contracts/openapi.json", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/web/src/lib/api/schema.d.ts", packs: "*", reason: "generated; regenerated after a removal" },
+  { path: "apps/api/app/modules/connectors/", packs: ["mcp"], reason: "the connectors pack is a client of the protocol and says its name, headers among it, in an app without the mcp pack's server too" },
+  { path: "apps/api/tests/*/test_connectors_*.py", packs: ["mcp"], reason: "the tests of the connectors pack's client of the protocol" },
+  { path: "apps/api/tests/connectors_server.py", packs: ["mcp"], reason: "the server the connectors pack's tests speak the protocol with" },
   { path: "apps/web/eslint.config.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
   { path: "apps/web/eslint.boundaries.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
   { path: "apps/web/eslint.guards.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },

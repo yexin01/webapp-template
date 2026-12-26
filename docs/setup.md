@@ -43,6 +43,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S15 | Optional: to read real web pages, set `SCRAPE_MODE=sandbox` (no account); for pages drawn by JavaScript, create a Firecrawl key with a spending limit | `SCRAPE_MODE`, `SCRAPE_PROVIDER`, `SCRAPE_API_KEY` | [Reading web pages](#reading-web-pages) | <!-- pack:scrape -->
 | S16 | Optional: create a private bucket of an S3-compatible store, a key for it, and a CORS rule for your web app's origin | `FILES_S3_*`, `NEXT_PUBLIC_FILES_ORIGIN`, `FILES_MODE=sandbox` | [File store](#file-store) | <!-- pack:files -->
 | S17 | Optional: to send webhooks for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and a signing key | `OUTGOING_WEBHOOKS_MODE`, `OUTGOING_WEBHOOKS_SIGNING_KEY` | [Sending webhooks](#sending-webhooks) | <!-- pack:outgoing-webhooks -->
+| S18 | Optional: for tools of other systems, name each server and the tools the assistant may use of it, and make a token at each that can do no more than those tools need | `CONNECTORS_SERVERS`, `CONNECTORS_TOKENS`, `CONNECTORS_MODE=sandbox` | [Tools of other systems](#tools-of-other-systems) | <!-- pack:connectors -->
 
 ### Needed to deploy
 
@@ -71,6 +72,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D21 | If the app calls a language model, create a production key with a spending limit; else set `LLM_MODE=disabled` | [Language model production](deployment.md#language-model-production) | <!-- pack:llm -->
 | D22 | If the app searches the web, create a production key with a spending limit; else set `WEBSEARCH_MODE=disabled` | [Web search production](deployment.md#web-search-production) | <!-- pack:websearch -->
 | D23 | If the app reads web pages, set the production mode and your user agent, and for Firecrawl a production key with a spending limit; else set `SCRAPE_MODE=disabled` | [Web page reading production](deployment.md#web-page-reading-production) | <!-- pack:scrape -->
+| D24 | If the assistant uses tools of other systems, set the production servers, tokens and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled` | [Tools of other systems in production](deployment.md#tools-of-other-systems-in-production) | <!-- pack:connectors -->
 
 ### Authorizations only the owner can give
 
@@ -367,6 +369,15 @@ Language models for the app's features, optional ([features/llm.md](features/llm
 Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, sign in and open `/assistant` ("What time is it?" shows a call of a tool). With a provider (S11), each message goes to it with the conversation and what the tools return ([features/assistant.md](features/assistant.md)).
 
 <!-- pack:assistant:end -->
+<!-- pack:connectors:start -->
+### Tools of other systems
+
+Optional. With `CONNECTORS_MODE=mock`, the default, the assistant has two made-up tools of a built-in server ("What are the office hours?" calls one). For servers of your own:
+
+1. **[YOU S18]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only.
+2. Check: `pnpm check:setup` asks each server for its tools and says which listed ones are offered. It calls none. Then ask the assistant something one of them answers.
+
+<!-- pack:connectors:end -->
 <!-- pack:files:start -->
 ### File store
 

@@ -45,6 +45,7 @@ The API calls a language model provider (Anthropic, OpenAI, Gemini, Mistral, or 
 Browsers send a file's bytes straight to an S3-compatible store and fetch them from it by signed addresses that expire; the API reads each file there once, to extract its text ([Files](#files-upload-text-and-deletion)). <!-- pack:files -->
 The assistant's answers come from the same provider, which receives the conversation and what its tools return, and they reach the browser as a stream through the web app ([features/assistant.md](features/assistant.md)). <!-- pack:assistant -->
 The API calls a search provider, Tavily, Brave or Exa, for a user's web search, and the provider receives the query ([integrations.md](integrations.md#web-search)). <!-- pack:websearch -->
+The API asks each server an operator named for the assistant's tools of other systems, and calls them; a server receives the arguments the model wrote ([features/connectors.md](features/connectors.md)). <!-- pack:connectors -->
 The browser never talks to the database, and never to a provider with secret keys (FE-02, DEC-008).
 An MCP client (an AI agent) asks the user's consent through Clerk (OAuth) and reaches the API (`POST /api/v1/mcp`) only while `MCP_ENABLED=true`, with a Clerk OAuth access token issued for the API's MCP resource, never with a session token ([Adding an agent tool](#adding-an-agent-tool), DEC-016). <!-- pack:mcp -->
 
@@ -86,6 +87,7 @@ The `llm` module holds the language model behind one port: text generation and e
 The `rag` module is the knowledge base ([features/rag.md](features/rag.md)): it takes `AuthDeps` from identity and the files and language-model services, and embeds what is added in the outbox. <!-- pack:rag -->
 The `assistant` module holds the chat: it takes `AuthDeps`, the `llm` module's model behind `LanguageModelService` and the `ModelTool`s the other modules contribute, and is built after them. <!-- pack:assistant -->
 The `websearch` module holds web search behind one port: it takes `AuthDeps`, contributes a probe to diagnostics, and other modules search through its `api.py`. <!-- pack:websearch -->
+The `connectors` module gives the assistant the tools of other systems: it contributes a source of tools, asked at the start of each run, and a probe to diagnostics, and takes nothing from another module. <!-- pack:connectors -->
 The `scrape` module reads a web page a user names; it takes `AuthDeps` from identity and contributes a probe to diagnostics. <!-- pack:scrape -->
 The `outgoing_webhooks` module sends the events the other modules offer to the addresses their owners register. The composition root builds it after the modules, from their contributions. <!-- pack:outgoing-webhooks -->
 The `mcp` module, the MCP endpoint for AI agents (off by default), takes `AgentAuth` from identity and the agent tools the other modules contribute. <!-- pack:mcp -->
@@ -115,6 +117,7 @@ Dotted arrows are contracts that the composition root passes in. No module impor
 | `rag` | A knowledge base: documents, their passages and vectors, search and cited answers. Other modules search through its `api.py` | `/rag/documents`, `/rag/search`, `/rag/answer` (and `/rag/pages` with page reading), and all under `/orgs/{org_id}` | `reindex-knowledge` | publishes `rag.document_added`, `rag.passages_stored`, `rag.document_ready`, `rag.document_failed`; handles them, `files.file_ready` and `files.file_failed` | <!-- pack:rag -->
 | `assistant` | Conversations, their messages and the run of an answer: a bounded loop of model calls and read-only tools, streamed | `/assistant/*`, `/orgs/{org_id}/assistant/*` | — | — | <!-- pack:assistant -->
 | `websearch` | Web search through Tavily, Brave or Exa: the port, the adapters, the mock, the limits and the cleaning of results. Other modules search through its `api.py` | `/websearch`, `/orgs/{org_id}/websearch` | — | — | <!-- pack:websearch -->
+| `connectors` | Tools of other systems for the assistant: the client of the Model Context Protocol, which listed tool is offered, the call and its bounds, and the built-in server of `mock` mode | — | — | — | <!-- pack:connectors -->
 | `scrape` | Reading a web page a user names, as Markdown: the direct fetcher, Firecrawl, `robots.txt` and sitemaps. Other modules read through its `api.py` | `/scrape`, `/scrape/pages`, and both under `/orgs/{org_id}` | — | — | <!-- pack:scrape -->
 | `notifications` | What users are told inside the app and the kinds they turned off; the adapter of the kernel's `Notifier` port | `/notifications`, `/notifications/read-all`, `/notifications/{id}/read`, `/notifications/preferences` | `prune-notifications` | — (other modules send through the port) | <!-- pack:notifications -->
 | `audit` | Reading the audit log that the kernel writes: an organization's for its administrators, a user's own entries of their personal context; filtered, paged, exported as CSV or JSON Lines; its export is audited | `/audit-log`, `/audit-log/export`, and both under `/orgs/{org_id}` | — | — | <!-- pack:audit -->
@@ -134,13 +137,15 @@ Every module has the same files, which is what lets `pnpm new:module` generate o
 | Wiring | `module.py` | everything in the module, the kernel | other modules (except their `api`) |
 | Settings | `settings.py` (optional) | kernel config (`app.kernel.infrastructure.config`, and `app.kernel.infrastructure.reservations` for its `Reservation`s) | anything else in the module or the kernel |
 | Public API | `api.py` (optional) | lower layers | — |
-| HTTP | `routes.py` | service, domain, kernel HTTP contracts | adapters, SDKs, kernel infrastructure |
+| HTTP | `routes.py` (optional) | service, domain, kernel HTTP contracts | adapters, SDKs, kernel infrastructure |
 | Tools for the assistant | `tools.py` (optional) | service, domain, Pydantic, the kernel's `model_tools` and `http.schemas` | `routes.py`, adapters, SDKs, kernel infrastructure | <!-- pack:assistant -->
 | Adapters | `adapters.py` or `adapters/` | ports, domain, drivers and SDKs, the kernel (`tenant_sql` holds the tenant predicates) | any other file of the module: service, routes, probe, settings, `module.py`, `api.py` |
 | Probe | `probe.py` (optional) | service, ports, domain | frameworks, adapters |
 | Use cases | `service.py` | ports, domain, kernel ports | frameworks, SDKs, adapters, kernel infrastructure |
 | Ports | `ports.py` (optional) | domain | everything above |
 | Domain | `domain.py` | kernel core only | frameworks, Pydantic, SDKs, everything above |
+
+A module with endpoints of its own keeps them in `routes.py`, and in no other file (`tests/architecture/test_modules.py`). One with none has no `routes.py`: a module that only plugs into a port of the kernel or of another module, or only reports a probe.
 
 A layer that outgrows one file becomes a package of the same name (`service/`, `adapters/`), whose `__init__.py` exports its public names.
 
@@ -629,11 +634,13 @@ The assistant's model answers with what the modules let it read. A tool calls th
    - `opens="<argument>"` when an argument is an address the tool will request: the assistant accepts only an address the user wrote or an earlier result contained, so that a page cannot make the model send out what it has read, and passes it to the tool in its one form (`app/kernel/web_address.py`), so that what was matched is what is requested;
    - `documents=<function>` when the result comes from documents: from what `run` returned, it gives their titles, best first, and the chat shows them under the tool's line (AST-10). The assistant cleans them and keeps 20 of 200 characters at most. A title is plain text that someone else may have written (keep `untrusted` true); a tool that returns a list to choose from names none.
 2. In `module.py`, pass `model_tools=build_model_tools(service)` in the module's `Contribution`. A module generated by `pnpm new:module` already has a list tool there, with its test; change them with your fields. While a module cannot work, as with its mode `disabled`, pass no tool: the model would be offered one that can only fail.
-3. A result never repeats an argument, in the message of an error either ("Nothing was found.", never "Nothing was found for <query>."). The assistant may let the model open an address that a result contains, so an argument that came back would teach it an address the model composed.
+3. A result never repeats an argument, in the message of an error either ("Nothing was found.", never "Nothing was found for <query>."). The assistant may let the model open an address that a result contains, so an argument that came back would teach it an address the model composed. A tool that cannot promise this, because another system writes its result, says `teaches_addresses=False`: nothing is learned from what it returns, and no address of it is listed under the tool's line.
 4. The assistant cuts a result at 20,000 characters of JSON, and what stands past the cut is lost. Keep a tool's result under that with the longest things its module can hold (the packs' tools stop at 18,000), and put what says that there is more, or where to go on, before the text: `assert_result_is_kept_whole(tool, ctx, arguments)` (`tests/model_tool_rules.py`) checks it.
 5. Test what it returns, that another tenant's rows are not in it, that it refuses a caller without the permission, and that it repeats no argument: `assert_never_repeats_arguments(tool, ctx)` (`tests/model_tool_rules.py`) runs the tool with a marker in every string argument (`tests/integration/test_project_model_tools.py`; `Harness.context` gives a test the caller's context).
 
 `model_tool_problems` checks these rules when the application is composed, and startup refuses a tool that breaks one or whose `Permission` no module's `domain.py` defines.
+
+Tools that are not known when the application starts, because another system says what they are, come from a `ModelToolSource` in the module's `Contribution` (`model_tool_sources`): a function of the caller and the seconds the run has left, asked at the start of each run. Such a tool says what arguments it takes with `parameters`, a JSON schema, and its `input` only bounds what is passed on. A source waits no longer than it is given and raises nothing for what the other system did; its tool never takes the name of one of the application's own.
 
 <!-- pack:assistant:end -->
 ### Adding an analytics event

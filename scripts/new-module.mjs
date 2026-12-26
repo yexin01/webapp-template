@@ -46,6 +46,7 @@ const RESERVED = new Set([
   "files", // pack:files
   "websearch", // pack:websearch
   "scrape", // pack:scrape
+  "connectors", // pack:connectors
   "rag", // pack:rag
   "notifications", // pack:notifications
   "flags", // Every app answers GET /api/v1/flags.

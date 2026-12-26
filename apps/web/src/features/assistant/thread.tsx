@@ -14,6 +14,9 @@ const NEAR_END = 48;
 /** How many documents the line under a tool names before it counts the rest. */
 const DOCUMENTS_NAMED = 3;
 
+/** What a person is told where a conversation starts: who is answering, and that it can be wrong. */
+export const FROM_A_MODEL = "The answers come from an AI model and can be wrong: check what matters.";
+
 /** Said of an answer that this page does not read as it is written. */
 export const BEING_WRITTEN = "An answer is being written. It is shown when it is complete.";
 
@@ -111,6 +114,8 @@ export function Thread({
         atEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight <= NEAR_END;
       }}
     >
+      {/* At the top of what is shown, once the start of the conversation is there: before the first question. */}
+      {!earlier && <p className="muted">{FROM_A_MODEL}</p>}
       {earlier && (
         <button
           ref={earlierRef}

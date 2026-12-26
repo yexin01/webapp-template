@@ -27,7 +27,7 @@ from app.kernel.errors import (
     NotConfiguredError,
     NotFoundError,
 )
-from app.kernel.model_tools import ModelTool
+from app.kernel.model_tools import ModelTool, ModelToolSource
 from app.kernel.ports import Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.kernel.text import shows_something, visible
@@ -133,10 +133,12 @@ class RunService:
         limiter: RateLimiter,
         clock: Clock,
         limits: RunLimits,
+        sources: Callable[[], Sequence[ModelToolSource]] = tuple,
     ) -> None:
         self.tx = tx
         self.language_model = language_model
         self.tools = tools
+        self.sources = sources
         self.limiter = limiter
         self.clock = clock
         self.limits = limits
@@ -280,15 +282,13 @@ class _Run:
             self._require_run(t)  # deleted, or the caller removed, since the send was accepted
             newest = t.repo.messages(ctx, self.run.conversation_id, HISTORY_MESSAGES)
         history = [message for message in reversed(newest) if message.id != self.run.message_id]
-        every = {tool.name: tool for tool in service.tools()}
+        every = self._tools()
         offered = {name: tool for name, tool in every.items() if offered_to(tool, ctx)}
         addresses = addresses_from(history, lambda name: every[name].opens if name in every else None)
         gate = ToolGate(ctx, offered, addresses, limits.max_steps, self._check)
         boundary = secrets.token_hex(16)
         system = system_prompt(service.clock.now().date(), boundary, limits.instructions)
-        specs = tuple(
-            ToolSpec(tool.name, tool.description, tool.input.model_json_schema()) for tool in offered.values()
-        )
+        specs = tuple(ToolSpec(tool.name, tool.description, tool.schema()) for tool in offered.values())
         budget, shortened_once = HISTORY_CHARS, False
         earlier = build_history(history, budget)
         turn: list[Message] = []  # what this run added: the model's answers and the tools' results
@@ -357,6 +357,15 @@ class _Run:
                 return
             turn += [said, Message(Role.USER, tuple(results))]
             step += 1
+
+    def _tools(self) -> dict[str, ModelTool]:
+        """This run's tools by name: the application's, then what its sources give for this caller now. No
+        transaction is open: a source may wait for another system."""
+        every = {tool.name: tool for tool in self.service.tools()}
+        for source in self.service.sources():
+            for tool in source(self.run.ctx, self._time_left()):
+                every.setdefault(tool.name, tool)  # never in the place of another
+        return every
 
     def _ask(self, request: ChatRequest) -> Generator[RunEvent, None, ChatResult | None]:
         """Stream one answer of the model; return it, or None when the run stopped or ran out of time meanwhile."""
