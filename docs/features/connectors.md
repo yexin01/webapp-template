@@ -167,6 +167,7 @@ Around the files, do what the index lists under [What the template does around e
 | A name with several addresses that do not answer | Each is tried within what is left of the one deadline | `unit/test_connectors_client.py::test_a_host_with_several_addresses_that_do_not_answer_keeps_to_the_one_deadline` |
 | An answer over 1,000,000 bytes, compressed, or not of the protocol | Not read further | `unit/test_connectors_client.py::test_an_answer_longer_than_its_bound_is_not_read` |
 | A redirect | Not followed: the token goes nowhere else | `unit/test_connectors_client.py::test_no_redirect_is_followed` |
+| An address a token may not be sent to, given past the settings | No server is built | `unit/test_connectors_client.py::test_no_server_is_built_for_an_address_a_token_may_not_be_sent_to` |
 | A certificate that does not match | The server does not answer | `unit/test_connectors_client.py::test_over_https_the_certificate_is_checked` |
 | A server that is slow to list its tools | It takes nothing of another's time, and after the listing's timeout the run goes on without it | `unit/test_connectors_service.py::test_the_servers_are_listed_at_once_and_each_has_the_whole_window` |
 | A server that does not answer at all | The run goes on with the other tools | `integration/test_connectors_assistant.py::test_a_server_that_does_not_answer_leaves_the_run_with_the_other_tools` |

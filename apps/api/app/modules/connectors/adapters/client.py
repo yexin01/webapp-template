@@ -11,8 +11,13 @@ answered (no capability is declared), no authorization flow is followed (a fixed
 followed, and an answer that asks for input is a failure.
 
 One deadline for the whole operation: looking the host up, and every read and write of its connection, get only the
-time left. No answer is read past its bound. Nothing here logs anything: an address, a token, an argument and a
-result are all somebody's.
+time left. No answer is read past its bound. The address is held to the one rule for where a key and a caller's words
+may be sent (``kernel.infrastructure.provider_address``), and no proxy of the environment is asked to carry a call.
+Nothing here logs anything: an address, a token, an argument and a result are all somebody's.
+
+This is not ``kernel.infrastructure.provider_http``'s way of reading, which reads an ``httpx`` answer and checks the
+deadline between its pieces: here a single read cannot outlast the deadline either (``public_http.BoundedStream``),
+since a run of the assistant waits for the answer.
 """
 
 from __future__ import annotations
@@ -30,6 +35,8 @@ from urllib.parse import urlsplit
 
 import httpcore
 
+from app.kernel.infrastructure.provider_address import may_be_sent
+from app.kernel.infrastructure.provider_http import parsed
 from app.kernel.infrastructure.public_http import BoundedStream, OutOfTimeError, look_up, time_left
 from app.modules.connectors.ports import Failure, ServerError
 
@@ -72,6 +79,12 @@ class HttpToolServer:
         *,
         ssl_context: ssl.SSLContext | None = None,
     ) -> None:
+        # The settings refuse this too. An application that has settings of its own is held to it here.
+        if not may_be_sent(url):
+            raise ValueError(
+                "A server's address is an https URL without credentials, query or fragment; http is accepted only to "
+                "this machine."
+            )
         self.name = name
         self.tools = tools
         parts = urlsplit(url)
@@ -334,7 +347,11 @@ def _failure(status: int) -> Failure:
 def _read(response: httpcore.Response, request_id: int | None) -> _Answer:
     """What the answer holds. ``request_id`` is None for a notification, whose answer has nothing to read."""
     status = response.status
-    headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in response.headers}
+    headers: dict[str, str] = {}
+    for name, value in response.headers:
+        key, text = name.decode("latin-1").lower(), value.decode("latin-1")
+        # A header sent twice is both, as for every other answer the API reads: the second takes nothing's place.
+        headers[key] = f"{headers[key]}, {text}" if key in headers else text
     if headers.get("content-encoding", "identity").strip().lower() != "identity":
         raise ServerError(Failure.UNREADABLE)
     if request_id is None:
@@ -345,13 +362,13 @@ def _read(response: httpcore.Response, request_id: int | None) -> _Answer:
         # The answer is one of the events; a notification or a request of the server's before it is passed over, and
         # nothing is read past it.
         for data in events(body):
-            message = _parsed(data)
+            message = parsed(data)
             if _answers(message, request_id):
                 return _Answer(status, message, headers)
         return _Answer(status, None, headers)
     if kind != "application/json":
         return _Answer(status, None, headers)
-    message = _parsed(b"".join(body))
+    message = parsed(b"".join(body))
     # A refusal names no request when the server could not read one.
     of_refusal = status != 200 and isinstance(message, dict) and "error" in message
     return _Answer(status, message if of_refusal or _answers(message, request_id) else None, headers)
@@ -387,17 +404,6 @@ def events(chunks: Iterable[bytes]) -> Iterator[bytes]:
                 data = []
             elif ended.startswith(b"data:"):
                 data.append(ended[6:] if ended[5:6] == b" " else ended[5:])
-
-
-def _parsed(data: bytes) -> Any:
-    try:
-        return json.loads(data, parse_constant=_not_json)
-    except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
-        return None
-
-
-def _not_json(constant: str) -> float:
-    raise ValueError(constant)  # NaN and Infinity, which are not JSON
 
 
 def _answers(message: object, request_id: int) -> bool:

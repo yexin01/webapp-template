@@ -195,7 +195,15 @@ def test_http_is_refused_outside_local_use(app_env: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "url", ["http://tickets.example.com/mcp", "http://10.0.0.1/mcp", "http://127.0.0.1.example.com/mcp"]
+    "url",
+    [
+        "http://tickets.example.com/mcp",
+        "http://10.0.0.1/mcp",
+        "http://127.0.0.1.example.com/mcp",
+        # One rule for every provider's address (``provider_address``): an IPv4 address written as an IPv6 one is not
+        # this machine, on every release of Python alike.
+        "http://[::ffff:127.0.0.1]:4600/mcp",
+    ],
 )
 def test_http_is_refused_for_a_server_elsewhere_even_locally(url: str) -> None:
     with pytest.raises(ConfigError, match="a url is https"):
