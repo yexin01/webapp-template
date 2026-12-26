@@ -8,13 +8,15 @@ import { useApi } from "@/lib/api/use-api";
 import { ErrorState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
 
-import { download, type Filters } from "./words";
+import { daysOf, download, fileName, type Filters } from "./words";
 
 type Wanted = Schemas["AuditLogExportRequest"];
 
-const day = (moment: number | string) => new Date(moment).toLocaleDateString();
-/** The last day of a range, whose end is left out: that of the instant before it, not of a midnight it ends at. */
-const lastDay = (until: string) => day(Date.parse(until) - 1);
+/** "1 entry from 10/1/2026 to 10/31/2026", in the reader's own days. */
+function covered(answer: Schemas["AuditLogExport"]): string {
+  const [first, last] = daysOf(answer).map((day) => day.toLocaleDateString());
+  return `${answer.entries} ${answer.entries === 1 ? "entry" : "entries"} from ${first} to ${last}`;
+}
 
 /**
  * Exports what the applied filters show, as a file of the reader's computer. A range with more entries than one file
@@ -32,7 +34,7 @@ export function ExportButtons({ orgId, filters }: { orgId: string | null; filter
     const result = await exporting.run(asked);
     if (!result) return;
     if (!result.ok) return setFailure({ error: result.error });
-    download(result.value.filename, result.value.content, result.value.format);
+    download(fileName(result.value), result.value.content, result.value.format);
     setDone({ answer: result.value, asked });
   }
 
@@ -75,8 +77,7 @@ export function ExportButtons({ orgId, filters }: { orgId: string | null; filter
           ? "Exporting…"
           : done &&
             !failure &&
-            `Downloaded ${done.answer.filename}: ${done.answer.entries} ${done.answer.entries === 1 ? "entry" : "entries"}` +
-              ` from ${day(done.answer.since)} to ${lastDay(done.answer.until)}.` +
+            `Downloaded ${fileName(done.answer)}: ${covered(done.answer)}.` +
               (done.answer.more ? " The range holds more: download the next part." : "")}
       </p>
       {failure && <ErrorState error={failure.error} />}
