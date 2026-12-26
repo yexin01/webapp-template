@@ -6,7 +6,7 @@ import csv
 import itertools
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -21,6 +21,7 @@ from app.modules.audit.domain import (
     decode_position,
     encode_position,
     render,
+    shown,
 )
 from tests.cpu_budget import within
 
@@ -37,6 +38,9 @@ from tests.cpu_budget import within
         ("\n@a", "'\n@a"),
         (" =1", "' =1"),
         ("\uff1d1", "'\uff1d1"),
+        ("\uff0b1", "'\uff0b1"),
+        ("\uff0d1", "'\uff0d1"),
+        ("\uff20a", "'\uff20a"),
         ("a;=1", "a;'=1"),
         ("a;  -1;+2", "a;'  -1;'+2"),
         (";=1", ";'=1"),
@@ -148,3 +152,15 @@ def test_an_export_of_very_long_values_takes_work_that_grows_with_their_length_o
         )
 
     assert [content.count("\r\n") for content in within(1.0, work)] == [2, 2]
+
+
+def test_a_value_is_shown_up_to_1000_characters() -> None:
+    cut = shown(entry(1, action="a" * 1001, target_type="b" * 1001, target_id="c" * 1001, request_id="d" * 1001))
+    lengths = [len(value or "") for value in (cut.action, cut.target_type, cut.target_id, cut.request_id)]
+    assert lengths == [1000] * 4
+
+
+def test_an_export_says_its_times_in_utc_whatever_zone_the_database_answers_in() -> None:
+    at = datetime(2026, 6, 1, 2, 30, tzinfo=timezone(timedelta(hours=2)))
+    content, _ = render(AuditExportFormat.JSONL, [entry(1, occurred_at=at)])
+    assert json.loads(content)["occurred_at"] == "2026-06-01T00:30:00+00:00"
