@@ -226,7 +226,7 @@ test("get_feature's overview says what a combination keeps and loses, how to tak
 
 test("a feature whose take list is empty is never said to be copied by pack:take", async (t) => {
   const { tool } = client(t);
-  const empty = catalog.packs.filter((pack) => pack.take && /^```take\n\s*^```$/m.test(read(pack.guide)));
+  const empty = catalog.packs.filter((pack) => pack.guide && /^```take\n\s*^```$/m.test(read(pack.guide)));
   for (const { name } of empty) {
     const part = (await tool("get_feature", { name, part: "take" })).text;
     assert.ok(!part.includes("copies them"), part);

@@ -289,8 +289,8 @@ const readable = (pack, text) =>
 
 /** How the feature gets into another codebase, as the overview says it; `text` is its guide's section on that. */
 function takenBy(pack, text) {
-  if (!pack.take) return "It has no list of files to take into another codebase.";
   if (EMPTY_TAKE.test(text ?? "")) return 'Into another codebase: by hand, as part "take" says (there is no file of it for the copy command).';
+  if (!pack.take) return "It has no list of files to take into another codebase.";
   return `Into another codebase: ${pack.commands.take}${pack.take.needs.length ? ` (with ${pack.take.needs.join(", ")})` : ""}`;
 }
 

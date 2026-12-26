@@ -13,7 +13,7 @@ import path from "node:path";
 import { describePack, envVariables } from "../show-pack.mjs";
 import { linePacks } from "./pack-markers.mjs";
 import { CORE_NAMES, PACKS, dependentsOf, ownedBy, requirements, sourceFiles } from "./packs.mjs";
-import { GUIDES, guidePath, readGuide, takeOf } from "./take.mjs";
+import { GUIDES, guidePath, listsNoFile, readGuide, takeOf } from "./take.mjs";
 
 export const CATALOG_FILE = "catalog.json";
 export const SCHEMA_FILE = "catalog.schema.json";
@@ -257,7 +257,8 @@ function packEntry(root, pack, context) {
   const { packs, needs, variables, tags, api, rows } = context;
   const info = describePack(root, pack.name, packs);
   const keeps = sorted(needs.get(pack.name));
-  const take = takeOf(root, pack.name);
+  const listed = takeOf(root, pack.name);
+  const take = listed === null || listsNoFile(listed) ? null : listed; // the copy command copies files, or nothing
   const pages = sorted(info.copy.map(webPath).filter(Boolean));
   return {
     name: pack.name,
