@@ -163,7 +163,14 @@ class Container:
         """The kernel's own routes of the flags: what a signed-in caller's browser may see (FLAG-05). They are in
         every app, so that a module's interface can ask about a flag whether or not overrides are stored."""
         return Contribution(
-            routers=[build_flags_router(self.kernel.flags, self.kernel.flag_registry, self.identity.auth)]
+            routers=[
+                build_flags_router(
+                    self.kernel.flags,
+                    self.kernel.flag_registry,
+                    self.identity.auth,
+                    self.kernel.request_transaction,
+                )
+            ]
         )
 
     @cached_property

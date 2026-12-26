@@ -6,13 +6,17 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Any
 
+import anyio
+import httpx
 import pytest
 
 from app.bootstrap import build_container
 from app.kernel.flags import Flag
+from app.kernel.infrastructure.db import API_ROLE
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, make_settings
+from tests.waiter_places import waiting_for_a_connection
 
 pytestmark = pytest.mark.db
 
@@ -112,3 +116,58 @@ def test_a_module_asks_about_its_flag_through_the_kernel(monkeypatch: pytest.Mon
     assert h.container.kernel.flags.is_on(ctx, "tests.shown_on") is True
     with pytest.raises(ValueError, match=r"no module declared the flag 'tests\.nobody'"):
         h.container.kernel.flags.is_on(ctx, "tests.nobody")
+
+
+@pytest.mark.parametrize("path", ["/api/v1/flags", f"/api/v1/orgs/{ORG}/flags"])
+def test_many_pages_asking_at_once_wait_their_turn_and_none_is_refused(
+    make_harness: Any, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Every page that asks about a flag reads them once, so many ask at once. They wait for the database without a
+    thread, as every request that only reads it does, and none is answered 503 (ARCH-08, FLAG-05)."""
+    harness: Harness = make_harness({"database_connect_timeout_seconds": 30})  # only ends a broken test
+    harness.directory.set("user_a", [ExternalMembership(ORG, Role.MEMBER)])
+    headers = harness.login("user_a")
+    assert harness.client.get(path, headers=headers).status_code == 200  # the user and membership are stored
+    database = harness.container.kernel.database
+    burst = 2 * database.role_waiters_limits[API_ROLE]
+
+    gates: list[anyio.Semaphore] = []
+    semaphore = anyio.Semaphore
+
+    def recorded(initial_value: int) -> anyio.Semaphore:
+        gates.append(semaphore(initial_value))
+        return gates[-1]
+
+    monkeypatch.setattr(anyio, "Semaphore", recorded)
+    pool = database._pool(API_ROLE)
+    held = [pool.getconn() for _ in range(pool.max_size)]
+    answered: list[int] = []
+
+    async def together() -> None:
+        transport = httpx.ASGITransport(app=harness.client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
+            async def ask() -> None:
+                answered.append((await client.get(path, headers=headers)).status_code)
+
+            with anyio.fail_after(60):  # only ends a broken test
+                async with anyio.create_task_group() as group:
+                    for _ in range(burst):
+                        group.start_soon(ask)
+                    # Each is answered, waits for a connection, or waits for its turn.
+                    while (
+                        len(answered)
+                        + waiting_for_a_connection(database, API_ROLE)
+                        + sum(gate.statistics().tasks_waiting for gate in gates)
+                        < burst
+                    ):
+                        await anyio.sleep(0.01)
+                    while held:
+                        pool.putconn(held.pop())
+
+    try:
+        anyio.run(together)
+    finally:
+        while held:
+            pool.putconn(held.pop())
+    assert answered == [200] * burst
