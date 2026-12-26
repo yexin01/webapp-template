@@ -399,9 +399,11 @@ def deep(depth: int) -> dict[str, Any]:
         ({}, None),
         ({"a": "x" * 7_000}, None),
         ({"a": "x" * domain.MAX_ARGUMENT_BYTES}, "too long"),
+        ({"a": "x" * (domain.MAX_ARGUMENT_BYTES - len('{"a": ""}'))}, None),  # to the byte
         ({"a": "é" * 4_100}, "too long"),  # bytes, not characters
         (deep(domain.MAX_ARGUMENT_DEPTH), None),
         (deep(domain.MAX_ARGUMENT_DEPTH + 1), "nested"),
+        ({"a": [[[[[[[[[[1]]]]]]]]]]}, "nested"),  # lists nest as objects do: eleven deep, the arguments among them
         ({"a": float("nan")}, "number"),
         ({"a": [float("-inf")]}, "number"),
     ],
