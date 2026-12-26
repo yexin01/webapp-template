@@ -422,6 +422,16 @@ def test_the_arguments_are_passed_as_the_model_wrote_them() -> None:
     assert server.called[0][1] == written
 
 
+def test_a_tool_with_many_arguments_is_given_them_all() -> None:
+    """Every name is the other system's, so none of them is an unknown field, of which an input takes only a few."""
+    server = Server()
+    [tool] = connectors_tools.build_tool_source(service(server))(context(), 100)
+    written = {f"filter{number}": "x" for number in range(100)}
+
+    assert tool.run(context(), tool.input.model_validate(written)) == "Ticket 12 is open."
+    assert server.called[0][1] == written
+
+
 @pytest.mark.parametrize(
     "written",
     [{"words": "a\x00b"}, {f"a{number}": 1 for number in range(101)}],
