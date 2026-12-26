@@ -90,7 +90,7 @@ Tests that stay behind, and what to test in their place:
 |---|---|---|
 | `features/site/indexing.test.ts` | It reads this app's pages and its public list | Load every page of yours, merge its metadata over its layouts', and fail for a signed-in page that is not `noindex` |
 | `features/site/seo.test.ts`, `features/site/origin.test.ts` | `seo.ts` and `next.config.ts` of this app | The sitemap holds your public pages only, on your origin |
-| `app/public-pages.test.tsx`, `apps/web/e2e/site.spec.ts` | This app's routes, its accessibility helper and its browser harness | One `h1` a page, named regions and links, no axe finding, desktop and mobile |
+| `features/site/components.test.tsx`, `app/public-pages.test.tsx`, `apps/web/e2e/site.spec.ts` | This app's routes, its accessibility helper and its browser harness | One `h1` a page, named regions and links, no axe finding, desktop and mobile |
 
 ## How it works
 
@@ -127,6 +127,7 @@ The browser tests (`apps/web/e2e/site.spec.ts`, desktop and mobile) read what th
 - Nothing runs per request: the pages and files are static, and cost what static files cost.
 - The sitemap is a list of at most a few pages. It has no `lastmod`: the build knows no true date.
 - A preview deployment serves the addresses of its own `APP_BASE_URL`.
+- A deployment's public pages ask to be indexed whatever its `APP_ENV`: keep a staging copy that anyone can reach behind a password, or have its host add `noindex`.
 
 ## What it does not do
 

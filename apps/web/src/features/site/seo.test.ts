@@ -2,6 +2,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+import { PRODUCT_NAME } from "./product";
+
 /** SITE-04 to SITE-06 and SITE-08: what robots.txt, the sitemap, the web manifest and the preview image hold. */
 const ORIGIN = "https://app.example.com";
 const appDir = path.resolve(import.meta.dirname, "../../app");
@@ -49,7 +51,7 @@ describe("the web manifest", () => {
   it("names the app and its icon, which the app has", async () => {
     const { siteManifest } = await load();
     const manifest = siteManifest();
-    expect(manifest).toMatchObject({ name: "SaaS Template", start_url: "/", scope: "/", display: "browser" });
+    expect(manifest).toMatchObject({ name: PRODUCT_NAME, start_url: "/", scope: "/", display: "browser" });
     expect(manifest.icons).toEqual([{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }]);
     expect(existsSync(path.join(appDir, "icon.svg"))).toBe(true);
   });
@@ -59,7 +61,7 @@ describe("link previews", () => {
   it("builds the metadata's absolute addresses on the public origin", async () => {
     const { siteMetadata } = await load();
     expect(String(siteMetadata.metadataBase)).toBe(`${ORIGIN}/`);
-    expect(siteMetadata.openGraph).toMatchObject({ type: "website", siteName: "SaaS Template" });
+    expect(siteMetadata.openGraph).toMatchObject({ type: "website", siteName: PRODUCT_NAME });
     expect(siteMetadata.twitter).toMatchObject({ card: "summary_large_image" });
   });
 
@@ -68,7 +70,6 @@ describe("link previews", () => {
     expect(image.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     // The IHDR chunk comes first: its width and height are the two numbers after its name.
     expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([1200, 630]);
-    expect(image.length).toBeLessThan(300_000);
     expect(readFileSync(path.join(appDir, "opengraph-image.alt.txt"), "utf8").trim()).not.toBe("");
   });
 

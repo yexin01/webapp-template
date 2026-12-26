@@ -287,9 +287,6 @@ try {
   for (const [target] of rules.map((line) => line.split(" "))) {
     check(existsSync(path.join(dir, target)), `.github/CODEOWNERS has a rule for ${target}, which does not exist`);
   }
-  writeSiteText(dir, "after init"); // pack:site
-  check(checkPlaceholders(dir) === 0, "check-placeholders failed after init");
-
   // 1a. The adopter policy: the template's own records are gone, its rules for agents are neutral, links hold.
   for (const gone of ["proofs", "docs-notes", "tools/factory", ".claude-plugin"]) {
     check(!existsSync(path.join(dir, gone)), `${gone} was not removed`);
@@ -383,6 +380,10 @@ try {
     written.every((rel) => times[rel] >= times["apps/api/app/bootstrap.py"] && times[rel] <= times["package.json"]),
     "init did not write bootstrap.py first and package.json last",
   );
+
+  // Once the run's timestamps are read (1b): writing what only the owner can write changes them.
+  writeSiteText(dir, "after init"); // pack:site
+  check(checkPlaceholders(dir) === 0, "check-placeholders failed after init");
 
   // 2. Re-running is a no-op, with or without the contact options once they are filled in.
   const before = snapshot(dir);
@@ -614,6 +615,7 @@ try {
   dirs.push(unfilled);
   const pkgPath = path.join(unfilled, "package.json");
   writeFileSync(pkgPath, JSON.stringify({ ...JSON.parse(readFileSync(pkgPath, "utf8")), name: SLUG }));
+  writeSiteText(unfilled, "in a renamed copy"); // pack:site
   check(checkPlaceholders(unfilled) === 1, "check-placeholders passed for a renamed copy with placeholders");
 
   // 6b. The code owners placeholder counts on its own: in a renamed copy whose contacts are filled in (5d), a leftover

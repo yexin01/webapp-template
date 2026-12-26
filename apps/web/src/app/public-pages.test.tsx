@@ -1,13 +1,15 @@
 import { render, screen, within } from "@testing-library/react";
 
-import { SiteFooter } from "@/features/site";
 import { accessibilityFindings } from "@/ui/axe.testing";
 
 import HomePage from "./page";
 import PrivacyPage from "./privacy/page";
 import TermsPage from "./terms/page";
 
-/** SITE-01 to SITE-03 and SITE-09: the public pages' words, structure and names. */
+/**
+ * SITE-01, SITE-02 and SITE-09: the structure of the public pages. It holds before the text is written and after: what
+ * is true of the template's words alone is checked by the template's own tests.
+ */
 // How every placeholder of the public site begins (scripts/lib/template.mjs looks for the same text).
 const PLACEHOLDER_MARK = "[Placeholder:";
 
@@ -20,73 +22,34 @@ vi.mock("@/lib/diagnostics-access", () => ({ useDiagnosticsAccess: () => "unknow
 
 const headings = () => screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent);
 
-describe("the home page's sections", () => {
-  it("are three named regions under the page's one h1", () => {
-    render(<HomePage />);
-    expect(headings()).toHaveLength(1);
-    for (const name of ["What you get", "How it works", "Common questions"]) {
-      expect(screen.getByRole("region", { name })).toBeInTheDocument();
-    }
-  });
-
-  it("say only placeholder words: an app made from this one advertises nothing", () => {
-    render(<HomePage />);
-    for (const region of screen.getAllByRole("region")) {
-      const written = [...region.querySelectorAll("h3, p, li:not(:has(h3)), dt, dd")].map(
-        (e) => e.textContent,
-      );
-      expect(written.length).toBeGreaterThan(1);
-      expect(written.filter((text) => !text.startsWith(PLACEHOLDER_MARK))).toEqual([]);
-    }
-  });
-
-  it("pass axe", async () => {
+describe("the home page", () => {
+  it("has its sections under one h1, and passes axe", async () => {
     const { container } = render(<HomePage />);
+    expect(headings()).toHaveLength(1);
+    // The hero has no name of its own; every region is a section of the public site.
+    expect(screen.getAllByRole("region").length).toBeGreaterThan(0);
     expect(await accessibilityFindings(container)).toEqual([]);
   });
 });
 
 describe.each([
-  ["Terms of service", TermsPage],
-  ["Privacy policy", PrivacyPage],
-])("the page %s", (title, Page) => {
-  it("has one h1 and says that it is a placeholder and no legal advice", () => {
-    render(<Page />);
-    expect(headings()).toEqual([title]);
-    expect(screen.getByRole("article")).toHaveTextContent(
-      "This page is a placeholder. It is not legal advice",
-    );
-  });
-
-  it("holds placeholders only, under headings", () => {
+  ["/terms", TermsPage],
+  ["/privacy", PrivacyPage],
+])("the page %s", (_path, Page) => {
+  it("has one h1, and says that it is a placeholder exactly while some of its text is one", () => {
     const { container } = render(<Page />);
+    expect(headings()).toHaveLength(1);
     const sections = [...container.querySelectorAll("section")];
-    expect(sections.length).toBeGreaterThan(4);
+    expect(sections.length).toBeGreaterThan(0);
     for (const section of sections) {
       expect(within(section).getByRole("heading", { level: 2 })).toBeInTheDocument();
-      const paragraphs = [...section.querySelectorAll("p")].map((p) => p.textContent);
-      expect(paragraphs.filter((text) => !text.startsWith(PLACEHOLDER_MARK))).toEqual([]);
     }
+    const unwritten = sections.some((section) => section.textContent?.includes(PLACEHOLDER_MARK));
+    expect(screen.queryByText("This page is a placeholder.") !== null).toBe(unwritten);
   });
 
   it("passes axe", async () => {
     const { container } = render(<Page />);
-    expect(await accessibilityFindings(container)).toEqual([]);
-  });
-});
-
-describe("the footer", () => {
-  it("links the legal pages from a named navigation in the page's contentinfo", async () => {
-    const { container } = render(<SiteFooter />);
-    const nav = within(screen.getByRole("contentinfo")).getByRole("navigation", { name: "Legal" });
-    expect(
-      within(nav)
-        .getAllByRole("link")
-        .map((link) => [link.textContent, link.getAttribute("href")]),
-    ).toEqual([
-      ["Terms of service", "/terms"],
-      ["Privacy policy", "/privacy"],
-    ]);
     expect(await accessibilityFindings(container)).toEqual([]);
   });
 });

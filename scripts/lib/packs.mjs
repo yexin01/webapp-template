@@ -557,7 +557,7 @@ export const PACKS = [
       "scripts/tests/compose.test.mjs",
       "scripts/test-recipe.mjs",
       "scripts/tests/recipe.test.mjs",
-      "scripts/tests/site-removal.test.mjs",
+      "scripts/tests/site-template.test.mjs",
       // What a feature guide says to copy, and the code it shows, are checked where the guides are written, not in an app.
       "apps/api/tests/feature_guides.py",
       "apps/api/tests/unit/test_feature_guides.py",

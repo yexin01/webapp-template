@@ -27,7 +27,7 @@ if (packageName === ORIGINAL_SLUG) {
 } else if (remaining.length) {
   console.error("Adopter placeholders remain (community contacts, code owners). Run init-template with these options, or edit:");
   for (const { file, token, option } of remaining) console.error(`- ${file}: ${token} (--${option})`);
-  process.exit(1);
+  process.exitCode = 1;
 } else {
   console.log("No adopter placeholder remains: the community contacts and code owners are filled in.");
 }
