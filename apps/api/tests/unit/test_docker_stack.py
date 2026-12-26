@@ -223,6 +223,21 @@ def test_the_build_context_lets_in_only_what_is_listed(name: str) -> None:
     assert lines.index("**/.env*") > last_let_in, "a later line could let an environment file back in"
 
 
+# What .gitignore keeps out of the repository as a secret.
+SECRET_FILES = (".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.crt", "*.jks", "*.keystore", ".secrets", "secrets")
+
+
+@pytest.mark.parametrize("name", DOCKERFILES)
+def test_a_build_context_leaves_out_what_git_keeps_out_as_a_secret(name: str) -> None:
+    """A build takes the folder, not the repository: a key or a keystore that git never sees would be in the image."""
+    kept_out = {line.rstrip("/") for line in (REPO_ROOT / ".gitignore").read_text().splitlines()}
+    lines = (DOCKERFILES[name].parent / "Dockerfile.dockerignore").read_text().splitlines()
+    last_let_in = max(index for index, line in enumerate(lines) if line.startswith("!"))
+    for pattern in SECRET_FILES:
+        assert pattern in kept_out, f"{pattern} is no longer a secret of .gitignore"
+        assert f"**/{pattern}" in lines[last_let_in:], f"{pattern} is let into the build"
+
+
 # -- Versions that must not drift ------------------------------------------------------------------------------------
 
 

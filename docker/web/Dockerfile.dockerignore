@@ -16,4 +16,10 @@ apps/web/blob-report
 **/*.pem
 **/*.key
 **/*.crt
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+**/.secrets
+**/secrets
 **/.DS_Store
