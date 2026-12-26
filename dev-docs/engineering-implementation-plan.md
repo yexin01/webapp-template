@@ -1220,7 +1220,13 @@ The assistant is the agent inside the application. Agents outside it reach the A
 
 ### 10.12 Feature flags (the `flags` pack, DEC-018)
 
-*(Requirements FLAG-01 onward: the `flags` lane.)*
+- **FLAG-01** A module declares its flags in code (`Contribution.flags`): a key `<module>.<name>`, a description, a default, and whether a browser may see its value. Code asks the kernel's `Flags` port; without the pack, each flag answers its default. A key declared twice stops startup, asking about an undeclared key is refused, and a test fails on a key written in the code that no module declares.
+- **FLAG-02** The pack stores at most one rule per flag: on or off for everyone, a percentage, and users and organizations named by internal ID (at most 1,000 of each). The first part that says anything decides: everyone, then a target (a user in every context, an organization in its own), then the percentage, then the flag's default. Nothing is looked up about a target, so an answer says nothing about which exist; a deleted user is taken out of every rule.
+- **FLAG-03** A percentage is a stable function: the first eight bytes of the SHA-256 of the flag's key and of the organization (in an organization's context) or the user (in the personal one), modulo 100. Growing it never takes the flag from anyone who had it, and two flags at the same percentage do not select the same ones.
+- **FLAG-04** Operators alone see and change rules, under the diagnostics operator policy (ADM-02, DEC-014): `404` to everyone else, before anything the request sends is validated. A change replaces the whole rule and names the revision it replaces (`409` when that rule has changed). It counts against the write limit, and every change, and every refused change within the limit, is audited.
+- **FLAG-05** `GET /api/v1/flags` and `GET /api/v1/orgs/{org_id}/flags` answer the caller's values of the flags a browser may see, and nothing about anyone else or about another flag. `useFlag(key)` reads them once per page and tenant. A flag shows or hides; what a user may do is still authorized by the API (FE-05).
+- **FLAG-06** No value is cached between requests: an evaluation is one read by primary key. A read that fails answers each default, logs `flag_read_failed` with the error's type alone, and leaves the request's transaction as it was.
+- **FLAG-07** The pack declares a flag of its own, `flags.preview`, and its page shows the reader their value of it.
 
 ### 10.13 The operators' console (the `backoffice` pack, DEC-018)
 
@@ -1397,7 +1403,7 @@ A successful scan is evidence only of the checks it performed. It is never a gua
 | T-35 | *(the `keys` lane)* | | | |
 | T-36 | *(the `keys` lane)* | | | |
 | T-37 | *(the `audit` lane)* | | | |
-| T-38 | *(the `flags` lane)* | | | |
+| T-38 | A feature flag is read or changed by someone who is no operator, names a hidden feature to a customer, tells one tenant about another, or an operator's change silently undoes another's (a feature turned off during an incident comes back) | 1, 2 | FLAG-04 (the operator policy before input, audit, revision precondition), FLAG-05 (browser-visible values only), FLAG-02 (nothing looked up about a target), DB-06 (no request role has a privilege on the table). Residual: an operator is one factor (DEC-014); a flag is no access control, so code that treats one as such is not protected by it | `test_flags_api.py`, `test_flag_values.py`, `test_flag_rules.py`, `flags-panel.test.tsx` (local, mocked sign-in) |
 | T-39 | *(the `backoffice` lane)* | | | |
 | T-40 | *(the `site` lane)* | | | |
 | T-41 | *(the `connectors` lane)* | | | |
@@ -1905,7 +1911,12 @@ The requirements are in §10.10 to §10.16 and REPO-15 to REPO-20, and the recor
 
 | Requirements | Summary | Verification | Gate | Blocked by | Status |
 |---|---|---|---|---|---|
-| *(the `flags` lane)* | | | | | |
+| FLAG-01 | Flags declared in code, the kernel's port, and every default in an app without the pack | `tests/unit/test_flag_port.py`; `tests/integration/test_flag_values.py` (a module asks through the kernel; a key declared twice stops startup); `tests/architecture/test_flag_keys.py` (every key written in the code is declared, and one a page asks for is browser-visible). Guide: [features/flags.md](../docs/features/flags.md) | B, C | — | PASS (`local`) |
+| FLAG-02, FLAG-03 | One rule per flag, who decides first, and a percentage that keeps the same subjects | `tests/unit/test_flag_rules.py` (precedence; monotonic, independent and pinned buckets; bounds); `tests/integration/test_flags_api.py` (targets and percentages in both contexts; targets that do not exist; a deleted user) | B, C | — | PASS (`local`) |
+| FLAG-04 | Operators only, before input; every change and refusal audited; the write limit; a change names what it replaces | `tests/integration/test_flags_api.py`; `test_contract_conformance.py`; `features/flags/flags-panel.test.tsx`, `ui/site-header.test.tsx` and `a11y-states.test.tsx` (the page) | B, C, D | DEC-018 (ADM-02: adopted by delegation) | PASS (`local`, mocked sign-in) |
+| FLAG-05 | A caller's values of the browser-visible flags, and `useFlag` | `tests/integration/test_flag_values.py`; `lib/flags.test.tsx`; `lib/api/client.test.ts` | B, C | — | PASS (`local`) |
+| FLAG-06 | No cache; a failed read answers the default, logged, and harms no transaction | `tests/integration/test_flags_api.py` | B, C | — | PASS (`local`) |
+| FLAG-07 | The pack's own flag, seen on its page | `tests/unit/test_flag_rules.py`; `features/flags/flags-panel.test.tsx` | B | — | PASS (`local`) |
 
 #### The operators' console
 

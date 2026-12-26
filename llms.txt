@@ -22,6 +22,7 @@ If you were asked to build a feature with this repository as the reference, read
 - [Files](docs/features/files.md): uploads straight to an S3-compatible store, and each file's text read in the background <!-- pack:files -->
 - [Notifications](docs/features/notifications.md): a bell, a list and each user's switches, inside the app <!-- pack:notifications -->
 - [Outgoing webhooks](docs/features/outgoing-webhooks.md): your app's events sent to your customers' servers, signed and retried <!-- pack:outgoing-webhooks -->
+- [Feature flags](docs/features/flags.md): flags declared in code, turned on for everyone, a percentage or chosen users by your operators <!-- pack:flags -->
 - [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->
 - [Stripe](docs/integrations.md#stripe): Free and Pro subscriptions, a customer portal and a paywall <!-- pack:stripe -->
 - [Resend](docs/integrations.md#resend): transactional email <!-- pack:resend -->

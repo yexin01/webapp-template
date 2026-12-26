@@ -346,6 +346,7 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
   adding a knowledge document, trying it again and deleting it, <!-- pack:rag -->
   creating and deleting a conversation with the assistant (a message has a limit of its own), <!-- pack:assistant -->
   marking notifications as read and changing their preferences, <!-- pack:notifications -->
+  changing and deleting a feature flag's rule (operators only, counted after the operator policy), <!-- pack:flags -->
   adding, changing and deleting a webhook endpoint, showing or rotating its secret, and a test or a redelivery (which have a second limit of their own), <!-- pack:outgoing-webhooks -->
   and whatever a route you add with the same dependency does.
 - **Whose counter.** A write is counted for the signed-in user (by Clerk user ID), whatever its outcome. A new account has an allowance of its own, so the per-IP rule, not this limit, is what holds back a crowd of accounts.
@@ -399,6 +400,7 @@ The `/integrations` page and `/api/v1/diagnostics/*` expose configuration facts 
 
 - **Access.** Only Clerk user IDs listed in `DIAGNOSTICS_OPERATOR_IDS` may use them. The one exception is `APP_ENV=local` with no operators listed. A session someone else started as the user (an `act` claim) is never an operator.
 - **Production.** They are disabled unless `DIAGNOSTICS_ENABLED=true`.
+- **Feature flags.** The same operators set flags' rules on `/flags` ([features/flags.md](features/flags.md)), under the same policy: with diagnostics off, no rule can be changed, and the stored rules still apply. <!-- pack:flags -->
 - **When disabled or not permitted**, every diagnostics route returns `404`, except `GET /api/v1/diagnostics/access`, which answers any signed-in caller with `{"available": false}` and writes no audit entry.
 - **Audit.** Each run from the Integrations page is audited as `diagnostics:run` once it is over, in a short transaction of its own. A run whose limits cannot be counted (the rate limiter's storage failed, before any call) writes none: the limits come before the audited part. `diagnostics:run` keeps its own `denied` entries for non-operators, up to the per-user limit.
   An operator's run of `POST /api/v1/llm/check` is audited the same way, as `llm:check` (target `integration`/`llm`, outcome `succeeded` or `failed`, the request ID). A refusal writes no `llm:check` entry: the `404` a non-operator gets, a `429` from a limit, or a refusal by the permission. Nor does a check whose limits cannot be counted, nor a check while `LLM_MODE=disabled`: it calls nothing and uses no limit. <!-- pack:llm -->
@@ -526,6 +528,9 @@ Loggers: `app.access` and `app.errors` are the request middleware's; every other
 | `firecrawl_request_failed` | WARNING | `modules.scrape.adapters.firecrawl` | `http_status` (Firecrawl answered), or `error_type` (no answer) | A Firecrawl request refused or failed. Never the key or the address. | <!-- pack:scrape -->
 | `mcp_request` | INFO | `modules.mcp.routes` | `mcp_method`, `mcp_tool`, `mcp_outcome`, `mcp_error_code`, `mcp_tool_error`, `mcp_protocol_version`, `mcp_client_id`, `mcp_status` | After every MCP request (only while `MCP_ENABLED=true`): known names and codes only, never arguments or results. | <!-- pack:mcp -->
 | `mcp_admission_timeout` | WARNING | `modules.mcp.routes` | `limit` | No MCP place came free in time; the request gets `503`. | <!-- pack:mcp -->
+| `flag_read_failed` | WARNING | `modules.flags.service` | `error_type`, `flags` (the keys asked) | The stored rules could not be read; each flag answered its default. Never the database's message. | <!-- pack:flags -->
+| `flag_override_changed` | INFO | `modules.flags.service` | `flag`, `everyone`, `percentage`, `users`, `organizations` (how many) | An operator set a flag's rule, or emptied it. | <!-- pack:flags -->
+| `flag_override_cleared` | INFO | `modules.flags.service` | `flag` | An operator deleted a flag's rule. | <!-- pack:flags -->
 
 ## Incident response
 

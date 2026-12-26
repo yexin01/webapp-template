@@ -45,7 +45,19 @@ Rules for reading this record:
 
 ## G4 — Feature flags
 
-*(The `flags` lane fills this section.)*
+The `flags` pack and a port in the kernel (FLAG-01 to FLAG-07). It amends nothing: sessions, tenancy and authorization are as before, and a flag grants nothing.
+
+1. **Flags are declared in code and overridden at run time** (`Contribution.flags`). An operator cannot make one up: a flag no code reads would be a switch that does nothing, and a key that code reads is checked at startup and by a test.
+2. **The port, the default answers, the two values routes and `useFlag` are core; the store, the rules, the operators' routes and the page are the pack.** So a module asks on the server and in its pages without knowing whether the pack is there. Cost: every app carries two more operations and a hook, which asks nothing until a component calls it. The alternative, everything in the pack, would give a module's page a pack marker or a hook of its own.
+3. **One rule per flag, in one row** (everyone, a percentage, users, organizations), so that one read by primary key answers any number of flags. Cost: at most 1,000 targets of each, and a change replaces the whole rule.
+4. **Who decides first:** on or off for everyone, then a target, then the percentage, then the default. "Off for everyone" is the switch for an incident: it keeps the rest of the rule.
+5. **A percentage is of the organization in an organization's context and of the user in the personal one**: the first eight bytes of SHA-256 of `<key>:<id>`, modulo 100. A test pins the values, because another function would deal every percentage anew.
+6. **An evaluation reads as `app_worker`, on a connection of its own**, and the request role has no privilege on the table. A read that fails then leaves no request transaction aborted, and `is_on` works inside a use case's block. Cost: a second connection while a block is open.
+7. **Operators are the diagnostics operators** (DEC-014, unchanged), checked before anything sent is validated. No new setting: `DIAGNOSTICS_ENABLED=false` turns the capability off, and rules already stored still apply. Refusals are audited, at most a user's write limit a minute; operators' writes count against that limit.
+8. **A change names the revision it replaces**, and is answered `409` when the rule has changed since: without it, a form loaded before an incident would silently turn a feature back on. Cost: an API client reads before it writes.
+9. **Targets are internal IDs that reference nothing**: nothing is looked up, so an answer says nothing about who exists. A deleted user is taken out of every rule; an organization's ID stays.
+
+For the owner: confirm that operators may manage flags (DEC-018, question 2), under the one factor that DEC-014 leaves open.
 
 ## G5 — The operators' console
 

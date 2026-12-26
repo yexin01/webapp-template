@@ -123,6 +123,16 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The bell and the page were checked with component tests and a rendering of their states in a browser, not signed in against Clerk (NOT RUN).
 
 <!-- pack:notifications:end -->
+<!-- pack:flags:start -->
+**Feature flags**
+
+- A rule names users and organizations by the application's internal IDs. A user finds theirs in `GET /api/v1/me`; an organization's is found only in the database (`app.organizations.id`).
+- A job or an outbox handler cannot ask about a flag: an evaluation takes the context of a request.
+- A page already open sees a change at its next load; the server follows at once.
+- There is no cache: each request that asks reads the store once, on a connection of the worker pool, also while it holds a connection of its own.
+- The page was checked with component tests and axe, not signed in against Clerk (NOT RUN).
+
+<!-- pack:flags:end -->
 <!-- pack:mcp:start -->
 **Agent access (MCP)**
 
