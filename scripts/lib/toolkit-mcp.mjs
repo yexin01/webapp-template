@@ -198,7 +198,8 @@ function searchFeatures(root, { query = "" }) {
   return [
     found.length ? `${found.length} of ${catalog.packs.length} optional features match, the closest first:` : "No optional feature matches. All of them:",
     ...(found.length ? found.map((each) => each.pack) : catalog.packs).map(oneLine),
-    ...(inCore.length ? ["", "Already in every app:", ...inCore.map((feature) => `- ${feature.feature}`)] : []),
+    // Words that match nothing of the core may still ask for what it does: "authentication" is not something to build.
+    ...(inCore.length ? ["", "Already in every app:", ...inCore.map((feature) => `- ${feature.feature}`)] : ["", core]),
     ...(combined.length ? ["", `Recipes that combine features (resource ${URI}recipes):`, ...combined.map((recipe) => `- ${recipe.title}`)] : []),
     "",
     footer,
@@ -266,15 +267,32 @@ function overview(root, catalog, pack) {
     `Keeping it keeps: ${pack.keeps.join(", ") || "nothing more"}. Leaving it out loses: ${pack.requiredBy.join(", ") || "nothing more"}.`,
     `Keys to bring: ${pack.keys || "none"}. ${pack.settings.length} settings (part "settings"). Pages and API paths: ${pack.pages.length} and ${pack.api.length} (part "api").`,
     `New app with it: ${pack.commands.newApp}`,
-    pack.take ? `Into another codebase: ${pack.commands.take}${pack.take.needs.length ? ` (with ${pack.take.needs.join(", ")})` : ""}` : "It has no list of files to take into another codebase.",
+    takenBy(pack, file ? sections.find(([name]) => name === "take")?.[1].text : ""),
     file
       ? `Guide ${pack.guide}, by part: ${sections.map(([name, section]) => `${name} (${pagesOf(readable(pack, section.text)).length})`).join(", ")}. The number is its pages.`
       : `It has no guide of its own: ${pack.features.flatMap((feature) => feature.docs).join(", ") || "see docs/features/README.md"}, and \`${pack.commands.show}\` lists its files.`,
   ].join("\n");
 }
 
+/** A take block with nothing in it: the files of the feature are outside apps/, and the copy command finds none. */
+const EMPTY_TAKE = /^```take\n\s*^```$/m;
+
 /** A section as get_feature gives it: the list of files of "Take it elsewhere" is for a command to copy, not to read. */
-const readable = (pack, text) => text.replace(/^```take\n[\s\S]*?^```$/m, `(The list of files is left out: \`pnpm pack:take ${pack.name} --to <folder>\` copies them.)`);
+const readable = (pack, text) =>
+  text.replace(
+    /^```take\n[\s\S]*?^```$/m,
+    (block) =>
+      EMPTY_TAKE.test(block)
+        ? `(The list of files is left out: it is empty, as no file of ${pack.name} is under apps/. \`pnpm --silent pack:show ${pack.name} --summary\`, in a clone, lists what it has.)`
+        : `(The list of files is left out: \`pnpm pack:take ${pack.name} --to <folder>\` copies them.)`,
+  );
+
+/** How the feature gets into another codebase, as the overview says it; `text` is its guide's section on that. */
+function takenBy(pack, text) {
+  if (EMPTY_TAKE.test(text ?? "")) return 'Into another codebase: by hand, as part "take" says (there is no file of it for the copy command).';
+  if (!pack.take) return "It has no list of files to take into another codebase.";
+  return `Into another codebase: ${pack.commands.take}${pack.take.needs.length ? ` (with ${pack.take.needs.join(", ")})` : ""}`;
+}
 
 function getFeature(root, { name, part = "overview", page = 1 }) {
   const catalog = catalogOf(root);
@@ -406,9 +424,9 @@ function newApp(catalog, packs) {
     "1. Ask me for the product's name and the other values in angle brackets, then, in a fresh clone or an unpacked archive of the toolkit:",
     `   ${create.replace("<names>", names.join(","))}`,
     `2. Then, in order: ${then.map((command) => `\`${command}\``).join(", ")}.`,
-    `3. Ask me for the keys of the providers and accounts to use; they go in .env and never in a chat or a commit. The secrets and public keys among them: ${[...new Set(settings)].join(", ")}. Until then each integration's mock works where it has one.`,
+    `3. The keys of the providers and accounts to use are mine to bring: name the ones this app needs and where each comes from (docs/setup.md), and I put them in .env myself; do not ask me to paste one here, and never commit one. The secrets and public keys among them: ${[...new Set(settings)].join(", ")}. Until then each integration's mock works where it has one.`,
     `4. Before you change a feature, read it with get_feature (name, then part "use" and part "edge-cases").`,
-    "5. Run `pnpm verify` and tell me its table.",
+    "5. Run `pnpm verify` and tell me its table. It needs a git repository: in an unpacked archive, run `git init && git add -A` first.",
   ].join("\n");
 }
 
