@@ -246,6 +246,16 @@ test("search_features puts the feature a person means first, in the words they w
   assert.deepEqual(missed, []);
 });
 
+test("search_features counts a feature asked for by its own name among the matches, however long the request", async (t) => {
+  const { tool } = client(t);
+  const query = "research portal: upload scanned PDFs, search them and scholarly papers with answers that cite, assistant, first steps, landing page, self host";
+  const { text } = await tool("search_features", { query });
+  const matched = [...text.split("Also mention")[0].matchAll(/^- ([a-z0-9-]+)/gm)].map((found) => found[1]);
+  for (const wanted of ["ocr", "scholar", "rag", "assistant", "first-steps", "site", "docker"]) assert.ok(matched.includes(wanted), `${wanted} is not matched:\n${text}`);
+  // A word that is only an alias ("search", of web search) asks for nothing by name.
+  assert.ok(!matched.includes("websearch"), text);
+});
+
 test("search_features says what only mentions the words apart, and does not list the whole catalogue for a word of the core", async (t) => {
   const { tool } = client(t);
   const lines = (text) => [...text.matchAll(/^- ([a-z0-9-]+)/gm)].map((found) => found[1]);
