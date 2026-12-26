@@ -4,12 +4,14 @@ on.
 A route takes a key only when it says so (``requires(PERMISSION, accepts_api_key=True)``, ``app.kernel.http.auth``).
 While keys are on, the sign-in asks the kernel's ``ApiKeysOutlet``, which the pack connects to, whether a bearer token
 is offered as a key; while they are off there is no outlet. A request that a key signs in is a ``KeyIdentity``: it
-holds the context the key was made in, restricted to what the key may read, and it runs in read-only transactions
-(``app.kernel.http.api_keys``).
+holds the context the key was made in, restricted to what the key may read, and it takes its turn and runs in
+read-only transactions (``app.kernel.http.api_keys``).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
@@ -54,9 +56,13 @@ class ApiKeys(Protocol):
 
 
 class ApiKeysOutlet:
-    """What the sign-in asks. No token is a key while nothing is connected to it."""
+    """What the sign-in asks. No token is a key while nothing is connected to it.
 
-    def __init__(self) -> None:
+    ``turn`` is what a request with a key holds while it is signed in: only so many at once
+    (``app.kernel.http.api_keys.key_turns``)."""
+
+    def __init__(self, turn: Callable[[], AbstractAsyncContextManager[None]]) -> None:
+        self.turn = turn
         self._keys: ApiKeys | None = None
 
     def connect(self, keys: ApiKeys) -> None:

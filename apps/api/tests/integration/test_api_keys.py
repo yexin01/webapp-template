@@ -13,6 +13,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 
+import anyio
+import httpx
 import psycopg
 import pytest
 from fastapi import APIRouter, Depends
@@ -20,6 +22,7 @@ from fastapi import APIRouter, Depends
 from app.bootstrap import API_KEY_PREFIX
 from app.kernel.authorization import ADMIN_ONLY, Permission, authorize
 from app.kernel.http.auth import requires
+from app.kernel.infrastructure.db import WORKER_ROLE
 from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.ports import AuditEntry
 from app.kernel.tenancy import Role, TenantContext
@@ -32,6 +35,7 @@ from app.modules.projects.adapters import PgProjectRepository
 from app.modules.projects.domain import PROJECT_READ
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_platform import SVIX_SECRET, _api_routes, _requires_auth, clerk_send
+from tests.waiter_places import waiting_for_a_connection
 from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
@@ -756,3 +760,73 @@ def test_two_creations_at_once_never_make_an_eleventh_key(harness: Harness) -> N
         thread.join(timeout=30)
     assert sorted(statuses) == [201, 409]
     assert superuser_query(harness.database_url, "SELECT count(*) FROM app.api_keys") == [(10,)]
+
+
+@pytest.mark.parametrize("made_up", [True, False], ids=["made-up keys", "one key of a user"])
+def test_a_burst_of_keys_leaves_the_worker_places_to_signed_in_users(
+    make_harness: Make, monkeypatch: pytest.MonkeyPatch, made_up: bool
+) -> None:
+    """A key is looked up before anyone is known, so anyone can ask about as many as they like, made-up ones too
+    (T-39). More of them at once than there are places to wait for a worker connection must neither be refused for it
+    nor take those places from a signed-in user, whose write is counted on such a connection (ARCH-08)."""
+    harness = make_harness(
+        {**ON, "api_keys_requests_per_key_per_minute": 6000, "database_connect_timeout_seconds": 30}
+    )  # the long wait only ends a broken test
+    alice, _ = world(harness)
+    database = harness.container.kernel.database
+    burst = 3 * database.role_waiters_limits[WORKER_ROLE]
+    key = make_key(harness, alice)["key"]
+    # What Clerk says of the owner is read once and kept for the burst: a first use is a read of the provider, which
+    # has slots of its own (KEY-05).
+    assert get(harness, PROJECTS, key).status_code == 200
+    tokens = [keys_domain.new_key(API_KEY_PREFIX) if made_up else key for _ in range(burst)]
+
+    gates: list[anyio.Semaphore] = []
+    semaphore = anyio.Semaphore
+
+    def recorded(initial_value: int) -> anyio.Semaphore:
+        gates.append(semaphore(initial_value))
+        return gates[-1]
+
+    monkeypatch.setattr(anyio, "Semaphore", recorded)
+    pool = database._pool(WORKER_ROLE)
+    held = [pool.getconn() for _ in range(pool.max_size)]
+    read: list[int] = []
+    wrote: list[int] = []
+
+    async def together() -> None:
+        transport = httpx.ASGITransport(app=harness.client.app)  # type: ignore[arg-type]
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
+            async def ask_with_a_key(token: str) -> None:
+                read.append((await client.get(PROJECTS, headers=bearer(token))).status_code)
+
+            async def write() -> None:
+                response = await client.post(PROJECTS, json={"name": "mine"}, headers=alice)
+                wrote.append(response.status_code)
+
+            with anyio.fail_after(60):  # only ends a broken test
+                async with anyio.create_task_group() as group:
+                    for token in tokens:
+                        group.start_soon(ask_with_a_key, token)
+                    # Each request of the burst is answered, waits for a connection, or waits for its turn.
+                    while len(read) + waiting_for_a_connection(database) + _queued(gates) < burst:
+                        await anyio.sleep(0.01)
+                    before = waiting_for_a_connection(database)
+                    group.start_soon(write)
+                    while not wrote and waiting_for_a_connection(database) <= before:
+                        await anyio.sleep(0.01)
+                    while held:
+                        pool.putconn(held.pop())
+
+    try:
+        anyio.run(together)
+    finally:
+        while held:
+            pool.putconn(held.pop())
+    assert wrote == [201], "a signed-in user's write was refused for the keys asked about at the same time"
+    assert read == [401 if made_up else 200] * burst
+
+
+def _queued(gates: list[anyio.Semaphore]) -> int:
+    return sum(gate.statistics().tasks_waiting for gate in gates)
