@@ -368,6 +368,121 @@ describe("api client", () => {
   });
   // pack:outgoing-webhooks:end
 
+  // pack:app-search:start
+  it.each([
+    ["the caller's own", null, "/api/v1/search"],
+    ["an organization's", "org_1", "/api/v1/orgs/org_1/search"],
+  ])(
+    "sends a search over %s rows as a POST, with the words in its body only",
+    async (_whose, orgId, address) => {
+      const fetchMock = mockFetch(200, { groups: [] });
+      const client = createApiClient(async () => "t");
+      await expect(client.appSearch(orgId, { query: "road map", limit: 5 })).resolves.toEqual({ groups: [] });
+      // FIND-03: what a person looks for is in no address, so it reaches no access log.
+      expect(requestedUrls).toEqual([address]);
+      const request = sentRequest(fetchMock);
+      expect(request.method).toBe("POST");
+      expect(await request.text()).toBe(JSON.stringify({ query: "road map", limit: 5 }));
+    },
+  );
+  // pack:app-search:end
+
+  // pack:feature-flags:start
+  it.each([
+    ["the caller's own", null, "/api/v1/feature-flags"],
+    ["an organization's", "org_1", "/api/v1/orgs/org_1/feature-flags"],
+  ])("reads %s feature flags", async (_whose, orgId, address) => {
+    const fetchMock = mockFetch(200, { flags: { "projects.new_board": true } });
+    const client = createApiClient(async () => "t");
+    await expect(client.featureFlags(orgId)).resolves.toEqual({ flags: { "projects.new_board": true } });
+    expect(requestedUrls).toEqual([address]);
+    expect(sentRequest(fetchMock).method).toBe("GET");
+  });
+  // pack:feature-flags:end
+  // pack:first-steps:start
+  it.each([
+    ["the caller's own", null, "/api/v1/first-steps"],
+    ["an organization's", "org_1", "/api/v1/orgs/org_1/first-steps"],
+  ])("reads %s first steps and puts their list away", async (_whose, orgId, address) => {
+    const fetchMock = mockFetch(200, { steps: [], complete: false, dismissed: false });
+    const client = createApiClient(async () => "t");
+    await client.firstSteps(orgId);
+    await client.setFirstStepsDismissed(orgId, true);
+    expect(requestedUrls).toEqual([address, `${address}/dismissal`]);
+    const change = sentRequest(fetchMock, 1);
+    expect(change.method).toBe("PUT");
+    expect(await change.text()).toBe(JSON.stringify({ dismissed: true }));
+  });
+  // pack:first-steps:end
+  // pack:import-export:start
+  it.each([
+    ["the caller's own", null, "/api/v1"],
+    ["an organization's", "org_1", "/api/v1/orgs/org_1"],
+  ])("sends %s import with its file as text, and the import with its key", async (_whose, orgId, base) => {
+    const fetchMock = mockFetch(200, { created: 1 });
+    const client = createApiClient(async () => "t");
+
+    await client.rowFormats(orgId);
+    await client.checkImport(orgId, "projects", "name\r\nApollo\r\n");
+    await client.importRows(orgId, "projects", "name\r\nApollo\r\n", "key-12345678");
+
+    expect(requestedUrls).toEqual([
+      `${base}/row-formats`,
+      `${base}/imports/projects/check`,
+      `${base}/imports/projects`,
+    ]);
+    const sent = requestedUrls.map((_url, index) => sentRequest(fetchMock, index));
+    expect(sent.map((request) => request.method).join(" ")).toBe("GET POST POST");
+    expect(await sent[1]!.text()).toBe(JSON.stringify({ text: "name\r\nApollo\r\n" }));
+    expect(sent[1]!.headers.get("Idempotency-Key")).toBeNull();
+    expect(sent[2]!.headers.get("Idempotency-Key")).toBe("key-12345678");
+    expect(await sent[2]!.text()).toBe(JSON.stringify({ text: "name\r\nApollo\r\n" }));
+  });
+
+  it("reads an export as a file, with its name and the next file's cursor", async () => {
+    const fetchMock = vi.fn<(request: Request) => Promise<Response>>().mockImplementation(
+      async () =>
+        new Response("\uFEFFname\r\n", {
+          status: 200,
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": 'attachment; filename="projects-2026-06-01.csv"',
+            link: '</api/v1/orgs/org_1/exports/projects?cursor=c2>; rel="next"',
+          },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const file = await createApiClient(async () => "t").exportRows("org_1", "projects", "c1");
+
+    expect(requestedUrls).toEqual(["/api/v1/orgs/org_1/exports/projects?cursor=c1"]);
+    expect(sentRequest(fetchMock).headers.get("accept")).toBe("text/csv");
+    expect(file.name).toBe("projects-2026-06-01.csv");
+    expect(file.nextCursor).toBe("c2");
+    // Saved as it came: its bytes, the byte order mark of UTF-8 first.
+    expect([...new Uint8Array(await file.content.arrayBuffer())]).toEqual([
+      0xef, 0xbb, 0xbf, 0x6e, 0x61, 0x6d, 0x65, 0x0d, 0x0a,
+    ]);
+  });
+
+  it("takes an export's refusal as the API's error, and a page that is no CSV as no file", async () => {
+    mockFetch(429, { status: 429, code: "RATE_LIMITED", detail: "Too many requests." });
+    await expect(createApiClient(async () => "t").exportRows(null, "projects", null)).rejects.toMatchObject({
+      status: 429,
+      code: "RATE_LIMITED",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response("<p>proxy</p>", { status: 200, headers: { "content-type": "text/html" } }),
+      ),
+    );
+    await expect(createApiClient(async () => "t").exportRows(null, "projects", null)).rejects.toMatchObject({
+      status: 200,
+    });
+  });
+  // pack:import-export:end
+
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });
@@ -412,6 +527,109 @@ describe("api client", () => {
     }
   });
   // pack:scrape:end
+
+  // pack:scholar:start
+  it.each([
+    ["personal", null, "/api/v1/scholar"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/scholar"],
+  ])(
+    "sends a %s search, lookup and citations of scholarly works with what was entered in the body",
+    async (_context, orgId, base) => {
+      const fetchMock = mockFetch(200, {});
+      const client = createApiClient(async () => "t");
+      const search: Schemas["ScholarSearchRequest"] = {
+        query: "tides?",
+        count: 10,
+        year_from: 2019,
+        year_to: null,
+        open_access: true,
+        sort: "newest",
+      };
+      const cite: Schemas["ScholarCitationsRequest"] = {
+        works: [
+          {
+            id: "w1",
+            title: "Tides: an overview",
+            abstract: "",
+            authors_left_out: 0,
+            issue: "",
+            pages: "",
+            publisher: "",
+            type: "article",
+            venue: "",
+            volume: "",
+          },
+        ],
+        style: "apa",
+      };
+      await client.scholarSearch(orgId, search);
+      await client.scholarLookup(orgId, "https://doi.org/10.5555/w1?x=secret");
+      await client.scholarCitations(orgId, cite);
+      // Never in the URL, which servers log.
+      expect(requestedUrls).toEqual([`${base}/search`, `${base}/lookup`, `${base}/citations`]);
+      const bodies = [search, { doi: "https://doi.org/10.5555/w1?x=secret" }, cite];
+      for (const [index, body] of bodies.entries()) {
+        const request = sentRequest(fetchMock, index);
+        expect(request.method).toBe("POST");
+        expect(await request.text()).toBe(JSON.stringify(body));
+      }
+    },
+  );
+  // pack:scholar:end
+  // pack:nlp:start
+  it.each([
+    ["personal", null, "/api/v1/nlp"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/nlp"],
+  ])("sends each %s text operation with the text in the body", async (_context, orgId, base) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    const text = "Write to someone?at=an.address";
+    const summary: Schemas["SummarizeRequest"] = {
+      text,
+      length: "short",
+      format: "bullets",
+      language: "es",
+      redact: true,
+    };
+    const labels: Schemas["ClassifyRequest"] = {
+      text,
+      labels: [
+        { name: "Invoice", description: "a bill to pay" },
+        { name: "Other", description: "" },
+      ],
+      multiple: false,
+      redact: false,
+    };
+    const fields: Schemas["ExtractRequest"] = {
+      text,
+      fields: [{ name: "total", type: "number", description: "", required: true, many: false }],
+      redact: false,
+    };
+    const translation: Schemas["TranslateRequest"] = { text, target: "es", source: null, redact: false };
+    const redaction: Schemas["RedactRequest"] = { text, kinds: ["email", "phone"] };
+    await client.summarizeText(orgId, summary);
+    await client.classifyText(orgId, labels);
+    await client.extractFromText(orgId, fields);
+    await client.translateText(orgId, translation);
+    await client.redactFromText(orgId, redaction);
+    // Never in the URL, which servers log.
+    expect(requestedUrls).toEqual(
+      ["summarize", "classify", "extract", "translate", "redact"].map((operation) => `${base}/${operation}`),
+    );
+    for (const [index, body] of [summary, labels, fields, translation, redaction].entries()) {
+      const request = sentRequest(fetchMock, index);
+      expect(request.method).toBe("POST");
+      expect(await request.text()).toBe(JSON.stringify(body));
+    }
+  });
+
+  it("asks for the languages of the text operations at their own path", async () => {
+    const fetchMock = mockFetch(200, { languages: [] });
+    await expect(createApiClient(async () => "t").textLanguages()).resolves.toEqual({ languages: [] });
+    expect(requestedUrls).toEqual(["/api/v1/nlp/languages"]);
+    expect(sentRequest(fetchMock).method).toBe("GET");
+  });
+  // pack:nlp:end
 
   // pack:stripe:start
   it("normalizes problem responses", async () => {
@@ -955,6 +1173,98 @@ describe("api client", () => {
   });
 
   // pack:websearch:end
+  // pack:api-keys:start
+  it.each([
+    ["personal", null, "/api/v1/api-keys"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/api-keys"],
+  ])("asks for each thing about %s API keys at its path", async (_context, orgId, base) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    await client.listApiKeys(orgId);
+    await client.createApiKey(orgId, { name: "CI", permissions: ["project:read"], expires_in_days: 7 });
+    await client.revokeApiKey(orgId, "k/1");
+
+    expect(requestedUrls).toEqual([base, base, `${base}/k%2F1`]);
+    const sent = requestedUrls.map((_url, index) => sentRequest(fetchMock, index));
+    expect(sent.map((request) => request.method).join(" ")).toBe("GET POST DELETE");
+    // A key is made only by this request, and the answer is not stored: no Idempotency-Key.
+    expect(sent[1]?.headers.has("Idempotency-Key")).toBe(false);
+    expect(await sent[1]?.text()).toBe(
+      JSON.stringify({ name: "CI", permissions: ["project:read"], expires_in_days: 7 }),
+    );
+  });
+  // pack:api-keys:end
+  // pack:rerank:start
+  it("sends a reranking call to the personal or the organization route, under the longer deadline", async () => {
+    const answer = { results: [{ index: 0, score: 1 }], provider: "mock", model: "shared-words" };
+    const fetchMock = fetchAnswering(80, answer);
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    const body = { query: "refund", documents: ["A refund is paid within ten days."] };
+    await expect(api.rerank(null, body)).resolves.toEqual(answer);
+    await expect(api.rerank("org_acme", body)).resolves.toEqual(answer);
+    const [personal, organization] = [sentRequest(fetchMock, 0), sentRequest(fetchMock, 1)];
+    expect([personal.method, new URL(personal.url).pathname]).toEqual(["POST", "/api/v1/rerank"]);
+    expect(new URL(organization.url).pathname).toBe("/api/v1/orgs/org_acme/rerank");
+    expect(new URL(personal.url).search).toBe(""); // neither the question nor a passage is ever in an address
+    await expect(personal.clone().json()).resolves.toEqual(body);
+  });
+
+  // pack:rerank:end
+  // pack:ocr:start
+  it("asks for the state of reading scans on the personal or the organization route", async () => {
+    const answer = { enabled: true, mode: "mock", pages_used_today: 0, pages_left_today: 100 };
+    const fetchMock = mockFetch(200, answer);
+    const api = createApiClient(async () => "t");
+    await expect(api.getOcr(null)).resolves.toEqual(answer);
+    await expect(api.getOcr("org_acme")).resolves.toEqual(answer);
+    const [personal, organization] = [sentRequest(fetchMock, 0), sentRequest(fetchMock, 1)];
+    expect([personal.method, new URL(personal.url).pathname]).toEqual(["GET", "/api/v1/ocr"]);
+    expect(new URL(organization.url).pathname).toBe("/api/v1/orgs/org_acme/ocr");
+  });
+
+  // pack:ocr:end
+  // pack:scholar:start
+  it("gives a search and a lookup of scholarly works, which wait for an index, the longer deadline, and citations the usual one", async () => {
+    const found = { results: [], provider: "mock" };
+    vi.stubGlobal("fetch", fetchAnswering(80, found));
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    const search: Schemas["ScholarSearchRequest"] = {
+      query: "tides",
+      count: 10,
+      open_access: false,
+      sort: "relevance",
+    };
+    await expect(api.scholarSearch(null, search)).resolves.toEqual(found);
+    await expect(api.scholarSearch("org_acme", search)).resolves.toEqual(found);
+    await expect(api.scholarLookup(null, "10.5555/w1")).resolves.toEqual(found);
+    await expect(api.scholarLookup("org_acme", "10.5555/w1")).resolves.toEqual(found);
+    // The server writes citations itself: nothing is waited for longer than any other request.
+    const cite: Schemas["ScholarCitationsRequest"] = { works: [], style: "bibtex" };
+    await expect(api.scholarCitations(null, cite)).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(api.scholarCitations("org_acme", cite)).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+
+  // pack:scholar:end
+  // pack:nlp:start
+  it("gives the text operations that wait for a model the longer deadline, and the others the default", async () => {
+    vi.stubGlobal("fetch", fetchAnswering(80, {}));
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    const text = "Some text.";
+    await expect(
+      api.summarizeText(null, { text, length: "medium", format: "paragraph", redact: false }),
+    ).resolves.toEqual({});
+    await expect(
+      api.classifyText("org_1", { text, labels: [], multiple: false, redact: false }),
+    ).resolves.toEqual({});
+    await expect(api.extractFromText(null, { text, fields: [], redact: false })).resolves.toEqual({});
+    await expect(api.translateText("org_1", { text, target: "es", redact: false })).resolves.toEqual({});
+    // No model is asked: a redaction that takes longer than any other call has failed.
+    await expect(api.redactFromText(null, { text })).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(api.redactFromText("org_1", { text })).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(api.textLanguages()).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+  // pack:nlp:end
   it("combines the caller's signal with the deadline", async () => {
     const caller = new AbortController();
     const cancelled = withDeadline(caller.signal, 1_000);
@@ -1000,6 +1310,22 @@ describe("api client", () => {
       ["unreadNotifications", (api, readOptions) => api.unreadNotifications(readOptions)],
       ["notificationPreferences", (api, readOptions) => api.notificationPreferences(readOptions)],
       // pack:notifications:end
+      // pack:app-search:start
+      // A POST that only reads: the search box aborts the search it replaces.
+      ["appSearch", (api, readOptions) => api.appSearch(null, { query: "ab", limit: 5 }, readOptions)],
+      [
+        "appSearch of an organization",
+        (api, readOptions) => api.appSearch("org_1", { query: "ab", limit: 5 }, readOptions),
+      ],
+      // pack:app-search:end
+      // pack:import-export:start
+      ["rowFormats", (api, readOptions) => api.rowFormats(null, readOptions)],
+      ["rowFormats of an organization", (api, readOptions) => api.rowFormats("org_1", readOptions)],
+      // pack:import-export:end
+      // pack:ocr:start
+      ["getOcr", (api, readOptions) => api.getOcr(null, readOptions)],
+      ["getOcr of an organization", (api, readOptions) => api.getOcr("org_1", readOptions)],
+      // pack:ocr:end
       ["listAuditLog", (api, readOptions) => api.listAuditLog(null, {}, readOptions)], // pack:audit
     ];
     const api = () => createApiClient(async () => "t", { timeoutMs: 5_000 });
@@ -1023,6 +1349,24 @@ describe("api client", () => {
       expectAbort(await pending);
     });
 
+    // pack:import-export:start
+    // An export answers with a file, not JSON, so it has no row in the list above.
+    it.each([
+      ["exportRows", null],
+      ["exportRows of an organization", "org_1"],
+    ])("%s stops when the caller aborts it, and rejects as an abort", async (_name, orgId) => {
+      const fetchMock = fetchAnswering("never");
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      const pending = api()
+        .exportRows(orgId, "projects", "c2", { signal: controller.signal })
+        .catch((e: unknown) => e);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      controller.abort();
+      expectAbort(await pending);
+    });
+
+    // pack:import-export:end
     it("rejects with the reason the caller gave, never as a network failure", async () => {
       vi.stubGlobal("fetch", fetchAnswering("never"));
       for (const reason of [new Error("Superseded by a newer read."), "navigated away"]) {
@@ -1284,10 +1628,25 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"listMessages">>().toEqualTypeOf<Schemas["MessagePage"]>();
     // pack:assistant:end
     expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
+    expectTypeOf<Result<"rerank">>().toEqualTypeOf<Schemas["RerankResponse"]>(); // pack:rerank
+    expectTypeOf<Result<"getOcr">>().toEqualTypeOf<Schemas["OcrStatus"]>(); // pack:ocr
     // pack:scrape:start
     expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
     expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
     // pack:scrape:end
+    // pack:scholar:start
+    expectTypeOf<Result<"scholarSearch">>().toEqualTypeOf<Schemas["ScholarSearchResponse"]>();
+    expectTypeOf<Result<"scholarLookup">>().toEqualTypeOf<Schemas["ScholarLookupResponse"]>();
+    expectTypeOf<Result<"scholarCitations">>().toEqualTypeOf<Schemas["ScholarCitationsResponse"]>();
+    // pack:scholar:end
+    // pack:nlp:start
+    expectTypeOf<Result<"textLanguages">>().toEqualTypeOf<Schemas["LanguageList"]>();
+    expectTypeOf<Result<"summarizeText">>().toEqualTypeOf<Schemas["SummaryOut"]>();
+    expectTypeOf<Result<"classifyText">>().toEqualTypeOf<Schemas["ClassificationOut"]>();
+    expectTypeOf<Result<"extractFromText">>().toEqualTypeOf<Schemas["ExtractionOut"]>();
+    expectTypeOf<Result<"translateText">>().toEqualTypeOf<Schemas["TranslationOut"]>();
+    expectTypeOf<Result<"redactFromText">>().toEqualTypeOf<Schemas["RedactionOut"]>();
+    // pack:nlp:end
     // pack:notifications:start
     expectTypeOf<Result<"listNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
     expectTypeOf<Result<"unreadNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
@@ -1296,6 +1655,22 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"notificationPreferences">>().toEqualTypeOf<Schemas["NotificationPreferences"]>();
     expectTypeOf<Result<"setNotificationPreference">>().toEqualTypeOf<Schemas["NotificationPreference"]>();
     // pack:notifications:end
+    expectTypeOf<Result<"appSearch">>().toEqualTypeOf<Schemas["AppSearchResponse"]>(); // pack:app-search
+    // pack:import-export:start
+    expectTypeOf<Result<"rowFormats">>().toEqualTypeOf<Schemas["RowFormatList"]>();
+    expectTypeOf<Result<"exportRows">>().toEqualTypeOf<{
+      content: Blob;
+      name: string;
+      nextCursor: string | null;
+    }>();
+    expectTypeOf<Result<"checkImport">>().toEqualTypeOf<Schemas["ImportCheck"]>();
+    expectTypeOf<Result<"importRows">>().toEqualTypeOf<Schemas["ImportResult"]>();
+    // pack:import-export:end
+    // pack:api-keys:start
+    expectTypeOf<Result<"listApiKeys">>().toEqualTypeOf<Schemas["ApiKeyList"]>();
+    expectTypeOf<Result<"createApiKey">>().toEqualTypeOf<Schemas["ApiKeyCreated"]>();
+    expectTypeOf<Result<"revokeApiKey">>().toEqualTypeOf<void>();
+    // pack:api-keys:end
     // pack:audit:start
     expectTypeOf<Result<"listAuditLog">>().toEqualTypeOf<Schemas["AuditLogPage"]>();
     expectTypeOf<Result<"exportAuditLog">>().toEqualTypeOf<Schemas["AuditLogExport"]>();
@@ -1351,6 +1726,19 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Args<"unreadNotifications">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"notificationPreferences">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     // pack:notifications:end
+    // pack:app-search:start
+    expectTypeOf<Args<"appSearch">>().toEqualTypeOf<
+      [orgId: string | null, body: Schemas["AppSearchRequest"], readOptions?: ReadOptions]
+    >();
+    // pack:app-search:end
+    // pack:import-export:start
+    expectTypeOf<Args<"rowFormats">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"exportRows">>().toEqualTypeOf<
+      [orgId: string | null, kind: string, cursor: string | null, readOptions?: ReadOptions]
+    >();
+    // pack:import-export:end
+    expectTypeOf<Args<"textLanguages">>().toEqualTypeOf<[readOptions?: ReadOptions]>(); // pack:nlp
+    expectTypeOf<Args<"listApiKeys">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>(); // pack:api-keys
     expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
   });
 

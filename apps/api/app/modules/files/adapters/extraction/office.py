@@ -30,7 +30,7 @@ _HEADING_ID = re.compile(r"(?i)heading[1-9]")
 _WRAPPERS = frozenset({"sdt", "sdtContent", "customXml", "ins", "moveTo", "smartTag"})
 _NOT_TEXT = frozenset({"pPr", "rPr", "del", "delText", "instrText", "moveFrom", "Fallback"})
 _NOTE_SEPARATORS = frozenset({"separator", "continuationSeparator", "continuationNotice"})
-_MAX_TAB_GAP = 50  # a cell far to the right is this many tabs on, not thousands
+MAX_TAB_GAP = 50  # a cell far to the right is this many tabs on, not thousands
 _MAX_SHARED_CHARACTERS = 4 * MAX_CHARACTERS
 _MAX_SHARED_STRINGS = 2_000_000
 _MAX_CELL_STYLES = 65_536  # Excel keeps 64,000; a cell whose style is past them is read without one
@@ -334,6 +334,13 @@ def _shown(value: str, shows: _Format | None, date1904: bool) -> str:
     return value if value.lstrip("+-").isdigit() else _plain(number)
 
 
+def shown_number(value: str, *, percent: bool = False) -> str:
+    """A number that a file stores, as a sheet shows it when nothing says more than whether it is a percentage."""
+    if len(value) > _MAX_NUMBER:
+        return value
+    return _shown(value, _Format("percent") if percent else None, False)
+
+
 def _moment(number: float, shows: _Format, date1904: bool) -> str | None:
     """The date or time that ``number`` counts in days, or None when it is none."""
     if not 0 <= number < 3_000_000:  # past the year 9999, in either calendar
@@ -520,7 +527,7 @@ class _Sheet:
         position = None
         for column, value in self._cells:
             gap = column if position is None else max(column - position, 1)
-            line += ["\t" * min(gap, _MAX_TAB_GAP), value]
+            line += ["\t" * min(gap, MAX_TAB_GAP), value]
             position = column
         text = "".join(line)
         # The values were counted as their cells were read; what the row adds is its tabs (a row of two cells far

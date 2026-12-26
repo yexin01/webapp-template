@@ -84,6 +84,7 @@ def test_a_notice_without_a_title_is_refused(title: str) -> None:
         "/projects?tab=all#top",
         "/projects/4f1c2a9e-0000-4000-8000-000000000000",
         "/search?q=a%2Fb&next=https://example.com",
+        "/a.b/c..d/.e",
         "/x" * (MAX_LINK_LENGTH // 2),
     ],
 )
@@ -110,6 +111,9 @@ def test_a_link_is_a_path_of_this_application(link: str) -> None:
         "/..//evil.example",
         "/%2e%2e/x",
         "/a/%2E/b",
+        "/a/./b",
+        "/a/..",
+        "/a\x00",
         "/café",
         "/a b",
         "/x" * (MAX_LINK_LENGTH // 2) + "y",

@@ -14,6 +14,7 @@ import {
   MarkerError,
   PACKS,
   ManifestError,
+  SHARED_WORDS,
   SelectionError,
   addedLines,
   applyRemoval,
@@ -36,7 +37,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "backoffice", "docker"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "import-export", "api-keys", "ocr", "backoffice", "docker"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -77,7 +78,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["resend", ["email"], "Transactional email", "Resend"],
       ["llm", [], "Language models: text, tools, embeddings", "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server"],
       ["scrape", ["scraping", "web-scraping"], "Read a web page as Markdown", "The API's own fetcher, or Firecrawl"],
-      ["files", ["uploads", "documents"], "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)", "Any S3-compatible store"],
+      ["files", ["uploads", "documents"], "Upload files straight to storage, read their text (PDF, Office, OpenDocument, EPUB, RTF, email, HTML, text, CSV)", "Any S3-compatible store"],
       ["rag", ["knowledge", "knowledge-base"], "A knowledge base: documents in, passages and cited answers out", "PostgreSQL with pgvector, and the llm pack's models"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
@@ -87,6 +88,16 @@ test("the manifest holds the public packs in order, then the internal template p
       ["audit", ["audit-log", "activity"], "Administrators read their organization's audit log and export it", "None: the app's own database"],
       ["site", ["marketing", "landing", "legal"], "Sections for the home page, terms and privacy pages to write, a footer", "None: static pages"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
+      ["rerank", ["reranker", "ranking"], "Put passages in the order of their relevance to a question", "Cohere, Voyage, Jina, or a server of your own"],
+      ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
+      ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
+      ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
+      ["seo", ["sitemap", "robots", "open-graph"], "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data", "None: the app itself"],
+      ["feature-flags", ["flags", "toggles"], "Turn a feature on for one user, one organization or a share of users", "None: the app's own database"],
+      ["first-steps", ["onboarding", "getting-started", "checklist"], "A short list of first steps for a new user, taken from the modules", "None: the app's own database"],
+      ["import-export", ["csv", "import", "export"], "Export a module's rows as a CSV file, and import one through the module's own create", "None: the app's own database"],
+      ["api-keys", ["api-tokens", "personal-access-tokens"], "Keys that let a program read the app's API", "None: the app's own database"],
+      ["ocr", ["text-recognition", "scans"], "Read scanned PDFs and pictures as text", "Mistral OCR"],
       ["backoffice", ["ops", "operations", "admin"], "An operators' console: the outbox, the jobs and the migrations", "None: the app's own database"],
       ["docker", ["self-host", "container"], "Run the app in containers, without Vercel", "None: Docker on your own host"],
       ["template", [], "Template tooling", "none"],
@@ -111,6 +122,16 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
+      "RERANK_PROVIDER, RERANK_API_KEY",
+      "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
+      "None",
+      "None of its own (the llm pack's)",
+      "None (APP_BASE_URL)",
+      "None",
+      "None",
+      "None",
+      "None",
+      "OCR_API_KEY",
       "None",
       "None",
       "",
@@ -121,6 +142,15 @@ test("the manifest holds the public packs in order, then the internal template p
     assert.equal(typeof p.job, "string");
     assert.equal(typeof p.provider, "string");
     assert.equal(typeof p.keys, "string");
+  }
+});
+
+test("a feature guide names its pack's aliases as the manifest has them", () => {
+  for (const { name, aliases } of PACKS.filter((p) => PUBLIC.includes(p.name) && p.aliases.length > 0)) {
+    const guide = path.join(repoRoot, "docs/features", `${name}.md`);
+    if (!existsSync(guide)) continue;
+    const stated = /[Pp]ack (?:is )?`[a-z-]+` \(alias(?:es)? ([^);]*)/.exec(readFileSync(guide, "utf8"));
+    assert.deepEqual([...(stated?.[1].matchAll(/`([a-z0-9-]+)`/g) ?? [])].map((match) => match[1]), aliases, `docs/features/${name}.md`);
   }
 });
 
@@ -616,6 +646,451 @@ test("outgoing-webhooks' identifiers match its module, settings and names, and n
   }
 });
 
+test("rerank's identifiers match its module, settings, requirements and providers, and never the words for having none", () => {
+  const rerank = PACKS.find((p) => p.name === "rerank").identifiers;
+  for (const hit of [
+    "RERANK_MODE=mock",
+    "from app.modules.rerank.module import RerankModule, build_rerank",
+    "from app.modules.rerank.api import RerankService  # pack:rerank",
+    'import { RerankPanel } from "@/features/rerank";',
+    '{ href: "/rerank", label: "Reranking" }',
+    'Permission("rerank:run", personal=True, org_roles=ALL_ROLES)',
+    "reranked: bool = False",
+    "reranked=results.reranked,",
+    "RERANK_KNOWLEDGE=true",
+    "class MockReranker:",
+    "The reranker's order of a search (RRK-05)",
+    "The reranker puts a search's first 40 candidates in its order.",
+    "RRK-01",
+    "RERANK_PROVIDER=cohere",
+    "https://api.cohere.com/v2/rerank",
+    "Cohere, Voyage, Jina, or a server of your own",
+    "https://api.voyageai.com/v1/rerank",
+    'RERANK_PROVIDER: "jina"',
+    "--selection no-rerank",
+  ]) {
+    assert.match(hit, rerank, hit);
+  }
+  for (const miss of [
+    "- **Another order of results** (a reranker): `domain/ranking.py` is the whole of it;",
+    "- No reranker, no folders or tags, and no permission finer than the workspace.",
+    "- No OCR, no crawling and no reading of a page again, no reranker, no folders or tags",
+    "a coherent order",
+    "the passages are ranked by reciprocal rank fusion",
+    "const ninja = 1;",
+    "RRKX-01",
+  ]) {
+    assert.doesNotMatch(miss, rerank, miss);
+  }
+});
+
+test("scholar's identifiers match its module, settings, tool, indexes and a DOI, and never another feature's citations or works", () => {
+  const scholar = PACKS.find((p) => p.name === "scholar").identifiers;
+  for (const hit of [
+    "SCHOLAR_MODE=mock",
+    "SCHOLAR_CONTACT_EMAIL=",
+    "from app.modules.scholar.module import ScholarModule, build_scholar",
+    'import { ScholarPanel } from "@/features/scholar";',
+    '{ href: "/scholar", label: "Scholarly works" }',
+    "scholarSearch: (orgId: string | null, body: ScholarSearchRequest) =>",
+    '"scholar_index": MockIndex(),',
+    "IntegrationKey.SCHOLAR",
+    '"search_papers"',
+    "class SearchPapers(StrictInput):",
+    "SCHOLAR_PROVIDER=openalex",
+    "class OpenAlexIndex(HttpScholarIndex):",
+    "https://api.openalex.org/works",
+    "SCHOLAR_PROVIDER=crossref",
+    "https://api.crossref.org/works",
+    "SCHOLAR_PROVIDER=semantic_scholar",
+    "Semantic Scholar",
+    "https://api.semanticscholar.org/graph/v1/paper/search",
+    "OpenAlex, Crossref or Semantic Scholar",
+    "look a work up by its DOI",
+    '("lookup", {"doi": "10.5555/mock.overview"}),',
+    "two works with the same DOIs",
+    "--selection no-scholar",
+  ]) {
+    assert.match(hit, scholar, hit);
+  }
+  for (const miss of [
+    "passages and cited answers out",
+    "an answer that cites its sources, with a citation for each passage",
+    "citations: list[Citation]",
+    "the works of a project",
+    "it works on a copy",
+    "const papers = [];",
+    "search the documents",
+    "a school of thought",
+    "if (todo.includes(name)) continue;",
+    "the Dublin Core (dc:identifier) of a page",
+    "avoid a doing word",
+  ]) {
+    assert.doesNotMatch(miss, scholar, miss);
+  }
+});
+
+test("app-search's identifiers match its module, contract, routes, page and names, and never another search", () => {
+  const appSearch = PACKS.find((p) => p.name === "app-search").identifiers;
+  for (const hit of [
+    "from app.modules.app_search.module import AppSearchModule, build_app_search",
+    "APP_SEARCH_SEARCHES_PER_USER_PER_MINUTE=120",
+    "from app.kernel.search_sources import Found, SearchSource, title_match",
+    "search_sources=[service.search_source()],",
+    "def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:",
+    'match = title_match(query, "name", newest="created_at")',
+    'SEARCH_RUN = Permission("search:run", personal=True, org_roles=ALL_ROLES)',
+    'ModelTool(name="search_app",',
+    '("POST", "/api/v1/search"),',
+    'client.POST("/api/v1/orgs/{org_id}/search", { params: org(orgId), body })',
+    "`${API}/api/v1/orgs/${orgId}/search`",
+    'import { AppSearchDialog } from "@/features/app-search";',
+    "<AppSearchTrigger />",
+    "await api.appSearch(null, { query }, { signal });",
+    '{ href: "/search", label: "Search" },',
+    '<Link href="/search">',
+    "the page `/search`",
+    "uv run pytest tests/integration/test_app_search_routes.py",
+    "tests/search_source_rules.py",
+    "--selection no-app-search",
+    "[the guide](docs/features/app-search.md)",
+    "the `app-search` pack",
+    "| `app_search_source_failed` | WARNING |",
+  ]) {
+    assert.match(hit, appSearch, hit);
+  }
+  for (const miss of [
+    'WEBSEARCH_RUN = Permission("websearch:run", personal=True, org_roles=ALL_ROLES)',
+    "WebSearchService.search(ctx, WebSearch(query=...))",
+    'answer = self._fetch("/search", body)',
+    'assert (request.method, request.path) == ("POST", "/search")',
+    "``POST https://api.tavily.com/search`` with ``Authorization: Bearer <key>``",
+    "https://api.search.brave.com/res/v1/web/search",
+    '{ href: "/web-search", label: "Web search" },',
+    '"/rag/search", response_model=SearchOut, responses=SEARCH_ERRORS, dependencies=[requires(KNOWLEDGE_READ)]',
+    'client.POST("/api/v1/orgs/{org_id}/rag/search", { params: org(orgId), body, ...viaProvider })',
+    'return harness.client.post(f"{base(org)}/search", json=body, headers=harness.login(user))',
+    "KnowledgeService.search(ctx, query)",
+    "search_knowledge",
+    "| Request | `POST /search`, key as `Bearer` |",
+    '"/search?q=a%2Fb&next=https://example.com",',
+    '("Disallow: /search?q=", "/search?q=x", False),',
+    "const params = new URLSearchParams(window.location.search);",
+    "export default async function Page({ searchParams }: PageProps) {",
+    "Search the web",
+    "a full-text search over the passages",
+    "the research of the round",
+  ]) {
+    assert.doesNotMatch(miss, appSearch, miss);
+  }
+});
+
+test("nlp's identifiers match its module, settings, page and names, and never the redaction of what every app logs", () => {
+  const nlp = PACKS.find((p) => p.name === "nlp").identifiers;
+  for (const hit of [
+    "NLP_RUN_SECONDS=80",
+    "nlp_max_concurrent_runs: int = Field(default=4, ge=1, le=16)",
+    "*nlp_reservations(s),",
+    "from app.modules.nlp.module import NlpModule, build_nlp",
+    "from app.modules.nlp.settings import NlpSettings",
+    "apps/api/tests/unit/test_nlp_redaction.py",
+    'client.post("/api/v1/nlp/summarize")',
+    "`/api/v1/orgs/{org_id}/nlp/translate`",
+    '"nlp:run"',
+    '"nlp.classify"',
+    "nlp:calls:<user id>",
+    "| `nlp_answer_unusable` | WARNING | `modules.nlp.service` |",
+    "service: TextService",
+    '{ href: "/text-tools", label: "Text tools" },',
+    'import { TextToolsPanel } from "@/features/nlp";',
+    "await api.summarizeText(orgId, body)",
+    "api.classifyText.mockResolvedValue(LABELS);",
+    "await client.extractFromText(orgId, fields);",
+    "await client.translateText(orgId, translation);",
+    "await client.redactFromText(orgId, redaction);",
+    "api.textLanguages({ signal })",
+    "--selection no-nlp",
+    "[the guide](docs/features/nlp.md)",
+    "the `nlp` pack",
+    "the page text tools",
+  ]) {
+    assert.match(hit, nlp, hit);
+  }
+  for (const miss of [
+    // What takes secrets out of what every app logs and reports.
+    "export function redactText(value: string, maxLength = MAX_TEXT_LENGTH): string {",
+    "def redact_text(value: str, max_length: int = MAX_TEXT_LENGTH) -> str:",
+    "    if (exception.value) exception.value = redactText(exception.value);",
+    // Words every feature uses.
+    "the text of a page",
+    "a summary of the run",
+    "the tools menu",
+    "class TextPart:",
+    "text_tool_calls",
+    "await api.summarize(orgId)",
+    "translateTextNode",
+    // Letters that hold the name by chance.
+    "unlpacked",
+    "kernlp",
+  ]) {
+    assert.doesNotMatch(miss, nlp, miss);
+  }
+});
+
+test("seo's identifiers match its feature, settings and files, and never what the scrape pack or the kernel says", () => {
+  const seo = PACKS.find((p) => p.name === "seo").identifiers;
+  for (const hit of [
+    'import { pageMetadata, StructuredData } from "@/features/seo";',
+    "export const metadata = pageMetadata({ description: LEAD, path: \"/\" });",
+    "[the guide](docs/features/seo.md)",
+    "--selection no-seo",
+    "SEO-03: only production is indexed",
+    "apps/web/src/app/opengraph-image.tsx",
+    'openGraph: { type: "website", siteName }',
+    "a JSON-LD block, serializeJsonLd, a json_ld field",
+    "NEXT_PUBLIC_SITE_ORIGIN, NEXT_PUBLIC_SITE_NAME",
+    "siteOrigin: browserOrigin(value), siteName",
+    'return { robots: { index: false }, other: "noindex" };',
+    "apps/web/src/app/robots.ts and app/sitemap.ts",
+  ]) {
+    assert.match(hit, seo, hit);
+  }
+  for (const miss of [
+    // The scrape pack reads other sites' robots.txt and sitemaps.
+    "robots = RobotsRules.parse(await fetch_robots(origin))",
+    "apps/api/app/modules/scrape/adapters/robots.py",
+    "sitemap.xml names the pages of a site",
+    "test_scrape_sitemaps.py",
+    // The scrape pack reads the Open Graph tags of other sites' pages.
+    "def test_open_graph_stands_in_for_what_is_missing() -> None:",
+    // The kernel's canonical addresses, and words that hold the letters.
+    "the canonical address of a URL",
+    "const { organization } = useOrganization();",
+    "git check-ignore --no-index --stdin",
+    "website_name: str",
+    "a SiteHeader",
+  ]) {
+    assert.doesNotMatch(miss, seo, miss);
+  }
+});
+
+test("feature-flags' identifiers match its contract, table, route and command, and never another program's flags", () => {
+  const flags = PACKS.find((p) => p.name === "feature-flags").identifiers;
+  for (const hit of [
+    "from app.kernel.feature_flags import FeatureFlag, Flags",
+    "flags: Flags  # pack:feature-flags",
+    "app.kernel.feature_flags",
+    "SELECT * FROM app.feature_flag_rules",
+    'dependencies=[kernel.requires_flag(BOARD, context)]',
+    'if flags.enabled(ctx, FeatureFlag("projects.new_board", "The new board")):',
+    "contribution.feature_flags",
+    'import { FlagGate, useFlag } from "@/features/feature-flags";',
+    "const { values } = useFlags();",
+    '{ href: "/feature-flags", label: "Feature flags" },',
+    'client.get("/api/v1/feature-flags")',
+    "await api.featureFlags(orgId)",
+    'Permission("flags:read", personal=True, org_roles=ALL_ROLES)',
+    "FLAGS_READ",
+    "`FLAG-03`",
+    "uv run python -m app.cli flags set projects.new_board on",
+    "`flags clear` deletes it",
+    "class FlagDeclarations:",
+    "app.add_middleware(OneReadPerRequest)",
+    "with one_read_per_request():",
+  ]) {
+    assert.match(hit, flags, hit);
+  }
+  for (const miss of [
+    // PostHog's own flags, which the web's analytics code names in every app that keeps it.
+    "The /flags request (feature flags and remote configuration) is off too",
+    "while feature-flag requests go to the",
+    // The `can` flags the UI reads, a command's options and a pattern's flags.
+    "the `can` flags of the response",
+    "the flags of the command",
+    "re.compile(pattern, flags=re.IGNORECASE)",
+    "class Flags(Protocol):",
+    // Names of tests and of other features.
+    "def test_a_sitemap_that_names_itself_is_read_once() -> None:",
+    "useFlagged(value)",
+    "a flag of the request",
+  ]) {
+    assert.doesNotMatch(miss, flags, miss);
+  }
+});
+
+test("first-steps' identifiers match its module, contract, routes, page and names, and never a first step of anything else", () => {
+  const firstSteps = PACKS.find((p) => p.name === "first-steps").identifiers;
+  for (const hit of [
+    "from app.modules.first_steps.module import FirstStepsModule, build_first_steps",
+    "from app.kernel.first_steps import FirstStep",
+    "        first_steps=[service.first_step()],",
+    "    def first_step(self) -> FirstStep:",
+    'FIRST_STEPS_USE = Permission("first_steps:use")',
+    "CREATE TABLE app.first_steps_dismissals (",
+    'client.get("/api/v1/orgs/{org_id}/first-steps")',
+    'import { FirstStepsCard } from "@/features/first-steps";',
+    "useFirstStepsSignal(items.length > 0)",
+    "await api.firstSteps(orgId)",
+    '{ href: "/first-steps", label: "First steps" },',
+    "--selection no-first-steps",
+    "[the guide](docs/features/first-steps.md)",
+    "what the first steps say",
+  ]) {
+    assert.match(hit, firstSteps, hit);
+  }
+  for (const miss of [
+    "def test_the_texts_are_those_of_the_first_step(",
+    "the first step is to read the code",
+    "// First, step through the list.",
+    "steps_of_the_first_run",
+  ]) {
+    assert.doesNotMatch(miss, firstSteps, miss);
+  }
+});
+
+test("import-export's identifiers match its module, contract, permissions, routes, page and names, and never an import of code", () => {
+  const importExport = PACKS.find((p) => p.name === "import-export").identifiers;
+  for (const hit of [
+    "from app.modules.import_export.module import ImportExportModule, build_import_export",
+    "IMPORT_EXPORT_MAX_IMPORT_ROWS=1000",
+    "from app.kernel.row_formats import Column, Row, RowFormat",
+    "row_formats=[service.row_format()],",
+    "tests/row_format_rules.py",
+    'ROWS_IMPORT = Permission("rows:import", personal=True, org_roles=ALL_ROLES)',
+    'assert refused == ("403", "rows:export")',
+    '("GET", "/api/v1/row-formats"),',
+    "await api.rowFormats(orgId, { signal });",
+    "await api.exportRows(null, kind, cursor);",
+    "api.importRows.mockReturnValue(never());",
+    "await api.checkImport(orgId, format.kind, chosen.text);",
+    'import { csvBody, rowFile } from "./row-files";',
+    'import { stubModalDialog } from "@/ui/modal-dialog.testing";',
+    '{ href: "/import-export", label: "Import and export" },',
+    "--selection no-import-export",
+    "[the guide](docs/features/import-export.md)",
+  ]) {
+    assert.match(hit, importExport, hit);
+  }
+  for (const miss of [
+    // What every file of code does.
+    'import { render } from "@testing-library/react";',
+    "export default function Page() {",
+    "const exported = await import(path);",
+    "import importlib",
+    "path.resolve(import.meta.dirname)",
+    // Words the other packs and the kernel use.
+    "a CSV file, read as text by the files pack",
+    "the rows of a file of the knowledge base",
+    "row-level security",
+    "a narrow_filter and narrow_files",
+    "exportedRows(null)",
+  ]) {
+    assert.doesNotMatch(miss, importExport, miss);
+  }
+});
+
+test("api-keys' identifiers match its module, table, routes, names and key shape, and no provider's API key", () => {
+  const apiKeys = PACKS.find((p) => p.name === "api-keys").identifiers;
+  for (const own of [
+    "from app.modules.api_keys.module import build_api_keys",
+    "INSERT INTO app.api_keys (id)",
+    'client.get("/api/v1/orgs/{org_id}/api-keys")',
+    'import { ApiKeysPanel } from "@/features/api-keys";',
+    "kernel = Kernel(api_keys=ApiKeysOutlet())",
+    "requires(PROJECT_READ, accepts_api_key=True)",
+    '{"apiKeyAuth": []}',
+    "isinstance(identity, KeyIdentity)",
+    'Permission("api_key:create", personal=True)',
+    "API_KEYS_ENABLED=",
+    "(KEY-05)",
+    "(KEY-10)",
+    'API_KEY_PREFIX = "yourapp_apikey_"',
+    "--selection no-api-keys",
+    "if not self._may_sign_in(key.user_id, key.external_user_id):",
+    "self.directory.user_may_sign_in(external_user_id)",
+    "ALTER TABLE app.users ADD COLUMN sign_in_barred boolean",
+    "repo.invalidate_sign_in_state(external_user_id)",
+    "ADD COLUMN sign_in_generation bigint NOT NULL DEFAULT 0",
+    "def get_sign_in_state(self, user_id: UUID) -> SignInState | None: ...",
+  ]) {
+    assert.ok(apiKeys.test(own), `not matched: ${own}`);
+  }
+  for (const other of [
+    "const apiKey = process.env.RESEND_API_KEY;",
+    "RERANK_API_KEY=",
+    "Create an API key for this environment",
+    "[Resend: API keys](https://resend.com/docs/dashboard/api-keys/introduction)",
+    "https://docs.stripe.com/api-reference/api-keys",
+    "KEY-11",
+    "sk_live_and_a_key",
+  ]) {
+    assert.ok(!apiKeys.test(other), `matched: ${other}`);
+  }
+});
+
+test("ocr's identifiers match its module, settings, requirements, classes and routes, and never OCR in prose", () => {
+  const ocr = PACKS.find((p) => p.name === "ocr").identifiers;
+  for (const hit of [
+    "from app.modules.ocr.module import OcrModule, build_ocr",
+    "OCR_MODE=mock",
+    "    ocr = built.add(build_ocr(settings, kernel, identity.auth, overrides))",
+    "        ocr=ocr.service,",
+    "self._ocr = ocr",
+    '    "OCR_",',
+    "await api.getOcr(orgId, readOptions);",
+    'import { ScanNote } from "@/features/ocr";',
+    '    @router.get("/ocr",',
+    'OCR_RUN = Permission("ocr:run", personal=True, org_roles=ALL_ROLES)',
+    "IntegrationKey.OCR: IntegrationMode.MOCK,",
+    'OCR = "ocr"',
+    '  ocr: "reading scans",',
+    "--selection no-ocr",
+    "[Reading scans](ocr.md) does, where it is on.",
+    'assert body["code"] == "scan_limit"',
+    "FileCode.SCAN_LIMIT",
+    "# > apps=api kind=config need=deployed scopes=all pack=ocr",
+    "https://api.mistral.ai/v1/ocr",
+    'model = "mistral-ocr-latest"',
+    "Reading scans (OCR-04)",
+    "class MockRecognizer:",
+    "a TextRecognizer behind a port",
+  ]) {
+    assert.match(hit, ocr, hit);
+  }
+  for (const miss of [
+    "- No OCR of its own: a scanned PDF has no text.",
+    "- No OCR, no crawling and no reading of a page again, no reranker, no folders or tags",
+    "Check that the model is an OCR model.",
+    "LLM_PROVIDER=mistral",
+    '"mistral-embed"',
+    "a scanned PDF is unsupported",
+    "an ocre colour",
+  ]) {
+    assert.doesNotMatch(miss, ocr, miss);
+  }
+});
+
+test("reading scans shares Mistral's name with the language models, and none of their spellings of it", () => {
+  const llm = PACKS.find((p) => p.name === "llm").identifiers;
+  const [{ words }] = SHARED_WORDS.filter((entry) => entry.pack === "ocr" && entry.of === "llm");
+  // As the footprint check does it: the shared words go, then the other pack's identifiers are looked for.
+  const seenAsLlm = (line) => llm.test(line.replace(words, ""));
+  for (const line of [
+    "OCR_PROVIDER=mistral",
+    'MISTRAL = "mistral"',
+    "https://api.mistral.ai/v1/ocr",
+    'model = "mistral-ocr-latest"',
+    "class MistralRecognizer:",
+    "from app.modules.ocr.adapters import mistral as adapter",
+    "def test_a_key_builds_mistral_with_its_model() -> None:",
+  ]) {
+    assert.equal(seenAsLlm(line), false, line);
+  }
+  for (const line of ["kind = MistralProvider", "model = 'mistral-embed'", "key = settings.MISTRAL_API_KEY", "embeddings = MistralEmbeddings()"]) {
+    assert.equal(seenAsLlm(line), true, line);
+  }
+});
+
 test("mcp's identifiers match its module, settings, agent-tool machinery and names, and never Next.js's or a coding agent's MCP", () => {
   const mcp = PACKS.find((p) => p.name === "mcp").identifiers;
   for (const hit of [
@@ -1031,6 +1506,7 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   assert.match(row("llm"), /^llm\s+-\s+Language models: text, tools, embeddings\s+Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server\s+-\s+LLM_PROVIDER, LLM_API_KEY, LLM_MODEL$/);
   assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
   assert.match(row("websearch"), /^websearch\s+search, web-search\s+Search the web\s+Tavily, Brave or Exa\s+-\s+WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY$/);
+  assert.match(row("rerank"), /^rerank\s+reranker, ranking\s+Put passages in the order of their relevance to a question\s+Cohere, Voyage, Jina, or a server of your own\s+-\s+RERANK_PROVIDER, RERANK_API_KEY$/);
   assert.match(row("assistant"), /\s+needs llm\s+None of its own/);
   assert.equal(lines.at(-1), "Always included: clerk, postgres, supabase, vercel");
   assert.doesNotMatch(catalogue(), /template/i);

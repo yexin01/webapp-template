@@ -28,6 +28,11 @@ export type PublicEnv = Readonly<{
   // pack:stripe:end
   analytics: Readonly<{ enabled: boolean; key: string; host: string }>; // pack:posthog
   errorReporting: Readonly<{ enabled: boolean; dsn: string }>; // pack:sentry
+  // pack:seo:start
+  /** The origin of APP_BASE_URL and the app's name, for cards and canonical addresses: next.config.ts derives both. */
+  siteOrigin: string;
+  siteName: string;
+  // pack:seo:end
 }>;
 
 const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim() ?? ""; // pack:posthog
@@ -50,4 +55,9 @@ export const publicEnv: PublicEnv = Object.freeze({
     dsn: sentryDsn,
   }),
   // pack:sentry:end
+  // pack:seo:start
+  // The default is env.server.ts's own for an unset APP_BASE_URL: what code no build configured (a unit test) reads.
+  siteOrigin: process.env.NEXT_PUBLIC_SITE_ORIGIN || "http://localhost:3000",
+  siteName: process.env.NEXT_PUBLIC_SITE_NAME ?? "",
+  // pack:seo:end
 });

@@ -221,6 +221,7 @@ def test_route_manifest_every_route_declares_what_authorizes_it(harness: Harness
         3,
         1,  # pack:llm
         2,  # pack:stripe
+        2,  # pack:import-export
     ]
     assert len({d for d in declared if isinstance(d, Permission)}) >= sum(permissions)
 
@@ -240,7 +241,11 @@ def test_startup_reads_what_every_route_the_app_serves_declares(harness: Harness
     read = declarations(harness.container.contributions())
     by_routes = Counter(read)
     by_routes -= Counter(item for item in read if item[0].startswith("agent tool "))  # pack:mcp
+    by_routes -= Counter(item for item in read if item[0].startswith(("agent resource ", "agent prompt ")))  # pack:mcp
     by_routes -= Counter(item for item in read if item[0].startswith("model tool "))  # pack:assistant
+    by_routes -= Counter(item for item in read if item[0].startswith("search source "))  # pack:app-search
+    by_routes -= Counter(item for item in read if item[0].startswith("first step "))  # pack:first-steps
+    by_routes -= Counter(item for item in read if item[0].startswith("row format "))  # pack:import-export
     assert by_routes == served
     permissions = {requirement for _, requirement in read if isinstance(requirement, Permission)}
     assert len(permissions) >= SURFACE["permissions"] - 1  # 5 in the complete template (tests/api_surface.py)

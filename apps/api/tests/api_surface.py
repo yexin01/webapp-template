@@ -150,3 +150,121 @@ SURFACE += Counter(
     personal_routes=9,
 )
 # pack:outgoing-webhooks:end
+# pack:rerank:start
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=15,
+    declares_422=2,
+    permissions=1,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:rerank:end
+# pack:scholar:start
+SURFACE += Counter(
+    operations=6,
+    secured=6,
+    declares_401=6,
+    pairs=46,
+    declares_422=6,
+    permissions=1,
+    served=6,
+    organization_routes=3,
+    personal_routes=3,
+)
+# pack:scholar:end
+# pack:app-search:start
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=15,
+    declares_422=2,
+    permissions=1,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:app-search:end
+# pack:nlp:start
+SURFACE += Counter(
+    operations=11,
+    secured=11,
+    declares_401=11,
+    pairs=77,
+    declares_422=10,
+    permissions=1,
+    served=11,
+    organization_routes=5,
+    personal_routes=6,
+)
+# pack:nlp:end
+# pack:feature-flags:start
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=10,
+    declares_422=1,
+    permissions=1,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:feature-flags:end
+# pack:first-steps:start
+SURFACE += Counter(
+    operations=4,
+    secured=4,
+    declares_401=4,
+    pairs=25,
+    declares_422=3,
+    permissions=1,
+    served=4,
+    organization_routes=2,
+    personal_routes=2,
+)
+# pack:first-steps:end
+# pack:import-export:start
+SURFACE += Counter(
+    operations=8,
+    secured=8,
+    declares_401=8,
+    pairs=60,
+    declares_422=7,
+    permissions=2,
+    served=8,
+    organization_routes=4,
+    personal_routes=4,
+)
+# pack:import-export:end
+# pack:api-keys:start
+# Besides its own six operations, the pack adds a 429 to the two project lists, which take a key (two more pairs).
+SURFACE += Counter(
+    operations=6,
+    secured=6,
+    declares_401=6,
+    pairs=43,
+    declares_422=5,
+    permissions=3,
+    served=6,
+    organization_routes=3,
+    personal_routes=3,
+)
+# pack:api-keys:end
+# pack:ocr:start
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=10,
+    declares_422=1,
+    permissions=1,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:ocr:end

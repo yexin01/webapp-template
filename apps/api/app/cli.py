@@ -201,6 +201,65 @@ def cmd_job(args: argparse.Namespace) -> int:
     return 0
 
 
+# pack:feature-flags:start
+def cmd_flags(args: argparse.Namespace) -> int:
+    """List, set or clear the feature flags' rules (FLAG-03). It connects as the API does, changes a rule as the
+    worker, and writes each change to the audit log with the value before and after (ADM-01)."""
+    from app.bootstrap import bootstrap
+    from app.kernel.errors import InvalidRequestError
+    from app.modules.feature_flags.domain import change_line, listing_lines
+
+    if not migrations.is_local_database(load_database_url()) and not args.allow_remote:
+        raise migrations.UnsafeTargetError(
+            "The database is not local. Re-run with --allow-remote only with explicit owner authorization."
+        )
+    container = bootstrap()
+    try:
+        service = container.feature_flags.service
+        if args.flags_command == "list":
+            lines = [line for listing in service.listing() for line in listing_lines(listing)]
+        elif args.flags_command == "set":
+            on, organization, user = args.state == "on", args.org, args.user
+            change = service.set_rule(args.key, on=on, percent=args.percent, organization=organization, user=user)
+            lines = [change_line(change)]
+        else:
+            change = service.clear_rule(args.key, organization=args.org, user=args.user, undeclared=args.undeclared)
+            lines = [change_line(change)]
+    except InvalidRequestError as exc:
+        print(exc.public_message, file=sys.stderr)
+        return 2
+    finally:
+        container.close()
+    for line in lines:
+        print(line)
+    return 0
+
+
+# pack:feature-flags:end
+# pack:api-keys:start
+def cmd_api_keys(args: argparse.Namespace) -> int:
+    """End every API key of one user, in every context (KEY-06): for an account that is suspect. Each end is written to
+    the audit log (ADM-01). It works whether keys are on or off, and connects as the API does."""
+    from app.bootstrap import bootstrap
+
+    if not migrations.is_local_database(load_database_url()) and not args.allow_remote:
+        raise migrations.UnsafeTargetError(
+            "The database is not local. Re-run with --allow-remote only with explicit owner authorization."
+        )
+    container = bootstrap()
+    try:
+        ended = container.api_keys.service.revoke_all(args.user)
+    finally:
+        container.close()
+    if ended is None:
+        print(f"No user {args.user!r}: give their ID here (GET /api/v1/me) or their Clerk user ID.", file=sys.stderr)
+        return 2
+    user_id, keys = ended
+    print(json.dumps({"user": str(user_id), "revoked": [str(key) for key in keys]}))
+    return 0
+
+
+# pack:api-keys:end
 # pack:backoffice:start
 logger = logging.getLogger("app.cli")  # by name: run with ``-m``, this module is ``__main__``
 
@@ -282,6 +341,8 @@ def cmd_openapi(args: argparse.Namespace) -> int:
 # goes with the pack.
 _RUNTIME_COMMANDS = ["job"]
 _RUNTIME_COMMANDS.append("reconcile")  # pack:stripe
+_RUNTIME_COMMANDS.append("flags")  # pack:feature-flags
+_RUNTIME_COMMANDS.append("api-keys")  # pack:api-keys
 _RUNTIME_COMMANDS.append("outbox")  # pack:backoffice
 
 
@@ -382,6 +443,40 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("name", nargs="?")
     p.set_defaults(func=cmd_job)
 
+    # pack:feature-flags:start
+    p = sub.add_parser("flags", help="List, set and clear the rules of the feature flags")
+    p.set_defaults(func=cmd_flags)
+    flags = p.add_subparsers(dest="flags_command", required=True)
+    listed = flags.add_parser("list", help="Each declared flag with its default, and every rule")
+    setting = flags.add_parser("set", help="Turn a flag on or off for everyone, for an organization or for a user")
+    setting.add_argument("key")
+    setting.add_argument("state", choices=["on", "off"])
+    setting.add_argument(
+        "--percent", type=int, help="With everyone's rule on: the percent of users it admits, 0 to 100"
+    )
+    clearing = flags.add_parser("clear", help="Delete a rule")
+    clearing.add_argument("key")
+    clearing.add_argument("--undeclared", action="store_true", help="Delete a rule of a flag no module declares now")
+    for one in (setting, clearing):
+        subject = one.add_mutually_exclusive_group()
+        subject.add_argument("--org", help="An organization: its Clerk ID (org_...) or its ID in app.organizations")
+        subject.add_argument("--user", help="A user: their ID in this application (the user_id of GET /api/v1/me)")
+    for one in (listed, setting, clearing):
+        one.add_argument(
+            "--allow-remote", action="store_true", help="Permit a non-local database (needs authorization)"
+        )
+    # pack:feature-flags:end
+
+    # pack:api-keys:start
+    p = sub.add_parser("api-keys", help="End every API key of one user")
+    p.set_defaults(func=cmd_api_keys)
+    keys = p.add_subparsers(dest="api_keys_command", required=True)
+    revoke = keys.add_parser("revoke", help="Revoke every key of a user, in every context")
+    revoke.add_argument(
+        "--user", required=True, help="Their ID here (the user_id of GET /api/v1/me) or their Clerk user ID"
+    )
+    revoke.add_argument("--allow-remote", action="store_true", help="Permit a non-local database (needs authorization)")
+    # pack:api-keys:end
     # pack:backoffice:start
     p = sub.add_parser("outbox", help="List the outbox's dead events, or put dead events back")
     actions = p.add_subparsers(dest="action", required=True)

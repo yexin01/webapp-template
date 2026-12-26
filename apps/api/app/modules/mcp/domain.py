@@ -3,7 +3,8 @@
 Pure functions over bytes, strings and dicts, so they are tested without HTTP: ``service.py`` shapes the
 results, and ``routes.py`` applies these rules to a request. They are those of the 2026-07-28 revision's
 Streamable HTTP transport, served statelessly, and those of the 2025-11-25 and 2025-06-18 revisions for a
-client that opens with ``initialize`` (a "dual-era" server, in the specification's terms).
+client that opens with ``initialize`` (a "dual-era" server, in the specification's terms). With them, the
+server's own names for what it serves: resource URIs (AGT-09) and the cursor of the resource list.
 
 Every error message is fixed text: nothing a client sent comes back in one, except a requested protocol
 version that has the shape of a version.
@@ -14,11 +15,15 @@ from __future__ import annotations
 import base64
 import json
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
+from uuid import UUID
 
+from app.kernel.errors import InvalidRequestError
+from app.kernel.pagination import PageCursor, decode_cursor, encode_cursor
 from app.kernel.text import HIDING
 
 MODERN_VERSION = "2026-07-28"
@@ -31,6 +36,9 @@ PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
+# The 2025 revisions' code for a resource that was not found. 2026-07-28 answers one with INVALID_PARAMS.
+RESOURCE_NOT_FOUND = -32002
 HEADER_MISMATCH = -32020
 UNSUPPORTED_PROTOCOL_VERSION = -32022
 
@@ -53,8 +61,27 @@ META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
 # The scope with which a user lets a client see their organizations (Clerk's ``user:org:read``).
 ORGANIZATIONS_SCOPE = "user:org:read"
 
-MODERN_METHODS = frozenset({"server/discover", "tools/list", "tools/call"})
-LEGACY_METHODS = frozenset({"initialize", "ping", "tools/list", "tools/call"})
+# The methods of the features offered: tools, resources and prompts. Nothing is pushed or completed, so there is
+# no subscription, no change notice and no ``completion/complete``.
+_FEATURE_METHODS = frozenset(
+    {
+        "tools/list",
+        "tools/call",
+        "resources/list",
+        "resources/templates/list",
+        "resources/read",
+        "prompts/list",
+        "prompts/get",
+    }
+)
+MODERN_METHODS = _FEATURE_METHODS | {"server/discover"}
+LEGACY_METHODS = _FEATURE_METHODS | {"initialize", "ping"}
+# What a request names in ``Mcp-Name`` (2026-07-28): which of its params, and what that is, for a refusal.
+_NAMED_METHODS = {
+    "tools/call": ("name", "tool"),
+    "resources/read": ("uri", "resource"),
+    "prompts/get": ("name", "prompt"),
+}
 # The notifications a client sends this server; any other is accepted as well, and ignored.
 KNOWN_NOTIFICATIONS = frozenset({"notifications/initialized", "notifications/cancelled"})
 KNOWN_METHODS = MODERN_METHODS | LEGACY_METHODS | KNOWN_NOTIFICATIONS
@@ -66,6 +93,23 @@ _HEADER_TEXT = re.compile(r"[\t\x20-\x7e]*")
 _VERSION_SHAPE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 RequestId = str | int
+
+# A resource's URI (AGT-09): ``app://{kind}/{id}`` for one of the caller's own records, and
+# ``app://orgs/{org_id}/{kind}/{id}`` for an organization's. The whole URI matches one shape, or it names nothing:
+# nothing is decoded, normalized or repaired, so no ``..``, escape or other spelling reaches a record.
+ORGANIZATIONS_SEGMENT = "orgs"  # no kind has this name
+MAX_URI_LENGTH = 256
+KIND_PATTERN = r"[a-z][a-z0-9_-]{0,63}"
+_ORG_PATTERN = r"[A-Za-z0-9_-]{1,80}"  # as long as a tool's org_id argument may be
+_URI = re.compile(
+    rf"app://(?:{ORGANIZATIONS_SEGMENT}/(?P<org>{_ORG_PATTERN})/)?(?P<kind>{KIND_PATTERN})/"
+    r"(?P<record>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+)
+
+# A cursor of the resource list: where the list goes on, in Base64. Its parts are held to the shapes above, and the
+# service checks the organization against the token and the kind against what is offered.
+MAX_CURSOR_LENGTH = 512
+_BASE64URL = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class Era(StrEnum):
@@ -209,10 +253,11 @@ def check_modern_request(message: Message, version: str, headers: Mapping[str, S
     ``headers`` maps the lower-case names ``METHOD_HEADER`` and ``NAME_HEADER`` to every value received.
 
     - -32602 when ``params._meta`` does not hold the protocol version (a string) and the client capabilities
-      (an object), and for a ``tools/call`` whose ``params.name`` is no string;
+      (an object), and for a ``tools/call``, ``resources/read`` or ``prompts/get`` that does not name what it
+      asks for with a string (``params.name``, or ``params.uri``);
     - -32020 when the version in ``_meta`` is not the header's; when ``Mcp-Method`` is missing, repeated, holds
-      a character HTTP does not allow, or is not the method; and, on ``tools/call`` only, when ``Mcp-Name`` is
-      missing, repeated, malformed, or, decoded from its Base64 form if it has it, not the tool's name.
+      a character HTTP does not allow, or is not the method; and, for those three methods only, when
+      ``Mcp-Name`` is missing, repeated, malformed, or, decoded from its Base64 form if it has it, not that name.
     """
     meta = message.params.get(META)
     if not (
@@ -234,19 +279,22 @@ def check_modern_request(message: Message, version: str, headers: Mapping[str, S
         )
     if _plain(_one(headers.get(METHOD_HEADER, ()), "Mcp-Method", message.id), message.id) != message.method:
         raise ProtocolError(HEADER_MISMATCH, "Header mismatch: Mcp-Method is not the method.", request_id=message.id)
-    if message.method == "tools/call":
-        name = tool_name(message)
+    if message.method in _NAMED_METHODS:
+        name = request_name(message)
         if decoded_header(_one(headers.get(NAME_HEADER, ()), "Mcp-Name", message.id), message.id) != name:
+            what = _NAMED_METHODS[message.method][1]
             raise ProtocolError(
-                HEADER_MISMATCH, "Header mismatch: Mcp-Name is not the name of the tool.", request_id=message.id
+                HEADER_MISMATCH, f"Header mismatch: Mcp-Name is not the {what} named.", request_id=message.id
             )
 
 
-def tool_name(message: Message) -> str:
-    """The tool a ``tools/call`` names; -32602 when ``params.name`` is no string."""
-    name = message.params.get("name")
+def request_name(message: Message) -> str:
+    """What a ``tools/call``, ``resources/read`` or ``prompts/get`` names: ``params.name`` or ``params.uri``;
+    -32602 when it is no string."""
+    key, what = _NAMED_METHODS[message.method]
+    name = message.params.get(key)
     if not isinstance(name, str):
-        raise ProtocolError(INVALID_PARAMS, "Invalid params: tools/call names a tool.", request_id=message.id)
+        raise ProtocolError(INVALID_PARAMS, f"Invalid params: {message.method} names a {what}.", request_id=message.id)
     return name
 
 
@@ -289,12 +337,14 @@ def _plain(value: str, request_id: RequestId | None) -> str:
 def http_status(code: int, era: Era | None) -> int:
     """The HTTP status of a JSON-RPC error.
 
-    2026-07-28 (and an error before the era is known): 404 for an unknown method, 400 for any other. A legacy
-    revision's transport answers a request it could read with 200, the error in the body; the errors about
-    the message or its headers are 400 there too.
+    2026-07-28 (and an error before the era is known): 404 for an unknown method, 500 for an internal error,
+    400 for any other. A legacy revision's transport answers a request it could read with 200, the error in
+    the body; the errors about the message or its headers are 400 there too.
     """
     if era is Era.LEGACY:
         return 400 if code in (PARSE_ERROR, INVALID_REQUEST, HEADER_MISMATCH, UNSUPPORTED_PROTOCOL_VERSION) else 200
+    if code == INTERNAL_ERROR:
+        return 500
     return 404 if code == METHOD_NOT_FOUND else 400
 
 
@@ -335,6 +385,82 @@ def sanitize(value: Any) -> Any:
     if isinstance(value, list):
         return [sanitize(item) for item in value]
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceRef:
+    """What a resource URI names: a kind, the record's ID, and its organization (None: the caller's own)."""
+
+    kind: str
+    record_id: UUID
+    org_id: str | None = None
+
+
+def resource_uri(ref: ResourceRef) -> str:
+    organization = f"{ORGANIZATIONS_SEGMENT}/{ref.org_id}/" if ref.org_id is not None else ""
+    return f"app://{organization}{ref.kind}/{ref.record_id}"
+
+
+def parse_resource_uri(uri: str) -> ResourceRef | None:
+    """What ``uri`` names, or None when it is no resource URI of this server."""
+    if len(uri) > MAX_URI_LENGTH or (found := _URI.fullmatch(uri)) is None:
+        return None
+    if found["kind"] == ORGANIZATIONS_SEGMENT:
+        return None
+    return ResourceRef(found["kind"], UUID(found["record"]), found["org"])
+
+
+@dataclass(frozen=True, slots=True)
+class ListPosition:
+    """Where the resource list goes on: a context (None: the caller's own), a kind in it, and the keyset of the
+    last entry listed of that kind (None: from its first)."""
+
+    org_id: str | None
+    kind: str
+    after: PageCursor | None
+
+
+def encode_position(position: ListPosition) -> str:
+    after = None if position.after is None else encode_cursor(position.after.created_at, position.after.id)
+    raw = json.dumps([position.org_id, position.kind, after], separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def decode_position(cursor: str) -> ListPosition | None:
+    """The position ``cursor`` holds, or None when this server did not write it (an empty one included)."""
+    if len(cursor) > MAX_CURSOR_LENGTH or not _BASE64URL.fullmatch(cursor):
+        return None
+    try:
+        value = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("utf-8"))
+    except (ValueError, RecursionError):  # binascii.Error, UnicodeDecodeError and JSONDecodeError are ValueErrors
+        return None
+    match value:
+        case [str() | None as org, str() as kind, str() | None as after]:
+            pass
+        case _:
+            return None
+    if (org is not None and not re.fullmatch(_ORG_PATTERN, org)) or not re.fullmatch(KIND_PATTERN, kind):
+        return None
+    if after is None:
+        return ListPosition(org, kind, None)
+    try:
+        keyset = decode_cursor(after)
+    except InvalidRequestError:
+        return None
+    return None if keyset is None else ListPosition(org, kind, keyset)
+
+
+def cut(text: str, end: int) -> str:
+    """``text[:end]``, ending before a character and its marks, so that no mark, joiner or tag is parted from what it
+    belongs to: a flag cut among its tags would leave characters of which nothing is seen."""
+    end = max(0, min(end, len(text)))
+    while 0 < end < len(text) and (
+        unicodedata.category(text[end]).startswith("M")
+        or "\u200d" in (text[end - 1], text[end])
+        or "\U000e0000" <= text[end] <= "\U000e007f"  # a tag, of a flag that ``visible`` kept
+    ):
+        end -= 1
+    return text[:end]
 
 
 def to_json(value: Any) -> str:

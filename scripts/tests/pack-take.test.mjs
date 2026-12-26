@@ -72,8 +72,12 @@ test("for every feature with a take list, the plan is the files of its blocks an
     const plan = planTake(repoRoot, [name], { to });
     assert.deepEqual(plan.files.map((file) => file.source), [...listed].sort(), name);
     assert.deepEqual(plan.guides.sort(), [...seen].sort(), name);
-    // What the manifest says the pack needs, its guide brings too.
-    for (const needed of PACKS.find((pack) => pack.name === name).requires) assert.ok(seen.has(needed), `${name}'s guide does not need ${needed}.md`);
+    // What the manifest says the pack needs in an app, its guide brings too, or names where it says what is left: the
+    // code of a pack can be of use elsewhere without it.
+    const left = leftToWrite(repoRoot, name);
+    for (const needed of PACKS.find((pack) => pack.name === name).requires) {
+      assert.ok(seen.has(needed) || left.includes(`(docs/features/${needed}.md`), `${name}'s guide neither needs ${needed}.md nor says what stands in its place`);
+    }
   }
 });
 

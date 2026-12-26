@@ -23,6 +23,8 @@ from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.kernel.infrastructure.posthog import PostHogSettings, posthog_problems  # pack:posthog
 from app.kernel.infrastructure.reservations import Reservation
 from app.kernel.infrastructure.sentry import SentrySettings, sentry_problems  # pack:sentry
+from app.modules.api_keys.settings import ApiKeysSettings, api_keys_problems  # pack:api-keys
+from app.modules.app_search.settings import AppSearchSettings  # pack:app-search
 from app.modules.assistant.settings import AssistantSettings, assistant_reservations  # pack:assistant
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations  # pack:stripe
 from app.modules.connectors.settings import (  # pack:connectors
@@ -35,13 +37,22 @@ from app.modules.email.settings import EmailSettings, email_problems, email_rese
 from app.modules.files.settings import FilesSettings, files_problems, files_reservations  # pack:files
 from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET_THREADS  # re-exported
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
+from app.modules.import_export.settings import ImportExportSettings, import_export_reservations  # pack:import-export
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
+from app.modules.nlp.settings import NlpSettings, nlp_reservations  # pack:nlp
+from app.modules.ocr.settings import OcrSettings, ocr_problems, ocr_reservations  # pack:ocr
 from app.modules.outgoing_webhooks.settings import (  # pack:outgoing-webhooks
     OutgoingWebhooksSettings,  # pack:outgoing-webhooks
     outgoing_webhooks_problems,  # pack:outgoing-webhooks
 )  # pack:outgoing-webhooks
 from app.modules.rag.settings import RagSettings, rag_reservations  # pack:rag
+from app.modules.rerank.settings import RerankSettings, rerank_problems, rerank_reservations  # pack:rerank
+from app.modules.scholar.settings import (  # pack:scholar
+    ScholarSettings,  # pack:scholar
+    scholar_problems,  # pack:scholar
+    scholar_reservations,  # pack:scholar
+)  # pack:scholar
 from app.modules.scrape.settings import ScrapeSettings, scrape_problems, scrape_reservations  # pack:scrape
 from app.modules.websearch.settings import (  # pack:websearch
     WebSearchSettings,  # pack:websearch
@@ -63,13 +74,20 @@ class Settings(
     FilesSettings,  # pack:files
     LLMSettings,  # pack:llm
     RagSettings,  # pack:rag
+    NlpSettings,  # pack:nlp
     WebSearchSettings,  # pack:websearch
     ScrapeSettings,  # pack:scrape
+    ScholarSettings,  # pack:scholar
     AssistantSettings,  # pack:assistant
     ConnectorsSettings,  # pack:connectors
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
     OutgoingWebhooksSettings,  # pack:outgoing-webhooks
+    RerankSettings,  # pack:rerank
+    OcrSettings,  # pack:ocr
+    AppSearchSettings,  # pack:app-search
+    ImportExportSettings,  # pack:import-export
+    ApiKeysSettings,  # pack:api-keys
 ):
     @model_validator(mode="after")
     def _validate(self) -> Self:
@@ -85,9 +103,15 @@ class Settings(
             *llm_problems(self, self),  # pack:llm
             *websearch_problems(self, self),  # pack:websearch
             *scrape_problems(self, self),  # pack:scrape
+            *scholar_problems(self, self),  # pack:scholar
             *connectors_problems(self, self),  # pack:connectors
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *outgoing_webhooks_problems(self, self),  # pack:outgoing-webhooks
+            *rerank_problems(self, self),  # pack:rerank
+            # pack:api-keys:start
+            *api_keys_problems(self, self, clerk_webhook_signing_secret=self.clerk_webhook_signing_secret),
+            # pack:api-keys:end
+            *ocr_problems(self, self),  # pack:ocr
             *thread_budget_problems(self),
         ]
         if problems:
@@ -108,9 +132,14 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *email_reservations(s),  # pack:resend
         *files_reservations(s),  # pack:files
         *rag_reservations(s),  # pack:rag
+        *nlp_reservations(s),  # pack:nlp
         *websearch_reservations(s),  # pack:websearch
         *scrape_reservations(s),  # pack:scrape
+        *scholar_reservations(s),  # pack:scholar
         *assistant_reservations(s),  # pack:assistant
+        *rerank_reservations(s),  # pack:rerank
+        *ocr_reservations(s),  # pack:ocr
+        *import_export_reservations(s),  # pack:import-export
         *connectors_reservations(s),  # pack:connectors
     ]
 

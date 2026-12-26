@@ -132,6 +132,16 @@ The migration installs the PostgreSQL extension `vector` where it is missing ([f
 An answer is one request that stays open while it is written, for up to `ASSISTANT_RUN_SECONDS`: keep that under the API function's maximum duration (the root `vercel.json` sets none, so the platform's default, 300 s). That Vercel passes the stream on as it is written is NOT VERIFIED.
 
 <!-- pack:assistant:end -->
+<!-- pack:nlp:start -->
+**Text tools** (no key of their own: the model is the LLM's)
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `NLP_RUN_SECONDS`, `NLP_CALLS_PER_USER_PER_MINUTE`, `NLP_MAX_CONCURRENT_RUNS` | api | config | Optional | Optional |
+
+An operation is one request that stays open while the model answers, for up to `NLP_RUN_SECONDS` (80 s as shipped): keep that under the API function's maximum duration (the root `vercel.json` sets none, so the platform's default, 300 s) and under the 90 s the browser waits.
+
+<!-- pack:nlp:end -->
 <!-- pack:connectors:start -->
 **Tools of other systems**
 
@@ -187,6 +197,41 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 | `OUTGOING_WEBHOOKS_SIGNING_KEY` | api | secret | With `sandbox`: a key for Preview | With `live`: a key for Production, never the Preview one |
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:rerank:start -->
+**Reranking**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `RERANK_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `RERANK_PROVIDER` | api | config | With `sandbox` | With `live` |
+| `RERANK_API_KEY` | api | secret | With `sandbox`, unless a server of your own asks for none | With `live`, the same |
+| `RERANK_BASE_URL` | api | config | With `RERANK_PROVIDER=compatible`: your server's `https` address | The same |
+| `RERANK_MODEL`, `RERANK_TIMEOUT_SECONDS`, `RERANK_MAX_DOCUMENT_CHARACTERS`, `RERANK_CALLS_PER_USER_PER_MINUTE`, `RERANK_CALLS_PER_USER_PER_DAY`, `RERANK_CALLS_GLOBAL_PER_DAY`, `RERANK_MAX_CONCURRENT_CALLS` | api | config | Optional | Optional |
+| `RERANK_KNOWLEDGE` | api | config | Optional: `false` leaves the knowledge base's searches in their own order | The same | <!-- pack:rag -->
+
+<!-- pack:rerank:end -->
+<!-- pack:scholar:start -->
+**Scholarly works**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `SCHOLAR_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `SCHOLAR_PROVIDER` | api | config | Optional: `openalex` (the default), `crossref` or `semantic_scholar` | The same |
+| `SCHOLAR_API_KEY` | api | secret | Optional with `sandbox` | With `live` and `openalex` or `semantic_scholar` |
+| `SCHOLAR_CONTACT_EMAIL` | api | secret | Optional with `sandbox`: Crossref alone is sent it | With `live` and `crossref`, unless a key is set |
+
+<!-- pack:scholar:end -->
+<!-- pack:ocr:start -->
+**Reading scans**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `OCR_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `OCR_PROVIDER` | api | config | With `sandbox` | With `live` |
+| `OCR_API_KEY` | api | secret | With `sandbox` | With `live` |
+| `OCR_MODEL`, `OCR_TIMEOUT_SECONDS`, `OCR_MAX_PAGES_PER_FILE`, `OCR_MAX_CONCURRENT_CALLS`, `OCR_PAGES_PER_USER_PER_DAY`, `OCR_PAGES_GLOBAL_PER_DAY` | api | config | Optional | Optional |
+
+<!-- pack:ocr:end -->
 **Analytics, errors**
 
 | Variable | Read by | Kind | Preview | Production |
@@ -304,6 +349,7 @@ If you trust the URL of step 1, you can create the endpoints first, set every va
 - **Stable URL.** Each branch has a stable URL, exposed as `VERCEL_BRANCH_URL` ([Vercel: system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables)); each deployment also has its own `VERCEL_URL`. On a Preview deployment of a preview application the API and the web proxy trust both for sign-in automatically. They are not used for anything else.
 - **`APP_BASE_URL`** is one value for the Preview scope. Set it to the stable URL of the branch you test on. The API's CORS origin uses it.
   So do Stripe's redirect URLs, so test billing on the deployment at that URL. <!-- pack:stripe -->
+  The canonical addresses of a preview name it too; a preview is never indexed ([features/seo.md](features/seo.md)). <!-- pack:seo -->
 - **Clerk keys.** Previews on `*.vercel.app` use the Clerk development instance, and live keys are refused outside production. Clerk's Vercel guide says "You will also need a domain that you own, as you cannot use a `*.vercel.app` domain for production" ([Clerk: deploy to Vercel](https://clerk.com/docs/guides/development/deployment/vercel)). The installed Clerk SDK (`@clerk/shared` 4.53.1, `proxy.mjs`; `@clerk/nextjs` 7.13.0) also contains an automatic proxy for production keys on a `*.vercel.app` production URL, which Clerk's pages do not describe and this template neither uses nor tests. Production needs your own domain (D13).
 - **[YOU D12]** Create the webhook endpoints of each deployed environment, starting with Preview: a Clerk endpoint (five events), pointing at that environment's own URL, with its own signing secret in `CLERK_WEBHOOK_SIGNING_SECRET` of that scope; then redeploy.
   With billing, a Stripe event destination too (payload **Snapshot**, 14 events), with its own signing secret in `STRIPE_WEBHOOK_SECRET`. <!-- pack:stripe -->
@@ -372,6 +418,7 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 **[YOU D13]** A production instance needs a domain you own ([Clerk: deploy to production](https://clerk.com/docs/guides/development/deployment/production), [Clerk: Vercel](https://clerk.com/docs/guides/development/deployment/vercel)).
 
 1. Add the domain to the Vercel project and set `APP_BASE_URL` (Production) to its `https` origin.
+   It is also the address that search engines and shared links are given ([features/seo.md](features/seo.md)). <!-- pack:seo -->
 2. In the Clerk Dashboard, create the production instance from the development instance's settings (Clerk copies most of them). Check afterwards that Organizations is enabled with **Membership optional** ([setup.md](setup.md#clerk)), and that **Allow users to delete their accounts** is set as you decided in S12 (settings are per instance, and what Clerk copies is not listed here). Clerk also documents a guided command, `npx clerk@latest deploy` (NOT VERIFIED here).
 3. Add exactly the DNS records the Domains page shows. Propagation can take up to 48 hours. On Cloudflare, set the record for the Frontend API subdomain to "DNS only" so it is not proxied. When every record verifies, a **Deploy certificates** button appears: select it. To check propagation from a terminal, query a record with `dig +short CNAME <name>` (the Frontend API record is usually `clerk.<your-domain>`; the Domains page shows the exact names).
 4. Re-enter what does not copy over: "SSO connections, Integrations, and Paths settings do not copy over". Set Paths so sign-in and sign-up live on your application domain at `/sign-in` and `/sign-up`. Create your own OAuth client ID and secret for each social provider you enable ("In production, these are not secure and you will need to provide your own").
@@ -426,7 +473,7 @@ A knowledge base also needs an embedding model, or it can neither add nor search
 <!-- pack:connectors:start -->
 ### Tools of other systems in production
 
-**[YOU D24]** If the assistant uses tools of other systems, set `CONNECTORS_SERVERS` to the production servers (each `url` is `https`), `CONNECTORS_TOKENS` to tokens made for this deployment that can do no more than the listed tools need and read nothing that some user may not (every user of every organization calls with them), and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled`. Then run the check of "Tools of other systems" on `/integrations`.
+**[YOU D27]** If the assistant uses tools of other systems, set `CONNECTORS_SERVERS` to the production servers (each `url` is `https`), `CONNECTORS_TOKENS` to tokens made for this deployment that can do no more than the listed tools need and read nothing that some user may not (every user of every organization calls with them), and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled`. Then run the check of "Tools of other systems" on `/integrations`.
 
 <!-- pack:connectors:end -->
 <!-- pack:scrape:start -->
@@ -435,6 +482,25 @@ A knowledge base also needs an embedding model, or it can neither add nor search
 **[YOU D23]** If the app reads web pages, set `SCRAPE_MODE=live` in the Production scope, and `SCRAPE_USER_AGENT` to your product's name; for pages drawn by JavaScript, also `SCRAPE_PROVIDER=firecrawl` and a Firecrawl key for Production with a spending limit ([settings](features/scrape.md#settings)). Else set `SCRAPE_MODE=disabled`.
 
 <!-- pack:scrape:end -->
+<!-- pack:rerank:start -->
+### Reranking production
+
+**[YOU D24]** If the app reranks, create a key for Production at the provider, with a spending limit where it has one, and set `RERANK_MODE=live`, `RERANK_PROVIDER` and `RERANK_API_KEY` in the Production scope ([settings](features/rerank.md#settings)); a server of your own needs `RERANK_BASE_URL` with an `https` address. Else set `RERANK_MODE=disabled`.
+With a knowledge base, `live` also sends every query searched there and the passages found first to that provider; `RERANK_KNOWLEDGE=false` keeps reranking for the rest of the app only. <!-- pack:rag -->
+
+<!-- pack:rerank:end -->
+<!-- pack:scholar:start -->
+### Scholarly works production
+
+**[YOU D25]** If the app searches scholarly works, set `SCHOLAR_MODE=live` and `SCHOLAR_PROVIDER` in the Production scope, with what the chosen index asks for: at OpenAlex or Semantic Scholar a key for Production, as `SCHOLAR_API_KEY`; at Crossref an address of yours that it may write to, as `SCHOLAR_CONTACT_EMAIL` (or a Metadata Plus key). Startup refuses `live` without it and names the setting ([settings](features/scholar.md#settings)). Else set `SCHOLAR_MODE=disabled`.
+
+<!-- pack:scholar:end -->
+<!-- pack:ocr:start -->
+### Reading scans production
+
+**[YOU D26]** If the app reads scans, create a key for Production at Mistral, with a spending limit, and set `OCR_MODE=live` and `OCR_API_KEY` in the Production scope ([settings](features/ocr.md#settings)). Every scanned PDF and picture that users upload then goes to Mistral: tell them so, and ask for zero data retention if your users' files call for it. Else set `OCR_MODE=disabled`.
+
+<!-- pack:ocr:end -->
 ### Live verification
 
 After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=true` temporarily, run these, turn diagnostics off again, and record the result as `live` evidence:
@@ -447,6 +513,10 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 - with a knowledge base, one document added on `/knowledge`: no check tries the embedding settings <!-- pack:rag -->
 - the Web search check on `/integrations`, with search on: one search for `example`, which your plan counts <!-- pack:websearch -->
 - the Firecrawl check on `/integrations`, with `SCRAPE_PROVIDER=firecrawl`: it asks for the account's credits and reads no page <!-- pack:scrape -->
+- the Reranking check on `/integrations`, with reranking on: one call about two sentences, which your plan counts <!-- pack:rerank -->
+- the Scholarly works check on `/integrations`, with scholarly works on: one lookup of a fixed DOI, which the index's allowance counts <!-- pack:scholar -->
+- `/robots.txt`, `/sitemap.xml` and `/opengraph-image/card.png`, fetched without signing in: the first two name your domain, the third is the card ([features/seo.md](features/seo.md)) <!-- pack:seo -->
+- the Reading scans check on `/integrations`, with reading on: one page, which your plan counts <!-- pack:ocr -->
 - the membership-removal procedure ([integrations.md](integrations.md#checking-an-integration))
 
 <!-- pack:docker:start -->
@@ -497,6 +567,9 @@ Only the owner can give these; an agent never does them on its own initiative.
    `pnpm setup:stripe`, `pnpm test:stripe-sandbox`, <!-- pack:stripe -->
    `pnpm check:setup` with `FILES_MODE=sandbox` (it writes and deletes an object), <!-- pack:files -->
    `pnpm check:setup` with `WEBSEARCH_MODE=sandbox` (it spends a search), <!-- pack:websearch -->
+   `pnpm check:setup` with `RERANK_MODE=sandbox` (it spends a reranking call), <!-- pack:rerank -->
+   `pnpm check:setup` with `SCHOLAR_MODE=sandbox` (it asks the index for one work), <!-- pack:scholar -->
+   `pnpm check:setup` with `OCR_MODE=sandbox` (it reads one page), <!-- pack:ocr -->
    `pnpm verify:sandbox` (it runs the sandbox suites), `pnpm db:migrate --allow-remote`, `pnpm db:api-login --allow-remote`, and the Database migrate workflow.
 4. **[YOU A4]** A production release: deploying or promoting to production, and approving the production migration run.
 5. **[YOU A5]** Live verification in production ([above](#live-verification)).

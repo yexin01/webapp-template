@@ -83,6 +83,7 @@ describe("redaction", () => {
     "AIza" + "SyCANARY0123456789abcdefghijklmnopq", // pack:llm
     "tvly-" + "CANARY0123456789abcdefgh", // pack:websearch
     "fc-" + "CANARY0123456789abcdefghijklmnop", // pack:scrape
+    "my-app_apikey_" + "CANARY0123456789abcdefghijklmnopqrstuvwxyzABCDEFG", // pack:api-keys
     "person@example.com",
   ])("removes %s", (secret) => {
     expect(redactText(`value ${secret} end`)).not.toContain(secret);

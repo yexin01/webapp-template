@@ -37,6 +37,10 @@ def test_modules_are_discovered() -> None:
         "identity",
         "llm",  # pack:llm
         "websearch",  # pack:websearch
+        "rerank",  # pack:rerank
+        "scholar",  # pack:scholar
+        "nlp",  # pack:nlp
+        "ocr",  # pack:ocr
         "projects",
     } <= set(MODULES)
 

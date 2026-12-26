@@ -14,11 +14,18 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field, model_validator
 
+from app.kernel.http import agent_resources  # pack:mcp
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.idempotency import IdempotentCreate, IdempotentCreates, idempotency_responses
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.http.schemas import StrictInput, errors
-from app.kernel.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, decode_cursor, encode_cursor
+from app.kernel.pagination import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    PageCursor,  # pack:mcp
+    decode_cursor,
+    encode_cursor,
+)
 from app.kernel.request_context import request_id_var
 from app.kernel.tenancy import TenantContext
 from app.modules.rag.domain import (
@@ -154,12 +161,19 @@ class PassageOut(BaseModel):
 class SearchOut(BaseModel):
     passages: list[PassageOut]
     waiting_for_reindex: int  # documents another embedding model made, searched once reindexed
+    # pack:rerank:start
+    # True: the passages are in a reranker's order. Each score is still the fusion's, so they no longer fall. False
+    # comes from a factory, so that the contract names no default: a generated client then does not ask for the
+    # field of every answer it builds.
+    reranked: bool = Field(default_factory=lambda: False)
+    # pack:rerank:end
 
     @classmethod
     def from_results(cls, results: SearchResults) -> Self:
         return cls(
             passages=[PassageOut.from_passage(passage) for passage in results.passages],
             waiting_for_reindex=results.waiting_for_reindex,
+            reranked=results.reranked,  # pack:rerank
         )
 
 
@@ -188,6 +202,36 @@ class AnswerOut(BaseModel):
         )
 
 
+# pack:mcp:start
+def build_resources(knowledge: KnowledgeService) -> list[agent_resources.AgentResource]:
+    """What an agent reads by its URI (AGT-09): the text of a knowledge base document, as the search reads it."""
+
+    def entries(ctx: TenantContext, limit: int, after: PageCursor | None) -> list[agent_resources.ResourceEntry]:
+        documents = knowledge.list(ctx, limit, after)
+        return [agent_resources.ResourceEntry(d.id, d.title, d.created_at) for d in documents]
+
+    def read(ctx: TenantContext, document_id: UUID) -> agent_resources.ResourceContent:
+        document, text, truncated = knowledge.text(ctx, document_id)
+        if document.status is not DocumentStatus.READY:
+            note = f"[This document has no text to read: its status is {document.status.value}.]"
+            return agent_resources.ResourceContent(note)
+        return agent_resources.ResourceContent(text, truncated=truncated)
+
+    return [
+        agent_resources.AgentResource(
+            kind="knowledge",
+            name="knowledge_document",
+            title="Knowledge base document",
+            description="The text of a document of the knowledge base, from its start.",
+            mime_type="text/plain",
+            requirement=KNOWLEDGE_READ,
+            entries=entries,
+            read=read,
+        )
+    ]
+
+
+# pack:mcp:end
 def _created(ctx: TenantContext, added: tuple[Document, bool], *, truncated: bool = False) -> CreatedDocument:
     document, already_added = added
     out = DocumentOut.from_record(ctx, document)

@@ -48,6 +48,7 @@ OTHER_ORG = "org_other"
 UNKNOWN = "00000000-0000-4000-8000-000000000000"
 # One user writes through every module: each module `pnpm new:module` generated adds four counted writes.
 SETTINGS = {"diagnostics_operator_ids": "user_a", "writes_per_user_per_minute": 600}
+SETTINGS["api_keys_enabled"] = True  # pack:api-keys
 
 
 class Sweep:
@@ -129,12 +130,29 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/websearch", 200, json=query, headers=a)
     sweep("POST", f"{api}/orgs/{ORG}/websearch", 200, json=query, headers=a)
     # pack:websearch:end
+    # pack:rerank:start
+    documents = {"query": "x", "documents": ["x", "y"]}
+    sweep("POST", f"{api}/rerank", 200, json=documents, headers=a)
+    sweep("POST", f"{api}/orgs/{ORG}/rerank", 200, json=documents, headers=a)
+    # pack:rerank:end
+    # pack:ocr:start
+    sweep("GET", f"{api}/ocr", 200, headers=a)
+    sweep("GET", f"{api}/orgs/{ORG}/ocr", 200, headers=a)
+    # pack:ocr:end
     # pack:scrape:start
     page = {"url": "https://example.com/article"}
     for scrape in (f"{api}/scrape", f"{api}/orgs/{ORG}/scrape"):
         sweep("POST", scrape, 200, json=page, headers=a)
         sweep("POST", f"{scrape}/pages", 200, json=page, headers=a)
     # pack:scrape:end
+    # pack:scholar:start
+    for scholar in (f"{api}/scholar", f"{api}/orgs/{ORG}/scholar"):
+        works = sweep("POST", f"{scholar}/search", 200, json={"query": "x"}, headers=a).json()["results"]
+        sweep("POST", f"{scholar}/lookup", 200, json={"doi": works[0]["doi"]}, headers=a)
+        # The works go to the citations as the search returned them, every part of each.
+        sweep("POST", f"{scholar}/citations", 200, json={"works": works, "style": "bibtex"}, headers=a)
+    sweep("POST", f"{api}/scholar/lookup", 404, json={"doi": "10.5555/missing"}, headers=a)
+    # pack:scholar:end
     # pack:notifications:start
     h.container.kernel.notice_kinds.register([NoticeKind("tests.happened", "Something happened")])
     reader = h.context("user_a").user_id
@@ -234,6 +252,51 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", f"{base}/{conversation}/messages", 404, json=question, headers=headers)
 
     # pack:assistant:end
+    # pack:app-search:start
+    for search in (f"{api}/search", f"{api}/orgs/{ORG}/search"):
+        sweep("POST", search, 200, json={"query": "one"}, headers=a)
+    # pack:app-search:end
+    # pack:nlp:start
+    words = "The office opens at nine and closes at five on every working day of the year. " * 6
+    text_operations = {
+        "summarize": {},
+        "classify": {"labels": [{"name": "hours"}, {"name": "other"}]},
+        "extract": {"fields": [{"name": "opens"}]},
+        "translate": {"target": "de"},
+        "redact": {},
+    }
+    sweep("GET", f"{api}/nlp/languages", 200, headers=a)
+    for base in (f"{api}/nlp", f"{api}/orgs/{ORG}/nlp"):
+        for operation, more in text_operations.items():
+            sweep("POST", f"{base}/{operation}", 200, json={"text": words, **more}, headers=a)
+    # pack:nlp:end
+    # pack:feature-flags:start
+    sweep("GET", f"{api}/feature-flags", 200, headers=a)
+    sweep("GET", f"{api}/orgs/{ORG}/feature-flags", 200, headers=a)
+    # pack:feature-flags:end
+    # pack:first-steps:start
+    for base in (api, f"{api}/orgs/{ORG}"):
+        sweep("GET", f"{base}/first-steps", 200, headers=a)
+        sweep("PUT", f"{base}/first-steps/dismissal", 200, json={"dismissed": True}, headers=a)
+    # pack:first-steps:end
+    # pack:import-export:start
+    for base in (api, f"{api}/orgs/{ORG}"):
+        sweep("GET", f"{base}/row-formats", 200, headers=a)
+        sweep("GET", f"{base}/exports/projects", 200, headers=a)
+        rows = {"text": "name\r\nswept\r\n"}
+        sweep("POST", f"{base}/imports/projects/check", 200, json=rows, headers=a)
+        sweep("POST", f"{base}/imports/projects", 201, json=rows, headers=a)
+    # pack:import-export:end
+    # pack:api-keys:start
+    wanted_key = {"name": "sweep", "permissions": ["project:read"]}
+    unreadable_key = {**a, "Content-Type": "application/json"}
+    for base in (api, f"{api}/orgs/{ORG}"):
+        made = sweep("POST", f"{base}/api-keys", 201, json=wanted_key, headers=a).json()["id"]
+        sweep("GET", f"{base}/api-keys", 200, headers=a)
+        sweep("DELETE", f"{base}/api-keys/{made}", 204, headers=a)
+        sweep("DELETE", f"{base}/api-keys/{made}", 404, headers=a)  # revoked already
+        sweep("POST", f"{base}/api-keys", 400, content=b'{"name": "\xff"}', headers=unreadable_key)
+    # pack:api-keys:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -284,10 +347,43 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:scrape:end
     # pack:rag:end
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/websearch", 404, json={"query": "x"}, headers=a)  # pack:websearch
+    # pack:rerank:start
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/rerank", 404, json={"query": "x", "documents": ["x"]}, headers=a)
+    # pack:rerank:end
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/search", 404, json={"query": "one"}, headers=a)  # pack:app-search
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/feature-flags", 404, headers=a)  # pack:feature-flags
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/ocr", 404, headers=a)  # pack:ocr
+    # pack:first-steps:start
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/first-steps", 404, headers=a)
+    sweep("PUT", f"{api}/orgs/{OTHER_ORG}/first-steps/dismissal", 404, json={"dismissed": True}, headers=a)
+    # pack:first-steps:end
+    # pack:nlp:start
+    for operation, more in text_operations.items():
+        sweep("POST", f"{api}/orgs/{OTHER_ORG}/nlp/{operation}", 404, json={"text": words, **more}, headers=a)
+    # pack:nlp:end
+    # pack:import-export:start
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/row-formats", 404, headers=a)
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/exports/projects", 404, headers=a)
+    for imports in ("/check", ""):
+        sweep("POST", f"{api}/orgs/{OTHER_ORG}/imports/projects{imports}", 404, json={"text": "name\r\n"}, headers=a)
+    # pack:import-export:end
     # pack:scrape:start
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape/pages", 404, json=page, headers=a)
     # pack:scrape:end
+    # pack:scholar:start
+    for operation, body in (
+        ("search", {"query": "x"}),
+        ("lookup", {"doi": "10.5555/mock.overview"}),
+        ("citations", {"works": [{"id": "x"}], "style": "apa"}),
+    ):
+        sweep("POST", f"{api}/orgs/{OTHER_ORG}/scholar/{operation}", 404, json=body, headers=a)
+    # pack:scholar:end
+    # pack:api-keys:start
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/api-keys", 404, headers=a)
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/api-keys", 404, json=wanted_key, headers=a)
+    sweep("DELETE", f"{api}/orgs/{OTHER_ORG}/api-keys/{UNKNOWN}", 404, headers=a)
+    # pack:api-keys:end
     sweep("GET", f"{api}/diagnostics/integrations", 404, headers=b)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 404, headers=b)
     # pack:backoffice:start
@@ -488,6 +584,26 @@ def test_every_list_answers_400_for_a_cursor_it_cannot_read(sweep: Sweep) -> Non
         assert response.json()["code"] == "INVALID_REQUEST"
 
 
+# pack:api-keys:start
+def test_every_operation_that_takes_a_key_answers_429_past_the_keys_limit(make_harness: Any) -> None:
+    """A read is not counted against the writes of a user; a key's requests are counted against the key (KEY-08)."""
+    h: Harness = make_harness({**SETTINGS, "api_keys_requests_per_key_per_minute": 1})
+    h.directory.set("user_a", [ExternalMembership(ORG, Role.ADMIN)])
+    limited = Sweep(h)
+    a = h.login("user_a")
+    keyed = [op for op in CONTRACT.operations if {"apiKeyAuth": []} in op.spec.get("security", [])]
+    assert keyed
+    for operation in keyed:
+        keys = f"/api/v1/orgs/{ORG}/api-keys" if "{org_id}" in operation.template else "/api/v1/api-keys"
+        grantable = h.client.get(keys, headers=a).json()["permissions"]
+        key = h.client.post(keys, json={"name": "sweep", "permissions": grantable}, headers=a).json()["key"]
+        bearer = {"Authorization": f"Bearer {key}"}
+        assert h.client.request(operation.method, _path(operation), headers=bearer).status_code == 200  # spends it
+        response = limited(operation.method, _path(operation), 429, headers=bearer)
+        assert response.json()["code"] == "RATE_LIMITED"
+
+
+# pack:api-keys:end
 def test_every_counted_write_answers_429_past_the_users_write_limit(make_harness: Any) -> None:
     """WRITES_PER_USER_PER_MINUTE counts every write of a user, whatever its outcome, before the route resolves a
     context or reads its body (test_write_limit.py lists the writes it does not count)."""

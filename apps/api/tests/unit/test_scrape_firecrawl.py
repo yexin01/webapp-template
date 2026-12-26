@@ -7,10 +7,12 @@ import gzip
 import json
 import socket
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
+import httpx
 import pytest
 
 from app.kernel.errors import (
@@ -371,6 +373,39 @@ def test_a_request_firecrawl_did_not_accept_is_repeated_at_most_twice(status: in
     assert (len(stub.requests), len(slept)) == (3, 2)
 
 
+@pytest.mark.parametrize(
+    ("date", "waits"),
+    [
+        ("Wed, 21 Oct 2015 07:28:00 GMT", [0.0, 0.0]),  # passed: nothing left to wait for
+        ("Fri, 01 Jan 2100 00:00:00 GMT", []),  # too long to wait for: not repeated
+    ],
+)
+def test_a_wait_given_as_a_date_is_read(date: str, waits: list[float]) -> None:
+    refused = reply(429, b'{"success": false}', content_type="application/json", headers=[("Retry-After", date)])
+    slept: list[float] = []
+
+    with answering(refused, sleep=slept.append) as reader, pytest.raises(ProviderUnavailableError):
+        reader.read("http://site.test/page")
+
+    assert slept == waits
+
+
+def test_connecting_to_one_address_has_a_bound_of_its_own() -> None:
+    """A name's addresses are tried one after another, so a silent one leaves time for the next."""
+    connects: list[float] = []
+
+    class Noting(httpx.HTTPTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            connects.append(request.extensions["timeout"]["connect"])
+            return super().handle_request(request)
+
+    with firecrawl() as (reader, stub, _slept):
+        reader._client = httpx.Client(base_url=stub.url, headers=reader._client.headers, transport=Noting())
+        reader.read("http://site.test/page")
+
+    assert connects == [3.0]
+
+
 def test_a_repeat_that_succeeds_is_the_answer() -> None:
     page, stub = read([(429, {"success": False}), (200, scraped())])
 
@@ -386,7 +421,9 @@ def test_an_answer_larger_than_the_limit_is_not_read_into_memory() -> None:
 
 
 @contextmanager
-def answering(raw: bytes | Iterable[bytes], *, timeout: float = AMPLE_SECONDS) -> Iterator[FirecrawlReader]:
+def answering(
+    raw: bytes | Iterable[bytes], *, timeout: float = AMPLE_SECONDS, sleep: Callable[[float], None] = time.sleep
+) -> Iterator[FirecrawlReader]:
     """A reader whose Firecrawl sends exactly ``raw``, headers and all."""
     rules = reply(404)
     with web_server(lambda _seen: raw) as api, web_server(lambda _seen: rules) as site:
@@ -397,6 +434,7 @@ def answering(raw: bytes | Iterable[bytes], *, timeout: float = AMPLE_SECONDS) -
             robots=Robots(http, "TestReader"),
             timeout_seconds=timeout,
             base_url=f"http://127.0.0.1:{api.port}",
+            sleep=sleep,
         )
         try:
             yield reader

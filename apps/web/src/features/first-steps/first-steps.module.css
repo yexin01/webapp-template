@@ -1,0 +1,10 @@
+/* The list of first steps. Colors are the design system's tokens (app/globals.css). */
+
+.progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--primary);
+}
+.about {
+  margin: 0;
+}

@@ -896,3 +896,25 @@ describe("the origins sessions are accepted from (ENV-03, SEC-14)", () => {
     });
   });
 });
+// pack:seo:start
+
+describe("the site's address for search engines, from APP_BASE_URL alone (docs/features/seo.md)", () => {
+  const origin = (value?: string) => loadServerEnv({ ...base, APP_BASE_URL: value }, serving).siteOrigin;
+
+  it.each([
+    [undefined, "http://localhost:3000"],
+    ["https://App.Example.com:443/", "https://app.example.com"],
+    ["http://127.0.0.1:3100", "http://127.0.0.1:3100"],
+  ])("is the origin of %j", (value, expected) => {
+    expect(origin(value)).toBe(expected);
+  });
+
+  it("has the same default in code that no build configured (a unit test)", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_ORIGIN", undefined);
+    vi.resetModules();
+    const { publicEnv } = await import("./env");
+    vi.unstubAllEnvs();
+    expect(publicEnv.siteOrigin).toBe(origin(undefined));
+  });
+});
+// pack:seo:end

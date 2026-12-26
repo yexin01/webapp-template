@@ -508,6 +508,15 @@ class TestHostileText:
         assert plain_text("a" * 40 + "b", 10) == "a" * 9 + "\u2026"
         assert plain_text(" " * 50 + "after", 10) == ""  # past four times the limit
 
+    def test_a_value_read_only_in_part_ends_in_an_ellipsis_and_keeps_nothing_the_cut_split(self) -> None:
+        """WEB-04: a snippet read only in part is shown as a part, never as if it were whole, and no half of an entity
+        or of a tag stays at the cut."""
+        limit = 5
+        read = "Hi" + " " * (limit * _TEXT_READ_FACTOR - 3)  # all but the last character that is read
+        assert plain_text(read + "&amp; more", limit) == "Hi\u2026"  # "&" is read, and "amp;" is not
+        assert plain_text(read + "<b>more</b>", limit) == "Hi\u2026"  # a lone "<" is read
+        assert plain_text(read + " " * 10, limit) == "Hi\u2026"
+
     def test_scripts_styles_and_comments_go_and_what_never_ends_is_text(self) -> None:
         """WEB-04."""
         assert plain_text("a<SCRIPT type='x'>1</ScRiPt >b<style>2</style>c<!-- 3 -->d", 100) == "a b c d"
@@ -678,13 +687,13 @@ class TestCutText:
         ids=["comment", "script", "style", "end tag"],
     )
     def test_a_hidden_element_that_ends_past_the_cut_is_dropped(self, hidden: str) -> None:
-        """WEB-04, T-28."""
-        assert plain_text(f"keep {hidden} tail", 10) == "keep"
+        """WEB-04, T-28. What is left is only the start of the value, and says so."""
+        assert plain_text(f"keep {hidden} tail", 10) == "keep…"
 
     def test_a_tag_that_the_cut_splits_is_dropped(self) -> None:
         """WEB-04."""
-        assert plain_text("keep <a href='" + "secret " * 30 + "'>x</a>", 10) == "keep"
-        assert plain_text("keep < 10" + " " * 50, 10) == "keep < 10"  # not a tag
+        assert plain_text("keep <a href='" + "secret " * 30 + "'>x</a>", 10) == "keep…"
+        assert plain_text("keep < 10" + " " * 50, 10) == "keep < 10…"  # not a tag
 
     def test_one_that_never_ends_is_text_when_all_of_it_was_read(self) -> None:
         """WEB-04."""

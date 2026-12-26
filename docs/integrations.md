@@ -23,6 +23,9 @@ Each integration has a mode in `.env`:
 | `SCRAPE_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scrape -->
 | `FILES_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:files -->
 | `OUTGOING_WEBHOOKS_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:outgoing-webhooks -->
+| `RERANK_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:rerank -->
+| `SCHOLAR_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scholar -->
+| `OCR_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:ocr -->
 | `ANALYTICS_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:posthog -->
 | `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:sentry -->
 
@@ -40,7 +43,7 @@ Status in this repository on 2026-12-22. Nothing has been run against a real pro
 | Provider | What is tested | Evidence now | Command that upgrades it |
 |---|---|---|---|
 | Clerk | Token verification (issuer, `azp`, `act`, the session token class, key rotation), the key-pair check, the membership mirror and its webhooks, and the page gate and proxy, against fakes and local stubs (`apps/api/tests/unit/test_clerk_verifier.py`, `test_clerk_directory.py`, `test_identity.py`; `apps/web/src/proxy.test.ts`, `src/ui/page-gate.test.tsx`). Signed-in browser flows: `apps/web/e2e/authenticated.spec.ts` | `mocked`. Browser flows `NOT RUN` | `pnpm verify:sandbox` (its `e2e` part; needs Clerk development keys) |
-| MCP clients (off by default) | The endpoint, Clerk OAuth access-token verification, tools, scopes, limits and the log line, against locally signed tokens and fakes (`apps/api/tests/integration/test_mcp.py`, `test_mcp_tools.py`; `tests/unit/test_clerk_access_tokens.py`, `test_mcp_protocol.py`, `test_mcp_routes.py`). A real Clerk OAuth token and a real MCP client | `mocked` (with `local` PostgreSQL). Real tokens and clients `NOT VERIFIED` (DEC-006) | None yet: a run against a Clerk development instance with OAuth applications on ([MCP clients](#mcp-clients-optional)) | <!-- pack:mcp -->
+| MCP clients (off by default) | The endpoint, Clerk OAuth access-token verification, tools, resources, prompts, scopes, limits and the log line, against locally signed tokens and fakes (`apps/api/tests/integration/test_mcp.py`, `test_mcp_tools.py`, `test_mcp_resources.py`; `tests/unit/test_clerk_access_tokens.py`, `test_mcp_protocol.py`, `test_mcp_routes.py`). A real Clerk OAuth token and a real MCP client | `mocked` (with `local` PostgreSQL). Real tokens and clients `NOT VERIFIED` (DEC-006) | None yet: a run against a Clerk development instance with OAuth applications on ([MCP clients](#mcp-clients-optional)) | <!-- pack:mcp -->
 | Stripe | Adapter, webhook signature and payload handling, synchronization, checkout rules, portal policy and `setup:stripe` against an in-memory provider and loopback stubs (`test_stripe_adapter.py`, `test_stripe_setup.py`, `test_billing.py`). Sandbox lifecycle: `apps/api/tests/sandbox/test_stripe_lifecycle.py` | `mocked`. Sandbox suite `NOT RUN` | `pnpm test:stripe-sandbox` (or `pnpm verify:sandbox`; needs an unrestricted `sk_test_` key, the two prices and their product) | <!-- pack:stripe -->
 | PostgreSQL | Row-level security, roles, migrations, the login-role guard and the restore drill on PostgreSQL 17 | `local` | Already run on every `pnpm test` |
 | Supabase | Migrations and the login role on Supabase's PostgreSQL image (`pnpm test:supabase`, needs Docker). A hosted project (pooler user routing `app_login.<project-ref>`, TLS, hosted extensions) | image: `local`. Hosted: `NOT VERIFIED` | `pnpm db:migrate --allow-remote`, `pnpm db:api-login --allow-remote`, then `pnpm check:setup` against the hosted project |
@@ -48,12 +51,16 @@ Status in this repository on 2026-12-22. Nothing has been run against a real pro
 | Sentry | Scrubbing, tags, throttle, flush, trace sampling, wire contents (`test_sentry_tracing.py`, `test_sentry_scrubbing.py`, `test_sentry_flush.py`, `test_telemetry_wire.py`, `apps/web/src/sentry-*.test.ts`, `src/lib/sentry-*.test.ts`). Real delivery and source-map upload | `mocked`. Delivery and upload `NOT RUN` | `pnpm check:setup --send-test-events`; a build with the three Sentry build variables | <!-- pack:sentry -->
 | LLM provider | Adapter and limits against loopback stubs. Real model-metadata call | `mocked`. Call `NOT RUN` | `pnpm check:setup` (the model's check only reads) | <!-- pack:llm -->
 | Knowledge base: the LLM pack's models and pgvector | Adding, processing, search, cited answers and tenant isolation on local PostgreSQL with the mock models (`apps/api/tests/unit/test_rag_*.py`, `tests/integration/test_rag_*.py`); the page with its tests and axe. A real embedding model and a real language model | `mocked` and `local`. Real models `NOT RUN` | `LLM_MODE=sandbox` with an embedding model, then add a text and search on `/knowledge` | <!-- pack:rag -->
+| Text tools: the LLM pack's model | The five operations against scripted models and the mock: the bounds, the limits and their order, the marks around a text, the check of every answer, redaction before a model, one deadline, and what is logged (`apps/api/tests/unit/test_nlp_*.py`, `tests/integration/test_nlp_routes.py`); redaction and the cutting of a long text on their own, with their processor time; the page with its tests and axe. A real model | `mocked` and `local`. A real model `NOT RUN` | `LLM_MODE=sandbox`, then each tab of `/text-tools` on a text of yours | <!-- pack:nlp -->
 | Web search (Tavily, Brave, Exa) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the cleaning of results and the privacy of the query (`apps/api/tests/unit/test_websearch_adapters.py`, `test_websearch_domain.py`, `tests/integration/test_websearch_routes.py`). A real search | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (one search, with `WEBSEARCH_MODE=sandbox`) | <!-- pack:websearch -->
 | Tools of other systems (the servers you name) | The client against servers on the loopback address that speak both eras of the protocol, its bounds and refusals, which tools are offered, the limits and the assistant's runs (`apps/api/tests/unit/test_connectors_*.py`, `tests/integration/test_connectors_assistant.py`). A real server | `mocked` and `local`. Real servers `NOT RUN` | `CONNECTORS_MODE=sandbox` with `CONNECTORS_SERVERS`, then `pnpm check:setup` | <!-- pack:connectors -->
 | Web page reading: the API's own fetcher, Firecrawl | `PublicHttp` against HTTP and TLS servers on the loopback address; the converter, `robots.txt` and sitemaps; the Firecrawl adapter's requests, retries and refusals against a stub (`apps/api/tests/unit/test_public_http.py`, `test_scrape_*.py`). A real page and a real Firecrawl read | `mocked` and `local`. Real requests `NOT RUN` | `SCRAPE_MODE=sandbox`, then read a page on `/scrape`; with Firecrawl, `pnpm check:setup` checks the key | <!-- pack:scrape -->
 | File store (S3-compatible) | The adapter's signatures and requests against a loopback stub and AWS's published examples, the local store, the three steps of an upload, deletion, and the check (`apps/api/tests/unit/test_files_s3.py`, `test_files_local.py`, `test_files_probe.py`, `tests/integration/test_files_api.py`); the page (`apps/web/src/features/files/*.test.*`). A real store | `mocked` and `local`. Real store `NOT RUN` | `pnpm check:setup` (writes and deletes a small object, with `FILES_MODE=sandbox`) | <!-- pack:files -->
 | Outgoing webhooks (your customers' servers; no provider) | Signing against the Standard Webhooks test vector; delivery, retries and turning off against HTTPS servers on the loopback address (`apps/api/tests/unit/test_outgoing_webhooks_*.py`, `tests/integration/test_outgoing_webhooks.py`). A real receiver | `mocked` and `local`. A real receiver `NOT RUN` | A delivery to an address of yours that is public, in `sandbox` mode | <!-- pack:outgoing-webhooks -->
+| Reranking (Cohere, Voyage, Jina, a server of your own) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the check of a provider's answer and the privacy of the question and the passages (`apps/api/tests/unit/test_rerank_adapters.py`, `test_rerank_domain.py`, `test_rerank_service.py`, `tests/integration/test_rerank_routes.py`); the page with its tests and axe. A real call | `mocked` and `local`. Real calls `NOT RUN` | `pnpm check:setup` (one call, with `RERANK_MODE=sandbox`) | <!-- pack:rerank -->
+| Scholarly works (OpenAlex, Crossref, Semantic Scholar) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the cleaning of records, DOIs, the four citation formats, and that neither the key, the contact address nor what was asked reaches a log (`apps/api/tests/unit/test_scholar_*.py`, `tests/integration/test_scholar_routes.py`); the page with its tests and axe. A real search and a real lookup | `mocked` and `local`. Real calls `NOT RUN` | `pnpm check:setup` (one lookup, with `SCHOLAR_MODE=sandbox`) | <!-- pack:scholar -->
 | Resend | Settings, message limits, the sandbox recipient rule, the adapter's requests, retries and refusals against a stub transport, the mock, and the check (`apps/api/tests/unit/test_email.py`, `tests/integration/test_email_check.py`). A real domain read and send | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (reads the domain), then `pnpm check:setup --send-test-events` (one email to `delivered@resend.dev`) | <!-- pack:resend -->
+| Reading scans (Mistral OCR) | The adapter's request, answers and refusals against stubs, the mock, the bounds, the pages of a day, the files worker with the mock and a scripted recognizer, and that neither the key, the file nor its text reaches a log (`apps/api/tests/unit/test_ocr_*.py`, `tests/integration/test_ocr_*.py`); the line of `/files` with its tests and axe. A real call | `mocked` and `local`. Real calls `NOT RUN` | `pnpm check:setup` (one page, with `OCR_MODE=sandbox`) | <!-- pack:ocr -->
 | Vercel | Packaging and routing of the root `vercel.json` with the pinned CLI, no deployment (`pnpm test:vercel-build`) | `local`. The platform: `NOT VERIFIED` | A preview deployment you authorize ([deployment.md](deployment.md#verify-the-first-preview)) |
 
 ## Checking an integration
@@ -64,6 +71,9 @@ The preflight of `pnpm dev`, then the checks behind the Integrations page, run f
 
 - With `FILES_MODE=sandbox` the plain command writes, copies and deletes a small object in the bucket: run it only with the owner's go-ahead then. <!-- pack:files -->
 - With `WEBSEARCH_MODE=sandbox` the plain command spends one search of your provider's plan: run it only with the owner's go-ahead then. <!-- pack:websearch -->
+- With `RERANK_MODE=sandbox` the plain command spends one reranking call of your provider's plan: run it only with the owner's go-ahead then. <!-- pack:rerank -->
+- With `SCHOLAR_MODE=sandbox` the plain command asks the scholarly index for one work by its DOI, which counts against the index's allowance: run it only with the owner's go-ahead then. <!-- pack:scholar -->
+- With `OCR_MODE=sandbox` the plain command reads one page at your provider: run it only with the owner's go-ahead then. <!-- pack:ocr -->
 - `--send-test-events` also sends one test event from each of these integrations that is in sandbox mode. Run it only with the owner's go-ahead.
   - PostHog: one event, to the sandbox project <!-- pack:posthog -->
   - Sentry: one issue, to the sandbox project <!-- pack:sentry -->
@@ -86,8 +96,11 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | Tools of other systems | Asks each server of `CONNECTORS_SERVERS` for its tools and says which of the listed ones it offers, and why not the others. It calls none | A request or a few to each server, counted against the diagnostics limits | <!-- pack:connectors -->
 | Web pages | With Firecrawl, asks for the account's credits, which fails on a refused key. With the API's own fetcher there is no account to check: Skipped. No page is read | None | <!-- pack:scrape -->
 | File store | Writes, reads, copies and deletes a small object, checks that a copy conditional on an ETag is refused for another object, and reads a small text in the process that reads files | One small object, deleted again; counts against the diagnostics limits | <!-- pack:files -->
+| Reranking | Asks which of two sentences answers a question, and says which the reranker put first | One call of your provider's plan, counted against the application's limits | <!-- pack:rerank -->
+| Scholarly works | Looks one fixed work up by its DOI (`10.7717/peerj.4375`), and fails when the index answers that it has none | One lookup, counted against the index's allowance and against the application's limits as one search | <!-- pack:scholar -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
 | Sentry | Sends a synthetic `IntegrationTestError` and flushes it | One issue in your project | <!-- pack:sentry -->
+| Reading scans | Shows the recognizer a picture of the word `SCAN`, drawn by the API, and says whether its answer holds the word | One page of your provider's plan, counted against the application's pages of the day | <!-- pack:ocr -->
 
 The browser checks show the Clerk session state and send a test event or error from each telemetry provider's browser SDK. Each browser SDK is downloaded only while its mode is enabled, and starts a moment after the page. Outcomes:
 
@@ -142,6 +155,7 @@ Sign-in, sessions and organizations. API: `apps/api/app/modules/identity` (token
 The webhook endpoint is `<api-host>/api/v1/webhooks/clerk`. Events: `organizationMembership.created`, `organizationMembership.updated`, `organizationMembership.deleted`, `organization.deleted`, `user.deleted`. `user.deleted` marks the user, so a token they still hold gets `401` (a user deleted before the API saw them gets a row holding only their Clerk user ID and the mark).
 With billing, it also expires the user's open Checkout Sessions and sets the user's Stripe subscription to end at the period's end. <!-- pack:stripe -->
 An agent's access token gets it too. <!-- pack:mcp -->
+With API keys, subscribe `user.updated` too: a change that Clerk reports with it, such as a deprovisioning, then reaches a key at its next request instead of within 300 seconds ([API keys](features/api-keys.md)). <!-- pack:api-keys -->
 Nothing else tells the API that a user was deleted ([operations.md](operations.md#a-user-deleted-in-clerk)). Locally, Clerk needs a public URL to reach your machine, so skip the webhook there; the 300 s bound and the daily `reconcile-memberships` job cover it. The production instance (domain, DNS, Paths, OAuth credentials, webhook): [deployment.md](deployment.md#clerk-production-instance).
 
 **Sessions.** A session with status `pending` (the `sts` claim: a required step, such as choosing an organization, is unfinished) is treated as signed out (`401`), as Clerk's SDKs do by default. This is why Clerk's default for applications created since 2025-08-22, **Membership required**, breaks the template: every session stays pending until the user picks an organization, and the personal workspace never appears. Setting Membership optional is step S2 in [setup.md](setup.md#clerk). With Membership optional, choosing an organization is never a required step. Sources: [Clerk: configure Organizations](https://clerk.com/docs/guides/organizations/configure) and [session tasks](https://clerk.com/docs/guides/configure/session-tasks).
@@ -183,7 +197,7 @@ With the public site, `/privacy` and `/terms` are open too. <!-- pack:site -->
 <!-- pack:mcp:start -->
 ### MCP clients (optional)
 
-The API can serve AI agents through the Model Context Protocol (MCP): read-only tools at `POST /api/v1/mcp`, with the same tenancy, authorization, limits and logs as the HTTP routes ([DEC-016](../dev-docs/engineering-implementation-plan.md#dec-016--an-mcp-surface-for-ai-agents), decided by the owner on 2026-12-12; [ADR-0005 §1](../dev-docs/adr/0005-improvement-round-adopted-decisions.md)). It is off until you set `MCP_ENABLED=true`: while it is off nothing is mounted and both MCP paths answer `404`. Clerk is the authorization server. The steps follow Clerk's documentation (read 2026-12-07) and are **NOT VERIFIED** against an instance (DEC-006).
+The API can serve AI agents through the Model Context Protocol (MCP): read-only tools, resources (records an agent reads by URI) and prompts at `POST /api/v1/mcp`, with the same tenancy, authorization, limits and logs as the HTTP routes ([DEC-016](../dev-docs/engineering-implementation-plan.md#dec-016--an-mcp-surface-for-ai-agents), decided by the owner on 2026-12-12; [ADR-0005 §1](../dev-docs/adr/0005-improvement-round-adopted-decisions.md)). It is off until you set `MCP_ENABLED=true`: while it is off nothing is mounted and both MCP paths answer `404`. Clerk is the authorization server. The steps follow Clerk's documentation (read 2026-12-07) and are **NOT VERIFIED** against an instance (DEC-006).
 
 Before you enable it, each of these must hold:
 
@@ -194,21 +208,23 @@ Before you enable it, each of these must hold:
 Then, in the Clerk Dashboard, under OAuth applications:
 
 - Use JWT access tokens: the default for applications created since 2026-01-08; older ones stay opaque until you switch them.
-- Create the custom scope `project:read`, one per module that `pnpm new:module` generated (`<entity>:read`, the scope of its `list_<module>` tool), and one for each tool you add.
+- Create the custom scope `project:read`, one per module that `pnpm new:module` generated (`<entity>:read`, the scope of its `list_<module>` tool), and one for each tool, resource or prompt you add.
+- Create the custom scope `knowledge:read` if agents may read the documents of the knowledge base: without it no token can hold the scope, and no document is listed or read. <!-- pack:rag -->
+- Create the custom scope `file:read` if agents may read the text of uploaded files, likewise. <!-- pack:files -->
 - Keep the consent screen on.
 - Register the MCP server with the resource the API derives (`mcp_resource()` in `apps/api/app/modules/mcp/settings.py`): the origin of `APP_BASE_URL`, with a lower-case scheme and host and no default port, followed by `/api/v1/mcp`, with no trailing `/`. Registering it turns on "Include Audience", which puts the resource in each token's `aud`. A client that sends no `resource` gets a token with no `aud`, and the API refuses it.
 - Prefer CIMD ("Publish CIMD support"). Turn on DCR ("Publish DCR support") only if your clients need it: it opens an unauthenticated registration endpoint, and it forces consent.
 
 Finally set `MCP_ENABLED=true` where the API runs, and optionally `MCP_REQUESTS_PER_USER_PER_MINUTE` (default 60, 1 to 600; these requests are not counted as writes) and `MCP_ACCESS_TOKEN_MAX_LIFETIME_SECONDS` (the longest an access token may live, `exp` minus `iat`: default and at most 86400, a day, at least 60). Clerk documents that its OAuth access tokens expire after a day and names no setting for that lifetime, so keep the default: a lower value refuses every token Clerk issues.
 
-Clients discover everything from the `WWW-Authenticate` header of the first `401`: the metadata at `/api/v1/mcp/oauth-protected-resource`, Clerk as the authorization server, and the basic scopes `project:read` and `user:org:read`. A user picks the organizations an agent may read at consent. The root `/.well-known/oauth-protected-resource` path is not served (it is outside `/api/v1`), and a request with any `Origin` header gets `403`: browser-based clients are refused.
+Clients discover everything from the `WWW-Authenticate` header of the first `401`: the metadata at `/api/v1/mcp/oauth-protected-resource`, Clerk as the authorization server, and the basic scopes `project:read` and `user:org:read`. A user picks the organizations an agent may read at consent. A scope that is not basic is asked for where it is needed: reading a resource without it answers `403` with the scopes to ask for, and `resources/list` names only the records of the kinds whose scopes the token holds, so a client that should list them asks for those scopes up front. The root `/.well-known/oauth-protected-resource` path is not served (it is outside `/api/v1`), and a request with any `Origin` header gets `403`: browser-based clients are refused.
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | Every MCP call gets `401`; the API logs `clerk_access_token_refused` with cause `issuer_mismatch` | Clerk's OAuth issuer differs from the one the API derives from the publishable key (NOT VERIFIED either way) | Turn MCP off again. No setting changes the issuer: following Clerk's is a code change to `apps/api/app/modules/identity/adapters/clerk_access_tokens.py` under DEC-016 |
 | `401`; the API logs `clerk_access_token_refused` with cause `audience_mismatch`, or `claim_missing` for a token with no `aud` | The resource registered in Clerk is not written exactly as the API derives it, or the client sent no `resource` | Register the derived value; use a client that sends `resource` |
 | `401` on every MCP call; the API logs `clerk_access_token_refused` with cause `lifetime_exceeded` | The tokens live longer than `MCP_ACCESS_TOKEN_MAX_LIFETIME_SECONDS`: the setting is below a day, or Clerk's tokens live longer than a day (Clerk documents a day; NOT VERIFIED) | Unset the setting, or set it to 86400. If Clerk's tokens live longer than a day, the API refuses every one, and the setting cannot be raised above a day: turn MCP off. Accepting longer tokens is a code change (`apps/api/app/modules/mcp/settings.py`) under DEC-016 |
-| `403` with `error="insufficient_scope"` | The token lacks the tool's scope | Create the scope in Clerk, and let the client ask for it |
+| `403` with `error="insufficient_scope"` | The token lacks a scope of the tool, resource or prompt, or `user:org:read` for an organization's | Create the scope in Clerk, and let the client ask for it |
 | `503` "The server is busy with other MCP requests." | More MCP requests at once than `DATABASE_POOL_MAX_SIZE`, for longer than `DATABASE_CONNECT_TIMEOUT_SECONDS` (log `mcp_admission_timeout`) | Retry; size the pool |
 | `429` with `Retry-After` | The user's `MCP_REQUESTS_PER_USER_PER_MINUTE` is spent | Wait, or raise the limit |
 | `401` for an agent whose user was deleted in Clerk; the API logs `identity_refused` with cause `user_deleted` | The user was deleted: their access tokens are refused once `user.deleted` is processed | Nothing to fix; the agent needs a user that exists |
@@ -407,6 +423,10 @@ It is an operator tool, like the Integrations page, and for the same reason: eve
 The [assistant](features/assistant.md) uses these settings too: it needs a model that streams for the mode in use (`LLM_MODE=mock` has one and needs no account), one answer is up to `ASSISTANT_MAX_STEPS` calls of it, and the provider receives the conversation, the instructions and what the tools return. Its own settings are in the guide.
 
 <!-- pack:assistant:end -->
+<!-- pack:nlp:start -->
+The [text tools](features/nlp.md) use these settings too: with `LLM_MODE=mock` each operation answers in the mock's own words and needs no account, one operation on a long text is several calls of the model, and the provider receives each text with its labels and its fields. Their own settings are in the guide.
+
+<!-- pack:nlp:end -->
 <!-- pack:llm:end -->
 <!-- pack:resend:start -->
 ## Resend
@@ -594,6 +614,85 @@ Your app's events, sent to addresses your customers register: API `apps/api/app/
 | `OUTGOING_WEBHOOKS_SIGNING_KEY` | api | At least 32 characters. Every endpoint's secret is derived from it; changing it changes them all |
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:rerank:start -->
+## Reranking
+
+Passages in the order of how well each answers a question. API: `apps/api/app/modules/rerank` (the `Reranker` port, one adapter each for Cohere, Voyage, Jina and a server of your own over `httpx`, a mock, and the check); web: `apps/web/src/features/rerank`, the page `/rerank`. The whole feature, with its rules and limits: [features/rerank.md](features/rerank.md). Steps: [setup.md](setup.md#reranking).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `RERANK_MODE` | api | `mock` (the default: an order by shared words, no call), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (every call answers `503 NOT_CONFIGURED`) |
+| `RERANK_PROVIDER` | api | `cohere` (the default), `voyage`, `jina`, or `compatible`: a server of your own |
+| `RERANK_API_KEY` | api | Required with `sandbox` and `live`, except for a server of your own that asks for none. Set a spending limit at the provider |
+| `RERANK_MODEL` | api | Optional: without it, the model the provider's documentation named as current on 2026-12-25 |
+| `RERANK_BASE_URL` | api | Required with `compatible`; with the others, only to reach them through a gateway. `https`; `http` only to this machine, and only in `local` and `test` |
+| `RERANK_TIMEOUT_SECONDS`, `RERANK_MAX_DOCUMENT_CHARACTERS`, `RERANK_CALLS_PER_USER_PER_MINUTE`, `RERANK_CALLS_PER_USER_PER_DAY`, `RERANK_CALLS_GLOBAL_PER_DAY`, `RERANK_MAX_CONCURRENT_CALLS` | api | Limits, in [`.env.example`](../.env.example) |
+| `RERANK_KNOWLEDGE` | api | `true` (the default): with `RERANK_MODE` `sandbox` or `live`, a search of the knowledge base asks the reranker for the order of its first candidates; in `mock` and `disabled` it never does. `false`: it keeps its own | <!-- pack:rag -->
+
+**The provider receives the question and every passage** of each call. What it keeps of them, and for how long, is its terms': read them before real users' texts go there. The API logs neither, and sends them in the body of a request, not in its address.
+With the knowledge base, that is every query searched there and the passages a search found first, each under its document's title and its label. <!-- pack:rag -->
+
+The adapters' facts come from the providers' documentation, read on 2026-12-25, and no provider has been called: each adapter's docstring names its pages, and [limitations](limitations.md) lists what was not observed.
+
+| What you see | Why | What to do |
+|---|---|---|
+| "Reranking is not set up in this deployment" (`503 NOT_CONFIGURED`) | `RERANK_MODE=disabled`, or the provider refused the key, the model or the address | Check `rerank_request_failed` in the logs (`http_status`, `reason`), then the key, `RERANK_MODEL` and `RERANK_BASE_URL` |
+| `BUDGET_EXCEEDED` | The user's calls today (`RERANK_CALLS_PER_USER_PER_DAY`), everyone's (`RERANK_CALLS_GLOBAL_PER_DAY`, `rerank_budget_exhausted` in the log), or the provider's plan | Wait for `Retry-After`, or raise the limit or the plan |
+| `DEPENDENCY_UNAVAILABLE` | The provider did not answer in time, failed, was busy (its own rate limit), or answered something that is no order of the passages | `reason` in the log line says which |
+| A search of the knowledge base answers `"reranked": false` | The reranker was not asked (`RERANK_MODE` is `mock` or `disabled`, or `RERANK_KNOWLEDGE=false`: no log line) or gave no order, and the search answered in its own | `RERANK_MODE` and `RERANK_KNOWLEDGE`, then `reason` of `rerank_search_skipped` in the log: [the reasons](features/rerank.md#the-reasons-a-search-keeps-its-own-order) | <!-- pack:rag -->
+
+<!-- pack:rerank:end -->
+<!-- pack:scholar:start -->
+## Scholarly works
+
+A user's search for scholarly works, the lookup of one by its DOI, and citations of what was found. API: `apps/api/app/modules/scholar` (the `ScholarIndex` port, one adapter each for OpenAlex, Crossref and Semantic Scholar over `httpx`, a mock, the citation writers, and the check); web: `apps/web/src/features/scholar`, the page `/scholar`. The whole feature, with its rules and limits: [features/scholar.md](features/scholar.md). Steps: [setup.md](setup.md#scholarly-works).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `SCHOLAR_MODE` | api | `mock` (the default: made-up works, no call), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (every operation answers `503 NOT_CONFIGURED`) |
+| `SCHOLAR_PROVIDER` | api | `openalex` (the default), `crossref` or `semantic_scholar` |
+| `SCHOLAR_API_KEY` | api | Optional with `sandbox`: every index answers a caller it does not know, out of an allowance that caller shares with others. Required with `live` for OpenAlex and Semantic Scholar. For Crossref it is a Metadata Plus key, and optional |
+| `SCHOLAR_CONTACT_EMAIL` | api | The operator's address, which Crossref asks a client to name. Sent to Crossref alone, in the `User-Agent` header of each request; required with `live` for Crossref unless a key is set. Personal data when it is a person's ([data inventory](data-inventory.md#external-services)) |
+| `SCHOLAR_TIMEOUT_SECONDS`, `SCHOLAR_SEARCHES_PER_USER_PER_MINUTE`, `SCHOLAR_SEARCHES_PER_USER_PER_DAY`, `SCHOLAR_SEARCHES_GLOBAL_PER_DAY`, `SCHOLAR_MAX_CONCURRENT_SEARCHES` | api | Limits, in [`.env.example`](../.env.example) |
+
+**The index receives every query** of every user, with its years and its order, **and every DOI that is looked up**. What it keeps of them, and for how long, is its terms': read them before real users search. Crossref also receives `SCHOLAR_CONTACT_EMAIL`. The API logs no query, no DOI, no key and no address. Citations are written by the API itself: they call nothing.
+
+The adapters' facts come from the indexes' documentation, read on 2026-12-25, and no index has been called: each adapter's docstring names its pages, and [limitations](limitations.md) lists what was not observed.
+
+| What you see | Why | What to do |
+|---|---|---|
+| "Scholarly search is not set up in this deployment" (`not_configured`) | `SCHOLAR_MODE=disabled`, or the index refused the key or the request (`401`, `403`), or its address moved (a redirect is never followed) | Check `scholar_request_failed` in the logs (`http_status`, `reason`), then the key |
+| `BUDGET_EXCEEDED` | The user's searches today (`SCHOLAR_SEARCHES_PER_USER_PER_DAY`), everyone's (`SCHOLAR_SEARCHES_GLOBAL_PER_DAY`, `scholar_budget_exhausted` in the log), or the index's allowance (OpenAlex's day, a `402`) | Wait for `Retry-After`, raise the limit, or get a key with a larger allowance |
+| `DEPENDENCY_UNAVAILABLE` | The index did not answer in time, failed, slowed the caller down (`429`), or answered something that is not a search's answer | `reason` in the log line says which. Without a key the allowance is shared with strangers: set `SCHOLAR_API_KEY` (for Crossref, `SCHOLAR_CONTACT_EMAIL`) |
+| "The scholarly index has no work with this DOI." (`404`) | The index does not hold the work. Each index holds its own set, and Crossref only the DOIs registered with it | Search for the title, or choose another index |
+| `scholar_records_left_out` in the logs | A record of the index could not be made a work, and the search answered with the others | `parts` names what did not fit. If it repeats, the index changed a field: read its adapter's docstring against the index's documentation |
+
+<!-- pack:scholar:end -->
+<!-- pack:ocr:start -->
+## Reading scans
+
+A scanned PDF or a picture (PNG, JPEG, WebP, TIFF) made into text, page by page. API: `apps/api/app/modules/ocr` (the `TextRecognizer` port, an adapter for Mistral OCR over `httpx`, a mock, the pages of a day and the check); web: `apps/web/src/features/ocr`, a line of `/files`. The files pack's worker reads an uploaded scan with it. The whole feature, with its rules and limits: [features/ocr.md](features/ocr.md). Steps: [setup.md](setup.md#reading-scans).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `OCR_MODE` | api | `mock` (the default: the text of each page says that no provider read it, and nothing is called), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (nothing is read) |
+| `OCR_PROVIDER` | api | `mistral`, the only one |
+| `OCR_API_KEY` | api | Required with `sandbox` and `live`. Set a spending limit at the provider |
+| `OCR_MODEL` | api | Optional: without it, `mistral-ocr-latest` |
+| `OCR_TIMEOUT_SECONDS`, `OCR_MAX_PAGES_PER_FILE`, `OCR_MAX_CONCURRENT_CALLS`, `OCR_PAGES_PER_USER_PER_DAY`, `OCR_PAGES_GLOBAL_PER_DAY` | api | Limits, in [`.env.example`](../.env.example) |
+
+**The provider receives the whole file**, every page of a PDF included, not only the pages it reads. What it keeps of it, and for how long, is its terms': read them before real users' files go there. The API logs neither the file nor its text, and sends the file in the body of a request.
+
+The adapter's facts come from Mistral's documentation, read on 2026-12-25, and no provider has been called: its docstring names the pages, and [limitations](limitations.md) lists what was not observed.
+
+| What you see | Why | What to do |
+|---|---|---|
+| A scan stays `processing` | The provider cannot be reached, or answers `429` or `503`, or refuses the key or the model, or its plan is used up | `ocr_request_failed` in the log (`http_status`, `reason`), then the key, `OCR_MODEL` and the plan |
+| A scan is `processing_failed` | A call may have been billed and its answer was lost or could not be used, or the provider refused the file, or it stayed unreachable | `ocr_request_failed` and `files_scan_not_read` |
+| A file is `unsupported` with `scan_limit` | Fewer pages of today are left than it needs: the uploader's, or everyone's (`ocr_budget_exhausted`) | Upload it again tomorrow, or raise `OCR_PAGES_PER_USER_PER_DAY` or `OCR_PAGES_GLOBAL_PER_DAY` |
+| A file is `unsupported` with `no_text` or `unsupported_type` | `OCR_MODE=disabled`, or the recognizer found no words | `OCR_MODE`; a scan of blank pages holds none |
+
+<!-- pack:ocr:end -->
 ## Callback URL summary
 
 | Provider | URL | Environment |

@@ -1,0 +1,77 @@
+"""Which routes take an API key (KEY-02, T-40): the two project lists, and only a route that could.
+
+A key is a second way into the API, so a route takes one only when it says so, and a route that comes to take one is a
+change to this file. Before you add one, look at what it does with a key: it must be a read, it must spend no money
+(no provider call), and it must say no more than the permission it declares lets its owner read.
+"""
+
+from __future__ import annotations
+
+import inspect
+from typing import Any
+
+import pytest
+from fastapi.routing import APIRoute, iter_route_contexts
+
+from app.bootstrap import build_container, create_app
+from app.kernel.authorization import Access, Permission
+from app.kernel.http.api_keys import accepted_permission
+from app.kernel.http.auth import Requires, requires
+from tests.conftest import make_settings
+
+# "METHOD /path" -> the permission for which the route takes a key.
+TAKING = {
+    "GET /api/v1/projects": "project:read",  # the person's own projects
+    "GET /api/v1/orgs/{org_id}/projects": "project:read",  # an organization's projects
+}
+
+
+def _calls(dependant: Any) -> list[Any]:
+    """Every dependency a request to the route runs, those of its router included."""
+    return [call for d in dependant.dependencies for call in (d.call, *_calls(d))]
+
+
+def test_the_routes_that_take_a_key_are_the_ones_listed_here() -> None:
+    container = build_container(make_settings(api_keys_enabled=True))
+    taking: dict[str, str] = {}
+    for context in iter_route_contexts(create_app(container).routes):
+        route = context.original_route
+        if not isinstance(route, APIRoute):
+            continue
+        calls = _calls(route.dependant)
+        declared = [call for call in calls if isinstance(call, Requires) and call.accepts_api_key]
+        if not declared:
+            continue
+        where = f"{'/'.join(sorted(route.methods))} {context.path_format}"
+        permission = accepted_permission(route)
+        assert permission is not None, f"{where} says it takes a key, and takes none"
+        # A key is signed in by the wrapper that makes the rest of its request read-only, and the request has one
+        # transaction, begun after it.
+        assert container.identity.auth.authenticate in calls, f"{where} is not signed in as other routes are"
+        assert container.kernel.request_transaction in calls, f"{where} has no request transaction"
+        # The context is the key's, restricted to what it holds: a context resolved another way would give the key all
+        # that its owner may do (KEY-05).
+        contexts = (container.identity.auth.personal, container.identity.auth.organization)
+        assert any(context in calls for context in contexts), f"{where} does not take its context from the key"
+        taking[where] = permission.name
+    assert taking == TAKING
+
+
+def test_while_keys_are_off_the_sign_in_is_the_session_s_own() -> None:
+    """KEY-01: off, nothing sits between a request and the session's sign-in, as without the pack."""
+    container = build_container(make_settings())
+    try:
+        assert not inspect.isasyncgenfunction(container.identity.auth.authenticate)
+    finally:
+        container.close()
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [Permission("probe:write", personal=True), Permission("probe:delete", personal=True), *Access],
+    ids=str,
+)
+def test_only_a_read_permission_can_take_a_key(requirement: Permission | Access) -> None:
+    with pytest.raises(ValueError, match="read permission"):
+        requires(requirement, accepts_api_key=True)
+    requires(requirement)  # and without a key it is declared as before

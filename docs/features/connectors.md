@@ -1,6 +1,6 @@
 # Tools of other systems
 
-The assistant can use tools that other systems offer through the [Model Context Protocol](https://modelcontextprotocol.io): look a ticket up, read a status page, search an internal index. An operator names the servers and, for each, the tools; a tool is offered only if its server also declares it read-only. Pack `connectors`, which needs the `assistant` pack; requirements CONN-01 to CONN-10 (§10.23 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+The assistant can use tools that other systems offer through the [Model Context Protocol](https://modelcontextprotocol.io): look a ticket up, read a status page, search an internal index. An operator names the servers and, for each, the tools; a tool is offered only if its server also declares it read-only. Pack `connectors` (aliases `mcp-client`, `remote-tools`), which needs the `assistant` pack; requirements CONN-01 to CONN-10 (§10.23 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 This is the other side of the `mcp` pack's server, and needs nothing of it: there, another system's agent reads this application; here, this application's assistant reads another system. <!-- pack:mcp -->
 

@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 
 from app.kernel.infrastructure.tenant_sql import KEYSET_ORDER, keyset_filter, owner_columns, tenant_filter
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found, title_match  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.rag.domain import Candidate, Chunk, Document, DocumentCode, DocumentSource, DocumentStatus
 from app.modules.rag.ports import NewDocument, Stored
@@ -148,6 +149,20 @@ class PgKnowledgeRepository:
     def get(self, ctx: TenantContext, document_id: UUID) -> Document | None:
         return self._one(ctx, "id = %s", document_id)
 
+    # pack:mcp:start
+    def first_passages(self, ctx: TenantContext, document_id: UUID, limit: int) -> builtins.list[Chunk]:
+        tenant_sql, params = tenant_filter(ctx)
+        rows = self._rows(
+            f"""
+            SELECT label, text, overlap, starts_run FROM app.rag_chunks
+            WHERE document_id = %s AND {tenant_sql}
+            ORDER BY position LIMIT %s
+            """,  # noqa: S608 - fragments are constants; values are bound parameters
+            (document_id, *params, limit),
+        )
+        return [Chunk(row["label"], row["text"], row["overlap"], row["starts_run"]) for row in rows]
+
+    # pack:mcp:end
     def _one(self, ctx: TenantContext, condition: str, value: object) -> Document | None:
         tenant_sql, params = tenant_filter(ctx)
         rows = self._rows(
@@ -165,6 +180,24 @@ class PgKnowledgeRepository:
         )
         return [_document(row) for row in rows]
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The documents the list shows whose title holds every word of ``query``: the list's tenant predicate, with
+        the kernel's match and order (FIND-02, FIND-04)."""
+        tenant_sql, params = tenant_filter(ctx)
+        match = title_match(query, "title", newest="updated_at")
+        rows = self._rows(
+            f"""
+            SELECT id, title, updated_at FROM app.rag_documents
+            WHERE {tenant_sql} AND {match.where}
+            ORDER BY {match.order_by}
+            LIMIT %s
+            """,  # noqa: S608 - fragments are constants; values are bound parameters
+            [*params, *match.where_params, *match.order_params, limit],
+        )
+        return tuple(Found(id=row["id"], title=row["title"], updated_at=row["updated_at"]) for row in rows)
+
+    # pack:app-search:end
     def delete(self, ctx: TenantContext, document_id: UUID) -> bool:
         tenant_sql, params = tenant_filter(ctx)
         deleted = self._conn.execute(

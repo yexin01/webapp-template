@@ -2,6 +2,8 @@
 
 import { useId, useState, type FormEvent } from "react";
 
+import { useFirstStepsSignal } from "@/features/first-steps"; // pack:first-steps
+import { ImportExportButtons } from "@/features/import-export"; // pack:import-export
 import { submissionKeys } from "@/lib/api/client";
 import type { FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
@@ -61,6 +63,10 @@ function ProjectList({ orgId }: { orgId: string | null }) {
   // The first page's decision holds for the pages after it; with no answer yet, nothing is offered.
   const { first, items } = list;
   const can = first.data?.can;
+  // pack:first-steps:start
+  // The dashboard's card of first steps asks again when the first project appears or the last one goes.
+  useFirstStepsSignal(first.data ? items.length > 0 : undefined);
+  // pack:first-steps:end
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
@@ -169,6 +175,9 @@ function ProjectList({ orgId }: { orgId: string | null }) {
           {list.loadingMore ? "Loading…" : "Load more"}
         </button>
       )}
+      {/* pack:import-export:start */}
+      <ImportExportButtons orgId={orgId} kind="projects" onImported={list.restart} />
+      {/* pack:import-export:end */}
     </section>
   );
 }

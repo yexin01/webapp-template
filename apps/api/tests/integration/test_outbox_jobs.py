@@ -153,7 +153,8 @@ def test_after_response_dispatch_never_holds_request_threads(
     from app.bootstrap import create_app
     from app.modules.projects.domain import ProjectCreated
 
-    h = make_harness({"database_connect_timeout_seconds": 1})
+    connect_timeout = 2  # a request waits for its connection as long, and one can be slow to open
+    h = make_harness({"database_connect_timeout_seconds": connect_timeout})
     slots = h.container.settings.database_worker_pool_max_size - 1
     writes = slots + 4
     lock = threading.Lock()
@@ -196,7 +197,7 @@ def test_after_response_dispatch_never_holds_request_threads(
                 assert client.get("/api/v1/health").status_code == 200
 
             health_seconds = fastest(health, limit=0.5)  # while every dispatch is still held (tests.promptness)
-            h.clock.advance(seconds=1)  # what a dispatch waited before it was deferred
+            h.clock.advance(seconds=connect_timeout)  # what a dispatch waited before it was deferred
         finally:
             release.set()
             for thread in posts:

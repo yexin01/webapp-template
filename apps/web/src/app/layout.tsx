@@ -2,7 +2,9 @@ import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
+import { AppSearchDialog } from "@/features/app-search"; // pack:app-search
 import { NotificationBell } from "@/features/notifications"; // pack:notifications
+import { rootMetadata } from "@/features/seo"; // pack:seo
 import { SiteFooter } from "@/features/site"; // pack:site
 import { AnalyticsProvider } from "@/lib/analytics-provider"; // pack:posthog
 import { clerkRedirectOrigins } from "@/lib/clerk-redirects";
@@ -20,6 +22,8 @@ export const metadata: Metadata = {
     "and observability.",
   ].join(" "),
 };
+// Nothing is indexed unless a public page asks, and pages show the site's card (docs/features/seo.md). // pack:seo
+Object.assign(metadata, rootMetadata()); // pack:seo
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
@@ -47,6 +51,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             {/* pack:site:start */}
             <SiteFooter />
             {/* pack:site:end */}
+            {/* pack:app-search:start */}
+            <AppSearchDialog />
+            {/* pack:app-search:end */}
           </DiagnosticsAccessProvider>
           {/* pack:posthog:start */}
           <AnalyticsProvider />

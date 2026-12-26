@@ -78,9 +78,12 @@ const LABELS = {
   websearch: "web search", // pack:websearch
   connectors: "tools of other systems", // pack:connectors
   scrape: "web pages", // pack:scrape
+  scholar: "scholarly works", // pack:scholar
   analytics: "analytics", // pack:posthog
   errors: "error reporting", // pack:sentry
   outgoingWebhooks: "outgoing webhooks", // pack:outgoing-webhooks
+  rerank: "reranking", // pack:rerank
+  ocr: "reading scans", // pack:ocr
 };
 
 /** What --send-test-events sends, in the words of the API's evidence record (app/doctor.py, _TEST_EVENTS). */
@@ -122,8 +125,11 @@ export function configuration(env) {
     websearch: env.WEBSEARCH_MODE?.trim() || "mock", // pack:websearch
     connectors: env.CONNECTORS_MODE?.trim() || "mock", // pack:connectors
     scrape: env.SCRAPE_MODE?.trim() || "mock", // pack:scrape
+    scholar: env.SCHOLAR_MODE?.trim() || "mock", // pack:scholar
     analytics: env.ANALYTICS_MODE?.trim() || "disabled", // pack:posthog
     errors: env.ERROR_REPORTING_MODE?.trim() || "disabled", // pack:sentry
+    rerank: env.RERANK_MODE?.trim() || "mock", // pack:rerank
+    ocr: env.OCR_MODE?.trim() || "mock", // pack:ocr
   };
 }
 

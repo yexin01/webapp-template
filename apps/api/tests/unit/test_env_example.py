@@ -44,11 +44,17 @@ PACKS = (
     "files",  # pack:files
     "websearch",  # pack:websearch
     "scrape",  # pack:scrape
+    "scholar",  # pack:scholar
     "connectors",  # pack:connectors
     "rag",  # pack:rag
     "mcp",  # pack:mcp
     "assistant",  # pack:assistant
     "outgoing-webhooks",  # pack:outgoing-webhooks
+    "rerank",  # pack:rerank
+    "app-search",  # pack:app-search
+    "nlp",  # pack:nlp
+    "api-keys",  # pack:api-keys
+    "ocr",  # pack:ocr
 )
 PLATFORM_LEAD = "# Set by the platform"
 # Names Vercel sets on a deployment that the API reads. Read, never written: the header lists them, the file has no line.

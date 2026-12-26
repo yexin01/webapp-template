@@ -21,5 +21,14 @@ export const PACKS: readonly string[] = [
   "audit", // pack:audit
   "site", // pack:site
   "outgoing-webhooks", // pack:outgoing-webhooks
+  "rerank", // pack:rerank
+  "scholar", // pack:scholar
+  "app-search", // pack:app-search
+  "nlp", // pack:nlp
+  "feature-flags", // pack:feature-flags
+  "first-steps", // pack:first-steps
+  "import-export", // pack:import-export
+  "api-keys", // pack:api-keys
+  "ocr", // pack:ocr
   "backoffice", // pack:backoffice
 ];

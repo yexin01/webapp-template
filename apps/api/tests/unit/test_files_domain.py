@@ -11,9 +11,16 @@ import pytest
 from app.kernel.errors import InvalidRequestError
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.files.domain import (
+    DECLARED_TYPES,
     DOCX,
+    EMAIL,
+    EPUB,
     MAX_NAME_LENGTH,
+    ODP,
+    ODS,
+    ODT,
     PPTX,
+    RTF,
     XLSX,
     Extraction,
     FileCode,
@@ -30,6 +37,7 @@ from app.modules.files.domain import (
     unreadable,
     why_unreadable,
 )
+from app.modules.ocr.api import PICTURE_TYPES  # pack:ocr
 
 FILE = UUID("00000000-0000-4000-8000-00000000f11e")
 USER = UUID("00000000-0000-4000-8000-00000000a11c")
@@ -113,6 +121,13 @@ def test_a_name_that_could_mislead_or_escape_is_refused(name: str, why: str) -> 
         ("text/html", "text/html"),
         ("application/json", "application/json"),
         ("application/octet-stream", "application/octet-stream"),  # the browser did not know
+        (EPUB, EPUB),
+        (ODT, ODT),
+        (ODS, ODS),
+        (ODP, ODP),
+        (RTF, RTF),
+        ("text/rtf", "text/rtf"),  # what some systems call a .rtf file
+        (EMAIL, EMAIL),
     ],
 )
 def test_the_declared_types_text_can_be_read_from_are_accepted(declared: str, stored: str) -> None:
@@ -124,7 +139,7 @@ def test_the_declared_types_text_can_be_read_from_are_accepted(declared: str, st
     "declared",
     [
         "",
-        "image/png",
+        "image/gif",
         "application/zip",
         "application/msword",
         "application/vnd.ms-word.document.macroEnabled.12",
@@ -133,6 +148,9 @@ def test_the_declared_types_text_can_be_read_from_are_accepted(declared: str, st
         "image/svg+xml",
         "text/javascript",
         "application/xhtml+xml",
+        "application/vnd.oasis.opendocument.text-flat-xml",
+        "application/vnd.oasis.opendocument.graphics",
+        "application/vnd.ms-outlook",  # an Outlook message is not an .eml file
         "text",
         "text/plain\r\nx-injected: 1",
     ],
@@ -141,6 +159,13 @@ def test_another_declared_type_is_refused(declared: str) -> None:
     """FILE-02, T-31: a macro document and anything no text can be read from."""
     with pytest.raises(InvalidRequestError):
         declared_media_type(declared)
+
+
+def test_the_only_pictures_accepted_are_those_that_can_be_read() -> None:
+    """FILE-02: no picture holds text that the file's reader can read, so none is accepted without a reader of them."""
+    readable: set[str] = set()
+    readable |= set(PICTURE_TYPES)  # pack:ocr
+    assert {declared for declared in DECLARED_TYPES if declared.startswith("image/")} == readable
 
 
 def test_a_declared_size_within_the_limit_is_accepted() -> None:
@@ -247,7 +272,7 @@ def test_the_characters_of_an_extraction_are_those_of_its_parts() -> None:
     ids=["a name", "a long name", "hidden characters and two lines"],
 )
 def test_the_body_of_a_notice_is_the_name_on_one_line_and_the_reason(name: str, shown: str) -> None:
-    assert why_unreadable(name, FileCode.ENCRYPTED) == f"{shown}: it is protected by a password."
+    assert why_unreadable(name, FileCode.ENCRYPTED) == f"{shown}: it is encrypted or protected."
 
 
 def test_a_code_without_words_is_told_as_a_failure() -> None:

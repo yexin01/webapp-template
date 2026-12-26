@@ -90,6 +90,9 @@ _TOO_LARGE_RETRY_AFTER = timedelta(seconds=60)
 _TOO_LARGE_REMEMBERED = 1_024  # users; bounds the memory this takes
 _DIRECTORY_BUSY = "Organization directory is busy. Retry shortly."
 _DIRECTORY_UNAVAILABLE = "Organization directory is unavailable."
+# The key, in place of an organization, of a shared read of whether the provider bars the user (no organization ID
+# looks like it).  # pack:api-keys
+_SIGN_IN = "sign-in"  # pack:api-keys
 
 
 @dataclass(slots=True)
@@ -214,6 +217,46 @@ class ContextResolver:
         with self._read_slot():
             self._read_and_apply(user_id, external_user_id)
 
+    # pack:api-keys:start
+    def may_sign_in(self, user_id: UUID, external_user_id: str) -> bool:
+        """Whether the provider has not barred the user: False when it has banned or deprovisioned them, ending their
+        sessions, or does not know them. A lock, which ends no session, bars nobody.
+
+        For what acts for a user without a session. The answer was read from the provider no longer before this call
+        than the staleness bound (DEC-009), and is kept with the user, so requests share one read. Raises
+        ``DependencyUnavailableError`` (503) when nothing that fresh is stored and the provider cannot be read, or this
+        instance has no provider read in flight to spare for it (``_join_shared_read``).
+        """
+        checked_at = self._clock.now()
+        barred = self._stored_sign_in(user_id, checked_at)
+        if barred is None:
+            self._share((user_id, _SIGN_IN), checked_at, lambda: self._read_sign_in(user_id, external_user_id))
+            barred = self._stored_sign_in(user_id, checked_at)
+            if barred is None:
+                raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
+        return not barred
+
+    def _stored_sign_in(self, user_id: UUID, at: datetime) -> bool | None:
+        """Whether the user was barred when last read, if that is fresh enough for a request checking ``at``."""
+        with self._tx.as_system() as t:
+            state = t.repo.get_sign_in_state(user_id)
+        if state is None or state.checked_at is None or at - state.checked_at > self._max_staleness:
+            return None
+        return state.barred
+
+    def _read_sign_in(self, user_id: UUID, external_user_id: str) -> None:
+        # Stamped before the provider call, as a membership read is. The count of reported changes is taken before it
+        # too: what the provider says is kept only if it reports none meanwhile.
+        read_at = self._clock.now()
+        with self._tx.as_system() as t:
+            state = t.repo.get_sign_in_state(user_id)
+        if state is None:
+            return
+        allowed = self._directory.user_may_sign_in(external_user_id)
+        with self._tx.as_system() as t:
+            t.repo.record_sign_in_state(user_id, state.generation, not allowed, read_at, read_at - self._max_staleness)
+
+    # pack:api-keys:end
     def _read_and_apply(self, user_id: UUID, external_user_id: str) -> None:
         # Stamped before the provider call: a slow answer must never look
         # fresher than it is, or the staleness bound would stretch.
@@ -257,18 +300,27 @@ class ContextResolver:
     ) -> None:
         """Refresh the user's memberships once for the concurrent requests of this instance that need it.
 
-        The first request reads (unless it loses ``claim``); the others wait for
-        that read instead of each calling the provider, and fail closed (503) if
-        it failed or took too long. A request joins only a read that began within
-        the staleness bound of its own check (``checked_at``); otherwise it starts
-        a new one, which later requests join. Every request holds a read slot, and
-        one that may not take one gets 503 at once. Requests for an organization
-        missing from the mirror share only a read started for that organization,
-        so they never rely on a read that began before the organization existed.
+        The reader loses nothing by losing ``claim``: it then reads what other instances wrote. Requests for an
+        organization missing from the mirror share only a read started for that organization, so they never rely on a
+        read that began before the organization existed.
+        """
+
+        def read() -> None:
+            if claim is None or self._claim(claim, _ACTIVE_REFRESH_CLAIMS):
+                self._read_and_apply(personal.user_id, personal.external_user_id)
+
+        self._share((personal.user_id, org), checked_at, read)
+
+    def _share(self, key: tuple[UUID, str | None], checked_at: datetime, read: Callable[[], None]) -> None:
+        """Make the provider read ``read`` once for the concurrent requests of this instance that need it.
+
+        The first request reads; the others wait for that read instead of each calling the provider, and fail closed
+        (503) if it failed or took too long. A request joins only a read that began within the staleness bound of its
+        own check (``checked_at``); otherwise it starts a new one, which later requests join. Every request holds a read
+        slot, and one that may not take one gets 503 at once.
         """
         # Never hold a request transaction open across a provider call, or while waiting for one.
         self._tx.release()
-        key = (personal.user_id, org)
         shared, reader = self._join_shared_read(key, checked_at)
         if not reader:
             try:
@@ -281,8 +333,7 @@ class ContextResolver:
                 raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
             return
         try:
-            if claim is None or self._claim(claim, _ACTIVE_REFRESH_CLAIMS):
-                self._read_and_apply(personal.user_id, personal.external_user_id)
+            read()
             shared.ok = True
         finally:
             with self._shared_reads_lock:
@@ -300,13 +351,18 @@ class ContextResolver:
         """
         with self._shared_reads_lock:
             shared = self._shared_reads.get(key)
+            spare = 0  # the slots a request for this read leaves free
+            # pack:api-keys:start
+            if key[1] == _SIGN_IN:  # a key's read of its owner never takes the slots kept for sessions' reads (KEY-05)
+                spare = max(1, self._read_slots.reserve)
+            # pack:api-keys:end
             if shared is None or checked_at - shared.started_at > self._max_staleness:
                 # None in flight, or one too old to answer this request (TEN-07).
-                if not self._read_slots.take():
+                if not self._read_slots.take(spare):
                     raise self._busy()
                 shared = self._shared_reads[key] = _SharedRead(started_at=checked_at)
                 return shared, True
-            keep_free = 0 if shared.waiters < _MAX_WAITERS_PER_READ else self._read_slots.reserve
+            keep_free = spare if shared.waiters < _MAX_WAITERS_PER_READ else spare + self._read_slots.reserve
             if not self._read_slots.take(keep_free):
                 raise self._busy()
             shared.waiters += 1
@@ -393,11 +449,13 @@ class IdentitySyncService:
         verifier: IdentityWebhookVerifier | None,
         resolver: ContextResolver,
         clock: Clock,
+        keys_on: bool = False,  # pack:api-keys
     ) -> None:
         self._tx = tx
         self._verifier = verifier
         self._resolver = resolver
         self._clock = clock
+        self._keys_on = keys_on  # pack:api-keys
 
     def handle_webhook(self, payload: bytes, headers: Mapping[str, str]) -> EventStatus:
         if self._verifier is None:
@@ -409,6 +467,10 @@ class IdentitySyncService:
             if status in (EventStatus.PROCESSED, EventStatus.IGNORED):
                 return status
             result, refresh = self._apply(t, event, self._clock.now())
+            # pack:api-keys:start
+            if self._keys_on and event.event_type == "user.updated":
+                result = self._invalidate_sign_in(t, event)
+            # pack:api-keys:end
 
         # The provider call happens after the user row is committed and
         # outside any transaction. If it fails, the event stays "received",
@@ -420,6 +482,18 @@ class IdentitySyncService:
             t.repo.finish_identity_event(event.event_id, result)
         return result
 
+    # pack:api-keys:start
+    @staticmethod
+    def _invalidate_sign_in(t: Tx[IdentityRepository], event: IdentityWebhookEvent) -> EventStatus:
+        """``user.updated``, while keys are on: whether Clerk bars the user is read again at their next request with a
+        key, not at the end of the staleness bound. Nothing the event says is believed."""
+        external_user_id = _str(event.data.get("id"))
+        if external_user_id is None or not is_valid_external_user_id(external_user_id):
+            return EventStatus.IGNORED
+        t.repo.invalidate_sign_in_state(external_user_id)
+        return EventStatus.PROCESSED
+
+    # pack:api-keys:end
     @staticmethod
     def _apply(
         t: Tx[IdentityRepository], event: IdentityWebhookEvent, now: datetime

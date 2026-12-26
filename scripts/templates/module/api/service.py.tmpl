@@ -9,6 +9,8 @@ from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import NotFoundError
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Transactions, Tx
+from app.kernel.row_formats import Column, Row, RowFormat  # pack:import-export
+from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.__module__.domain import (
     __ENTITY___CREATE,
@@ -31,6 +33,49 @@ class __Module__Service:
         with self._tx.as_tenant(ctx) as t:
             return t.repo.list(ctx, bounded_limit(limit), after)
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The context's rows whose name holds every word of ``query``, for the search over the application's
+        rows: what ``list`` reads, narrowed by name (FIND-02)."""
+        authorize(ctx, __ENTITY___READ)
+        with self._tx.as_tenant(ctx) as t:
+            return t.repo.search_titles(ctx, query, bounded_limit(limit))
+
+    def search_source(self) -> SearchSource:
+        """How these rows are found (FIND-01): their kind, the label of their group, the permission that reads
+        them, the search, and the page a hit opens. Name the page that shows them, with ``{id}`` where it
+        opens one row by its address (docs/features/app-search.md)."""
+        return SearchSource("__module__", "__Label__", __ENTITY___READ, self.search_titles, "/dashboard")
+
+    # pack:app-search:end
+    # pack:import-export:start
+    def file_rows(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> tuple[Row, ...]:
+        """A page of ``list``, as the rows of a file."""
+        return tuple(
+            Row({"name": i.name, "id": str(i.id), "created_at": i.created_at}, PageCursor(i.created_at, i.id))
+            for i in self.list(ctx, limit, after)
+        )
+
+    def row_format(self) -> RowFormat:
+        """How these rows are written to a CSV file and read back (CSV-01): an export is what ``list`` reads, and an
+        import makes each row with ``create``. The id and the creation time are only written. Keep the columns in
+        step with the fields you add (docs/features/import-export.md)."""
+        return RowFormat(
+            kind="__module__",
+            label="__Title__",
+            columns=(
+                Column("name", "string", required=True),
+                Column("id", "string", exported_only=True),
+                Column("created_at", "datetime", exported_only=True),
+            ),
+            read_permission=__ENTITY___READ,
+            page=self.file_rows,
+            create_permission=__ENTITY___CREATE,
+            check=lambda values: clean_name(values["name"]),
+            create=lambda ctx, values: self.create(ctx, values["name"]),
+        )
+
+    # pack:import-export:end
     def capabilities(self, ctx: TenantContext) -> Capabilities:
         """The UI shows actions from this, never from a role: one flag per action a route enforces."""
         return Capabilities(create=is_allowed(ctx, __ENTITY___CREATE), delete=is_allowed(ctx, __ENTITY___DELETE))

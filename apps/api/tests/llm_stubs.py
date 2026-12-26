@@ -55,16 +55,16 @@ def every_piece_takes_an_hour(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     read to its end."""
     clock = StandingClock()
     monkeypatch.setattr(llm_http, "time", clock)
-    pieces_of = llm_http.raw_chunks
+    pieces_of = httpx.Response.iter_raw
     ended: list[bool] = []
 
-    def slow(response: httpx.Response) -> Iterator[bytes]:
-        for piece in pieces_of(response):
+    def slow(response: httpx.Response, chunk_size: int | None = None) -> Iterator[bytes]:
+        for piece in pieces_of(response, chunk_size):
             clock.advance(3600.0)
             yield piece
         ended.append(True)
 
-    monkeypatch.setattr(llm_http, "raw_chunks", slow)
+    monkeypatch.setattr(httpx.Response, "iter_raw", slow)
     return ended
 
 

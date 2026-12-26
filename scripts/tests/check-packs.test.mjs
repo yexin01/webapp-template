@@ -35,8 +35,8 @@ const stripe = (fields) => pack({ name: "stripe", identifiers: /stripe/i, ...fie
 const posthog = (fields) => pack({ name: "posthog", identifiers: /posthog/i, ...fields });
 const template = (fields) => pack({ name: "template", identifiers: null, ...fields });
 
-/** `footprint` on a fixture manifest; `allow` is the fixture's ALLOW list. */
-const run = (dir, packs, { allow = [], ...options } = {}) => footprint(dir, { ...options, manifest: { packs, allow } });
+/** `footprint` on a fixture manifest; `allow` is the fixture's ALLOW list, `shared` its SHARED_WORDS. */
+const run = (dir, packs, { allow = [], shared = [], ...options } = {}) => footprint(dir, { ...options, manifest: { packs, allow, shared } });
 const allowing = (entryPath, packs = "*") => ({ path: entryPath, packs, reason: "a fixture reason" });
 const where = (problems) => problems.map(({ file, line, pack }) => [file, line, pack]);
 
@@ -407,6 +407,66 @@ test("an ALLOW entry that matches no tracked file is a problem, unless the tree 
   // no scripts/check-packs.mjs: the template material is gone, and so are the files its entries name
   const copy = repo(t, { "notes.md": "x\n" });
   assert.deepEqual(run(copy, [stripe()], { allow }), []);
+});
+
+// ---------------------------------------------------------------------------------------------------- shared words
+
+const chat = (fields) => pack({ name: "llm", identifiers: /llm|mistral|openai/i, ...fields });
+const reading = (fields) => pack({ name: "ocr", identifiers: /\bocr\b/i, ...fields });
+const bothUse = (fields) => ({ pack: "ocr", of: "llm", words: /mistral/gi, reason: "a fixture reason", ...fields });
+const SHARING = {
+  "src/scans/mistral.ts": "export const provider = 'Mistral';\n",
+  "src/app.ts": join([
+    "const read = 'mistral'; // pack:ocr",
+    "const talk = 'mistral';",
+    "// pack:ocr:start",
+    "const both = ['mistral', 'openai'];",
+    "// pack:ocr:end",
+    "",
+  ]),
+  ".env.example": join(["# > apps=api pack=ocr", "OCR_PROVIDER=mistral", ""]),
+};
+
+test("a word two packs use is no footprint of the one in the other's files and regions, and is one everywhere else", (t) => {
+  const dir = repo(t, SHARING);
+  const packs = [chat(), reading({ owns: ["src/scans/"] })];
+  const problems = run(dir, packs, { shared: [bothUse()] });
+  // The unmarked line, and the word that is not shared beside the one that is.
+  assert.deepEqual(where(problems), [["src/app.ts", 2, "llm"], ["src/app.ts", 4, "llm"]]);
+  assert.match(problems[1].message, /^"openai" outside the pack's paths and markers/);
+  // Without the entry every mention is llm's: the path, the file, the regions and the variable.
+  assert.deepEqual(where(run(dir, packs)), [
+    [".env.example", 2, "llm"],
+    ["src/app.ts", 1, "llm"],
+    ["src/app.ts", 2, "llm"],
+    ["src/app.ts", 4, "llm"],
+    ["src/scans/mistral.ts", 1, "llm"],
+    ["src/scans/mistral.ts", 1, "llm"],
+  ]);
+});
+
+test("a shared word stays in a tree without the pack that owns it, and not in one without the pack that shares it", (t) => {
+  const packs = [chat(), reading({ owns: ["src/scans/"] })];
+  const kept = repo(t, { ...SHARING, "src/app.ts": join(["const read = 'mistral'; // pack:ocr", "const talk = 'mistral';", ""]) });
+  assert.deepEqual(where(run(kept, packs, { absent: ["llm"], shared: [bothUse()] })), [["src/app.ts", 2, "llm"]]);
+
+  const gone = repo(t, { "src/app.ts": "const talk = 'mistral'; // pack:ocr\n" });
+  const left = run(gone, packs, { absent: ["llm", "ocr"], shared: [bothUse()] });
+  assert.deepEqual(where(left), [["src/app.ts", 1, "llm"], ["src/app.ts", 1, "ocr"]]);
+});
+
+test("a SHARED_WORDS entry that names no two packs, has no global expression or no reason makes the check throw", (t) => {
+  const dir = repo(t, { "docs/a.md": "x\n" });
+  const packs = [chat(), reading()];
+  for (const [entry, message] of [
+    [bothUse({ pack: "nobody" }), /SHARED_WORDS entry of "nobody" and "llm": it must name two packs/],
+    [bothUse({ of: "ocr" }), /SHARED_WORDS entry of "ocr" and "ocr": it must name two packs/],
+    [bothUse({ words: /mistral/i }), /words must be a regular expression with the g flag/],
+    [bothUse({ words: "mistral" }), /words must be a regular expression with the g flag/],
+    [bothUse({ reason: " " }), /SHARED_WORDS entry of "ocr" and "llm" has no reason/],
+  ]) {
+    assert.throws(() => run(dir, packs, { shared: [entry] }), message);
+  }
 });
 
 test("an ALLOW entry for files an absent pack owns is no problem: the removal deleted them", (t) => {
@@ -1104,6 +1164,14 @@ test("--help prints the usage and exits 0", () => {
   const result = spawned(["--help"]);
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage: node scripts\/check-packs\.mjs \[--root <dir>\] \[--pack <name>\]… \[--absent <names>\]/);
+});
+
+// llms.txt is how an agent finds a feature's page: each pack has a line of its own, which its removal takes.
+test("llms.txt has a line for every pack of the catalogue, which goes with the pack", () => {
+  const rel = "llms.txt";
+  const marked = linePacks(readFileSync(path.join(repoRoot, rel), "utf8"), rel);
+  const named = new Set(marked.flatMap((packs) => [...packs]));
+  assert.deepEqual(PACKS.filter((p) => p.name !== "template" && !named.has(p.name)).map((p) => p.name), []);
 });
 
 /** The names a TypeScript or JavaScript file imports and never names again. Comments and quoted strings do not count. */

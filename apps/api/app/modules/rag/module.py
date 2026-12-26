@@ -25,11 +25,13 @@ from app.modules.rag.domain import (
 from app.modules.rag.routes import (
     build_model_router,
     build_page_router,  # pack:scrape
+    build_resources,  # pack:mcp
     build_router,
 )
 from app.modules.rag.service import DocumentNotices, Ingestion, KnowledgeLimits, KnowledgeService
 from app.modules.rag.settings import RagSettings
 from app.modules.rag.tools import build_model_tools  # pack:assistant
+from app.modules.rerank.api import RerankService  # pack:rerank
 from app.modules.scrape.api import ScrapeService  # pack:scrape
 
 
@@ -49,6 +51,7 @@ def build_rag(
     embeddings: EmbeddingService,
     model: LanguageModelService,
     scrape: ScrapeService | None = None,  # pack:scrape
+    rerank: RerankService | None = None,  # pack:rerank
 ) -> RagModule:
     tx = kernel.transactions(PgKnowledgeRepository)
     service = KnowledgeService(
@@ -64,6 +67,7 @@ def build_rag(
         ),
         kernel.clock,
         scrape=scrape,  # pack:scrape
+        rerank=rerank,  # pack:rerank
     )
     ingestion = Ingestion(tx, files, embeddings, clock=kernel.clock, outbox_max_attempts=core.outbox_max_attempts)
     notices = DocumentNotices(tx, kernel.notifier)
@@ -101,6 +105,7 @@ def build_rag(
             Subscription(DocumentFailed, "rag.tell_failed", notices.tell_failed),
         ],
         notice_kinds=[DOCUMENT_READY_NOTICE, DOCUMENT_FAILED_NOTICE],
+        agent_resources=build_resources(service),  # pack:mcp
         model_tools=build_model_tools(service) if service.available else [],  # pack:assistant
         # pack:outgoing-webhooks:start
         public_events=[
@@ -118,5 +123,7 @@ def build_rag(
             ),
         ],
         # pack:outgoing-webhooks:end
+        search_sources=[service.search_source()],  # pack:app-search
+        first_steps=[service.first_step()] if service.available else [],  # pack:first-steps
     )
     return RagModule(service, contribution)

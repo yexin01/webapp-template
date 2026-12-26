@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
-
+import { pageMetadata } from "@/features/seo"; // pack:seo
 import { LegalPage, type LegalSection } from "@/features/site";
 
-export const metadata: Metadata = {
+export const metadata = {
   title: "Terms of service",
   description: "The terms this service is offered under.",
 };
+Object.assign(metadata, pageMetadata({ ...metadata, path: "/terms" })); // pack:seo
 
 // Yours to write, with advice for where you and your customers are. Every line in square brackets is a placeholder.
 const SECTIONS: readonly LegalSection[] = [

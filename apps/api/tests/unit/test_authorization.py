@@ -25,10 +25,15 @@ from app.kernel.errors import ForbiddenError, NotFoundError
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.audit.domain import AUDIT_EXPORT, AUDIT_READ  # pack:audit
 from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE  # pack:stripe
+from app.modules.first_steps.domain import FIRST_STEPS_USE  # pack:first-steps
 from app.modules.identity.domain import is_valid_external_org_id, role_from_external
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
+from app.modules.nlp.domain import NLP_RUN  # pack:nlp
+from app.modules.ocr.domain import OCR_RUN  # pack:ocr
 from app.modules.outgoing_webhooks.domain import WEBHOOK_MANAGE  # pack:outgoing-webhooks
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
+from app.modules.rerank.domain import RERANK_RUN  # pack:rerank
+from app.modules.scholar.domain import SCHOLAR_RUN  # pack:scholar
 from app.modules.scrape.domain import SCRAPE_RUN  # pack:scrape
 from app.modules.websearch.domain import WEB_SEARCH_RUN  # pack:websearch
 
@@ -43,7 +48,12 @@ ALL = (
     LLM_CHECK,  # pack:llm
     WEB_SEARCH_RUN,  # pack:websearch
     SCRAPE_RUN,  # pack:scrape
+    SCHOLAR_RUN,  # pack:scholar
     WEBHOOK_MANAGE,  # pack:outgoing-webhooks
+    RERANK_RUN,  # pack:rerank
+    OCR_RUN,  # pack:ocr
+    NLP_RUN,  # pack:nlp
+    FIRST_STEPS_USE,  # pack:first-steps
     AUDIT_READ,  # pack:audit
     AUDIT_EXPORT,  # pack:audit
 )

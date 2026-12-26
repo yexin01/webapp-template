@@ -25,19 +25,34 @@
       "agents",
       "ai-agent",
       "analytics",
+      "api-keys",
+      "api-tokens",
+      "app-search",
       "assistant",
       "audit",
       "audit-log",
       "backoffice",
       "billing",
       "chat",
+      "checklist",
+      "citations",
+      "command-palette",
       "connectors",
       "container",
+      "csv",
       "docker",
       "documents",
       "email",
       "errors",
+      "export",
+      "feature-flags",
       "files",
+      "find",
+      "first-steps",
+      "flags",
+      "getting-started",
+      "import",
+      "import-export",
       "inbox",
       "knowledge",
       "knowledge-base",
@@ -47,21 +62,40 @@
       "marketing",
       "mcp",
       "mcp-client",
+      "nlp",
       "notifications",
+      "ocr",
+      "onboarding",
+      "open-graph",
       "operations",
       "ops",
       "outgoing-webhooks",
+      "papers",
+      "personal-access-tokens",
       "posthog",
       "rag",
+      "ranking",
+      "references",
       "remote-tools",
+      "rerank",
+      "reranker",
       "resend",
+      "robots",
+      "scans",
+      "scholar",
       "scrape",
       "scraping",
       "search",
       "self-host",
       "sentry",
+      "seo",
       "site",
+      "sitemap",
       "stripe",
+      "text-operations",
+      "text-recognition",
+      "text-tools",
+      "toggles",
       "uploads",
       "web-scraping",
       "web-search",
@@ -526,6 +560,161 @@
   },
   "packs": [
     {
+      "name": "api-keys",
+      "aliases": [
+        "api-tokens",
+        "personal-access-tokens"
+      ],
+      "job": "Keys that let a program read the app's API",
+      "provider": "None: the app's own database",
+      "keys": "None",
+      "requires": [],
+      "keeps": [],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "Keys that let a user's program read the app's API with their rights, in one context, changing nothing",
+          "inApp": "`/api-keys`, `POST /api/v1/api-keys`",
+          "reach": "`requires(PERMISSION, accepts_api_key=True)` on a route",
+          "docs": [
+            "docs/features/api-keys.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/api-keys.md",
+      "pages": [
+        "/api-keys"
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/api/v1/api-keys",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/api-keys",
+          "contract": true
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/api-keys/{key_id}",
+          "contract": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/orgs/{org_id}/api-keys",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/api-keys",
+          "contract": true
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/orgs/{org_id}/api-keys/{key_id}",
+          "contract": true
+        }
+      ],
+      "settings": [
+        {
+          "name": "API_KEYS_ENABLED",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "",
+          "commentedOut": false
+        },
+        {
+          "name": "API_KEYS_REQUESTS_PER_KEY_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "60",
+          "commentedOut": false
+        }
+      ],
+      "migrations": [
+        "supabase/migrations/20261225000300_api_keys.sql",
+        "supabase/migrations/20261225000310_api_keys_owner_sign_in.sql"
+      ],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": []
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with api-keys",
+        "show": "pnpm --silent pack:show api-keys --summary",
+        "take": "pnpm pack:take api-keys --to <folder>"
+      }
+    },
+    {
+      "name": "app-search",
+      "aliases": [
+        "command-palette",
+        "find"
+      ],
+      "job": "Search over the app's own rows, from a box on every page",
+      "provider": "None: the app's own database",
+      "keys": "None",
+      "requires": [],
+      "keeps": [],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "Search over the app's own rows: one box on every signed-in page finds what the person may list, in every module",
+          "inApp": "the header's Search button and its key (⌘K, Ctrl+K), `/search`, `POST /api/v1/search`",
+          "reach": "a `SearchSource` in the module's `Contribution`",
+          "docs": [
+            "docs/features/app-search.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/app-search.md",
+      "pages": [
+        "/search"
+      ],
+      "api": [
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/search",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/search",
+          "contract": true
+        }
+      ],
+      "settings": [
+        {
+          "name": "APP_SEARCH_SEARCHES_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "120",
+          "commentedOut": false
+        }
+      ],
+      "migrations": [],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": []
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with app-search",
+        "show": "pnpm --silent pack:show app-search --summary",
+        "take": "pnpm pack:take app-search --to <folder>"
+      }
+    },
+    {
       "name": "assistant",
       "aliases": [
         "ai-agent",
@@ -959,17 +1148,73 @@
       }
     },
     {
+      "name": "feature-flags",
+      "aliases": [
+        "flags",
+        "toggles"
+      ],
+      "job": "Turn a feature on for one user, one organization or a share of users",
+      "provider": "None: the app's own database",
+      "keys": "None",
+      "requires": [],
+      "keeps": [],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "A feature turned on for one user, one organization or a growing share of users, without a deploy",
+          "inApp": "`/feature-flags`, `GET /api/v1/feature-flags`",
+          "reach": "`kernel.flags.enabled(ctx, FLAG)`, `kernel.requires_flag(FLAG, auth.personal)`, `<FlagGate flag=\"...\">`",
+          "docs": [
+            "docs/features/feature-flags.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/feature-flags.md",
+      "pages": [
+        "/feature-flags"
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/api/v1/feature-flags",
+          "contract": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/orgs/{org_id}/feature-flags",
+          "contract": true
+        }
+      ],
+      "settings": [],
+      "migrations": [
+        "supabase/migrations/20261225000100_feature_flags.sql"
+      ],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": []
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with feature-flags",
+        "show": "pnpm --silent pack:show feature-flags --summary",
+        "take": "pnpm pack:take feature-flags --to <folder>"
+      }
+    },
+    {
       "name": "files",
       "aliases": [
         "documents",
         "uploads"
       ],
-      "job": "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)",
+      "job": "Upload files straight to storage, read their text (PDF, Office, OpenDocument, EPUB, RTF, email, HTML, text, CSV)",
       "provider": "Any S3-compatible store",
       "keys": "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_REGION (not for R2), FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
       "requires": [],
       "keeps": [],
       "requiredBy": [
+        "ocr",
         "rag"
       ],
       "features": [
@@ -1198,12 +1443,213 @@
         "npm": []
       },
       "take": {
-        "needs": []
+        "needs": [
+          "ocr"
+        ]
       },
       "commands": {
         "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with files",
         "show": "pnpm --silent pack:show files --summary",
         "take": "pnpm pack:take files --to <folder>"
+      }
+    },
+    {
+      "name": "first-steps",
+      "aliases": [
+        "checklist",
+        "getting-started",
+        "onboarding"
+      ],
+      "job": "A short list of first steps for a new user, taken from the modules",
+      "provider": "None: the app's own database",
+      "keys": "None",
+      "requires": [],
+      "keeps": [],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "What a new user or organization does first: a list on the dashboard, each step done while the thing exists",
+          "inApp": "the dashboard's card, `/first-steps`, `GET /api/v1/first-steps`",
+          "reach": "a `FirstStep` in the module's `Contribution`",
+          "docs": [
+            "docs/features/first-steps.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/first-steps.md",
+      "pages": [
+        "/first-steps"
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/api/v1/first-steps",
+          "contract": true
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/first-steps/dismissal",
+          "contract": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/orgs/{org_id}/first-steps",
+          "contract": true
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/orgs/{org_id}/first-steps/dismissal",
+          "contract": true
+        }
+      ],
+      "settings": [],
+      "migrations": [
+        "supabase/migrations/20261225000200_first_steps.sql"
+      ],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": []
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with first-steps",
+        "show": "pnpm --silent pack:show first-steps --summary",
+        "take": "pnpm pack:take first-steps --to <folder>"
+      }
+    },
+    {
+      "name": "import-export",
+      "aliases": [
+        "csv",
+        "export",
+        "import"
+      ],
+      "job": "Export a module's rows as a CSV file, and import one through the module's own create",
+      "provider": "None: the app's own database",
+      "keys": "None",
+      "requires": [],
+      "keeps": [],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "A list's rows as a CSV file, and a CSV file imported through the module's own create: checked first, every row or none, no text taken for a formula",
+          "inApp": "**Export CSV** and **Import CSV** on the projects list, `/import-export`, `GET /api/v1/exports/{kind}`",
+          "reach": "a `RowFormat` in the module's `Contribution`",
+          "docs": [
+            "docs/features/import-export.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/import-export.md",
+      "pages": [
+        "/import-export"
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/api/v1/exports/{kind}",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/imports/{kind}",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/imports/{kind}/check",
+          "contract": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/orgs/{org_id}/exports/{kind}",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/imports/{kind}",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/imports/{kind}/check",
+          "contract": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/orgs/{org_id}/row-formats",
+          "contract": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/row-formats",
+          "contract": true
+        }
+      ],
+      "settings": [
+        {
+          "name": "IMPORT_EXPORT_CHECKS_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "20",
+          "commentedOut": false
+        },
+        {
+          "name": "IMPORT_EXPORT_EXPORTS_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "6",
+          "commentedOut": false
+        },
+        {
+          "name": "IMPORT_EXPORT_IMPORTS_PER_USER_PER_HOUR",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "10",
+          "commentedOut": false
+        },
+        {
+          "name": "IMPORT_EXPORT_MAX_CONCURRENT_RUNS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "2",
+          "commentedOut": false
+        },
+        {
+          "name": "IMPORT_EXPORT_MAX_EXPORT_ROWS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "10000",
+          "commentedOut": false
+        },
+        {
+          "name": "IMPORT_EXPORT_MAX_IMPORT_ROWS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "1000",
+          "commentedOut": false
+        }
+      ],
+      "migrations": [],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": []
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with import-export",
+        "show": "pnpm --silent pack:show import-export --summary",
+        "take": "pnpm pack:take import-export --to <folder>"
       }
     },
     {
@@ -1217,6 +1663,7 @@
       "requiredBy": [
         "assistant",
         "connectors",
+        "nlp",
         "rag"
       ],
       "features": [
@@ -1440,9 +1887,9 @@
       "requiredBy": [],
       "features": [
         {
-          "feature": "Read-only access for AI agents outside the app, over MCP",
+          "feature": "Read-only access for AI agents outside the app, over MCP: tools, resources and prompts",
           "inApp": "`POST /api/v1/mcp`",
-          "reach": "an `AgentTool` in the module's `Contribution`",
+          "reach": "an `AgentTool`, `AgentResource` or `AgentPrompt` in the module's `Contribution`",
           "docs": [
             "docs/integrations.md#mcp-clients-optional"
           ]
@@ -1497,6 +1944,135 @@
       "commands": {
         "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with mcp",
         "show": "pnpm --silent pack:show mcp --summary"
+      }
+    },
+    {
+      "name": "nlp",
+      "aliases": [
+        "text-operations",
+        "text-tools"
+      ],
+      "job": "Summarize, classify, extract from, translate and redact a text",
+      "provider": "The llm pack's model",
+      "keys": "None of its own (the llm pack's)",
+      "requires": [
+        "llm"
+      ],
+      "keeps": [
+        "llm"
+      ],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "A text summarized, sorted into labels, read for fields or translated by the language model, each answer checked; and redacted by patterns, without a model",
+          "inApp": "`/text-tools`, `POST /api/v1/nlp/summarize`",
+          "reach": "`TextService.summarize(ctx, text)`, `.classify`, `.extract`, `.extract_as`, `.translate`; `redact(text)`",
+          "docs": [
+            "docs/features/nlp.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/nlp.md",
+      "pages": [
+        "/text-tools"
+      ],
+      "api": [
+        {
+          "method": "POST",
+          "path": "/api/v1/nlp/classify",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/nlp/extract",
+          "contract": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/nlp/languages",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/nlp/redact",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/nlp/summarize",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/nlp/translate",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/nlp/classify",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/nlp/extract",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/nlp/redact",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/nlp/summarize",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/nlp/translate",
+          "contract": true
+        }
+      ],
+      "settings": [
+        {
+          "name": "NLP_CALLS_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "20",
+          "commentedOut": false
+        },
+        {
+          "name": "NLP_MAX_CONCURRENT_RUNS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "4",
+          "commentedOut": false
+        },
+        {
+          "name": "NLP_RUN_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "80",
+          "commentedOut": false
+        }
+      ],
+      "migrations": [],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": [
+          "llm"
+        ]
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with nlp",
+        "show": "pnpm --silent pack:show nlp --summary",
+        "take": "pnpm pack:take nlp --to <folder>"
       }
     },
     {
@@ -1567,6 +2143,133 @@
         "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with notifications",
         "show": "pnpm --silent pack:show notifications --summary",
         "take": "pnpm pack:take notifications --to <folder>"
+      }
+    },
+    {
+      "name": "ocr",
+      "aliases": [
+        "scans",
+        "text-recognition"
+      ],
+      "job": "Read scanned PDFs and pictures as text",
+      "provider": "Mistral OCR",
+      "keys": "OCR_API_KEY",
+      "requires": [
+        "files"
+      ],
+      "keeps": [
+        "files"
+      ],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "A scanned PDF or a picture read as text, page by page, through Mistral OCR, when it is uploaded",
+          "inApp": "`/files`, `GET /api/v1/ocr`",
+          "reach": "`OcrService.recognize(ctx, data, page_count=...)` (`app.modules.ocr.api`)",
+          "docs": [
+            "docs/features/ocr.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/ocr.md",
+      "pages": [],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/api/v1/ocr",
+          "contract": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/orgs/{org_id}/ocr",
+          "contract": true
+        }
+      ],
+      "settings": [
+        {
+          "name": "OCR_API_KEY",
+          "kind": "secret",
+          "need": "mode",
+          "apps": "api",
+          "commentedOut": false
+        },
+        {
+          "name": "OCR_MAX_CONCURRENT_CALLS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "2",
+          "commentedOut": false
+        },
+        {
+          "name": "OCR_MAX_PAGES_PER_FILE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "50",
+          "commentedOut": false
+        },
+        {
+          "name": "OCR_MODE",
+          "kind": "config",
+          "need": "deployed",
+          "apps": "api",
+          "default": "mock",
+          "commentedOut": false
+        },
+        {
+          "name": "OCR_MODEL",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "",
+          "commentedOut": false
+        },
+        {
+          "name": "OCR_PAGES_GLOBAL_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "1000",
+          "commentedOut": false
+        },
+        {
+          "name": "OCR_PAGES_PER_USER_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "100",
+          "commentedOut": false
+        },
+        {
+          "name": "OCR_PROVIDER",
+          "kind": "config",
+          "need": "mode",
+          "apps": "api",
+          "default": "mistral",
+          "commentedOut": false
+        },
+        {
+          "name": "OCR_TIMEOUT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "120",
+          "commentedOut": false
+        }
+      ],
+      "migrations": [],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": []
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with ocr",
+        "show": "pnpm --silent pack:show ocr --summary",
+        "take": "pnpm pack:take ocr --to <folder>"
       }
     },
     {
@@ -1951,6 +2654,14 @@
           "apps": "api",
           "default": "20",
           "commentedOut": false
+        },
+        {
+          "name": "RERANK_KNOWLEDGE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "true",
+          "commentedOut": false
         }
       ],
       "migrations": [
@@ -1964,6 +2675,7 @@
         "needs": [
           "files",
           "llm",
+          "rerank",
           "scrape"
         ]
       },
@@ -1971,6 +2683,155 @@
         "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with rag",
         "show": "pnpm --silent pack:show rag --summary",
         "take": "pnpm pack:take rag --to <folder>"
+      }
+    },
+    {
+      "name": "rerank",
+      "aliases": [
+        "ranking",
+        "reranker"
+      ],
+      "job": "Put passages in the order of their relevance to a question",
+      "provider": "Cohere, Voyage, Jina, or a server of your own",
+      "keys": "RERANK_PROVIDER, RERANK_API_KEY",
+      "requires": [],
+      "keeps": [],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "Passages in the order of how well each answers a question, with Cohere, Voyage, Jina or a server of your own",
+          "inApp": "`/rerank`, `POST /api/v1/rerank`",
+          "reach": "`RerankService.rerank(ctx, query, documents)`",
+          "docs": [
+            "docs/features/rerank.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/rerank.md",
+      "pages": [
+        "/rerank"
+      ],
+      "api": [
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/rerank",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/rerank",
+          "contract": true
+        }
+      ],
+      "settings": [
+        {
+          "name": "RERANK_API_KEY",
+          "kind": "secret",
+          "need": "mode",
+          "apps": "api",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_BASE_URL",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_CALLS_GLOBAL_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "20000",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_CALLS_PER_USER_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "2000",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_CALLS_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "60",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_KNOWLEDGE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "true",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_MAX_CONCURRENT_CALLS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "4",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_MAX_DOCUMENT_CHARACTERS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "4000",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_MODE",
+          "kind": "config",
+          "need": "deployed",
+          "apps": "api",
+          "default": "mock",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_MODEL",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_PROVIDER",
+          "kind": "config",
+          "need": "mode",
+          "apps": "api",
+          "default": "cohere",
+          "commentedOut": false
+        },
+        {
+          "name": "RERANK_TIMEOUT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "10",
+          "commentedOut": false
+        }
+      ],
+      "migrations": [],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": []
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with rerank",
+        "show": "pnpm --silent pack:show rerank --summary",
+        "take": "pnpm pack:take rerank --to <folder>"
       }
     },
     {
@@ -2055,6 +2916,151 @@
       "commands": {
         "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with resend",
         "show": "pnpm --silent pack:show resend --summary"
+      }
+    },
+    {
+      "name": "scholar",
+      "aliases": [
+        "citations",
+        "papers",
+        "references"
+      ],
+      "job": "Find scholarly works, look one up by its DOI, write citations",
+      "provider": "OpenAlex, Crossref or Semantic Scholar",
+      "keys": "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
+      "requires": [],
+      "keeps": [],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "Scholarly works, with OpenAlex, Crossref or Semantic Scholar: a search, a lookup by DOI, and citations as BibTeX, RIS, CSL-JSON or APA",
+          "inApp": "`/scholar`, `POST /api/v1/scholar/search`",
+          "reach": "`ScholarService.search(ctx, WorkSearch(query=...))`, `citations(works, style)`",
+          "docs": [
+            "docs/features/scholar.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/scholar.md",
+      "pages": [
+        "/scholar"
+      ],
+      "api": [
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/scholar/citations",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/scholar/lookup",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/orgs/{org_id}/scholar/search",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/scholar/citations",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/scholar/lookup",
+          "contract": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/scholar/search",
+          "contract": true
+        }
+      ],
+      "settings": [
+        {
+          "name": "SCHOLAR_API_KEY",
+          "kind": "secret",
+          "need": "mode",
+          "apps": "api",
+          "commentedOut": false
+        },
+        {
+          "name": "SCHOLAR_CONTACT_EMAIL",
+          "kind": "secret",
+          "need": "optional",
+          "apps": "api",
+          "commentedOut": false
+        },
+        {
+          "name": "SCHOLAR_MAX_CONCURRENT_SEARCHES",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "4",
+          "commentedOut": false
+        },
+        {
+          "name": "SCHOLAR_MODE",
+          "kind": "config",
+          "need": "deployed",
+          "apps": "api",
+          "default": "mock",
+          "commentedOut": false
+        },
+        {
+          "name": "SCHOLAR_PROVIDER",
+          "kind": "config",
+          "need": "mode",
+          "apps": "api",
+          "default": "openalex",
+          "commentedOut": false
+        },
+        {
+          "name": "SCHOLAR_SEARCHES_GLOBAL_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "5000",
+          "commentedOut": false
+        },
+        {
+          "name": "SCHOLAR_SEARCHES_PER_USER_PER_DAY",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "500",
+          "commentedOut": false
+        },
+        {
+          "name": "SCHOLAR_SEARCHES_PER_USER_PER_MINUTE",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "20",
+          "commentedOut": false
+        },
+        {
+          "name": "SCHOLAR_TIMEOUT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "15",
+          "commentedOut": false
+        }
+      ],
+      "migrations": [],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": []
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with scholar",
+        "show": "pnpm --silent pack:show scholar --summary",
+        "take": "pnpm pack:take scholar --to <folder>"
       }
     },
     {
@@ -2325,6 +3331,47 @@
       "commands": {
         "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with sentry",
         "show": "pnpm --silent pack:show sentry --summary"
+      }
+    },
+    {
+      "name": "seo",
+      "aliases": [
+        "open-graph",
+        "robots",
+        "sitemap"
+      ],
+      "job": "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data",
+      "provider": "None: the app itself",
+      "keys": "None (APP_BASE_URL)",
+      "requires": [],
+      "keeps": [],
+      "requiredBy": [],
+      "features": [
+        {
+          "feature": "Public pages that search engines find and that show as a card when shared, with crawlers asked to leave what is behind the sign-in alone",
+          "inApp": "`/robots.txt`, `/sitemap.xml`, the cards of the public pages",
+          "reach": "`pageMetadata({ title, description, path })` and `<StructuredData data={…} />` (`@/features/seo`)",
+          "docs": [
+            "docs/features/seo.md"
+          ]
+        }
+      ],
+      "guide": "docs/features/seo.md",
+      "pages": [],
+      "api": [],
+      "settings": [],
+      "migrations": [],
+      "dependencies": {
+        "python": [],
+        "npm": []
+      },
+      "take": {
+        "needs": []
+      },
+      "commands": {
+        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with seo",
+        "show": "pnpm --silent pack:show seo --summary",
+        "take": "pnpm pack:take seo --to <folder>"
       }
     },
     {

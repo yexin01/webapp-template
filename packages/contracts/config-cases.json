@@ -10,8 +10,11 @@
     "LLM_MODE": "mock",
     "WEBSEARCH_MODE": "mock",
     "SCRAPE_MODE": "mock",
+    "SCHOLAR_MODE": "mock",
     "CONNECTORS_MODE": "mock",
     "OUTGOING_WEBHOOKS_MODE": "mock",
+    "RERANK_MODE": "mock",
+    "OCR_MODE": "mock",
     "ANALYTICS_MODE": "disabled",
     "ERROR_REPORTING_MODE": "disabled"
   },

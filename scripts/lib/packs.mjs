@@ -283,7 +283,7 @@ export const PACKS = [
   pack({
     name: "files",
     aliases: ["uploads", "documents"],
-    job: "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)",
+    job: "Upload files straight to storage, read their text (PDF, Office, OpenDocument, EPUB, RTF, email, HTML, text, CSV)",
     provider: "Any S3-compatible store",
     keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_REGION (not for R2), FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
     // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
@@ -297,12 +297,14 @@ export const PACKS = [
       "apps/api/tests/unit/test_files_domain.py",
       "apps/api/tests/unit/test_files_extraction.py",
       "apps/api/tests/unit/test_files_extractor.py",
+      "apps/api/tests/unit/test_files_formats.py",
       "apps/api/tests/unit/test_files_local.py",
       "apps/api/tests/unit/test_files_notice_words.py",
       "apps/api/tests/unit/test_files_probe.py",
       "apps/api/tests/unit/test_files_s3.py",
       "apps/api/tests/unit/test_files_settings.py",
       "apps/api/tests/integration/test_files_api.py",
+      "apps/api/tests/integration/test_files_mcp.py",
       "apps/api/tests/integration/test_files_model_tools.py",
       // Its notice of a file that cannot be read; the second needs the notifications pack too, and the events a
       // customer may subscribe to need outgoing-webhooks.
@@ -362,30 +364,37 @@ export const PACKS = [
     job: "Read-only access for AI agents",
     provider: "MCP with Clerk OAuth",
     keys: "MCP_ENABLED (Clerk OAuth, no new account)",
-    // The endpoint, the agent-tool contract the modules contribute through, the identity module's access-token
-    // verifier, and their tests.
+    // The endpoint, the contracts the modules contribute tools, resources and prompts through, the identity module's
+    // access-token verifier, and their tests.
     owns: [
       "apps/api/app/modules/mcp/",
       "apps/api/app/kernel/http/agent_tools.py",
+      "apps/api/app/kernel/http/agent_resources.py",
       "apps/api/app/modules/identity/adapters/clerk_access_tokens.py",
       "apps/api/tests/mcp_client.py",
       "apps/api/tests/unit/test_agent_auth.py",
+      "apps/api/tests/unit/test_agent_resources.py",
       "apps/api/tests/unit/test_agent_tools.py",
       "apps/api/tests/unit/test_clerk_access_tokens.py",
       "apps/api/tests/unit/test_mcp_protocol.py",
+      "apps/api/tests/unit/test_mcp_resources.py",
       "apps/api/tests/unit/test_mcp_routes.py",
+      "apps/api/tests/integration/test_files_mcp.py",
       "apps/api/tests/integration/test_mcp.py",
       "apps/api/tests/integration/test_mcp_deleted_user.py",
       "apps/api/tests/integration/test_mcp_read_only.py",
+      "apps/api/tests/integration/test_mcp_resources.py",
       "apps/api/tests/integration/test_mcp_tools.py",
+      "apps/api/tests/integration/test_rag_mcp.py",
     ],
-    // `mcp` in any name (`McpModule`, `build_mcp`, `MCP_ENABLED`, `/api/v1/mcp`), the agent-tool machinery the modules
-    // contribute through, the access-token verifier, and the pack's words. Never the MCP that stays in every app: Next.js's
-    // own endpoint in `next dev` (NEXT_DEV_MCP_ENABLED, `devMcpServer`, `mcpServer`, `/_next/mcp`, next-devtools-mcp), a
-    // coding agent's client configuration and the servers it connects (`.mcp.json`, `claude mcp add`, a provider's MCP
-    // server), PostHog's `capture_webmcp`, and not "agent tooling" or a coding agent's.
+    // `mcp` in any name (`McpModule`, `build_mcp`, `MCP_ENABLED`, `/api/v1/mcp`), the agent tools, resources and
+    // prompts the modules contribute, the access-token verifier, and the pack's words. Never the MCP that stays in
+    // every app: Next.js's own endpoint in `next dev` (NEXT_DEV_MCP_ENABLED, `devMcpServer`, `mcpServer`,
+    // `/_next/mcp`, next-devtools-mcp), a coding agent's client configuration and the servers it connects
+    // (`.mcp.json`, `claude mcp add`, a provider's MCP server), PostHog's `capture_webmcp`, and not "agent tooling"
+    // or a coding agent's.
     identifiers:
-      /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
+      /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier|resource|prompt)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_(?:tools|resources|prompts)\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
     name: "websearch",
@@ -581,6 +590,256 @@ export const PACKS = [
       /outgoing[_ -]?webhook|webhook_?(?:endpoint|deliver(?:y|ies))|\/webhook-endpoints\b|webhook:manage|\bWEBHOOK_MANAGE\b|public_?events?\b|\bWebhooksPanel\b/i,
   }),
   pack({
+    name: "rerank",
+    aliases: ["reranker", "ranking"],
+    job: "Put passages in the order of their relevance to a question",
+    provider: "Cohere, Voyage, Jina, or a server of your own",
+    keys: "RERANK_PROVIDER, RERANK_API_KEY",
+    // The module, its tests, the page /rerank and the guide. The knowledge base's search in a reranker's order is
+    // marked lines of the rag pack's files, and their test goes with either pack.
+    owns: [
+      "apps/api/app/modules/rerank/",
+      "apps/api/tests/*/test_rerank_*.py",
+      "apps/api/tests/integration/test_rag_rerank.py",
+      "apps/web/src/features/rerank/",
+      "apps/web/src/app/rerank/",
+      "docs/features/rerank.md",
+    ],
+    // Every case runs with RERANK_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["RERANK_MODE"] }],
+    // The pack's own names in any spelling, its requirements and its providers by name. Never "a reranker" or "no
+    // reranker", which is how the knowledge base's guide says what it does without one; nor "coherent".
+    identifiers: /(?<!\b(?:a|no) )rerank|\bRRK-0\d\b|\bcohere\b|\bvoyage(?:ai)?\b|\bjina\b/i,
+  }),
+  pack({
+    name: "scholar",
+    aliases: ["references", "papers", "citations"],
+    job: "Find scholarly works, look one up by its DOI, write citations",
+    provider: "OpenAlex, Crossref or Semantic Scholar",
+    keys: "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
+    // The module (its port, the adapters of the three indexes and the mock, the citation writers, the tool for the
+    // assistant), its tests, the page /scholar and the feature's guide.
+    owns: [
+      "apps/api/app/modules/scholar/",
+      "apps/api/tests/*/test_scholar_*.py",
+      "apps/web/src/features/scholar/",
+      "apps/web/src/app/scholar/",
+      "docs/features/scholar.md",
+    ],
+    // Every case runs with SCHOLAR_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCHOLAR_MODE"] }],
+    // The pack's name in any form (SCHOLAR_MODE, ScholarService, scholarSearch, "Scholarly works", Semantic Scholar),
+    // its other two indexes by name, its tool, and a DOI, which nothing else in an app speaks of. Never "works",
+    // "papers" or "citations" alone: the knowledge base cites what it answers from.
+    identifiers: /scholar|openalex|crossref|search[_-]?papers|\bDOIs?\b/i,
+  }),
+  pack({
+    name: "app-search",
+    aliases: ["find", "command-palette"],
+    job: "Search over the app's own rows, from a box on every page",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module that asks every source, the contract by which a module says how its rows are found
+    // (app.kernel.search_sources), the rules every source is tested by, the search box of the header, the page
+    // /search, their tests and the guide. A module's own source is marked lines of that module.
+    owns: [
+      "apps/api/app/modules/app_search/",
+      "apps/api/app/kernel/search_sources.py",
+      "apps/api/tests/search_source_rules.py",
+      "apps/api/tests/unit/test_search_sources.py",
+      "apps/api/tests/integration/test_search_sources_pg.py",
+      "apps/api/tests/*/test_app_search_*.py",
+      // The sources the rag and assistant packs declare; each goes with its pack too.
+      "apps/api/tests/integration/test_rag_app_search.py",
+      "apps/api/tests/integration/test_assistant_app_search.py",
+      // The button of the header and what opens the box (the header imports no feature), the box and the page.
+      "apps/web/src/ui/app-search-trigger.tsx",
+      "apps/web/src/ui/app-search-trigger.test.tsx",
+      "apps/web/src/ui/app-search-trigger.module.css",
+      "apps/web/src/ui/app-search-trigger.module.css.d.ts",
+      "apps/web/src/features/app-search/",
+      "apps/web/src/app/search/",
+      "docs/features/app-search.md",
+    ],
+    // The pack's own names, in any spelling, its two routes and its page where a link or a document names it. Never
+    // "search" or "find" alone, which every second file uses, never the web search's permission (`websearch:run`,
+    // `WEBSEARCH_RUN`), and never a path that only ends in /search: a provider's, or the knowledge base's.
+    identifiers:
+      /app[_-]?search|search[_-]source|\bSearch(?:Source|Hit)s?\b|\bsearch_app\b|(?<![a-z])search:run|\bSEARCH_RUN\b|\btitle_match\b|\bTitleMatch\b|\bsearch_titles\b|\/v1\/search\b|\{org_?id\}\/search\b|href[=:]\s*["']\/search\b|`\/search`/i,
+  }),
+  pack({
+    name: "nlp",
+    aliases: ["text-tools", "text-operations"],
+    job: "Summarize, classify, extract from, translate and redact a text",
+    provider: "The llm pack's model",
+    keys: "None of its own (the llm pack's)",
+    requires: ["llm"],
+    // The module (no table, no mode of its own: the llm pack's model does the work, and redaction needs none), the
+    // page /text-tools, their tests and the guide.
+    owns: [
+      "apps/api/app/modules/nlp/",
+      "apps/api/tests/*/test_nlp_*.py",
+      "apps/web/src/features/nlp/",
+      "apps/web/src/app/text-tools/",
+      "docs/features/nlp.md",
+    ],
+    // The pack by name, in any name that starts with it (NLP_RUN_SECONDS, NlpSettings, build_nlp, /nlp/summarize),
+    // its page, the service other modules call and the client's calls. Never "text" or "summary" alone, which every
+    // feature uses, and never `redactText` or `redact_text`, which take secrets out of what every app logs and reports.
+    identifiers:
+      /(?<![a-z])nlp|\btext[ -]tools\b|\bText(?:Service|ToolsPanel)\b|\b(?:summarize|classify|translate)Text\b|\b(?:extract|redact)FromText\b|\btextLanguages\b/i,
+  }),
+  pack({
+    name: "seo",
+    aliases: ["sitemap", "robots", "open-graph"],
+    job: "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data",
+    provider: "None: the app itself",
+    keys: "None (APP_BASE_URL)",
+    // The web app alone: the feature, the three metadata files of src/app and their tests, the build helper that
+    // reads the app's name, and the guide.
+    owns: [
+      "apps/web/src/features/seo/",
+      "apps/web/src/app/robots.ts",
+      "apps/web/src/app/sitemap.ts",
+      "apps/web/src/app/opengraph-image.tsx",
+      "apps/web/src/app/seo-card.test.tsx",
+      "apps/web/src/app/seo-pages.test.ts",
+      "apps/web/src/seo.build.ts",
+      "apps/web/src/seo.build.test.ts",
+      "docs/features/seo.md",
+    ],
+    // The pack by name, what it names in code and settings, and its files of src/app by their names. Never "robots"
+    // or "sitemap" alone, which the scrape pack reads and writes about, and never "canonical", a word of the kernel's.
+    identifiers:
+      /\bseo\b|opengraph|\bjson[-_ ]?ld\b|\bpageMetadata\b|(?<![a-z])site_?(?:origin|name)\b|\bnoindex\b|\b(?:robots|sitemap)\.ts\b/i,
+  }),
+  pack({
+    name: "feature-flags",
+    aliases: ["flags", "toggles"],
+    job: "Turn a feature on for one user, one organization or a share of users",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The kernel's contract by which a module declares a flag and code asks for one, the dependency that closes a
+    // route while a flag is off, the module (its table of rules, the command's changes and two routes), its migration
+    // and tests, the web feature and its page, and the guide. A module's own flag is a marked line of that module.
+    owns: [
+      "apps/api/app/modules/feature_flags/",
+      "apps/api/app/kernel/feature_flags.py",
+      "apps/api/app/kernel/http/feature_flags.py",
+      "apps/api/tests/*/test_feature_flags_*.py",
+      "supabase/migrations/20261225000100_feature_flags.sql",
+      "apps/web/src/features/feature-flags/",
+      "apps/web/src/app/feature-flags/",
+      "docs/features/feature-flags.md",
+    ],
+    // The pack's own names, in any spelling: its module, table, route, page, permission, requirement IDs and command.
+    // Never "feature flag" with a space or "feature-flag" alone (the web's analytics code says both of PostHog's own
+    // flags), never `flags` alone (the `can` flags the UI reads), never `read_once`, which test names use.
+    identifiers:
+      /feature_flag|feature-flags|featureflags?|\brequires_flag\b|\buseFlags?\b|\bFlagGate\b|\bFlag(?:Declarations|sOutlet|Service|Values|Listing)\b|\bflags:read\b|\bFLAGS_READ\b|\bFLAG-0\d\b|\b(?:one_read_per_request|OneReadPerRequest)\b|\bcli flags\b|`flags (?:list|set|clear)\b/i,
+  }),
+  pack({
+    name: "first-steps",
+    aliases: ["onboarding", "getting-started", "checklist"],
+    job: "A short list of first steps for a new user, taken from the modules",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module, the contract by which a module says what its step is (app.kernel.first_steps), the table of the
+    // lists put away, the dashboard's card and the page /first-steps, their tests and the guide. A module's own step
+    // is marked lines of that module.
+    owns: [
+      "apps/api/app/modules/first_steps/",
+      "apps/api/app/kernel/first_steps.py",
+      "apps/api/tests/*/test_first_steps_*.py",
+      "supabase/migrations/20261225000200_first_steps.sql",
+      "apps/web/src/features/first-steps/",
+      "apps/web/src/app/first-steps/",
+      "docs/features/first-steps.md",
+    ],
+    // The pack's own names (first_steps, FirstStep, firstSteps, /first-steps, "First steps", a module's first_step()).
+    // Never "first step" alone, which any instruction or the name of another module's test may say.
+    identifiers: /first[_-]?steps|firststep|\bfirst steps\b|(?:\.|def )first_step\(/i,
+  }),
+  pack({
+    name: "import-export",
+    aliases: ["csv", "import", "export"],
+    job: "Export a module's rows as a CSV file, and import one through the module's own create",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (no table: it reads through a module's list and writes through its create), the contract by which a
+    // module says what file it has (app.kernel.row_formats), the rules every format is tested by, the buttons of a
+    // list and the page /import-export, the client's reading of a CSV answer, their tests and the guide. A module's
+    // own format is marked lines of that module.
+    owns: [
+      "apps/api/app/modules/import_export/",
+      "apps/api/app/kernel/row_formats.py",
+      "apps/api/tests/row_format_rules.py",
+      "apps/api/tests/*/test_import_export_*.py",
+      "apps/web/src/features/import-export/",
+      "apps/web/src/app/import-export/",
+      "apps/web/src/lib/api/row-files.ts",
+      "apps/web/src/lib/api/row-files.test.ts",
+      // The stub of the dialog element that jsdom lacks, which the tests of the import dialog use.
+      "apps/web/src/ui/modal-dialog.testing.ts",
+      "docs/features/import-export.md",
+    ],
+    // The pack's own names in any spelling, what a module declares its file with, the two permissions, the client's
+    // calls and the stub. Never "import" or "export" alone, which every file of code uses, nor "format".
+    identifiers:
+      /import[_-]?export|(?<![a-z])row[_-]?(?:format|file)|\brows:(?:export|import)\b|\b(?:export|import)Rows\b|\bcheckImport\b|\bstubModalDialog\b|modal-dialog\.testing/i,
+  }),
+  pack({
+    name: "api-keys",
+    aliases: ["api-tokens", "personal-access-tokens"],
+    job: "Keys that let a program read the app's API",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (its table, settings and routes), the kernel's contract by which sign-in asks whether a token is a
+    // key and its HTTP side, the migration, the tests and the guide; the web feature and its page.
+    owns: [
+      "apps/api/app/modules/api_keys/",
+      "apps/api/app/kernel/api_keys.py",
+      "apps/api/app/kernel/http/api_keys.py",
+      "apps/api/tests/*/test_api_keys*.py",
+      "supabase/migrations/20261225000300_api_keys.sql",
+      "supabase/migrations/20261225000310_api_keys_owner_sign_in.sql",
+      "docs/features/api-keys.md",
+      "apps/web/src/features/api-keys/",
+      "apps/web/src/app/api-keys/",
+    ],
+    // The pack's own names: its module, table and page, what code names it by, its permissions, the route
+    // declaration, the key's prefix and the requirement IDs. Never "API key" with a space, nor "apiKey" alone, which
+    // are every provider's credential, nor a provider's dashboard page of keys (Resend's address ends in /api-keys).
+    identifiers:
+      /api_keys|(?<!\/(?:dashboard|api-reference)\/)\bapi-keys\b|\bApiKeys?(?:Outlet|Identity|Service|Repository|Module|Settings|Created|Capabilities|List|Create|Record|Panel)\b|\baccepts_api_key\b|\bapiKeyAuth\b|\bKeyIdentity\b|\bapi_key:(?:read|create|revoke|use_revoked)\b|\bKEY-(?:0\d|10)\b|_apikey_|may_sign_in|sign_in_(?:barred|checked_at|generation|state)|\bSignInState\b/i,
+  }),
+  pack({
+    name: "ocr",
+    aliases: ["text-recognition", "scans"],
+    job: "Read scanned PDFs and pictures as text",
+    provider: "Mistral OCR",
+    keys: "OCR_API_KEY",
+    requires: ["files"],
+    // The module (the port, the Mistral adapter and the mock), its tests and their pictures, the note of the files
+    // page and the guide. The files pack's worker reads scans on marked lines; the knowledge base's test of a scan goes
+    // with either pack.
+    owns: [
+      "apps/api/app/modules/ocr/",
+      "apps/api/tests/ocr_pictures.py",
+      "apps/api/tests/*/test_ocr_*.py",
+      "apps/api/tests/integration/test_rag_ocr.py",
+      "apps/web/src/features/ocr/",
+      "docs/features/ocr.md",
+    ],
+    // Every case runs with OCR_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["OCR_MODE"] }],
+    // The pack's own names in the spellings of code (a path, a quoted name, a member, a variable, a setting), its
+    // requirements, its classes and the files' code for a used-up day. Never "OCR" as a word of prose: the knowledge
+    // base's guide says it has none of its own.
+    identifiers:
+      /(?<=[/"'`=-])ocr\b|(?<=\bmodules\.)ocr\b|\bocr(?=["'`]|\.[a-z_]|[:=[(])|(?<![A-Za-z0-9_])ocr_|(?<=\.)_ocr\b|IntegrationKey\.OCR\b|\b(?:build|describe)_ocr\b|\bOCR-0\d\b|\bocr(?:service|settings|module|probe|status|usage|providername)\b|\bgetOcr\b|scannote|\bscan_limit\b|textrecognizer|mistralrecognizer|mockrecognizer|mistral-ocr/i,
+  }),
+  pack({
     name: "backoffice",
     aliases: ["ops", "operations", "admin"],
     job: "An operators' console: the outbox, the jobs and the migrations",
@@ -752,7 +1011,7 @@ export const ALLOW = [
   { path: "tools/factory/", packs: ["mcp", "stripe"], reason: "the template's own factory, which init-template removes from an app: billing is one of its classes of risky change, whatever the app holds, and its prose and examples name an agent's fence and features of apps it builds" },
   { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
-  { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog", "stripe"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
+  { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog", "stripe", "api-keys"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
   { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend", "posthog", "stripe"], reason: "the test of the secret rules' self-test, which every app keeps" },
   { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry", "stripe"], reason: "it tests eslint.guards.mjs, whose posthog-js guard, stripe and @stripe/* ban, and src/sentry.*.ts server files every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },
@@ -774,6 +1033,28 @@ export const ALLOW = [
   { path: "scripts/check-packs.mjs", packs: "*", reason: "the footprint check names every pack and documents the marker forms" },
   { path: "scripts/tests/check-packs.test.mjs", packs: "*", reason: "the footprint check's test names every pack" },
   { path: "scripts/tests/show-pack.test.mjs", packs: "*", reason: "the test of pack:show writes marker examples in its fixtures and reads every pack" },
+];
+
+/**
+ * Words of one pack's identifiers that another pack uses for a reason of its own: a provider that two packs ask. In the
+ * files and regions of `pack` they are no footprint of `of`, so a copy that keeps `pack` without `of` holds them as it
+ * should; everywhere else, and in a copy without `pack`, they are `of`'s as ever. `words` has the g flag.
+ * @type {Array<{ pack: string, of: string, words: RegExp, reason: string }>}
+ */
+export const SHARED_WORDS = [
+  {
+    pack: "ocr",
+    of: "llm",
+    // The provider's name alone and reading's own things: MistralProvider, mistral-embed and MISTRAL_API_KEY stay llm's.
+    words: /mistral-ocr|MistralRecognizer|_mistral_|\bmistral(?![a-z0-9_-])/gi,
+    reason: "reading scans asks Mistral OCR, whether or not the app keeps the language-model pack",
+  },
+  {
+    pack: "connectors",
+    of: "mcp",
+    words: /\bmcp-client\b/gi,
+    reason: "an alias of the connectors pack, which its guide names: a client of the protocol, whether or not the app keeps the mcp pack's server",
+  },
 ];
 
 // ------------------------------------------------------------------------------------------------ selection

@@ -21,9 +21,17 @@ export const TOOLS: readonly Tool[] = [
   { href: "/assistant", label: "Assistant" }, // pack:assistant
   { href: "/web-search", label: "Web search" }, // pack:websearch
   { href: "/scrape", label: "Read a web page" }, // pack:scrape
+  { href: "/scholar", label: "Scholarly works" }, // pack:scholar
+  { href: "/text-tools", label: "Text tools" }, // pack:nlp
   { href: "/files", label: "Files" }, // pack:files
   { href: "/notifications", label: "Notifications" }, // pack:notifications
   { href: "/webhooks", label: "Webhooks" }, // pack:outgoing-webhooks
+  { href: "/rerank", label: "Reranking" }, // pack:rerank
+  { href: "/search", label: "Search" }, // pack:app-search
+  { href: "/feature-flags", label: "Feature flags" }, // pack:feature-flags
+  { href: "/first-steps", label: "First steps" }, // pack:first-steps
+  { href: "/import-export", label: "Import and export" }, // pack:import-export
+  { href: "/api-keys", label: "API keys" }, // pack:api-keys
   { href: "/audit-log", label: "Audit log" }, // pack:audit
 ];
 

@@ -28,7 +28,15 @@ for (const path of [
   "/knowledge", // pack:rag
   "/web-search", // pack:websearch
   "/scrape", // pack:scrape
+  "/scholar", // pack:scholar
+  "/text-tools", // pack:nlp
   "/webhooks", // pack:outgoing-webhooks
+  "/rerank", // pack:rerank
+  "/search", // pack:app-search
+  "/feature-flags", // pack:feature-flags
+  "/first-steps", // pack:first-steps
+  "/import-export", // pack:import-export
+  "/api-keys", // pack:api-keys
   "/integrations",
   "/backoffice", // pack:backoffice
   "/files", // pack:files

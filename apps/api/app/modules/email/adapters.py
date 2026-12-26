@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import random
 import re
 import threading
 import time
@@ -31,6 +30,7 @@ from typing import Any
 import httpx
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError, ProviderRejectedError
+from app.kernel.infrastructure.provider_http import equal_jitter
 from app.modules.email.domain import DomainReport, EmailMessage, SendingDomain
 
 logger = logging.getLogger(__name__)
@@ -49,14 +49,6 @@ _QUOTA_ERRORS = frozenset({"daily_quota_exceeded", "monthly_quota_exceeded"})
 _ERROR_NAME = re.compile(r"[a-z_]{1,64}")
 # A domain's status as Resend words it (``verified``, ``not_started``, ...): the check quotes it to the operator.
 _DOMAIN_STATUS = re.compile(r"[a-z_]{1,40}")
-# Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
-_RANDOM = random.SystemRandom()
-
-
-def _equal_jitter(delay: float) -> float:
-    """Between half of ``delay`` and all of it, so the exponential delay stays the upper bound and the deadline
-    logic does not move."""
-    return _RANDOM.uniform(delay / 2, delay)
 
 
 def _error_name(response: httpx.Response) -> str:
@@ -118,7 +110,7 @@ class ResendEmailSender:
         timeout_seconds: float,
         base_url: str = RESEND_API,
         sleep: Callable[[float], None] = time.sleep,
-        jitter: Callable[[float], float] = _equal_jitter,
+        jitter: Callable[[float], float] = equal_jitter,
     ) -> None:
         self._timeout = timeout_seconds
         self._sleep = sleep

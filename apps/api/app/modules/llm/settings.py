@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-import ipaddress
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, SecretStr
 
-from app.kernel.infrastructure.config import AppEnv, CoreSettings, Mode, mode_problems, secret
+from app.kernel.infrastructure.config import (
+    AppEnv,
+    CoreSettings,
+    Mode,
+    key_problems,
+    may_be_sent,
+    mode_problems,
+    secret,
+)
 from app.kernel.infrastructure.reservations import Reservation
 
 
@@ -165,42 +171,13 @@ def _embedding_problems(s: LLMSettings, core: CoreSettings) -> list[str]:
 
 def _reach_problems(key_name: str, key: SecretStr | None, url_name: str, url: str | None, app_env: AppEnv) -> list[str]:
     """What is wrong with a key and an address a call would use; neither value is repeated."""
-    problems = []
-    # A key with other characters cannot be written into a header: every call would fail.
-    if key is not None and not all("!" <= char <= "~" for char in secret(key)):
-        problems.append(f"{key_name} must be printable ASCII without spaces")
-    if url and not _is_provider_address(url, app_env):
+    problems = key_problems(key_name, secret(key))
+    if url and not may_be_sent(url, plain_http=app_env in (AppEnv.LOCAL, AppEnv.TEST)):
         problems.append(
             f"{url_name} must be an https URL without credentials, query or fragment; http is accepted only to a "
             "loopback host, and only when APP_ENV is local or test"
         )
     return problems
-
-
-def _is_provider_address(url: str, app_env: AppEnv) -> bool:
-    """Whether the key and the user's words may be sent to ``url``: never in the clear over a network."""
-    if any(char.isspace() or not char.isprintable() or char in "?#" for char in url):
-        return False
-    try:
-        parts = urlsplit(url)
-        parts.port  # noqa: B018 - reading it refuses a port out of range
-    except ValueError:
-        return False
-    host = parts.hostname
-    if not host or "@" in parts.netloc:
-        return False
-    if parts.scheme == "https":
-        return True
-    return parts.scheme == "http" and app_env in (AppEnv.LOCAL, AppEnv.TEST) and _is_loopback(host)
-
-
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:  # a name: what it resolves to is not asked
-        return False
 
 
 def llm_reservations(s: LLMSettings) -> list[Reservation]:

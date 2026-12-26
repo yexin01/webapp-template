@@ -10,6 +10,7 @@ from typing import NamedTuple, Protocol
 from uuid import UUID
 
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.rag.domain import Candidate, Chunk, Document, DocumentCode, DocumentSource, DocumentStatus
 
@@ -53,8 +54,16 @@ class KnowledgeRepository(Protocol):
 
     def list(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> list[Document]: ...
 
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]: ...  # pack:app-search
+
     def get(self, ctx: TenantContext, document_id: UUID) -> Document | None: ...
 
+    # pack:mcp:start
+    def first_passages(self, ctx: TenantContext, document_id: UUID, limit: int) -> builtins.list[Chunk]:
+        """The document's first ``limit`` passages, in order."""
+        ...
+
+    # pack:mcp:end
     def delete(self, ctx: TenantContext, document_id: UUID) -> bool: ...
 
     def retry(self, ctx: TenantContext, document_id: UUID, status: DocumentStatus) -> Document | None:

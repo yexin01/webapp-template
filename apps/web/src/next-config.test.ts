@@ -6,6 +6,7 @@ import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERV
 
 import { PROXY_TIMEOUT_MS } from "./lib/api/deadlines";
 import { buildContentSecurityPolicy } from "./lib/csp";
+import { siteNameFromLayout } from "./seo.build"; // pack:seo
 
 /**
  * What next.config.ts hands the rest of the app. The proxy may not read the server-only variables the
@@ -39,6 +40,7 @@ const serverEnv = {
   clerkPublishableKey: "",
   clerkAuthorizedParties: ["https://app.example.com", "https://preview.example.com"],
   clerkJwtKey: "",
+  siteOrigin: "https://app.example.com", // pack:seo
   stripeCustomDomain: null, // pack:stripe
   devMcpServer: false,
   analytics: { mode: "disabled", enabled: false, host: "https://us.i.posthog.com" }, // pack:posthog
@@ -459,3 +461,20 @@ describe("the repository-root .env", () => {
     expect(loadEnvFiles).toHaveBeenCalledTimes(reads);
   });
 });
+// pack:seo:start
+
+describe("the site's address and name (docs/features/seo.md)", () => {
+  const name = siteNameFromLayout(path.resolve(import.meta.dirname, ".."));
+
+  it("are handed to pages: the origin of APP_BASE_URL and the root layout's title", async () => {
+    const config = await configFor(serverEnv);
+    expect(config.env?.NEXT_PUBLIC_SITE_ORIGIN).toBe("https://app.example.com");
+    expect(config.env?.NEXT_PUBLIC_SITE_NAME).toBe(name);
+  });
+
+  it("are not read from the sources again when `next start` serves a build", async () => {
+    const config = await configFor(serverEnv, PHASE_PRODUCTION_SERVER);
+    expect(config.env).not.toHaveProperty("NEXT_PUBLIC_SITE_NAME");
+  });
+});
+// pack:seo:end

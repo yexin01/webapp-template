@@ -1,0 +1,134 @@
+/* The search box that opens over the page, and the page /search. Colors are the design system's tokens
+   (app/globals.css), but for the one that dims the page under the box. */
+
+/* What dims the page: black in both color schemes, as a shadow is. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 10vh 1rem 1rem;
+  background: rgb(0 0 0 / 55%);
+  overscroll-behavior: contain;
+}
+.dialog {
+  width: min(40rem, 100%);
+  /* On a low screen the whole box scrolls, so that its field and its Close button stay within reach. */
+  max-height: calc(100vh - 10vh - 1rem);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+}
+/* It takes the keyboard after a press on its edge, and is not a stop of Tab: no ring around the whole box. */
+.dialog:focus {
+  outline: none;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1rem 0;
+}
+.title {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.box {
+  padding: 0.75rem 1rem 1rem;
+}
+.input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.input[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+.hint {
+  margin: 0.4rem 0 0;
+  font-size: 0.9rem;
+}
+
+/* The line that says what is under way and how the answer went. It keeps its height while it is empty, so that an
+   answer moves nothing above the list. */
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  min-height: 2rem;
+  margin-top: 0.5rem;
+}
+.status p {
+  margin: 0;
+}
+
+.list {
+  max-height: min(22rem, 50vh);
+  margin-top: 0.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border);
+}
+/* The class sets no display, and this keeps it so: an empty list is not shown. */
+.list[hidden] {
+  display: none;
+}
+.kind {
+  padding: 0.75rem 0.25rem 0.25rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.option {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  /* A title without spaces wraps inside the box instead of widening it (WCAG 1.4.10). */
+  overflow-wrap: anywhere;
+}
+.option span {
+  display: block;
+}
+.option:hover {
+  background: var(--surface);
+}
+/* The hit the arrow keys are on: the keyboard itself stays in the field, so this is its focus ring. */
+.option[aria-selected="true"] {
+  background: var(--surface);
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+.snippet {
+  font-size: 0.9rem;
+}
+
+/* Forced colors replace backgrounds: the box keeps an edge against the page, and the chosen hit its ring. */
+@media (forced-colors: active) {
+  .dialog {
+    border: 2px solid CanvasText;
+  }
+  .option[aria-selected="true"] {
+    outline-color: Highlight;
+  }
+}
+
+/* The page. */
+.found {
+  overflow-wrap: anywhere;
+}
+.found p {
+  margin: 0.15rem 0 0;
+}

@@ -38,11 +38,13 @@ from app.modules.llm.adapters.http import (
 )
 from app.modules.llm.api import Caller, LanguageModelService
 from app.modules.llm.domain import (
+    EMBEDDING_DIMENSIONS,
     BusyError,
     ChatRequest,
     Completed,
     ContextTooLongError,
     Counted,
+    EmbeddingPurpose,
     Message,
     Role,
     StopReason,
@@ -941,3 +943,43 @@ def test_an_adapter_sends_no_key_in_the_clear_to_another_machine(address: str) -
 @pytest.mark.parametrize("address", ["http://localhost:1", "http://127.1.2.3:1", "http://[::1]:1", "https://a.example"])
 def test_an_adapter_may_be_given_this_machine_without_tls(address: str) -> None:
     OpenAICompatibleProvider(model="model-x", timeout_seconds=1.0, base_url=address).close()
+
+
+def test_nothing_for_this_machine_goes_through_the_environments_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LLM-16: an ``http`` address is this machine's. Through a proxy the key, the prompt and the texts to embed would
+    leave it in clear text."""
+    vectors = {"data": [{"index": 0, "embedding": [1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1)}]}
+
+    def answer(sent: Recorded) -> Reply:
+        if sent.path.endswith("/chat/completions"):
+            return COMPATIBLE.reply(Answer(text="Hi."), stream=False)
+        return Reply(body=vectors if sent.path.endswith("/embeddings") else {"id": "model-x"})
+
+    with provider_stub(answer) as proxy, provider_stub(answer) as own:
+        for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.setenv(name, proxy.url)
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        model = COMPATIBLE.model(f"{own.url}/v1", model="model-x")
+        assert model.check().ok
+        model.complete(HELLO)
+        embedder = CompatibleEmbeddings(
+            model="model-x",
+            api_key=KEY,
+            base_url=f"{own.url}/v1",
+            timeout_seconds=AMPLE_SECONDS,
+            answer_timeout_seconds=AMPLE_SECONDS,
+        )
+        embedder.embed(["A text of a user's."], EmbeddingPurpose.DOCUMENT)
+    assert (len(own.requests), proxy.requests) == (3, [])
+
+
+@pytest.mark.parametrize(
+    ("address", "read"),
+    [("https://models.internal.example", True), ("HTTPS://models.internal.example", True), ("http://[::1]:1", False)],
+)
+def test_only_an_https_address_reads_the_environments_proxy(address: str, read: bool) -> None:
+    """An ``https`` address keeps the operator's proxy, which can only tunnel it."""
+    model = OpenAICompatibleProvider(model="model-x", timeout_seconds=1.0, base_url=address)
+    assert model._client.trust_env is read
+    model.close()

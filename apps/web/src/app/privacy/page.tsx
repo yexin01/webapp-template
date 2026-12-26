@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
-
+import { pageMetadata } from "@/features/seo"; // pack:seo
 import { LegalPage, type LegalSection } from "@/features/site";
 
-export const metadata: Metadata = {
+export const metadata = {
   title: "Privacy policy",
   description: "What this service does with information about the people who use it.",
 };
+Object.assign(metadata, pageMetadata({ ...metadata, path: "/privacy" })); // pack:seo
 
 // Yours to write, with advice for where you and your customers are. Every line in square brackets is a placeholder.
 // docs/data-inventory.md lists what the app holds and where.

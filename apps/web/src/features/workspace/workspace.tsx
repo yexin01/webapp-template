@@ -3,6 +3,7 @@
 import { useOrganization } from "@clerk/nextjs";
 
 import { CurrentPlanBadge } from "@/features/billing"; // pack:stripe
+import { FirstStepsCard } from "@/features/first-steps"; // pack:first-steps
 import { LlmCheck } from "@/features/llm"; // pack:llm
 import { ProjectsPanel } from "@/features/projects";
 import { ApiError } from "@/lib/api/errors";
@@ -38,6 +39,9 @@ export function Workspace() {
         <CurrentPlanBadge />
         {/* pack:stripe:end */}
       </div>
+      {/* pack:first-steps:start */}
+      <FirstStepsCard />
+      {/* pack:first-steps:end */}
       <ProjectsPanel />
       {/* pack:llm:start */}
       <OperatorOnly>

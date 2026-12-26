@@ -22,12 +22,14 @@ a global of the web test setup.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
 import stat
 import subprocess
 import textwrap
+from collections.abc import Iterator
 from functools import cache, partial
 from pathlib import Path
 from unittest.mock import patch
@@ -42,6 +44,7 @@ from tests.feature_guides import (
     source_files,
     unlisted,
 )
+from tests.integration.test_document_metadata import OPERATION_ID
 
 REPO = Path(__file__).resolve().parents[4]
 GUIDES = REPO / "docs" / "features"
@@ -116,6 +119,30 @@ def test_a_guide_in_an_initialized_app_names_nothing_that_the_app_lacks(guide: s
     assert [line[:100] for line in kept.splitlines() if any(said in line for said in TEMPLATE_ONLY)] == []
 
 
+def _route_handlers(page: str) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """The functions that the Python examples of a page declare as routes."""
+    for block in re.findall(r"^```python\n(.*?)^```", page, re.M | re.S):
+        if not re.search(r"^\s*@router\.", block, re.M):
+            continue
+        for node in ast.walk(ast.parse(textwrap.dedent(block))):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and any(
+                ast.unparse(decorator).startswith("router.") for decorator in node.decorator_list
+            ):
+                yield node
+
+
+@pytest.mark.parametrize("guide", PAGES)
+def test_a_route_a_guide_shows_keeps_the_rules_of_an_operation(guide: str) -> None:
+    """A copied example passes the checks every route passes: an ID led by a verb, and a description."""
+    problems = []
+    for node in _route_handlers((GUIDES / guide).read_text()):
+        if not OPERATION_ID.fullmatch(node.name):
+            problems.append(f"{node.name}: not snake_case led by a verb (tests/integration/test_document_metadata.py)")
+        if ast.get_docstring(node) is None:
+            problems.append(f"{node.name}: no docstring, so the operation has no description")
+    assert problems == []
+
+
 @pytest.mark.parametrize("guide", [page for page in PAGES if page not in WITHOUT_BLOCK])
 def test_a_guide_says_that_the_routes_one_writes_answer_the_refusals(guide: str) -> None:
     """A feature refuses by raising ``DomainError``: routes that do not answer it say 500 to every refusal."""
@@ -163,9 +190,11 @@ PACKAGE_JSON = json.dumps({"dependencies": {"react": "19.3.1"}, "devDependencies
 # -- The commands of the index --------------------------------------------------------------------------------------
 
 
-def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["websearch", "files"])
+def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_path: Path, name: str) -> None:
     """Way 3 of "Take a feature", run as written on a host that has some of it already: a folder shut to others, a
-    folder that is a link, a file of its own at a listed path, and a space in its path."""
+    folder that is a link, a file of its own at a listed path, and a space in its path. The list of ``files`` has an
+    entry that another pack brings, and so a marker after its path."""
     index = (GUIDES / "README.md").read_text(encoding="utf-8")
     [block] = [b for b in re.findall(r"^ *```bash\n(.*?)^ *```$", index, re.M | re.S) if "```take" in b]
     host, web, shared = tmp_path / "my api", tmp_path / "my web", tmp_path / "shared kernel"
@@ -175,7 +204,7 @@ def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_p
     (host / "app" / "kernel").symlink_to(shared)
     (host / "app" / "__init__.py").write_text("# mine\n", encoding="utf-8")
     (host / "app").chmod(0o700)
-    places = {"<clone>": str(REPO), "<your-api>": str(host), "<your-web>": str(web), "<name>": "websearch"}
+    places = {"<clone>": str(REPO), "<your-api>": str(host), "<your-web>": str(web), "<name>": name}
     script = textwrap.dedent(block)
     for placeholder, place in places.items():
         script = script.replace(placeholder, place)
@@ -187,11 +216,12 @@ def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_p
     assert (host / "app" / "kernel").is_symlink()
     assert (host / "app" / "__init__.py").read_text(encoding="utf-8") == "# mine\n"
     assert "app/__init__.py" in done.stdout
-    own = parse(block_of(REPO, "websearch.md") or "")
+    own = parse(block_of(REPO, f"{name}.md") or "")
     for heading, root, part in (
         ("files", host, "apps/api/"),
         ("tests", host, "apps/api/"),
         ("web files", web, "apps/web/"),
+        ("web tests", web, "apps/web/"),
     ):
         for path in own[heading]:
             assert (root / path.removeprefix(part)).is_file(), path

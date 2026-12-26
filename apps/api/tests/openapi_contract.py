@@ -257,6 +257,14 @@ class Contract:
             return [f"sent as {media or 'no content type'}, the document declares {', '.join(sorted(content))}"]
         if media == EVENT_STREAM:
             return self._event_problems(content[media]["schema"], record.body)
+        # pack:import-export:start
+        if media == "text/csv":
+            try:
+                text = record.body.decode("utf-8")
+            except UnicodeDecodeError:
+                return ["the body is not UTF-8"]
+            return validate(content[media]["schema"], text, self.document)
+        # pack:import-export:end
         try:
             body = json.loads(record.body)
         except ValueError:

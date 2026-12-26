@@ -32,8 +32,11 @@ class IntegrationKey(StrEnum):
     WEB_SEARCH = "web_search"  # pack:websearch
     CONNECTORS = "connectors"  # pack:connectors
     SCRAPE = "scrape"  # pack:scrape
+    SCHOLAR = "scholar"  # pack:scholar
     ANALYTICS = "analytics"  # pack:posthog
     ERROR_REPORTING = "error_reporting"  # pack:sentry
+    RERANK = "rerank"  # pack:rerank
+    OCR = "ocr"  # pack:ocr
 
 
 class IntegrationMode(StrEnum):

@@ -36,11 +36,13 @@ from app.modules.files.routes import (
     LOCAL_STORE_PATH,
     build_completion_router,
     build_local_router,
+    build_resources,  # pack:mcp
     build_router,
 )
 from app.modules.files.service import FileLimits, FileService
 from app.modules.files.settings import LARGEST_FILE_BYTES, FilesSettings
 from app.modules.files.tools import build_model_tools  # pack:assistant
+from app.modules.ocr.api import OcrService  # pack:ocr
 
 
 @dataclass
@@ -50,7 +52,12 @@ class FilesModule:
 
 
 def build_files(
-    kernel: Kernel, auth: AuthDeps, settings: FilesSettings, core: CoreSettings, overrides: Mapping[str, Any]
+    kernel: Kernel,
+    auth: AuthDeps,
+    settings: FilesSettings,
+    core: CoreSettings,
+    overrides: Mapping[str, Any],
+    ocr: OcrService | None = None,  # pack:ocr
 ) -> FilesModule:
     store: FileStore = pick(overrides, "file_store", lambda: _store(settings, core, kernel.clock))
     extractor = pick(
@@ -75,6 +82,7 @@ def build_files(
         ),
         kernel.notifier,
         available=settings.files_mode is not Mode.DISABLED,
+        ocr=ocr,  # pack:ocr
     )
     write_limit = kernel.limit_writes(auth)
     routers = [
@@ -108,6 +116,7 @@ def build_files(
         notice_kinds=[FILE_FAILED_NOTICE],
         upload_limits=upload_limits,
         model_tools=build_model_tools(service),  # pack:assistant
+        agent_resources=build_resources(service),  # pack:mcp
         # pack:outgoing-webhooks:start
         public_events=[
             PublicEvent("file.ready", "A file was read, and its text can be used.", FileReady, data=("file_id",)),
@@ -115,6 +124,8 @@ def build_files(
             PublicEvent("file.deleted", "A file was deleted.", FileDeleted, data=("file_id",)),
         ],
         # pack:outgoing-webhooks:end
+        search_sources=[service.search_source()],  # pack:app-search
+        first_steps=[service.first_step()] if service.available else [],  # pack:first-steps
     )
     return FilesModule(service, contribution)
 

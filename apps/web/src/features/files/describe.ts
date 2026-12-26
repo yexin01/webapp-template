@@ -20,7 +20,7 @@ export function formatBytes(bytes: number): string {
 const WHY: Record<Schemas["FileCode"], string> = {
   no_text: "it holds no text (a scanned or empty document)",
   unsupported_type: "this kind of file cannot be read",
-  encrypted: "it is protected by a password",
+  encrypted: "it is encrypted or protected",
   macros: "it holds macros",
   damaged: "it is damaged",
   too_large: "it is too large",
@@ -28,6 +28,9 @@ const WHY: Record<Schemas["FileCode"], string> = {
   unsafe_xml: "its XML was refused as unsafe",
   object_missing: "its bytes are no longer in the store",
   processing_failed: "reading it failed",
+  // pack:ocr:start
+  scan_limit: "too few of today's pages for scans are left (upload it again tomorrow)",
+  // pack:ocr:end
 };
 
 /** Reading takes from a second to a minute. After this long, one went wrong and waits for its retry. */

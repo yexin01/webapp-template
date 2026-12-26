@@ -31,12 +31,22 @@ If you were asked to build a feature with this repository as the reference, read
 - [Audit log](docs/features/audit.md): an organization's administrators read what was done in it, and export it <!-- pack:audit -->
 - [Public site](docs/features/site.md): sections for the home page, terms and privacy pages to write, a footer <!-- pack:site -->
 - [Outgoing webhooks](docs/features/outgoing-webhooks.md): your app's events sent to your customers' servers, signed and retried <!-- pack:outgoing-webhooks -->
+- [Reranking](docs/features/rerank.md): passages in the order of how well each answers a question, through Cohere, Voyage, Jina or a server of your own <!-- pack:rerank -->
+- [Scholarly works](docs/features/scholar.md): OpenAlex, Crossref or Semantic Scholar behind one port, a lookup by DOI, and citations as BibTeX, RIS, CSL-JSON or APA <!-- pack:scholar -->
+- [Search over the app's rows](docs/features/app-search.md): one box on every signed-in page finds what the person may list, in every module <!-- pack:app-search -->
+- [Text tools](docs/features/nlp.md): a text summarized, sorted into labels, read for fields or translated by the language model with every answer checked, and redacted by pattern without a model <!-- pack:nlp -->
+- [Public pages for search engines](docs/features/seo.md): robots.txt, a sitemap, canonical addresses, social cards and JSON-LD for the public pages, with crawlers asked to leave what is behind the sign-in alone and only a production build indexed at all <!-- pack:seo -->
+- [Feature flags](docs/features/feature-flags.md): a feature turned on for one user, one organization or a growing share of users, and off again, without a deployment <!-- pack:feature-flags -->
+- [First steps](docs/features/first-steps.md): what a new user does first, as a list on the dashboard that knows what is done, and how a module adds its step <!-- pack:first-steps -->
+- [Import and export of rows](docs/features/import-export.md): a list's rows as a CSV file and back through the module's own create, checked first, every row or none, no text taken for a formula <!-- pack:import-export -->
+- [API keys](docs/features/api-keys.md): a user's keys for the app's API, read-only, and how a route says that it takes one <!-- pack:api-keys -->
+- [Reading scans](docs/features/ocr.md): a scanned PDF or a picture made into text, page by page, through Mistral OCR or a mock <!-- pack:ocr -->
 - [Operators' console](docs/features/backoffice.md): the outbox's dead events, each job's last run and the migrations, for operators <!-- pack:backoffice -->
 - [Containers](docs/features/docker.md): the whole app without Vercel, from two images and a compose file, with the scheduled jobs <!-- pack:docker -->
 - [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->
 - [Stripe](docs/integrations.md#stripe): Free and Pro subscriptions, a customer portal and a paywall <!-- pack:stripe -->
 - [Resend](docs/integrations.md#resend): transactional email <!-- pack:resend -->
-- [MCP clients](docs/integrations.md#mcp-clients-optional): read-only access for AI agents outside the app <!-- pack:mcp -->
+- [MCP clients](docs/integrations.md#mcp-clients-optional): read-only tools, resources and prompts for AI agents outside the app <!-- pack:mcp -->
 - [Sentry](docs/integrations.md#sentry): error monitoring <!-- pack:sentry -->
 - [PostHog](docs/integrations.md#posthog): product analytics <!-- pack:posthog -->
 

@@ -91,6 +91,16 @@ describe("site header", () => {
     expect(within(screen.getByRole("list")).queryByRole("link", { name: "Inbox" })).toBeNull();
   });
 
+  // pack:app-search:start
+  it("offers a signed-in user the search over the app's rows, beside the account controls", () => {
+    render(<SiteHeader />);
+    const search = screen.getByRole("button", { name: "Search" });
+    expect(search).toHaveAttribute("aria-haspopup", "dialog");
+    // Not one of the navigation's links: it opens a dialog on the page that is shown.
+    expect(within(screen.getByRole("list")).queryByRole("button", { name: "Search" })).toBeNull();
+  });
+
+  // pack:app-search:end
   it("marks no navigation link on the home page", () => {
     access.granted = true;
     navigation.pathname = "/";

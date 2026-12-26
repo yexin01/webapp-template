@@ -43,7 +43,10 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S15 | Optional: to read real web pages, set `SCRAPE_MODE=sandbox` (no account); for pages drawn by JavaScript, create a Firecrawl key with a spending limit | `SCRAPE_MODE`, `SCRAPE_PROVIDER`, `SCRAPE_API_KEY` | [Reading web pages](#reading-web-pages) | <!-- pack:scrape -->
 | S16 | Optional: create a private bucket of an S3-compatible store, a key for it, and a CORS rule for your web app's origin | `FILES_S3_*`, `NEXT_PUBLIC_FILES_ORIGIN`, `FILES_MODE=sandbox` | [File store](#file-store) | <!-- pack:files -->
 | S17 | Optional: to send webhooks for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and a signing key | `OUTGOING_WEBHOOKS_MODE`, `OUTGOING_WEBHOOKS_SIGNING_KEY` | [Sending webhooks](#sending-webhooks) | <!-- pack:outgoing-webhooks -->
-| S18 | Optional: for tools of other systems, name each server and the tools the assistant may use of it, and make a token at each that can do no more than those tools need | `CONNECTORS_SERVERS`, `CONNECTORS_TOKENS`, `CONNECTORS_MODE=sandbox` | [Tools of other systems](#tools-of-other-systems) | <!-- pack:connectors -->
+| S18 | Optional: create a reranking provider key (Cohere, Voyage or Jina) with a spending limit, or name a server of your own | `RERANK_API_KEY`, `RERANK_PROVIDER`, `RERANK_MODE=sandbox` | [Reranking](#reranking) | <!-- pack:rerank -->
+| S19 | Optional: to search a real scholarly index, set `SCHOLAR_MODE=sandbox` (no account); for an allowance of your own, create a key at OpenAlex or Semantic Scholar, or give Crossref a contact address | `SCHOLAR_MODE`, `SCHOLAR_PROVIDER`, `SCHOLAR_API_KEY`, `SCHOLAR_CONTACT_EMAIL` | [Scholarly works](#scholarly-works) | <!-- pack:scholar -->
+| S20 | Optional: to read real scans, create a Mistral key with a spending limit | `OCR_API_KEY`, `OCR_MODE=sandbox` | [Reading scans](#reading-scans) | <!-- pack:ocr -->
+| S21 | Optional: for tools of other systems, name each server and the tools the assistant may use of it, and make a token at each that can do no more than those tools need | `CONNECTORS_SERVERS`, `CONNECTORS_TOKENS`, `CONNECTORS_MODE=sandbox` | [Tools of other systems](#tools-of-other-systems) | <!-- pack:connectors -->
 
 ### Needed to deploy
 
@@ -72,7 +75,10 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D21 | If the app calls a language model, create a production key with a spending limit; else set `LLM_MODE=disabled` | [Language model production](deployment.md#language-model-production) | <!-- pack:llm -->
 | D22 | If the app searches the web, create a production key with a spending limit; else set `WEBSEARCH_MODE=disabled` | [Web search production](deployment.md#web-search-production) | <!-- pack:websearch -->
 | D23 | If the app reads web pages, set the production mode and your user agent, and for Firecrawl a production key with a spending limit; else set `SCRAPE_MODE=disabled` | [Web page reading production](deployment.md#web-page-reading-production) | <!-- pack:scrape -->
-| D24 | If the assistant uses tools of other systems, set the production servers, tokens and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled` | [Tools of other systems in production](deployment.md#tools-of-other-systems-in-production) | <!-- pack:connectors -->
+| D24 | If the app reranks, create a production key with a spending limit; else set `RERANK_MODE=disabled` | [Reranking production](deployment.md#reranking-production) | <!-- pack:rerank -->
+| D25 | If the app searches scholarly works, set the production mode and what the chosen index asks for (a key at OpenAlex or Semantic Scholar, a contact address at Crossref); else set `SCHOLAR_MODE=disabled` | [Scholarly works production](deployment.md#scholarly-works-production) | <!-- pack:scholar -->
+| D26 | If the app reads scans, create a production key with a spending limit and tell your users where their files go; else set `OCR_MODE=disabled` | [Reading scans production](deployment.md#reading-scans-production) | <!-- pack:ocr -->
+| D27 | If the assistant uses tools of other systems, set the production servers, tokens and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled` | [Tools of other systems in production](deployment.md#tools-of-other-systems-in-production) | <!-- pack:connectors -->
 
 ### Authorizations only the owner can give
 
@@ -392,12 +398,18 @@ Language models for the app's features, optional ([features/llm.md](features/llm
 Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, sign in and open `/assistant` ("What time is it?" shows a call of a tool). With a provider (S11), each message goes to it with the conversation and what the tools return ([features/assistant.md](features/assistant.md)).
 
 <!-- pack:assistant:end -->
+<!-- pack:nlp:start -->
+### Text tools
+
+Optional. With `LLM_MODE=mock`, the default, they need no account: run the app, sign in and open `/text-tools`. Each tab answers in the mock's own words, and Redact asks no model at all. With a provider (S11), each text goes to it with its labels and its fields ([features/nlp.md](features/nlp.md)).
+
+<!-- pack:nlp:end -->
 <!-- pack:connectors:start -->
 ### Tools of other systems
 
 Optional. With `CONNECTORS_MODE=mock`, the default, the assistant has two made-up tools of a built-in server ("What are the office hours?" calls one). For servers of your own:
 
-1. **[YOU S18]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only. Name only tools whose every answer any user of any organization may read: the server gets the same token for all of them and is not told who asks.
+1. **[YOU S21]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only. Name only tools whose every answer any user of any organization may read: the server gets the same token for all of them and is not told who asks.
 2. Check: `pnpm check:setup` asks each server for its tools and says which listed ones are offered. It calls none. Then ask the assistant something one of them answers.
 
 <!-- pack:connectors:end -->
@@ -477,6 +489,34 @@ Optional. In `mock` mode, the default, `/webhooks` records each delivery and sen
 2. Check: open `/webhooks`, add the address, choose **Send test**, and see the delivery under **Deliveries**. A failed one is tried again by `cd apps/api && uv run python -m app.cli job drain-outbox` once it is due.
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:rerank:start -->
+### Reranking
+
+Optional: without it, `RERANK_MODE=mock` orders the passages you give `/rerank` by the words they share with the question.
+
+1. **[YOU S18]** Create an account and an API key at one of [Cohere](https://docs.cohere.com/docs/rerank), [Voyage](https://docs.voyageai.com/docs/reranker) or [Jina](https://jina.ai/reranker), and **set a spending limit there**, where it has one. Then set `RERANK_PROVIDER` (`cohere`, `voyage` or `jina`), `RERANK_API_KEY` and `RERANK_MODE=sandbox` in `.env`. For a server of your own, set `RERANK_PROVIDER=compatible` and `RERANK_BASE_URL` instead ([which servers](features/rerank.md#a-server-of-your-own)).
+2. Check: **(A3)** `pnpm check:setup` asks which of two sentences answers a question, once, which costs one call; while `RERANK_MODE=sandbox`, every later run spends one too. Then rank a few passages on `/rerank`. The provider receives the question and the passages ([features/rerank.md](features/rerank.md)).
+3. With the knowledge base, each search that finds two passages or more is then one call too, and its query and those passages go to the provider: `RERANK_KNOWLEDGE=false` keeps its searches as they are ([features/rerank.md](features/rerank.md#in-the-knowledge-base)). <!-- pack:rag -->
+
+<!-- pack:rerank:end -->
+<!-- pack:scholar:start -->
+### Scholarly works
+
+Optional. In `mock` mode, the default, `/scholar` finds made-up works and calls nothing ([features/scholar.md](features/scholar.md)).
+
+1. **[YOU S19]** To search a real index, set `SCHOLAR_MODE=sandbox` and `SCHOLAR_PROVIDER` (`openalex`, `crossref` or `semantic_scholar`) in `.env`. No account is needed to try one: each index answers a caller it does not know, out of an allowance that caller shares with others, so searches can be refused at busy times. For an allowance of your own, create a free key at [OpenAlex](https://help.openalex.org/api/authentication) or ask [Semantic Scholar](https://www.semanticscholar.org/product/api) for one, and set `SCHOLAR_API_KEY`; for [Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), set `SCHOLAR_CONTACT_EMAIL` to an address of yours that Crossref may write to, which it then receives with every request.
+2. Check: **(A3)** `pnpm check:setup` looks one work up by its DOI, which counts against the index's allowance; while `SCHOLAR_MODE=sandbox`, every later run does too. Then search on `/scholar`. The index receives every query and every DOI ([features/scholar.md](features/scholar.md)).
+
+<!-- pack:scholar:end -->
+<!-- pack:ocr:start -->
+### Reading scans
+
+Optional. In `mock` mode, the default, an uploaded scan becomes text that says no provider read it ([features/ocr.md](features/ocr.md)).
+
+1. **[YOU S20]** Create an account and an API key at [Mistral](https://console.mistral.ai), and **set a spending limit there**. Then set `OCR_API_KEY` and `OCR_MODE=sandbox` in `.env`.
+2. Check: **(A3)** `pnpm check:setup` shows the recognizer a picture of one word, which costs one page; while `OCR_MODE=sandbox`, every later run spends one too. Then upload a scanned PDF or a picture on `/files`. The provider receives the whole file ([features/ocr.md](features/ocr.md)).
+
+<!-- pack:ocr:end -->
 ### You are done with Part 2 when
 
 **(A3)** this command

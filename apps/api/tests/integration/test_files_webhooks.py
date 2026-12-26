@@ -4,6 +4,7 @@ beside the files pack, so it goes when either does."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from collections.abc import Callable
@@ -161,7 +162,8 @@ def test_what_the_file_events_hold(h: Harness) -> None:
 def test_the_guide_lists_every_code_of_file_failed() -> None:
     """A receiver is written from the guide, so its list is held to the codes there are."""
     assert REPO_ROOT is not None
-    guide = (REPO_ROOT / "docs" / "features" / "outgoing-webhooks.md").read_text(encoding="utf-8")
-    [line] = [line for line in guide.splitlines() if line.startswith("- `code` of `file.failed`:")]
-    listed = re.findall(r"`([a-z_]+)`", line.partition(":")[2])
+    lines = (REPO_ROOT / "docs" / "features" / "outgoing-webhooks.md").read_text(encoding="utf-8").splitlines()
+    [first] = [number for number, line in enumerate(lines) if line.startswith("- `code` of `file.failed`:")]
+    bullet = [lines[first], *itertools.takewhile(lambda line: line.startswith("  "), lines[first + 1 :])]
+    listed = re.findall(r"`([a-z_]+)`", " ".join(bullet).partition(":")[2])
     assert listed == [code.value for code in FileCode]

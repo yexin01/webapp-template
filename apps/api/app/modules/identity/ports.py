@@ -22,6 +22,17 @@ class IdentityWebhookEvent:
     data: Mapping[str, object]
 
 
+# pack:api-keys:start
+@dataclass(frozen=True, slots=True)
+class SignInState:
+    """What is kept of the provider's answer to whether it bars a user (KEY-05)."""
+
+    generation: int  # how many changes of the user the provider has reported
+    barred: bool  # what the kept read said
+    checked_at: datetime | None  # when the kept read started; None: nothing read since the latest report
+
+
+# pack:api-keys:end
 class IdentityRepository(Protocol):
     """Users, memberships, and the identity webhook ledger.
 
@@ -47,6 +58,14 @@ class IdentityRepository(Protocol):
     def list_users_with_stale_memberships(self, older_than: datetime, limit: int) -> list[tuple[UUID, str]]: ...
     def mark_memberships_checked(self, user_id: UUID, at: datetime) -> None: ...
 
+    # pack:api-keys:start
+    def get_sign_in_state(self, user_id: UUID) -> SignInState | None: ...
+    def record_sign_in_state(
+        self, user_id: UUID, generation: int, barred: bool, read_at: datetime, fresh_after: datetime
+    ) -> None: ...
+    def invalidate_sign_in_state(self, external_user_id: str) -> None: ...
+
+    # pack:api-keys:end
     def claim_identity_event(self, event: IdentityWebhookEvent) -> EventStatus: ...
     def finish_identity_event(self, event_id: str, status: EventStatus) -> None: ...
 
@@ -56,6 +75,16 @@ class IdentityVerifier(Protocol):
 
 
 class MembershipDirectory(Protocol):
+    # pack:api-keys:start
+    def user_may_sign_in(self, external_user_id: str) -> bool:
+        """False for a user the provider has barred, ending their sessions (banned, deprovisioned), or does not know. A
+        lock, which ends no session, does not count.
+
+        Raises ``DependencyUnavailableError`` when the provider cannot be read, or its answer does not say.
+        """
+        ...
+
+    # pack:api-keys:end
     def list_user_memberships(self, external_user_id: str) -> list[ExternalMembership]:
         """Every membership of the user, or an error: never a partial list.
 

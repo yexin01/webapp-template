@@ -25,15 +25,19 @@ from app.kernel.errors import (
     ConflictError,
     DependencyUnavailableError,
     ForbiddenError,
+    InvalidRequestError,  # pack:ocr
     NotConfiguredError,
     NotFoundError,
     ProviderRejectedError,
+    RateLimitedError,  # pack:ocr
 )
 from app.kernel.events import Delivered, PutOffError, RetryLaterError
+from app.kernel.first_steps import FirstStep  # pack:first-steps
 from app.kernel.jobs import TIME_BUDGET_SECONDS
 from app.kernel.notices import Notice, Notifier
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
+from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.files.domain import (
     DOWNLOAD_TYPE,
@@ -75,6 +79,17 @@ from app.modules.files.ports import (
     ObjectMissingError,
     ObjectTooLargeError,
 )
+from app.modules.ocr.api import (  # pack:ocr
+    PDF_TYPE,  # pack:ocr
+    PICTURE_TYPES,  # pack:ocr
+    DocumentTooLargeError,  # pack:ocr
+    OcrService,  # pack:ocr
+    ScanLimitError,  # pack:ocr
+    UnansweredError,  # pack:ocr
+    UnreadableDocumentError,  # pack:ocr
+    picture_pages,  # pack:ocr
+)  # pack:ocr
+from app.modules.ocr.api import media_type as sniffed_type  # pack:ocr
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +110,7 @@ _SWEEP_BATCH = 500
 _CLEARED_PER_UPLOAD = 10
 _CLEARING_SECONDS = 5.0
 _WHILE_OFF = timedelta(hours=1)  # when an upload is looked at again while FILES_MODE=disabled
+_NO_ROOM = timedelta(seconds=30)  # when a scan is read again after the recognizer had no place for it  # pack:ocr
 _MINUTE, _DAY = 60, 24 * 60 * 60
 
 _NOT_ARRIVED = "The file's bytes have not arrived. Upload them to the address you were given, then complete."
@@ -126,7 +142,9 @@ class FileService:
         notifier: Notifier,
         *,
         available: bool = True,
+        ocr: OcrService | None = None,  # pack:ocr
     ) -> None:
+        self._ocr = ocr  # pack:ocr
         self._available = available
         self._tx = tx
         self._store = store
@@ -148,6 +166,32 @@ class FileService:
         with self._tx.as_tenant(ctx) as t:
             return t.repo.list(ctx, bounded_limit(limit), after)
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The files the list shows whose name holds every word of ``query``, the best first (FIND-02, FIND-04)."""
+        authorize(ctx, FILE_READ)
+        with self._tx.as_tenant(ctx) as t:
+            return t.repo.search_titles(ctx, query, bounded_limit(limit))
+
+    def search_source(self) -> SearchSource:
+        """How the search finds files (FIND-01). No page opens one file by its address: a hit opens the list."""
+        return SearchSource("files", "Files", FILE_READ, self.search_titles, "/files")
+
+    # pack:app-search:end
+    # pack:first-steps:start
+    def first_step(self) -> FirstStep:
+        """A first file (STEP-01): done while ``list`` reads one in the caller's context, from the moment its upload
+        is declared (STEP-02)."""
+        return FirstStep(
+            key="files.upload",
+            title="Upload a file",
+            description="Add your first file on the files page.",
+            path="/files",
+            permission=FILE_CREATE,
+            done=lambda ctx: bool(self.list(ctx, 1, None)),
+        )
+
+    # pack:first-steps:end
     def get(self, ctx: TenantContext, file_id: UUID) -> File:
         """The file, with the caller's rights: ``NotFoundError`` for one of another user or organization."""
         authorize(ctx, FILE_READ)
@@ -339,10 +383,13 @@ class FileService:
             data = self._store.read(stored.object_key, limit=self._limits.max_bytes)
             digest = hashlib.sha256(data).digest()
             result = self._extractor.extract(data, stored.file.media_type)
+            result = self._read_scan(stored.file, data, result)  # pack:ocr
         except ObjectMissingError:
             result = unreadable(FileCode.OBJECT_MISSING, None)
         except ObjectTooLargeError:
             result = unreadable(FileCode.TOO_LARGE, None)
+        except PutOffError:  # pack:ocr
+            raise  # pack:ocr
         except Exception as error:
             # Turned off, not refused: a store that refuses the key or the request is a failed attempt like any other.
             if isinstance(error, NotConfiguredError) and not isinstance(error, ProviderRejectedError):
@@ -358,6 +405,44 @@ class FileService:
             )
             result = unreadable(FileCode.PROCESSING_FAILED, None)
         self._finish(stored.file, result, digest)
+
+    # pack:ocr:start
+    def _read_scan(self, file: File, data: bytes, result: Extraction) -> Extraction:
+        """A picture, or a PDF the reader found no text in, read by the recognizer where one is set up (OCR-01): its
+        pages as parts, or why it has none. The pages count against the uploader's day (OCR-04). A call that may have
+        been billed is never made again: the file then fails (ADR-0010 G16, item 4). Without a recognizer, ``result``
+        stands."""
+        ocr = self._ocr
+        if ocr is None or not ocr.available:
+            return result
+        kind = sniffed_type(data)
+        if kind in PICTURE_TYPES:  # whatever the reader made of its bytes
+            pages = None
+        elif kind == PDF_TYPE and result.code is FileCode.NO_TEXT and result.pages:
+            pages = result.pages
+        else:
+            return result
+        payer = file.created_by or file.owner_user_id or file.org_id or file.id  # whose pages of today these are
+        try:
+            reading = ocr.read(data, page_count=pages, charged_to=payer)
+        except ScanLimitError:
+            return unreadable(FileCode.SCAN_LIMIT, kind)
+        except UnreadableDocumentError:
+            return unreadable(FileCode.DAMAGED, kind)
+        except DocumentTooLargeError:
+            return unreadable(FileCode.TOO_LARGE, kind)
+        except (UnansweredError, InvalidRequestError) as error:
+            # Not asked again: the recognizer refused the file, or it may have read and billed it.
+            logger.warning("files_scan_not_read", extra={"file_id": str(file.id), "reason": type(error).__name__})
+            return unreadable(FileCode.PROCESSING_FAILED, kind)
+        except RateLimitedError as error:  # no place among the calls in flight, or the provider's plan is used up
+            wait = max(timedelta(seconds=error.retry_after_seconds), _NO_ROOM)
+            raise PutOffError("the text recognizer has no room", until=self._clock.now() + wait) from None
+        except DependencyUnavailableError:  # surely not run: tried again, as a store that did not answer is
+            raise RetryLaterError("the text recognizer did not answer") from None
+        return self._extractor.from_scan(reading.pages, of_pages=pages or picture_pages(data), detected_type=kind)
+
+    # pack:ocr:end
 
     def _finish(self, file: File, result: Extraction, digest: bytes | None) -> None:
         ready = result.status is FileStatus.READY

@@ -49,6 +49,11 @@ class TenantContext:
     external_org_id: str | None = None
     role: Role | None = None
     actor_external_id: str | None = None
+    # pack:api-keys:start
+    # For a request an API key made: the only permissions it may use, whatever its role grants (KEY-05). None for
+    # every other request.
+    restricted_to: frozenset[str] | None = None
+    # pack:api-keys:end
 
     def __post_init__(self) -> None:
         if self.kind is ContextKind.PERSONAL:

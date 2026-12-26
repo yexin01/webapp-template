@@ -38,6 +38,8 @@ from app.modules.billing.adapters.stripe import StripeWebhookVerifier  # pack:st
 from app.modules.email.adapters import MockEmailSender  # pack:resend
 from app.modules.identity.adapters.fakes import StaticMembershipDirectory
 from app.modules.llm.adapters import MockLLMProvider  # pack:llm
+from app.modules.rerank.adapters import MockReranker  # pack:rerank
+from app.modules.scholar.adapters import MockIndex  # pack:scholar
 from app.modules.websearch.adapters import MockSearch  # pack:websearch
 from app.settings import Settings, load_settings
 from tests.frozen_clock import FrozenClock
@@ -84,8 +86,14 @@ _ENV_PREFIXES = (
     "FILES_",  # pack:files
     "MCP_",  # pack:mcp
     "SCRAPE_",  # pack:scrape
+    "SCHOLAR_",  # pack:scholar
     "RAG_",  # pack:rag
     "OUTGOING_WEBHOOKS_",  # pack:outgoing-webhooks
+    "RERANK_",  # pack:rerank
+    "OCR_",  # pack:ocr
+    "NLP_",  # pack:nlp
+    "IMPORT_EXPORT_",  # pack:import-export
+    "API_KEYS_",  # pack:api-keys
 )
 
 
@@ -688,6 +696,7 @@ def make_settings(**overrides: Any) -> Settings:
         "llm_mode": "mock",  # pack:llm
         "websearch_mode": "mock",  # pack:websearch
         "scrape_mode": "mock",  # pack:scrape
+        "scholar_mode": "mock",  # pack:scholar
         "connectors_mode": "mock",  # pack:connectors
         "email_mode": "mock",  # pack:resend
         "files_mode": "mock",  # pack:files
@@ -695,6 +704,8 @@ def make_settings(**overrides: Any) -> Settings:
         "outgoing_webhooks_mode": "mock",  # pack:outgoing-webhooks
         "analytics_mode": "disabled",  # pack:posthog
         "error_reporting_mode": "disabled",  # pack:sentry
+        "rerank_mode": "mock",  # pack:rerank
+        "ocr_mode": "mock",  # pack:ocr
     }
     values.update(overrides)
     return load_settings(**values)
@@ -726,6 +737,8 @@ def make_harness(db: str) -> Iterator[Callable[..., Harness]]:
     created: list[Harness] = []
 
     def factory(settings_overrides: dict[str, Any] | None = None, **container_overrides: Any) -> Harness:
+        # A scan stays as the files pack reads it, except in the tests that switch reading on.  # pack:ocr
+        settings_overrides = {"ocr_mode": "disabled", **(settings_overrides or {})}  # pack:ocr
         settings = make_settings(database_url=db, **(settings_overrides or {}))
         verifier = TokenTableVerifier()
         directory = StaticMembershipDirectory()
@@ -741,7 +754,9 @@ def make_harness(db: str) -> Iterator[Callable[..., Harness]]:
             "analytics": analytics,
             "llm_provider": MockLLMProvider(),  # pack:llm
             "search_engine": MockSearch(),  # pack:websearch
+            "scholar_index": MockIndex(),  # pack:scholar
             "email_sender": MockEmailSender(),  # pack:resend
+            "reranker": MockReranker(),  # pack:rerank
         }
         overrides.update(container_overrides)
         container = build_container(settings, **overrides)

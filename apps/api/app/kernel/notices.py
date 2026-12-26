@@ -36,12 +36,19 @@ def _check_kind(name: str) -> None:
         raise ValueError(f"notice kind {name!r} is not of the form <module>.<fact>")
 
 
-def _is_path(link: str) -> bool:
-    if len(link) > MAX_LINK_LENGTH or not _PATH.fullmatch(link):
+def is_app_path(path: str) -> bool:
+    """Whether ``path`` is a path of this application, never another address (SEC-14): the one rule of a notice's link
+    and of every other page the app is told to open.
+
+    It begins with one ``/``, holds only visible ASCII without a backslash (so no scheme, no host, no space and no
+    control character: anything else is written percent-encoded), is at most ``MAX_LINK_LENGTH`` characters, and has
+    no empty, ``.`` or ``..`` step, encoded ones included: a browser that normalizes ``/.//host`` is left with
+    ``//host``.
+    """
+    if len(path) > MAX_LINK_LENGTH or not _PATH.fullmatch(path):
         return False
-    # No empty and no "." or ".." segment, encoded ones included: normalizing "/.//host" leaves "//host".
-    segments = link.split("?")[0].split("#")[0].lower().replace("%2e", ".").split("/")[1:]
-    return all(segment not in ("", ".", "..") for segment in segments[:-1]) and segments[-1] not in (".", "..")
+    steps = path.split("?")[0].split("#")[0].lower().replace("%2e", ".").split("/")[1:]
+    return all(step not in ("", ".", "..") for step in steps[:-1]) and steps[-1] not in (".", "..")
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +93,7 @@ class Notice:
             raise ValueError(f"a notice of {self.kind!r} needs a title")
         if not _KEY.fullmatch(self.key):
             raise ValueError(f"the key of a notice of {self.kind!r} is not 1 to 200 visible ASCII characters")
-        if self.link is not None and not _is_path(self.link):
+        if self.link is not None and not is_app_path(self.link):
             raise ValueError(f"the link of a notice of {self.kind!r} is not a path of this application")
 
 

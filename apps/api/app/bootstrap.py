@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from starlette.middleware import Middleware
 
 import app.modules as module_packages
+from app.kernel.api_keys import ApiKeysOutlet  # pack:api-keys
 from app.kernel.application.job_guard import JobGuard
 from app.kernel.application.outbox import OutboxDispatcher, note_recorded_event, recorded_events
 from app.kernel.application.probes import DatabaseProbe
@@ -28,6 +29,8 @@ from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import EventHandlers
+from app.kernel.feature_flags import FlagDeclarations, FlagsOutlet  # pack:feature-flags
+from app.kernel.http.api_keys import routes_taking_keys  # pack:api-keys
 from app.kernel.http.app import (
     API_PREFIX,
     API_VERSION,  # pack:mcp
@@ -63,6 +66,8 @@ from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
+from app.modules.api_keys.module import ApiKeysModule, build_api_keys  # pack:api-keys
+from app.modules.app_search.module import AppSearchModule, build_app_search  # pack:app-search
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.audit.module import AuditModule, build_audit  # pack:audit
 from app.modules.backoffice.module import BackofficeModule, build_backoffice  # pack:backoffice
@@ -70,18 +75,25 @@ from app.modules.billing.module import BillingModule, build_billing  # pack:stri
 from app.modules.connectors.module import ConnectorsModule, build_connectors  # pack:connectors
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
+from app.modules.feature_flags.module import FeatureFlagsModule, build_feature_flags  # pack:feature-flags
 from app.modules.files.module import FilesModule, build_files  # pack:files
+from app.modules.first_steps.module import FirstStepsModule, build_first_steps  # pack:first-steps
 from app.modules.identity.module import IdentityModule, build_identity
+from app.modules.import_export.module import ImportExportModule, build_import_export  # pack:import-export
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
+from app.modules.nlp.module import NlpModule, build_nlp  # pack:nlp
 from app.modules.notifications.module import NotificationsModule, build_notifications  # pack:notifications
+from app.modules.ocr.module import OcrModule, build_ocr  # pack:ocr
 from app.modules.outgoing_webhooks.module import (  # pack:outgoing-webhooks
     OutgoingWebhooksModule,  # pack:outgoing-webhooks
     build_outgoing_webhooks,  # pack:outgoing-webhooks
 )  # pack:outgoing-webhooks
 from app.modules.projects.module import ProjectsModule, build_projects
 from app.modules.rag.module import RagModule, build_rag  # pack:rag
+from app.modules.rerank.module import RerankModule, build_rerank  # pack:rerank
+from app.modules.scholar.module import ScholarModule, build_scholar  # pack:scholar
 from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
 from app.modules.websearch.module import WebSearchModule, build_websearch  # pack:websearch
 
@@ -89,6 +101,10 @@ from app.modules.websearch.module import WebSearchModule, build_websearch  # pac
 from app.settings import Settings, load_settings, reserved_request_threads
 
 API_TITLE = "SaaS Template API"
+# pack:api-keys:start
+# What every API key starts with, so that a secret scanner can tell one (KEY-04); init-template renames it.
+API_KEY_PREFIX = "saas-template_apikey_"
+# pack:api-keys:end
 # The fields of ``Container`` that hold no module. Every other field holds one.
 PLATFORM_FIELDS = frozenset({"settings", "kernel", "closers"})
 
@@ -100,6 +116,7 @@ class Container:
     settings: Settings
     kernel: Kernel
     identity: IdentityModule
+    feature_flags: FeatureFlagsModule  # pack:feature-flags
     notifications: NotificationsModule  # pack:notifications
     audit: AuditModule  # pack:audit
     billing: BillingModule  # pack:stripe
@@ -109,13 +126,27 @@ class Container:
     llm: LLMModule  # pack:llm
     backoffice: BackofficeModule  # pack:backoffice
     rag: RagModule  # pack:rag
+    nlp: NlpModule  # pack:nlp
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
+    rerank: RerankModule  # pack:rerank
+    ocr: OcrModule  # pack:ocr
+    scholar: ScholarModule  # pack:scholar
     connectors: ConnectorsModule  # pack:connectors
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
+    app_search: AppSearchModule  # pack:app-search
+    first_steps: FirstStepsModule  # pack:first-steps
+    import_export: ImportExportModule  # pack:import-export
+    api_keys: ApiKeysModule  # pack:api-keys
     closers: list[Callable[[], None]] = field(default_factory=list)
 
+    # pack:first-steps:start
+    def module_of(self, contribution: Contribution) -> str:
+        """The name of the module whose ``contribution`` this is: the key of a first step begins with it (STEP-01)."""
+        return next(name for name, part in vars(self).items() if getattr(part, "contribution", None) is contribution)
+
+    # pack:first-steps:end
     def module_contributions(self) -> list[Contribution]:
         """The ``contribution`` of every module the container holds, in the order the fields are declared.
 
@@ -159,15 +190,18 @@ class Container:
     # pack:mcp:start
     @cached_property
     def mcp(self) -> McpModule:
-        """Built from the modules, like the diagnostics: it serves the agent tools their contributions offer
-        (DEC-016), and is no field, so its own contribution is not among theirs. ``contributions()`` builds it, so
-        ``build_container`` does, where an agent tool that breaks a rule stops startup even while MCP is off."""
+        """Built from the modules, like the diagnostics: it serves the agent tools, resources and prompts their
+        contributions offer (DEC-016, AGT-09, AGT-10), and is no field, so its own contribution is not among theirs.
+        ``contributions()`` builds it, so ``build_container`` does, where one that breaks a rule stops startup even
+        while MCP is off."""
         return build_mcp(
             self.settings,
             self.settings,
             self.kernel.rate_limiter,
             agent_auth=self.identity.agent_auth,
             tools=[tool for contribution in self.module_contributions() for tool in contribution.agent_tools],
+            resources=[found for c in self.module_contributions() for found in c.agent_resources],
+            prompts=[prompt for c in self.module_contributions() for prompt in c.agent_prompts],
             authorization_server=self.settings.clerk_issuer,
             server=ServerInfo(API_TITLE, API_VERSION),
         )
@@ -348,6 +382,11 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     notice_kinds = NoticeKinds()
     # Tells nobody until a module that stores notices connects to it.
     notices = NotifierOutlet(notice_kinds, database.in_request_transaction)
+    # pack:feature-flags:start
+    # The module that stores the rules connects to the outlet; every module's flags are checked once all are built.
+    flag_declarations = FlagDeclarations()
+    flags = FlagsOutlet()
+    # pack:feature-flags:end
     error_reporter: ErrorReporter = pick(overrides, "error_reporter", lambda: _error_reporter(settings))
     handlers = EventHandlers()
     jobs = JobRegistry()
@@ -375,6 +414,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         on_record=note_recorded_event,
         request_transaction=request_transaction(database),
         writes_per_user_per_minute=settings.writes_per_user_per_minute,
+        flags=flags,  # pack:feature-flags
+        api_keys=ApiKeysOutlet() if settings.api_keys_enabled else None,  # pack:api-keys
     )
     # Daily schedules work on every Vercel plan; tighten drain-outbox where the plan allows.
     jobs.register(Job("drain-outbox", "Dispatch outbox events left after requests.", "15 2 * * *", _drain(outbox)))
@@ -395,6 +436,10 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # No container exists yet to close what a builder opens (pools, threads, clients): ``built`` keeps each module, so
     # that a later failure closes it.
     identity = built.add(build_identity(settings, settings, kernel, overrides))
+    # pack:feature-flags:start
+    feature_flags = built.add(build_feature_flags(kernel, identity.auth, flag_declarations))
+    flags.connect(feature_flags.service)
+    # pack:feature-flags:end
     # Bound below. What asks it for the operator policy does so only once requests arrive.
     container: Container
     # pack:notifications:start
@@ -404,10 +449,24 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     audit = built.add(build_audit(kernel, identity.auth))  # pack:audit
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend
-    files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
+    ocr = built.add(build_ocr(settings, kernel, identity.auth, overrides))  # pack:ocr
+    # pack:files:start
+    files = built.add(
+        build_files(
+            kernel,
+            identity.auth,
+            settings,
+            settings,
+            overrides,
+            ocr=ocr.service,  # pack:ocr
+        )
+    )
+    # pack:files:end
     projects = built.add(build_projects(kernel, identity.auth))
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
+    rerank = built.add(build_rerank(settings, kernel, identity.auth, overrides))  # pack:rerank
+    scholar = built.add(build_scholar(settings, kernel, identity.auth, overrides))  # pack:scholar
     connectors = built.add(build_connectors(settings, kernel, overrides))  # pack:connectors
     # new:module:build
     # pack:llm:start
@@ -445,9 +504,11 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             embeddings=llm.embeddings,
             model=llm.language_model,
             scrape=scrape.service,  # pack:scrape
+            rerank=rerank.service if settings.reranks_knowledge else None,  # pack:rerank
         )
     )
     # pack:rag:end
+    nlp = built.add(build_nlp(settings, kernel, identity.auth, model=llm.language_model))  # pack:nlp
     # pack:outgoing-webhooks:start
     # After every module that offers an event, since it sends each one to the endpoints that subscribe (HOOK-02).
     offered = built.public_events()
@@ -455,10 +516,39 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         build_outgoing_webhooks(settings, settings, kernel, identity.auth, offered, overrides)
     )
     # pack:outgoing-webhooks:end
+    # pack:app-search:start
+    # It searches the sources of every module, those built after it too: they are registered below, once every
+    # module is built.
+    app_search = built.add(build_app_search(settings, kernel, identity.auth, overrides))
+    # pack:app-search:end
+    # pack:first-steps:start
+    # It lists the first steps of every module, registered below once every module is built.
+    first_steps = built.add(build_first_steps(kernel, identity.auth))
+    # pack:first-steps:end
+    # pack:import-export:start
+    # It writes and reads the files of every module's rows, those built after it too: their formats are registered
+    # below, once every module is built.
+    import_export = built.add(build_import_export(settings, kernel, identity.auth))
+    # pack:import-export:end
+    # pack:api-keys:start
+    # It takes keys for the routes that say so, of every module: offered below, once every module is built.
+    api_keys = built.add(
+        build_api_keys(
+            settings,
+            kernel,
+            identity.auth,
+            personal=identity.resolver.personal,
+            organization=identity.resolver.organization,
+            may_sign_in=identity.resolver.may_sign_in,
+            prefix=API_KEY_PREFIX,
+        )
+    )
+    # pack:api-keys:end
     container = Container(
         settings=settings,
         kernel=kernel,
         identity=identity,
+        feature_flags=feature_flags,  # pack:feature-flags
         notifications=notifications,  # pack:notifications
         audit=audit,  # pack:audit
         billing=billing,  # pack:stripe
@@ -468,11 +558,19 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         llm=llm,  # pack:llm
         backoffice=backoffice,  # pack:backoffice
         rag=rag,  # pack:rag
+        nlp=nlp,  # pack:nlp
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
+        rerank=rerank,  # pack:rerank
+        ocr=ocr,  # pack:ocr
+        scholar=scholar,  # pack:scholar
         connectors=connectors,  # pack:connectors
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
+        app_search=app_search,  # pack:app-search
+        first_steps=first_steps,  # pack:first-steps
+        import_export=import_export,  # pack:import-export
+        api_keys=api_keys,  # pack:api-keys
         closers=closers,
     )
     built.container = container  # from here on, the container closes what composition opened
@@ -488,10 +586,30 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     for contribution in container.contributions():
         analytics_events.register(contribution.analytics_events)
         notice_kinds.register(contribution.notice_kinds)
+        app_search.sources.register(contribution.search_sources)  # pack:app-search
+        # pack:first-steps:start
+        if contribution.first_steps:
+            first_steps.steps.register(container.module_of(contribution), contribution.first_steps)
+        # pack:first-steps:end
+        import_export.formats.register(contribution.row_formats)  # pack:import-export
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:
             handlers.subscribe(subscription.event, subscription.name, subscription.handler, slow=subscription.slow)
+    # pack:api-keys:start
+    # What a new key can hold: the permissions of the routes that take one (KEY-05). While keys are off there is no
+    # outlet and the sign-in is as without the pack: no token is a key (KEY-01).
+    offered_to_keys = routes_taking_keys(router for c in container.contributions() for router in c.routers)
+    api_keys.service.offer(offered_to_keys.values())
+    if kernel.api_keys is not None:
+        kernel.api_keys.connect(api_keys.service)
+    # pack:api-keys:end
+    # pack:feature-flags:start
+    # A module's flags under the name of its field or part, which a flag's key begins with (FLAG-01).
+    for name, part in vars(container).items():
+        if isinstance(own := getattr(part, "contribution", None), Contribution):
+            flag_declarations.register(name, own.feature_flags)
+    # pack:feature-flags:end
     # pack:assistant:start
     validate_model_tools([*container.model_tools(), *container.assistant.contribution.model_tools])
     # pack:assistant:end
@@ -535,10 +653,28 @@ def declarations(contributions: Iterable[Contribution]) -> list[tuple[str, Permi
     found: list[tuple[str, Permission | Access]] = []
     for contribution in contributions:
         found += route_requirements([route for router in contribution.routers for route in router.routes], API_PREFIX)
-        found += [(f"agent tool {tool.name!r}", tool.requirement) for tool in contribution.agent_tools]  # pack:mcp
+        # pack:mcp:start
+        found += [(f"agent tool {tool.name!r}", tool.requirement) for tool in contribution.agent_tools]
+        found += [(f"agent resource {item.kind!r}", item.requirement) for item in contribution.agent_resources]
+        found += [(f"agent prompt {prompt.name!r}", prompt.requirement) for prompt in contribution.agent_prompts]
+        # pack:mcp:end
         # pack:assistant:start
         found += [(f"model tool {tool.name!r}", tool.requirement) for tool in contribution.model_tools]
         # pack:assistant:end
+        # pack:app-search:start
+        found += [(f"search source {source.kind!r}", source.permission) for source in contribution.search_sources]
+        # pack:app-search:end
+        # pack:first-steps:start
+        found += [(f"first step {step.key!r}", step.permission) for step in contribution.first_steps]
+        # pack:first-steps:end
+        # pack:import-export:start
+        found += [
+            (f"row format {declared.kind!r}", permission)
+            for declared in contribution.row_formats
+            for permission in (declared.read_permission, declared.create_permission)
+            if permission is not None
+        ]
+        # pack:import-export:end
     return found
 
 

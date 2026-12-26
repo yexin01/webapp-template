@@ -15,12 +15,17 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter
 
+from app.kernel.api_keys import ApiKeysOutlet  # pack:api-keys
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
+from app.kernel.feature_flags import FeatureFlag, Flags  # pack:feature-flags
+from app.kernel.first_steps import FirstStep  # pack:first-steps
+from app.kernel.http.agent_resources import AgentPrompt, AgentResource  # pack:mcp
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
+from app.kernel.http.feature_flags import requires_flag  # pack:feature-flags
 from app.kernel.http.idempotency import IdempotentCreates
 from app.kernel.http.write_limit import limit_writes
 from app.kernel.infrastructure.db import Database, PgTransactions
@@ -30,6 +35,8 @@ from app.kernel.model_tools import ModelTool, ModelToolSource  # pack:assistant
 from app.kernel.notices import NoticeKind, NoticeKinds, Notifier
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
+from app.kernel.row_formats import RowFormat  # pack:import-export
+from app.kernel.search_sources import SearchSource  # pack:app-search
 
 R = TypeVar("R")
 
@@ -56,11 +63,29 @@ class Kernel:
     request_transaction: Any
     # POST, PUT, PATCH and DELETE requests per user per minute (WRITES_PER_USER_PER_MINUTE).
     writes_per_user_per_minute: int
+    # pack:feature-flags:start
+    # Whether the flags the modules declare are on for a caller (``app.kernel.feature_flags``).
+    flags: Flags
+    # pack:feature-flags:end
+    # pack:api-keys:start
+    # Whether a bearer token is an API key, and who it signs in (``app.kernel.api_keys``): None while keys are off.
+    # No token is one until the pack connects to it.
+    api_keys: ApiKeysOutlet | None
+    # pack:api-keys:end
 
     def limit_writes(self, auth: AuthDeps) -> Any:
         """The router dependency that counts a user's writes (SEC-09): list it after ``auth.authenticate``
         and ``request_transaction``. A route with a limit of its own does not use it."""
         return limit_writes(auth.authenticate, self.rate_limiter, self.writes_per_user_per_minute)
+
+    # pack:feature-flags:start
+    def requires_flag(self, flag: FeatureFlag, context: Callable[..., Any]) -> Any:
+        """A route dependency that closes a route while ``flag`` is off for the caller (FLAG-06): list it beside
+        ``requires``, with the route's context dependency (``auth.personal`` or ``auth.organization``).
+        See ``app.kernel.http.feature_flags.requires_flag``."""
+        return requires_flag(flag, flags=self.flags, context=context)
+
+    # pack:feature-flags:end
 
     def transactions(self, factory: Callable[[psycopg.Connection], R]) -> PgTransactions[R]:
         """Transactions whose blocks build the given module repository."""
@@ -114,6 +139,10 @@ class Contribution:
     # Read-only operations offered to AI agents (DEC-016). The MCP module checks them at startup even while
     # MCP_ENABLED is false, and serves them only while it is true.
     agent_tools: list[AgentTool] = field(default_factory=list)
+    # What the module lets an agent read by URI (AGT-09) and the prompts it offers (AGT-10), checked and served as
+    # the tools are (``app.kernel.http.agent_resources``).
+    agent_resources: list[AgentResource] = field(default_factory=list)
+    agent_prompts: list[AgentPrompt] = field(default_factory=list)
     # pack:mcp:end
     # pack:assistant:start
     # Read-only operations the assistant's model may call for the user it answers. Startup checks them
@@ -132,6 +161,25 @@ class Contribution:
     # outgoing_webhooks module sends each to the endpoints of its owner (``app.kernel.public_events``).
     public_events: list[PublicEvent[Any]] = field(default_factory=list)
     # pack:outgoing-webhooks:end
+    # pack:app-search:start
+    # How the module's rows are found by the search over the application's rows (FIND-01). Startup checks them, and
+    # the app_search module asks each one the caller may read (``app.kernel.search_sources``).
+    search_sources: list[SearchSource] = field(default_factory=list)
+    # pack:app-search:end
+    # pack:feature-flags:start
+    # The flags the module declares (FLAG-01). Startup checks them: a key begins with the module's name.
+    feature_flags: list[FeatureFlag] = field(default_factory=list)
+    # pack:feature-flags:end
+    # pack:first-steps:start
+    # What a new user or organization does first, as this module has it (STEP-01). Composition registers each step
+    # under the module's name, and the first_steps module lists them (``app.kernel.first_steps``).
+    first_steps: list[FirstStep] = field(default_factory=list)
+    # pack:first-steps:end
+    # pack:import-export:start
+    # How the module's rows are written to a CSV file and read back (CSV-01). Startup checks them, and the
+    # import_export module serves each one to the callers who may read or create its rows (``app.kernel.row_formats``).
+    row_formats: list[RowFormat] = field(default_factory=list)
+    # pack:import-export:end
 
 
 class Overrides(Mapping[str, Any]):

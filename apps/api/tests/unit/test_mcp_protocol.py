@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, NotFoundError
+from app.kernel.pagination import PageCursor, encode_cursor
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.mcp import domain, service
 from app.modules.mcp.domain import (
@@ -59,6 +61,8 @@ def test_the_error_codes_are_the_numbers_json_rpc_and_mcp_give_them() -> None:
     UnsupportedProtocolVersion (2026-07-28). The other tests compare with these names, so they pin the numbers."""
     assert (PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS) == (-32700, -32600, -32601, -32602)
     assert (HEADER_MISMATCH, UNSUPPORTED_PROTOCOL_VERSION) == (-32020, -32022)
+    # An internal error (JSON-RPC), and the 2025 revisions' "resource not found", which 2026-07-28 replaced.
+    assert (domain.INTERNAL_ERROR, domain.RESOURCE_NOT_FOUND) == (-32603, -32002)
 
 
 # -- One message per body --------------------------------------------------------------------------
@@ -251,13 +255,27 @@ def test_an_unsupported_version_lists_the_supported_ones(version: str, requested
     assert error.request_id == 1
 
 
+FEATURE_METHODS = {
+    "tools/list",
+    "tools/call",
+    "resources/list",
+    "resources/templates/list",
+    "resources/read",
+    "prompts/list",
+    "prompts/get",
+}
+
+
 def test_each_era_answers_its_own_methods() -> None:
-    assert domain.methods(MODERN) == {"server/discover", "tools/list", "tools/call"}
-    assert (
-        domain.methods("2025-11-25")
-        == domain.methods("2025-06-18")
-        == {"initialize", "ping", "tools/list", "tools/call"}
-    )
+    assert domain.methods(MODERN) == {"server/discover", *FEATURE_METHODS}
+    assert domain.methods("2025-11-25") == domain.methods("2025-06-18") == {"initialize", "ping", *FEATURE_METHODS}
+
+
+@pytest.mark.parametrize("method", ["subscriptions/listen", "resources/subscribe", "completion/complete"])
+@pytest.mark.parametrize("version", [MODERN, "2025-11-25", "2025-06-18"])
+def test_the_server_pushes_nothing_and_completes_nothing(method: str, version: str) -> None:
+    """No subscription, no change notice and no argument completion: what is not offered is not a method."""
+    assert method not in domain.methods(version)
 
 
 # -- What a 2026-07-28 request must also meet ------------------------------------------------------
@@ -369,10 +387,36 @@ def test_a_tool_call_must_name_a_tool_before_its_header_is_compared() -> None:
     )
 
 
-def test_only_tools_call_needs_mcp_name() -> None:
-    """The other methods this server offers have no name to mirror; a stray header is not read."""
-    domain.check_modern_request(modern("tools/list"), MODERN, headers("tools/list", "anything"))
-    domain.check_modern_request(modern("server/discover"), MODERN, headers("server/discover"))
+@pytest.mark.parametrize(
+    "method", ["server/discover", "tools/list", "resources/list", "resources/templates/list", "prompts/list"]
+)
+def test_a_method_that_names_nothing_needs_no_mcp_name(method: str) -> None:
+    """A list has no name to mirror, so a stray header is not read."""
+    domain.check_modern_request(modern(method), MODERN, headers(method, "anything"))
+    domain.check_modern_request(modern(method), MODERN, headers(method))
+
+
+NAMED_REQUESTS = [
+    ("resources/read", "uri", "app://projects/8f14e45f-ceea-467f-a8b2-6a2f0e7a1b23"),
+    ("prompts/get", "name", "summarize_project"),
+]
+
+
+@pytest.mark.parametrize(("method", "key", "name"), NAMED_REQUESTS)
+def test_mcp_name_mirrors_what_a_read_and_a_prompt_name(method: str, key: str, name: str) -> None:
+    """Transport, "Request Metadata": ``Mcp-Name`` is ``params.name`` or ``params.uri``, in Base64 or plain."""
+    message = modern(method, {key: name})
+    domain.check_modern_request(message, MODERN, headers(method, name))
+    domain.check_modern_request(message, MODERN, headers(method, b64(name)))
+    for wrong in ([], [name, name], ["another"], [b64("another")]):
+        received = {"mcp-method": [method], "mcp-name": wrong}
+        refused(HEADER_MISMATCH, domain.check_modern_request, message, MODERN, received)
+
+
+@pytest.mark.parametrize(("method", "key", "name"), NAMED_REQUESTS)
+def test_a_read_and_a_prompt_name_what_they_ask_for_with_a_string(method: str, key: str, name: str) -> None:
+    for params in ({}, {key: 5}, {key: None}):
+        refused(INVALID_PARAMS, domain.check_modern_request, modern(method, params), MODERN, headers(method, "5"))
 
 
 @pytest.mark.parametrize(
@@ -421,6 +465,9 @@ def test_base64_must_keep_its_padding() -> None:
         (METHOD_NOT_FOUND, Era.LEGACY, 200),
         (HEADER_MISMATCH, Era.LEGACY, 400),
         (UNSUPPORTED_PROTOCOL_VERSION, Era.LEGACY, 400),
+        (domain.INTERNAL_ERROR, Era.MODERN, 500),
+        (domain.INTERNAL_ERROR, Era.LEGACY, 200),
+        (domain.RESOURCE_NOT_FOUND, Era.LEGACY, 200),
     ],
 )
 def test_the_http_status_of_an_error(code: int, era: Era | None, status: int) -> None:
@@ -613,7 +660,7 @@ def test_discover_lists_every_version_with_the_caching_hints() -> None:
     assert service.discover(SERVER) == {
         "resultType": "complete",
         "supportedVersions": ["2026-07-28", "2025-11-25", "2025-06-18"],
-        "capabilities": {"tools": {}},
+        "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
         "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "Test API", "version": "0.1.0"}},
         "ttlMs": 300_000,
         "cacheScope": "public",
@@ -623,7 +670,7 @@ def test_discover_lists_every_version_with_the_caching_hints() -> None:
 def test_initialize_answers_with_the_negotiated_version() -> None:
     assert service.initialize("2025-06-18", SERVER) == {
         "protocolVersion": "2025-06-18",
-        "capabilities": {"tools": {}},
+        "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
         "serverInfo": {"name": "Test API", "version": "0.1.0"},
     }
 
@@ -728,3 +775,139 @@ def test_list_organizations_passes_on_any_other_failure() -> None:
 
     with pytest.raises(DependencyUnavailableError):
         service.list_organizations(["org_a"], down)
+
+
+# -- Resource URIs, list cursors and cut texts (AGT-09) ------------------------------------------------
+
+RECORD = UUID("8f14e45f-ceea-467f-a8b2-6a2f0e7a1b23")
+
+
+@pytest.mark.parametrize(
+    ("ref", "uri"),
+    [
+        (domain.ResourceRef("projects", RECORD), f"app://projects/{RECORD}"),
+        (domain.ResourceRef("projects", RECORD, "org_1"), f"app://orgs/org_1/projects/{RECORD}"),
+        (domain.ResourceRef("k2-b_c", RECORD, "org_-9"), f"app://orgs/org_-9/k2-b_c/{RECORD}"),
+    ],
+)
+def test_a_resource_uri_names_the_kind_the_record_and_its_organization(ref: domain.ResourceRef, uri: str) -> None:
+    assert domain.resource_uri(ref) == uri
+    assert domain.parse_resource_uri(uri) == ref
+
+
+@pytest.mark.parametrize(
+    "uri",
+    named(
+        {
+            "empty": "",
+            "another scheme": f"https://projects/{RECORD}",
+            "a scheme in upper case": f"APP://projects/{RECORD}",
+            "no authority marker": f"app:projects/{RECORD}",
+            "no id": "app://projects",
+            "an id in upper case": f"app://projects/{str(RECORD).upper()}",
+            "an id without hyphens": f"app://projects/{RECORD.hex}",
+            "an id in braces": f"app://projects/{{{RECORD}}}",
+            "an extra segment": f"app://projects/{RECORD}/more",
+            "a trailing slash": f"app://projects/{RECORD}/",
+            "a query": f"app://projects/{RECORD}?x=1",
+            "a fragment": f"app://projects/{RECORD}#x",
+            "a dot segment as the organization": f"app://orgs/../projects/{RECORD}",
+            "a dot segment in the path": f"app://projects/../projects/{RECORD}",
+            "percent encoded dots": "app://projects/%2e%2e",
+            "an encoded slash": f"app://orgs/org_1%2Fprojects/{RECORD}",
+            "a backslash": f"app://projects\\{RECORD}",
+            "a NUL": f"app://projects/{RECORD}\x00",
+            "a trailing newline": f"app://projects/{RECORD}\n",
+            "a space": f" app://projects/{RECORD}",
+            "an organization that is empty": f"app://orgs//projects/{RECORD}",
+            "an organization too long": f"app://orgs/{'o' * 81}/projects/{RECORD}",
+            "a kind too long": f"app://{'k' * 65}/{RECORD}",
+            "the reserved kind": f"app://orgs/{RECORD}",
+            "very long": "app://projects/" + "a" * 10_000,
+            "full-width letters": f"app://\uff50rojects/{RECORD}",
+        }
+    ),
+)
+def test_anything_else_is_no_resource_uri(uri: str) -> None:
+    """One strict shape, matched whole: nothing is decoded, normalized or repaired (AGT-09)."""
+    assert domain.parse_resource_uri(uri) is None
+
+
+AFTER = PageCursor(datetime(2026, 12, 1, 8, 30, tzinfo=UTC), RECORD)
+
+
+@pytest.mark.parametrize(
+    "position",
+    [
+        domain.ListPosition(None, "projects", None),
+        domain.ListPosition("org_1", "files", AFTER),
+        domain.ListPosition("o" * 80, "k" * 64, AFTER),
+    ],
+)
+def test_a_list_cursor_carries_where_the_list_goes_on(position: domain.ListPosition) -> None:
+    cursor = domain.encode_position(position)
+    assert domain.decode_position(cursor) == position
+    assert len(cursor) <= domain.MAX_CURSOR_LENGTH
+    assert cursor.isascii()
+    assert "=" not in cursor
+
+
+def forged(value: str) -> str:
+    return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    named(
+        {
+            "empty, which is a cursor and no first page": "",
+            "no Base64": "!!!",
+            "Base64 cut short": "W",
+            "padded": forged('[null,"projects",null]') + "=",
+            "no JSON": forged("hello"),
+            "no UTF-8": base64.urlsafe_b64encode(b"\xff\xfe").decode().rstrip("="),
+            "an object": forged('{"o":null}'),
+            "too few parts": forged('[null,"projects"]'),
+            "too many parts": forged('[null,"projects",null,1]'),
+            "an organization that is no string": forged('[1,"projects",null]'),
+            "an organization that no URI could name": forged('["org/1","projects",null]'),
+            "no kind": forged("[null,null,null]"),
+            "a kind that no URI could name": forged('[null,"Projects",null]'),
+            "a keyset that is no string": forged('[null,"projects",5]'),
+            "a keyset that is empty": forged('[null,"projects",""]'),
+            "a keyset that is no cursor": forged('[null,"projects","zzz"]'),
+            "a keyset with no date": forged(f'[null,"projects","{forged(f"yesterday|{RECORD}")}"]'),
+            "too long": "A" * (domain.MAX_CURSOR_LENGTH + 1),
+        }
+    ),
+)
+def test_a_cursor_this_server_did_not_write_is_refused(cursor: str) -> None:
+    assert domain.decode_position(cursor) is None
+
+
+def test_the_keyset_of_a_list_cursor_is_the_apis_own() -> None:
+    cursor = forged(json.dumps([None, "projects", encode_cursor(AFTER.created_at, AFTER.id)]))
+    assert domain.decode_position(cursor) == domain.ListPosition(None, "projects", AFTER)
+
+
+FLAG_OF_ENGLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"  # a flag and six tags
+
+
+@pytest.mark.parametrize(
+    ("text", "end", "cut"),
+    [
+        (f"a{FLAG_OF_ENGLAND}b", 2, "a"),  # after the black flag, before its tags
+        (f"a{FLAG_OF_ENGLAND}b", 5, "a"),  # among the tags, which show nothing by themselves
+        (f"a{FLAG_OF_ENGLAND}b", 8, f"a{FLAG_OF_ENGLAND}"),
+        ("abc", 10, "abc"),
+        ("abc", 2, "ab"),
+        ("abc", 0, ""),
+        ("ae\u0301b", 2, "a"),  # an e and the accent that goes on it
+        ("e\u0301", 1, ""),
+        ("a\U0001f468\u200d\U0001f469b", 2, "a"),  # one emoji of two, joined
+        ("a\U0001f468\u200d\U0001f469b", 3, "a"),
+        ("a\U0001f468\u200d\U0001f469b", 4, "a\U0001f468\u200d\U0001f469"),
+    ],
+)
+def test_a_cut_text_never_parts_a_character_from_its_marks(text: str, end: int, cut: str) -> None:
+    assert domain.cut(text, end) == cut

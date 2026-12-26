@@ -104,6 +104,8 @@ class PageWatchNews(DomainEvent):
 
 ## 3. Storage
 
+The lines marked `pack:app-search` below are what `new:module` writes for the search over the app's rows ([app-search.md](app-search.md)). Keep them in an app that keeps `app-search`, and leave them out of one that does not.
+
 Replace `apps/api/app/modules/page_watches/ports.py`:
 
 ```python
@@ -117,6 +119,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.page_watches.domain import DuePage, PageWatch
 
@@ -125,6 +128,7 @@ class PageWatchesRepository(Protocol):
     """Tenant-scoped storage. Row-level security enforces the tenant again in the database."""
 
     def list(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> list[PageWatch]: ...
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]: ...  # pack:app-search
     def create(self, ctx: TenantContext, name: str, url: str) -> PageWatch: ...
     def delete(self, ctx: TenantContext, item_id: UUID) -> bool: ...
     def count_mine(self, ctx: TenantContext) -> int: ...
@@ -282,6 +286,8 @@ and add at the end of the class:
 
 ## 4. The use cases
 
+The lines marked `pack:import-export` below are what `new:module` writes for the CSV export and import of the app's rows ([import-export.md](import-export.md)), with the address as a column of its own. Keep them in an app that keeps `import-export`, and leave them out of one that does not.
+
 Replace `apps/api/app/modules/page_watches/service.py`:
 
 ```python
@@ -307,6 +313,8 @@ from app.kernel.jobs import TIME_BUDGET_SECONDS, JobSummary
 from app.kernel.notices import Notice, Notifier
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Clock, Transactions, Tx
+from app.kernel.row_formats import Column, Row, RowFormat  # pack:import-export
+from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.identity.api import UserDeleted
 from app.modules.page_watches.domain import (
@@ -348,6 +356,49 @@ class PageWatchesService:
         with self._tx.as_tenant(ctx) as t:
             return t.repo.list(ctx, bounded_limit(limit), after)
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The context's watches whose name holds every word of ``query``: what ``list`` reads, narrowed by name."""
+        authorize(ctx, PAGE_WATCH_READ)
+        with self._tx.as_tenant(ctx) as t:
+            return t.repo.search_titles(ctx, query, bounded_limit(limit))
+
+    def search_source(self) -> SearchSource:
+        """How watches are found (FIND-01). A hit opens the page that lists them."""
+        return SearchSource("page_watches", "Page watches", PAGE_WATCH_READ, self.search_titles, "/page-watches")
+
+    # pack:app-search:end
+    # pack:import-export:start
+    def file_rows(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> tuple[Row, ...]:
+        """A page of ``list``, as the rows of a file."""
+        return tuple(
+            Row(
+                {"name": w.name, "url": w.url, "id": str(w.id), "created_at": w.created_at},
+                PageCursor(w.created_at, w.id),
+            )
+            for w in self.list(ctx, limit, after)
+        )
+
+    def row_format(self) -> RowFormat:
+        """How watches are written to a CSV file and read back (CSV-01): the name and the address go out and come in,
+        so a file of them makes watches, each with ``create``."""
+        return RowFormat(
+            kind="page_watches",
+            label="Page watches",
+            columns=(
+                Column("name", "string", required=True),
+                Column("url", "string", required=True),
+                Column("id", "string", exported_only=True),
+                Column("created_at", "datetime", exported_only=True),
+            ),
+            read_permission=PAGE_WATCH_READ,
+            page=self.file_rows,
+            create_permission=PAGE_WATCH_CREATE,
+            check=lambda values: (clean_name(values["name"]), clean_url(values["url"])),
+            create=lambda ctx, values: self.create(ctx, values["name"], values["url"]),
+        )
+
+    # pack:import-export:end
     def capabilities(self, ctx: TenantContext) -> Capabilities:
         """The UI shows actions from this, never from a role. ``delete`` says whether anyone's watch may be deleted;
         each watch says whether it may (``may_delete``)."""
@@ -753,11 +804,12 @@ and add it to the list in `ui/tools-menu.tsx`:
 
 ## 9. The tests
 
-The generated tests create watches with a name only. Give them an address (run the first command before you create the job's test below, which it would change too):
+The generated tests create watches with a name only. Give them an address (run the first command before you create the job's test below, which it would change too). In an app that keeps `app-search`, the generated search tests also name the page a hit opens: the last command makes it the page of the watches, and does nothing elsewhere.
 
 ```bash
 perl -pi -e 's#json=\{"name":#json={"url": "https://example.com/article", "name":#g' apps/api/tests/integration/test_page_watches*.py
 perl -pi -e 's#json=\{"name":#json={"url": "https://example.com/article", "name":#g if /page-watches/' apps/api/tests/integration/test_contract_conformance.py
+perl -pi -e 's#page="/dashboard",#page="/page-watches",#' apps/api/tests/integration/test_page_watches.py
 ```
 
 In the generated `tests/integration/test_page_watches.py`, the tests still speak of one permission for deleting. Replace `PAGE_WATCH_DELETE` with `PAGE_WATCH_DELETE_ANY` everywhere in that file: what its tests grant or take away is the deleting of anyone's watch. Let the admin create the item of `test_the_role_recheck_applies_the_declared_permission`, so that the grant is what lets the member delete it, and the member that of `test_denial_by_the_role_recheck_is_audited`, so that the downgraded admin meets a watch that is not their own; the action that one expects in the audit log is then `page_watch:delete_any`. And replace `test_members_create_but_only_admins_delete` with:

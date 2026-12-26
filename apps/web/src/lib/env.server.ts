@@ -70,6 +70,10 @@ export type ServerEnv = Readonly<{
    * proxy verifies session tokens without fetching Clerk's key set, as the API does.
    */
   clerkJwtKey: string;
+  // pack:seo:start
+  /** The origin of APP_BASE_URL, which next.config.ts hands the pages a search engine reads. */
+  siteOrigin: string;
+  // pack:seo:end
   // pack:stripe:start
   /** The Stripe custom domain of Checkout and the Customer Portal, if the account has one. */
   stripeCustomDomain: string | null;
@@ -513,5 +517,6 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
       tracesSampleRate,
     }),
     // pack:sentry:end
+    siteOrigin: browserOrigin(source("APP_BASE_URL") ?? DEFAULT_APP_BASE_URL) ?? DEFAULT_APP_BASE_URL, // pack:seo
   });
 }

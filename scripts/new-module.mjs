@@ -46,13 +46,22 @@ const RESERVED = new Set([
   "files", // pack:files
   "websearch", // pack:websearch
   "scrape", // pack:scrape
+  "scholar", // pack:scholar
   "connectors", // pack:connectors
   "rag", // pack:rag
+  "nlp", // pack:nlp
   "notifications", // pack:notifications
+  "rerank", // pack:rerank
+  "ocr", // pack:ocr
   "backoffice", // pack:backoffice
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe
   "webhook_deliveries", "webhook_endpoints", // pack:outgoing-webhooks
+  // pack:app-search:start
+  // A module's rows are found under its name, the kind of its search source: the kinds other modules declare.
+  "documents", // pack:rag
+  "conversations", // pack:assistant
+  // pack:app-search:end
   // The alias of app.organization_memberships in the generated row-level security policy.
   "membership",
 ]);
@@ -237,6 +246,8 @@ const tokens = {
   __module__: name,
   __path__: name.replaceAll("_", "-"),
   __label__: name.replaceAll("_", " "),
+  __Label__: name[0].toUpperCase() + name.slice(1).replaceAll("_", " "), // pack:app-search
+  __Title__: name[0].toUpperCase() + name.slice(1).replaceAll("_", " "), // pack:import-export
 };
 const render = (text) => Object.entries(tokens).reduce((out, [token, value]) => out.replaceAll(token, value), text);
 const raw = (rel) => readFileSync(path.join(templates, rel), "utf8");

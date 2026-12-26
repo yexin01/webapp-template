@@ -173,10 +173,23 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     headers = h.login("user_a")
     assert h.client.post("/api/v1/llm/check", headers=headers).status_code == 200  # pack:llm
     assert h.client.post("/api/v1/websearch", json={"query": "x"}, headers=headers).status_code == 200  # pack:websearch
+    # pack:rerank:start
+    ranked = h.client.post("/api/v1/rerank", json={"query": "x", "documents": ["x", "y"]}, headers=headers)
+    assert ranked.status_code == 200
+    # pack:rerank:end
+    # pack:scholar:start
+    assert h.client.post("/api/v1/scholar/search", json={"query": "x"}, headers=headers).status_code == 200
+    work = {"doi": "10.5555/mock.overview"}
+    assert h.client.post("/api/v1/scholar/lookup", json=work, headers=headers).status_code == 200
+    # pack:scholar:end
     # pack:scrape:start
     page = {"url": "https://example.com/article"}
     assert h.client.post("/api/v1/scrape", json=page, headers=headers).status_code == 200
     # pack:scrape:end
+    # pack:import-export:start
+    rows = {"text": "name\r\nx\r\n"}
+    assert h.client.post("/api/v1/imports/projects/check", json=rows, headers=headers).status_code == 200
+    # pack:import-export:end
     # The portal answers 409: no billing account yet.  # pack:stripe
     assert h.client.post("/api/v1/billing/portal", headers=headers).status_code == 409  # pack:stripe
     assert h.client.post("/api/v1/billing/sync", headers=headers).status_code == 200  # pack:stripe
@@ -194,9 +207,12 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
         "llm",  # pack:llm
         "websearch",  # pack:websearch
         "scrape",  # pack:scrape
+        "rerank",  # pack:rerank
+        "scholar",  # pack:scholar
         "billing-sync",  # pack:stripe
         "diagnostics",
         "writes",
+        "import-export",  # pack:import-export
     } <= kinds
 
 
@@ -221,6 +237,18 @@ NOT_COUNTED = {
         for path in ("/api/v1/websearch", "/api/v1/orgs/{org_id}/websearch")
     },
     # pack:websearch:end
+    # pack:scholar:start
+    # A search and a lookup. Citations call no index and are counted as every write is.
+    **{
+        ("POST", path): "its own limit: SCHOLAR_SEARCHES_PER_USER_PER_MINUTE"
+        for path in (
+            "/api/v1/scholar/search",
+            "/api/v1/scholar/lookup",
+            "/api/v1/orgs/{org_id}/scholar/search",
+            "/api/v1/orgs/{org_id}/scholar/lookup",
+        )
+    },
+    # pack:scholar:end
     # pack:scrape:start
     ("POST", "/api/v1/scrape"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/scrape/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
@@ -247,6 +275,32 @@ NOT_COUNTED = {
     ("POST", "/api/v1/orgs/{org_id}/rag/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
     # pack:scrape:end
     # pack:rag:end
+    # pack:rerank:start
+    **{
+        ("POST", path): "its own limit: RERANK_CALLS_PER_USER_PER_MINUTE"
+        for path in ("/api/v1/rerank", "/api/v1/orgs/{org_id}/rerank")
+    },
+    # pack:rerank:end
+    # pack:app-search:start
+    **{
+        ("POST", path): "its own limit: APP_SEARCH_SEARCHES_PER_USER_PER_MINUTE"
+        for path in ("/api/v1/search", "/api/v1/orgs/{org_id}/search")
+    },
+    # pack:app-search:end
+    # pack:nlp:start
+    **{
+        ("POST", f"/api/v1{base}/nlp/{operation}"): "its own limit: NLP_CALLS_PER_USER_PER_MINUTE"
+        for base in ("", "/orgs/{org_id}")
+        for operation in ("summarize", "classify", "extract", "translate", "redact")
+    },
+    # pack:nlp:end
+    # pack:import-export:start
+    # A check writes nothing. An import is counted as every write is, and has a limit of its own besides.
+    **{
+        ("POST", path): "its own limit: IMPORT_EXPORT_CHECKS_PER_USER_PER_MINUTE"
+        for path in ("/api/v1/imports/{kind}/check", "/api/v1/orgs/{org_id}/imports/{kind}/check")
+    },
+    # pack:import-export:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

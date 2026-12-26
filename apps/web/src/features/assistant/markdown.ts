@@ -8,6 +8,8 @@
  * again for each piece.
  */
 
+import { isWebAddress } from "@/ui/outside-link";
+
 export type Inline =
   | { kind: "text"; text: string }
   | { kind: "code"; text: string }
@@ -131,7 +133,7 @@ type Bold = { kind: "bold"; start: number; end: number };
 
 /** `written` as the link to follow, or null when it is no `http(s)` address, or holds a user name or password. */
 export function safeHref(written: string): string | null {
-  if (written.length > MAX_ADDRESS || !/^https?:\/\//i.test(written)) return null;
+  if (written.length > MAX_ADDRESS || !isWebAddress(written)) return null;
   let url: URL;
   try {
     url = new URL(written);

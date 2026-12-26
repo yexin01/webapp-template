@@ -3,23 +3,35 @@ import path from "node:path";
 
 import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server"; // pack:seo
 
+import { ApiKeysPanel } from "@/features/api-keys"; // pack:api-keys
+import { AppSearchDialog, AppSearchPanel } from "@/features/app-search"; // pack:app-search
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { AuditLogPanel } from "@/features/audit-log"; // pack:audit
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
+import { FeatureFlagsPanel, FlagGate } from "@/features/feature-flags"; // pack:feature-flags
 import { FilesPanel } from "@/features/files"; // pack:files
+import { FirstStepsCard, FirstStepsPanel } from "@/features/first-steps"; // pack:first-steps
+import { ImportExportButtons, ImportExportPanel } from "@/features/import-export"; // pack:import-export
 import { IntegrationsPanel } from "@/features/integrations";
 import { KnowledgePanel } from "@/features/knowledge"; // pack:rag
 import { LlmCheck, UsagePanel } from "@/features/llm"; // pack:llm
 import { WebhooksPanel } from "@/features/outgoing-webhooks"; // pack:outgoing-webhooks
 import { NotificationBell, NotificationsPanel } from "@/features/notifications"; // pack:notifications
 import { ProjectsPanel } from "@/features/projects";
+import { RerankPanel } from "@/features/rerank"; // pack:rerank
 import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
 import { ScrapePanel } from "@/features/scrape"; // pack:scrape
+import { ScholarPanel } from "@/features/scholar"; // pack:scholar
+import { TextToolsPanel } from "@/features/nlp"; // pack:nlp
+import { StructuredData } from "@/features/seo"; // pack:seo
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { AppSearchTrigger } from "@/ui/app-search-trigger"; // pack:app-search
 import { accessibilityFindings } from "@/ui/axe.testing";
+import { stubModalDialog } from "@/ui/modal-dialog.testing"; // pack:import-export
 
 /**
  * An accessibility scan (axe, WCAG 2.2 A and AA: FE-01) of every feature panel in each state a person can
@@ -48,6 +60,19 @@ const api = vi.hoisted(() => ({
   scrapePage: vi.fn(),
   listSitePages: vi.fn(),
   // pack:scrape:end
+  // pack:scholar:start
+  scholarSearch: vi.fn(),
+  scholarLookup: vi.fn(),
+  scholarCitations: vi.fn(),
+  // pack:scholar:end
+  // pack:nlp:start
+  textLanguages: vi.fn(),
+  summarizeText: vi.fn(),
+  classifyText: vi.fn(),
+  extractFromText: vi.fn(),
+  translateText: vi.fn(),
+  redactFromText: vi.fn(),
+  // pack:nlp:end
   // pack:files:start
   listFiles: vi.fn(),
   createFile: vi.fn(),
@@ -75,6 +100,14 @@ const api = vi.hoisted(() => ({
   notificationPreferences: vi.fn(),
   setNotificationPreference: vi.fn(),
   // pack:notifications:end
+  appSearch: vi.fn(), // pack:app-search
+  featureFlags: vi.fn(), // pack:feature-flags
+  // pack:import-export:start
+  rowFormats: vi.fn(),
+  exportRows: vi.fn(),
+  checkImport: vi.fn(),
+  importRows: vi.fn(),
+  // pack:import-export:end
   // pack:audit:start
   listAuditLog: vi.fn(),
   exportAuditLog: vi.fn(),
@@ -100,6 +133,17 @@ const api = vi.hoisted(() => ({
   listWebhookDeliveries: vi.fn(),
   startWebhookRedelivery: vi.fn(),
   // pack:outgoing-webhooks:end
+  rerank: vi.fn(), // pack:rerank
+  // pack:first-steps:start
+  firstSteps: vi.fn(),
+  setFirstStepsDismissed: vi.fn(),
+  // pack:first-steps:end
+  // pack:api-keys:start
+  listApiKeys: vi.fn(),
+  createApiKey: vi.fn(),
+  revokeApiKey: vi.fn(),
+  // pack:api-keys:end
+  getOcr: vi.fn(), // pack:ocr
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -135,6 +179,7 @@ vi.mock("@clerk/nextjs", () => ({
 }));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/dashboard",
+  useRouter: () => ({ push: vi.fn() }), // pack:app-search
   useSearchParams: () => new URLSearchParams(world.query),
 }));
 vi.mock("@/lib/analytics", () => ({
@@ -290,6 +335,63 @@ const sitePages: Schemas["SitePageList"] = {
   truncated: false,
 };
 // pack:scrape:end
+// pack:scholar:start
+// Nobody has these names: they are the mock index's.
+const scholarlyWork: Schemas["ScholarWork"] = {
+  id: "mock-1",
+  doi: "10.5555/mock.overview",
+  title: "Tides: an overview",
+  authors: [
+    { name: "Ada Quillfeather", given: "Ada", family: "Quillfeather", suffix: "", orcid: null },
+    { name: "Bram van der Tindle", given: "Bram", family: "van der Tindle", suffix: "", orcid: null },
+  ],
+  authors_left_out: 4,
+  last_author: null,
+  published: "2024-03-15",
+  year: 2024,
+  venue: "Journal of Imaginary Results",
+  type: "article",
+  abstract: "What is known about tides, in short.",
+  url: "https://doi.org/10.5555/mock.overview",
+  open_access_url: "https://example.org/mock/overview.pdf",
+  cited_by: 42,
+  retracted: false,
+  volume: "12",
+  issue: "3",
+  pages: "101-118",
+  publisher: "Imaginary Press",
+};
+const scholarlyWorks: Schemas["ScholarSearchResponse"] = {
+  provider: "mock",
+  results: [
+    scholarlyWork,
+    {
+      ...scholarlyWork,
+      id: "mock-3",
+      doi: "10.5555/mock.closer-look",
+      title: "A closer look at tides",
+      url: "https://doi.org/10.5555/mock.closer-look",
+      open_access_url: null,
+      abstract: "",
+      retracted: true,
+    },
+  ],
+};
+const bibtex: Schemas["ScholarCitationsResponse"] = {
+  text: "@article{quillfeather2024tides,\n  title = {Tides: an overview}\n}\n",
+  media_type: "application/x-bibtex",
+};
+// pack:scholar:end
+// pack:nlp:start
+const textRun: Schemas["TextRun"] = {
+  provider: "mock",
+  model: "mock-model",
+  calls: 1,
+  input_tokens: 40,
+  output_tokens: 12,
+};
+const noneRemoved: Schemas["RedactionCounts"] = { iban: 0, email: 0, ip: 0, card: 0, phone: 0 };
+// pack:nlp:end
 // pack:files:start
 const stored = (id: string, name: string, patch: Partial<Schemas["FileOut"]> = {}): Schemas["FileOut"] => ({
   id,
@@ -380,6 +482,74 @@ const nothingUnread: Schemas["UnreadCount"] = { unread: 0, more_unread: false };
 const choice = { kind: "tests.happened", label: "Something happened", enabled: true };
 
 // pack:notifications:end
+// pack:app-search:start
+const appHit = (id: string, title: string, path: string): Schemas["AppSearchHit"] => ({
+  id,
+  title,
+  snippet: "",
+  path,
+  updated_at: "2026-10-01T00:00:00Z",
+});
+const appFound: Schemas["AppSearchResponse"] = {
+  groups: [
+    {
+      kind: "projects",
+      label: "Projects",
+      hits: [
+        appHit("p1", "Roadmap", "/dashboard"),
+        { ...appHit("p2", "Road trip", "/dashboard"), snippet: "Summer plans" },
+      ],
+      more: true,
+      failed: false,
+    },
+    {
+      kind: "notes",
+      label: "Notes",
+      hits: [appHit("n1", "Road notes", "/notes")],
+      more: false,
+      failed: false,
+    },
+  ],
+};
+
+// pack:app-search:end
+// pack:import-export:start
+const rowFormats: Schemas["RowFormatList"] = {
+  formats: [
+    {
+      kind: "projects",
+      label: "Projects",
+      columns: [
+        { name: "name", type: "string", required: true, exported_only: false },
+        { name: "id", type: "string", required: false, exported_only: true },
+      ],
+      can: { export: true, import: true },
+    },
+  ],
+  max_import_rows: 1_000,
+  max_export_rows: 10_000,
+};
+const checkedFine: Schemas["ImportCheck"] = {
+  rows: 2,
+  delimiter: ",",
+  columns_ignored: ["colour"],
+  error_count: 0,
+  errors: [],
+};
+const checkedBadly: Schemas["ImportCheck"] = {
+  ...checkedFine,
+  error_count: 30,
+  errors: [
+    { row: 2, column: "name", message: "A value is required." },
+    { row: 3, column: null, message: "This row has more cells than the header has names." },
+  ],
+};
+const exportedRows = (nextCursor: string | null) => ({
+  content: new Blob(["name\r\n"], { type: "text/csv" }),
+  name: "projects-2026-12-25.csv",
+  nextCursor,
+});
+// pack:import-export:end
 const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
@@ -461,6 +631,70 @@ const failedDelivery: Schemas["WebhookDelivery"] = {
 };
 
 // pack:outgoing-webhooks:end
+// pack:rerank:start
+const ranked: Schemas["RerankResponse"] = {
+  provider: "mock",
+  model: "shared-words",
+  results: [
+    { index: 1, score: 1 },
+    { index: 0, score: 0 },
+  ],
+};
+
+// pack:rerank:end
+// pack:first-steps:start
+const firstStep = (key: string, title: string, done: boolean): Schemas["FirstStepState"] => ({
+  key,
+  title,
+  description: "Where to take it, in one line.",
+  path: "/dashboard",
+  done,
+});
+const stepsToTake: Schemas["FirstStepsChecklist"] = {
+  steps: [
+    firstStep("projects.create", "Create a project", true),
+    firstStep("things.share", "Share a thing", false),
+  ],
+  complete: false,
+  dismissed: false,
+};
+
+// pack:first-steps:end
+// pack:api-keys:start
+const apiKey = (over: Partial<Schemas["ApiKey"]> = {}): Schemas["ApiKey"] => ({
+  id: "k1",
+  name: "Nightly export",
+  hint: "a7Qk",
+  permissions: ["project:read"],
+  organization_scoped: false,
+  created_at: "2026-06-01T10:00:00Z",
+  expires_at: "2126-06-01T10:00:00Z",
+  last_used_at: "2026-06-02T10:00:00Z",
+  ...over,
+});
+const apiKeyList = (over: Partial<Schemas["ApiKeyList"]> = {}): Schemas["ApiKeyList"] => ({
+  items: [
+    apiKey(),
+    apiKey({ id: "k0", name: "Old", expires_at: "2026-01-01T10:00:00Z", last_used_at: null }),
+  ],
+  can: { create: true, revoke: true },
+  enabled: true,
+  permissions: ["project:read"],
+  ...over,
+});
+
+// pack:api-keys:end
+// pack:ocr:start
+const scanStatus = (pagesLeft: number): Schemas["OcrStatus"] => ({
+  enabled: true,
+  mode: "mock",
+  pages_used_today: 100 - pagesLeft,
+  pages_per_day: 100,
+  pages_left_today: pagesLeft,
+  max_pages_per_file: 50,
+});
+
+// pack:ocr:end
 // pack:audit:start
 const auditEntries: Schemas["AuditLogEntry"][] = (["succeeded", "denied", "failed", "allowed"] as const).map(
   (outcome, n) => ({
@@ -515,6 +749,42 @@ beforeEach(() => {
   api.scrapePage.mockReset().mockResolvedValue(webPage);
   api.listSitePages.mockReset().mockResolvedValue(sitePages);
   // pack:scrape:end
+  // pack:scholar:start
+  api.scholarSearch.mockReset().mockResolvedValue(scholarlyWorks);
+  api.scholarLookup.mockReset().mockResolvedValue({ work: scholarlyWork, provider: "mock" });
+  api.scholarCitations.mockReset().mockResolvedValue(bibtex);
+  // pack:scholar:end
+  // pack:nlp:start
+  api.textLanguages.mockReset().mockResolvedValue({
+    languages: [
+      { tag: "en", name: "English" },
+      { tag: "es", name: "Spanish" },
+    ],
+  });
+  api.summarizeText.mockReset().mockResolvedValue({
+    summary: "A summary.",
+    unchanged: false,
+    parts: 1,
+    run: textRun,
+    removed: { ...noneRemoved, email: 1 },
+  });
+  api.classifyText.mockReset().mockResolvedValue({ labels: ["Invoice"], run: textRun, removed: null });
+  api.extractFromText
+    .mockReset()
+    .mockResolvedValue({ values: { total: 12, due: null }, run: textRun, removed: null });
+  api.translateText.mockReset().mockResolvedValue({
+    translation: "Un texto.",
+    target: "es",
+    source: null,
+    unchanged: false,
+    parts: 1,
+    run: textRun,
+    removed: null,
+  });
+  api.redactFromText
+    .mockReset()
+    .mockResolvedValue({ text: "Write to [email].", counts: { ...noneRemoved, email: 1 } });
+  // pack:nlp:end
   // pack:files:start
   api.listFiles
     .mockReset()
@@ -556,6 +826,14 @@ beforeEach(() => {
   api.notificationPreferences.mockReset().mockResolvedValue({ items: [choice] });
   api.setNotificationPreference.mockReset().mockResolvedValue({ ...choice, enabled: false });
   // pack:notifications:end
+  api.appSearch.mockReset().mockResolvedValue(appFound); // pack:app-search
+  api.featureFlags.mockReset().mockResolvedValue({ flags: { "feature_flags.example": true } }); // pack:feature-flags
+  // pack:import-export:start
+  api.rowFormats.mockReset().mockResolvedValue(rowFormats);
+  api.exportRows.mockReset().mockResolvedValue(exportedRows(null));
+  api.checkImport.mockReset().mockResolvedValue(checkedFine);
+  api.importRows.mockReset().mockReturnValue(never());
+  // pack:import-export:end
   // pack:audit:start
   api.listAuditLog.mockReset().mockResolvedValue({ items: auditEntries, next_cursor: "c2" });
   api.exportAuditLog.mockReset().mockResolvedValue(auditExport);
@@ -587,7 +865,22 @@ beforeEach(() => {
     previous_secret_valid_until: null,
   });
   // pack:outgoing-webhooks:end
+  api.rerank.mockReset().mockResolvedValue(ranked); // pack:rerank
+  // pack:first-steps:start
+  api.firstSteps.mockReset().mockResolvedValue(stepsToTake);
+  api.setFirstStepsDismissed
+    .mockReset()
+    .mockImplementation(async (_orgId: string | null, dismissed: boolean) => ({ dismissed }));
+  // pack:first-steps:end
+  // pack:api-keys:start
+  api.listApiKeys.mockReset().mockResolvedValue(apiKeyList());
+  api.createApiKey
+    .mockReset()
+    .mockResolvedValue({ ...apiKey({ id: "k2", name: "CI" }), key: `app_apikey_${"x".repeat(49)}` });
+  api.revokeApiKey.mockReset().mockResolvedValue(undefined);
+  // pack:api-keys:end
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
+  api.getOcr.mockReset().mockResolvedValue(scanStatus(40)); // pack:ocr
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 afterEach(() => {
@@ -1269,6 +1562,321 @@ describe("read a web page", () => {
 });
 
 // pack:scrape:end
+// pack:scholar:start
+describe("scholarly works", () => {
+  const asked = async (words: string, button = "Search") => {
+    const { container } = render(<ScholarPanel />);
+    await user().type(screen.getByRole("searchbox", { name: "Words, or a DOI" }), words);
+    await user().click(screen.getByRole("button", { name: button }));
+    return container;
+  };
+  const copied = async () => {
+    const actor = user();
+    const container = await asked("tides");
+    await actor.click(await screen.findByRole("button", { name: "Copy citation Tides: an overview" }));
+    return container;
+  };
+
+  scanned([
+    ["before a search", async () => render(<ScholarPanel />).container],
+    [
+      "searching",
+      async () => {
+        api.scholarSearch.mockReturnValue(never());
+        const container = await asked("tides");
+        await screen.findByRole("button", { name: "Searching…" });
+        return container;
+      },
+    ],
+    [
+      "works, one of them retracted and one free to read, with an abstract open",
+      async () => {
+        const container = await asked("tides");
+        await screen.findByRole("link", { name: "Free copy of Tides: an overview, opens in a new tab" });
+        await screen.findByText("Retracted or withdrawn");
+        await user().click(screen.getByText("Abstract"));
+        return container;
+      },
+    ],
+    [
+      "no work",
+      async () => {
+        api.scholarSearch.mockResolvedValue({ provider: "mock", results: [] });
+        const container = await asked("nothing");
+        await screen.findByText("No works found");
+        return container;
+      },
+    ],
+    [
+      "nothing entered, and a year that is none",
+      async () => {
+        const { container } = render(<ScholarPanel />);
+        await user().type(screen.getByRole("textbox", { name: "From year" }), "19");
+        await user().click(screen.getByRole("button", { name: "Search" }));
+        await screen.findByText("Enter something to search for.");
+        await screen.findByText("Enter a year from 1000 to 2100.");
+        return container;
+      },
+    ],
+    [
+      "looking a DOI up",
+      async () => {
+        api.scholarLookup.mockReturnValue(never());
+        const container = await asked("10.5555/mock.overview", "Look up DOI");
+        await screen.findByRole("button", { name: "Looking up…" });
+        return container;
+      },
+    ],
+    [
+      "the work with a DOI",
+      async () => {
+        const container = await asked("10.5555/mock.overview", "Look up DOI");
+        await screen.findByRole("heading", { level: 2, name: /^The work with the DOI/ });
+        return container;
+      },
+    ],
+    [
+      "no work with the DOI",
+      async () => {
+        api.scholarLookup.mockRejectedValue(
+          new ApiError(404, "NOT_FOUND", "The scholarly index has no work with this DOI.", "req_404"),
+        );
+        const container = await asked("10.5555/missing", "Look up DOI");
+        await screen.findByText("The scholarly index has no work with this DOI.");
+        return container;
+      },
+    ],
+    [
+      "a citation copied",
+      async () => {
+        const container = await copied();
+        await screen.findByText("Copied.");
+        return container;
+      },
+    ],
+    [
+      "a citation shown, because it could not be copied",
+      async () => {
+        const actor = user();
+        const container = await asked("tides");
+        vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+        await actor.click(await screen.findByRole("button", { name: "Copy citation Tides: an overview" }));
+        await screen.findByText(/Copying did not work/);
+        return container;
+      },
+    ],
+    [
+      "a citation that could not be written",
+      async () => {
+        api.scholarCitations.mockRejectedValue(unavailable);
+        const container = await copied();
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "citations being downloaded",
+      async () => {
+        api.scholarCitations.mockReturnValue(never());
+        const container = await asked("tides");
+        await user().click(await screen.findByRole("button", { name: "Download all (.bib)" }));
+        await screen.findByRole("button", { name: "Downloading…" });
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.scholarSearch.mockRejectedValue(unavailable);
+        const container = await asked("tides");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "search not set up",
+      async () => {
+        api.scholarSearch.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", null));
+        const container = await asked("tides");
+        await screen.findByText(/Scholarly search is not set up/);
+        return container;
+      },
+    ],
+    [
+      "the card failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<ScholarPanel />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:scholar:end
+// pack:nlp:start
+describe("text tools", () => {
+  /** The panel once its languages are read, with a tab open and a text in the box. */
+  const shows = async (tab = "Summarize", text = "Some text.") => {
+    const { container } = render(<TextToolsPanel />);
+    await screen.findByRole("option", { name: "Spanish" });
+    if (tab !== "Summarize") await user().click(screen.getByRole("tab", { name: tab }));
+    if (text) await user().type(screen.getByLabelText("Text"), text);
+    return container;
+  };
+  const run = (name: string) => user().click(screen.getByRole("button", { name }));
+
+  scanned([
+    ["idle", async () => shows("Summarize", "")],
+    [
+      "nothing entered",
+      async () => {
+        const container = await shows("Summarize", "");
+        await run("Summarize");
+        await screen.findByText("Enter a text.");
+        return container;
+      },
+    ],
+    [
+      "summarizing",
+      async () => {
+        api.summarizeText.mockReturnValue(never());
+        const container = await shows();
+        await run("Summarize");
+        await screen.findByRole("button", { name: "Summarizing…" });
+        return container;
+      },
+    ],
+    [
+      "a summary by the mock model, with what was taken out first",
+      async () => {
+        const container = await shows();
+        await run("Summarize");
+        await screen.findByRole("heading", { name: "Summary", level: 2 });
+        await screen.findByText(/Taken out of the text first: 1 email address\./);
+        return container;
+      },
+    ],
+    [
+      "too few labels",
+      async () => {
+        const container = await shows("Classify");
+        await run("Classify");
+        await screen.findByText("Write 2 to 50 labels, one on each line.");
+        return container;
+      },
+    ],
+    [
+      "the labels that fit",
+      async () => {
+        const container = await shows("Classify");
+        await user().type(screen.getByRole("textbox", { name: "Labels" }), "Invoice{Enter}Other");
+        await run("Classify");
+        await screen.findByRole("heading", { name: "Labels", level: 2 });
+        return container;
+      },
+    ],
+    [
+      "fields to extract, one a choice, and a name that is not one",
+      async () => {
+        const container = await shows("Extract fields");
+        await user().click(screen.getByRole("button", { name: "Add a field" }));
+        await user().selectOptions(
+          screen.getAllByRole("combobox", { name: "Type" })[1] as HTMLElement,
+          "One of these values",
+        );
+        await run("Extract");
+        await screen.findByText(/^Field 1 needs a name/);
+        return container;
+      },
+    ],
+    [
+      "the values of fields",
+      async () => {
+        const container = await shows("Extract fields");
+        await user().type(screen.getByRole("textbox", { name: "Name" }), "total");
+        await run("Extract");
+        await screen.findByRole("table", { name: "The value of each field" });
+        return container;
+      },
+    ],
+    [
+      "no language chosen",
+      async () => {
+        const container = await shows("Translate");
+        await run("Translate");
+        await screen.findByText("Choose the language to translate into.");
+        return container;
+      },
+    ],
+    [
+      "a translation",
+      async () => {
+        const container = await shows("Translate");
+        await user().selectOptions(screen.getByLabelText("Translate into"), "Spanish");
+        await run("Translate");
+        await screen.findByRole("heading", { name: "Translation", level: 2 });
+        return container;
+      },
+    ],
+    [
+      "a redacted text",
+      async () => {
+        const container = await shows("Redact");
+        await run("Redact");
+        await screen.findByRole("heading", { name: "Redacted text", level: 2 });
+        return container;
+      },
+    ],
+    [
+      "no model is set up",
+      async () => {
+        api.summarizeText.mockRejectedValue(
+          new ApiError(503, "NOT_CONFIGURED", "No language model is configured.", "req_1"),
+        );
+        const container = await shows();
+        await run("Summarize");
+        await screen.findByText("No language model is configured.");
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.summarizeText.mockRejectedValue(unavailable);
+        const container = await shows();
+        await run("Summarize");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the languages could not be read",
+      async () => {
+        api.textLanguages.mockRejectedValue(unavailable);
+        const { container } = render(<TextToolsPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the card failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<TextToolsPanel />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:nlp:end
 // pack:files:start
 describe("files panel", () => {
   const shows = async () => {
@@ -1369,6 +1977,26 @@ describe("files panel", () => {
         return container;
       },
     ],
+    // pack:ocr:start
+    [
+      "no pages left for scans",
+      async () => {
+        api.getOcr.mockResolvedValue(scanStatus(0));
+        const container = await shows();
+        await screen.findByText(/No pages are left today/);
+        return container;
+      },
+    ],
+    [
+      "the scan status failed to load",
+      async () => {
+        api.getOcr.mockRejectedValue(unavailable);
+        const container = await shows();
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    // pack:ocr:end
   ]);
 });
 
@@ -1727,6 +2355,201 @@ describe("notifications panel", () => {
   ]);
 });
 // pack:notifications:end
+// pack:app-search:start
+describe("search over the app's rows", () => {
+  /** What the API refuses a query with: its own words, next to the field. */
+  const refused = new ApiError(
+    422,
+    "VALIDATION_FAILED",
+    "The request body or parameters are invalid.",
+    null,
+    {
+      fieldErrors: [
+        {
+          location: "body",
+          field: "query",
+          message: "A search has 2 to 200 characters.",
+          type: "app_search_query",
+        },
+      ],
+    },
+  );
+  const tooMany = new ApiError(429, "RATE_LIMITED", "Too many requests. Try again later.", null, {
+    retryAfterSeconds: 20,
+  });
+  const noneFound: Schemas["AppSearchResponse"] = {
+    groups: [{ kind: "projects", label: "Projects", hits: [], more: false, failed: false }],
+  };
+  const oneFailed: Schemas["AppSearchResponse"] = {
+    groups: [appFound.groups[0]!, { kind: "notes", label: "Notes", hits: [], more: false, failed: true }],
+  };
+
+  describe("the box of the header", () => {
+    /** The header's button and the dialog it opens, with `text` typed in its field. */
+    const box = async (text = "") => {
+      const { container } = render(
+        <>
+          <AppSearchTrigger />
+          <AppSearchDialog />
+        </>,
+      );
+      await user().click(screen.getByRole("button", { name: "Search" }));
+      if (text) await user().type(screen.getByRole("combobox", { name: "Search" }), text);
+      return container;
+    };
+
+    scanned([
+      [
+        "closed: the button alone",
+        async () => {
+          const { container } = render(<AppSearchTrigger />);
+          return container;
+        },
+      ],
+      ["open, before anything is typed", () => box()],
+      [
+        "searching",
+        async () => {
+          api.appSearch.mockReturnValue(never());
+          const container = await box("ro");
+          await screen.findByText("Searching…");
+          return container;
+        },
+      ],
+      [
+        "hits of two kinds, one of them chosen with the arrow keys",
+        async () => {
+          const container = await box("ro");
+          await screen.findByText(/^3 results\. More matches in Projects/);
+          await user().keyboard("{ArrowDown}{ArrowDown}");
+          expect(screen.getByRole("option", { name: /^Road trip/ })).toHaveAttribute("aria-selected", "true");
+          return container;
+        },
+      ],
+      [
+        "nothing found",
+        async () => {
+          api.appSearch.mockResolvedValue(noneFound);
+          const container = await box("zz");
+          await screen.findByText("Nothing found.");
+          return container;
+        },
+      ],
+      [
+        "a kind that could not be searched",
+        async () => {
+          api.appSearch.mockResolvedValue(oneFailed);
+          const container = await box("ro");
+          await screen.findByText(/Notes could not be searched\.$/);
+          await screen.findByRole("button", { name: "Try again" });
+          return container;
+        },
+      ],
+      [
+        "the service is down",
+        async () => {
+          api.appSearch.mockRejectedValue(unavailable);
+          const container = await box("ro");
+          await screen.findByText("Temporarily unavailable");
+          return container;
+        },
+      ],
+      [
+        "too many searches",
+        async () => {
+          api.appSearch.mockRejectedValue(tooMany);
+          const container = await box("ro");
+          await screen.findByText("Too many requests. Try again in about 20 seconds.");
+          return container;
+        },
+      ],
+      [
+        "a query the API refuses",
+        async () => {
+          api.appSearch.mockRejectedValue(refused);
+          const container = await box("ro");
+          await screen.findByText("A search has 2 to 200 characters.");
+          return container;
+        },
+      ],
+      [
+        "a session that has ended",
+        async () => {
+          api.appSearch.mockRejectedValue(signedOut);
+          const container = await box("ro");
+          await screen.findByRole("link", { name: "Sign in" });
+          return container;
+        },
+      ],
+    ]);
+  });
+
+  describe("the page", () => {
+    const page = async (text = "") => {
+      const { container } = render(<AppSearchPanel />);
+      if (text) await user().type(screen.getByRole("searchbox", { name: "Search for" }), text);
+      return container;
+    };
+
+    scanned([
+      ["before anything is typed", () => page()],
+      [
+        "Clerk has not named the workspace yet",
+        async () => {
+          world.clerk = { loaded: false, status: "loading" };
+          const container = await page();
+          await screen.findByText("Loading search…");
+          return container;
+        },
+      ],
+      [
+        "hits of two kinds",
+        async () => {
+          const container = await page("ro");
+          await screen.findByRole("heading", { level: 2, name: "Notes" });
+          return container;
+        },
+      ],
+      [
+        "nothing found",
+        async () => {
+          api.appSearch.mockResolvedValue(noneFound);
+          const container = await page("zz");
+          await screen.findByText("Nothing found.");
+          return container;
+        },
+      ],
+      [
+        "a kind that could not be searched",
+        async () => {
+          api.appSearch.mockResolvedValue(oneFailed);
+          const container = await page("ro");
+          await screen.findByRole("button", { name: "Try again" });
+          return container;
+        },
+      ],
+      [
+        "the server failed",
+        async () => {
+          api.appSearch.mockRejectedValue(serverError);
+          const container = await page("ro");
+          await screen.findByText("Something went wrong");
+          return container;
+        },
+      ],
+      [
+        "a query the API refuses",
+        async () => {
+          api.appSearch.mockRejectedValue(refused);
+          const container = await page("ro");
+          await screen.findByText("A search has 2 to 200 characters.");
+          return container;
+        },
+      ],
+    ]);
+  });
+});
+// pack:app-search:end
 // pack:audit:start
 describe("audit log panel", () => {
   const listed = async () => {
@@ -1949,6 +2772,333 @@ describe("webhooks panel", () => {
 });
 
 // pack:outgoing-webhooks:end
+// pack:rerank:start
+describe("reranking", () => {
+  const asked = async (question: string, passages: string) => {
+    const { container } = render(<RerankPanel />);
+    if (question) await user().type(screen.getByRole("textbox", { name: "Question" }), question);
+    if (passages) {
+      await user().click(screen.getByRole("textbox", { name: "Passages, one per line" }));
+      await user().paste(passages);
+    }
+    await user().click(screen.getByRole("button", { name: "Rank the passages" }));
+    return container;
+  };
+  const passages = "Parcels leave within a day.\nA refund is paid within ten days.";
+
+  scanned([
+    ["before a ranking", async () => render(<RerankPanel />).container],
+    [
+      "ranking",
+      async () => {
+        api.rerank.mockReturnValue(never());
+        const container = await asked("refund", passages);
+        await screen.findByRole("button", { name: "Ranking…" });
+        return container;
+      },
+    ],
+    [
+      "an order, from the mock",
+      async () => {
+        const container = await asked("refund", passages);
+        await screen.findByText(/^This is the mock/);
+        return container;
+      },
+    ],
+    [
+      "no question",
+      async () => {
+        const container = await asked("", passages);
+        await screen.findByText("Enter a question.");
+        return container;
+      },
+    ],
+    [
+      "no passage",
+      async () => {
+        const container = await asked("refund", "");
+        await screen.findByText("Enter at least one passage.");
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.rerank.mockRejectedValue(unavailable);
+        const container = await asked("refund", passages);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "reranking not set up",
+      async () => {
+        api.rerank.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", null));
+        const container = await asked("refund", passages);
+        await screen.findByText(/Reranking is not set up/);
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:rerank:end
+// pack:feature-flags:start
+describe("feature flags", () => {
+  /** What is read is kept for a context, so each state is shown in an organization of its own. */
+  const shownIn = (organization: string) => {
+    world.organization = { id: organization, name: "Acme" };
+    return render(
+      <FeatureFlagsPanel>
+        <FlagGate flag="feature_flags.example">
+          <p>The line of the flag</p>
+        </FlagGate>
+      </FeatureFlagsPanel>,
+    ).container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.featureFlags.mockReturnValue(never());
+        const container = shownIn("org_flags_loading");
+        await screen.findByText("Loading your feature flags…");
+        return container;
+      },
+    ],
+    [
+      "a list, with the line of the flag",
+      async () => {
+        const container = shownIn("org_flags_listed");
+        await screen.findByText("The line of the flag");
+        return container;
+      },
+    ],
+    [
+      "no public flag",
+      async () => {
+        api.featureFlags.mockResolvedValue({ flags: {} });
+        const container = shownIn("org_flags_none");
+        await screen.findByText("This app has no public flag.");
+        return container;
+      },
+    ],
+    [
+      "a failure with Try again",
+      async () => {
+        api.featureFlags.mockRejectedValue(unavailable);
+        const container = shownIn("org_flags_failed");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "Clerk could not load",
+      async () => {
+        world.clerk = { loaded: false, status: "error" };
+        const container = shownIn("org_flags_clerk");
+        await screen.findByText("Sign-in unavailable");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:feature-flags:end
+// pack:first-steps:start
+describe("first steps", () => {
+  const card = async () => {
+    const { container } = render(<FirstStepsCard />);
+    await screen.findByRole("region", { name: "Get started" });
+    return container;
+  };
+  const hidden = async () => {
+    const container = await card();
+    await user().click(screen.getByRole("button", { name: "Hide the first steps" }));
+    return container;
+  };
+  const panel = async (answer: Partial<Schemas["FirstStepsChecklist"]>, shows: string) => {
+    api.firstSteps.mockResolvedValue({ ...stepsToTake, ...answer });
+    const { container } = render(<FirstStepsPanel />);
+    await screen.findByText(shows);
+    return container;
+  };
+
+  scanned([
+    ["the card", card],
+    [
+      "the card, put away",
+      async () => {
+        const container = await hidden();
+        await screen.findByText(/^The first steps are hidden/);
+        return container;
+      },
+    ],
+    [
+      "the card that could not be put away",
+      async () => {
+        api.setFirstStepsDismissed.mockRejectedValue(unavailable);
+        const container = await hidden();
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the page, loading",
+      async () => {
+        api.firstSteps.mockReturnValue(never());
+        const { container } = render(<FirstStepsPanel />);
+        await screen.findByText("Loading your first steps…");
+        return container;
+      },
+    ],
+    ["the page", () => panel({}, "1 of 2 done")],
+    [
+      "the page with every step done",
+      () =>
+        panel(
+          { steps: [firstStep("projects.create", "Create a project", true)], complete: true },
+          "Every step is done.",
+        ),
+    ],
+    ["the page with no step", () => panel({ steps: [] }, "No first steps here")],
+    ["the page of a list put away", () => panel({ dismissed: true }, "Show on the dashboard again")],
+    [
+      "the list shown on the dashboard again",
+      async () => {
+        const container = await panel({ dismissed: true }, "Show on the dashboard again");
+        await user().click(screen.getByRole("button", { name: "Show on the dashboard again" }));
+        await screen.findByText("The first steps show on your dashboard again.");
+        return container;
+      },
+    ],
+    [
+      "the list that could not be shown again",
+      async () => {
+        api.setFirstStepsDismissed.mockRejectedValue(unavailable);
+        const container = await panel({ dismissed: true }, "Show on the dashboard again");
+        await user().click(screen.getByRole("button", { name: "Show on the dashboard again" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the page whose read failed",
+      async () => {
+        api.firstSteps.mockRejectedValue(unavailable);
+        const { container } = render(<FirstStepsPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:first-steps:end
+// pack:api-keys:start
+describe("API keys", () => {
+  const listed = async (name = "Nightly export") => {
+    const { container } = render(<ApiKeysPanel />);
+    await screen.findByRole("heading", { name });
+    return container;
+  };
+  const said = async (text: RegExp, over: Partial<Schemas["ApiKeyList"]>) => {
+    api.listApiKeys.mockResolvedValue(apiKeyList(over));
+    const container = await listed();
+    await screen.findByText(text);
+    return container;
+  };
+  const sent = async () => {
+    const container = await listed();
+    const person = user();
+    await person.type(screen.getByRole("textbox", { name: "Name" }), "CI");
+    await person.click(screen.getByRole("checkbox", { name: "project:read" }));
+    await person.click(screen.getByRole("button", { name: "Make key" }));
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listApiKeys.mockReturnValue(never());
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("Loading API keys…");
+        return container;
+      },
+    ],
+    ["a list", () => listed()],
+    [
+      "no key yet",
+      async () => {
+        api.listApiKeys.mockResolvedValue(apiKeyList({ items: [] }));
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("No keys yet");
+        return container;
+      },
+    ],
+    ["keys turned off", () => said(/turned off on this server/, { enabled: false })],
+    ["no key to make here", () => said(/cannot make keys here/, { can: { create: false, revoke: true } })],
+    ["nothing a key could read", () => said(/nothing a key of yours could read/, { permissions: [] })],
+    [
+      "the list failed",
+      async () => {
+        api.listApiKeys.mockRejectedValue(serverError);
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("Reference: req_500");
+        return container;
+      },
+    ],
+    [
+      "a form with nothing in it sent",
+      async () => {
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Make key" }));
+        await screen.findByText("Choose what the key may read.");
+        return container;
+      },
+    ],
+    [
+      "a new key shown",
+      async () => {
+        const container = await sent();
+        await screen.findByLabelText("Your new key");
+        return container;
+      },
+    ],
+    [
+      "a key being made",
+      async () => {
+        api.createApiKey.mockReturnValue(never());
+        const container = await sent();
+        await screen.findByRole("button", { name: "Making…" });
+        return container;
+      },
+    ],
+    [
+      "a lost answer",
+      async () => {
+        api.createApiKey.mockRejectedValue(serverError);
+        const container = await sent();
+        await screen.findByText(/its text is lost/);
+        return container;
+      },
+    ],
+    [
+      "a revocation that failed",
+      async () => {
+        api.revokeApiKey.mockRejectedValue(unavailable);
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Revoke Nightly export" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:api-keys:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);
@@ -2379,6 +3529,191 @@ describe("billing", () => {
   });
 });
 // pack:stripe:end
+
+// pack:seo:start
+describe("structured data", () => {
+  // The one markup of the search-engine feature a page holds: the block the server writes, which React keeps.
+  it("has no accessibility finding in the page it is served in", async () => {
+    const page = document.body.appendChild(document.createElement("main"));
+    page.innerHTML = renderToString(
+      <>
+        <h1>A page</h1>
+        <StructuredData data={{ "@type": "WebSite", name: "Example App" }} />
+      </>,
+    );
+    expect(page.querySelector('script[type="application/ld+json"]')).not.toBeNull();
+    expect(await accessibilityFindings(page)).toEqual([]);
+    page.remove();
+  });
+});
+// pack:seo:end
+// pack:import-export:start
+describe("import and export", () => {
+  beforeEach(() => {
+    stubModalDialog();
+    // jsdom has neither, and a saved export asks for both.
+    Object.assign(URL, { createObjectURL: () => "blob:rows", revokeObjectURL: () => undefined });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  });
+
+  const page = async (shows: string | RegExp) => {
+    const { container } = render(<ImportExportPanel />);
+    await screen.findByText(shows);
+    return container;
+  };
+  const buttons = async () => {
+    const { container } = render(
+      <ImportExportButtons orgId={null} kind="projects" onImported={() => undefined} />,
+    );
+    await screen.findByRole("button", { name: "Import CSV: Projects" });
+    return container;
+  };
+  /** The buttons, after one press of Export. */
+  const exporting = async (shows: string | RegExp) => {
+    const container = await buttons();
+    await user().click(screen.getByRole("button", { name: "Export CSV: Projects" }));
+    await screen.findByText(shows);
+    return container;
+  };
+  /** The import dialog, with a file chosen if one is given, once it shows what is named. */
+  const dialog = async (bytes?: string | Uint8Array<ArrayBuffer>, shows?: string | RegExp) => {
+    const container = await buttons();
+    const actor = userEvent.setup({ applyAccept: false });
+    await actor.click(screen.getByRole("button", { name: "Import CSV: Projects" }));
+    if (bytes !== undefined) {
+      await actor.upload(screen.getByLabelText("CSV file"), new File([bytes], "projects.csv"));
+    }
+    if (shows !== undefined) await screen.findByText(shows);
+    return container;
+  };
+  const csv = "name\r\nApollo\r\n";
+  /** The dialog with a file that may be imported, after a press of Import, showing what is named. */
+  const pressed = async (shows: string) => {
+    const container = await dialog(csv, /Ready to import\./);
+    await user().click(screen.getByRole("button", { name: "Import 2 rows" }));
+    await screen.findByText(shows);
+    return container;
+  };
+
+  scanned([
+    [
+      "the page, loading",
+      async () => {
+        api.rowFormats.mockReturnValue(never());
+        return page("Loading import and export…");
+      },
+    ],
+    ["the page, with a kind to export and import", () => page("Columns of Projects")],
+    [
+      "the page, where the caller may only export",
+      async () => {
+        const only = { ...rowFormats.formats[0]!, can: { export: true, import: false } };
+        api.rowFormats.mockResolvedValue({ ...rowFormats, formats: [only] });
+        return page("Columns of Projects");
+      },
+    ],
+    [
+      "the page, with nothing to use",
+      async () => {
+        api.rowFormats.mockResolvedValue({ ...rowFormats, formats: [] });
+        return page("Nothing to import or export here");
+      },
+    ],
+    [
+      "the page, failed",
+      async () => {
+        api.rowFormats.mockRejectedValue(unavailable);
+        return page("Temporarily unavailable");
+      },
+    ],
+    [
+      "the buttons could not be loaded",
+      async () => {
+        api.rowFormats.mockRejectedValue(unavailable);
+        const { container } = render(
+          <ImportExportButtons orgId={null} kind="projects" onImported={() => undefined} />,
+        );
+        await screen.findByText("Export and import could not be loaded.");
+        return container;
+      },
+    ],
+    ["the buttons", buttons],
+    [
+      "exporting",
+      async () => {
+        api.exportRows.mockReturnValue(never());
+        return exporting("Exporting…");
+      },
+    ],
+    ["an export saved", () => exporting("Saved projects-2026-12-25.csv.")],
+    [
+      "an export with a next file",
+      async () => {
+        api.exportRows.mockResolvedValue(exportedRows("c2"));
+        return exporting(/more rows than one file holds/);
+      },
+    ],
+    [
+      "an export refused",
+      async () => {
+        api.exportRows.mockRejectedValue(unavailable);
+        return exporting("Temporarily unavailable");
+      },
+    ],
+    ["the dialog, before a file", () => dialog()],
+    [
+      "the dialog, checking a file",
+      async () => {
+        api.checkImport.mockReturnValue(never());
+        return dialog(csv, "Checking the file…");
+      },
+    ],
+    ["the dialog, ready to import", () => dialog(csv, /Ready to import\./)],
+    [
+      "the dialog, with problems in the file",
+      async () => {
+        api.checkImport.mockResolvedValue(checkedBadly);
+        return dialog(csv, "And 28 more problems.");
+      },
+    ],
+    [
+      "the dialog, with nothing to import",
+      async () => {
+        api.checkImport.mockResolvedValue({ ...checkedFine, rows: 0 });
+        return dialog(csv, /There is nothing to import\./);
+      },
+    ],
+    [
+      "the dialog, with a file in another encoding",
+      () => dialog(new Uint8Array([0x6e, 0xe9]), /not UTF-8 text/),
+    ],
+    [
+      "the dialog, when the check fails",
+      async () => {
+        api.checkImport.mockRejectedValue(unavailable);
+        return dialog(csv, "Temporarily unavailable");
+      },
+    ],
+    ["the dialog, importing", () => pressed("Importing…")],
+    [
+      "the dialog, when the import is refused",
+      async () => {
+        api.importRows.mockRejectedValue(
+          new ApiError(409, "CONFLICT", "Row 2: A project of that name exists.", "req_409"),
+        );
+        return pressed("Row 2: A project of that name exists.");
+      },
+    ],
+    [
+      "imported",
+      async () => {
+        api.importRows.mockResolvedValue({ kind: "projects", created: 2 });
+        return pressed("Imported 2 rows.");
+      },
+    ],
+  ]);
+});
+// pack:import-export:end
 
 /**
  * A feature nobody lists here is never scanned, so the list is checked against the folders: a feature is scanned

@@ -4,6 +4,7 @@ import { publicEnv } from "../env"; // pack:stripe
 import { eventStream, readAnswer, type AnswerEnd, type AssistantEvent } from "./assistant-stream"; // pack:assistant
 import { PROVIDER_TIMEOUT_MS, REQUEST_TIMEOUT_MS } from "./deadlines";
 import { ApiError } from "./errors";
+import { csvBody, rowFile } from "./row-files"; // pack:import-export
 import type { components, paths } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -432,6 +433,33 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.POST("/api/v1/scrape/pages", { body: { url }, ...viaProvider }),
       ),
     // pack:scrape:end
+    // pack:scholar:start
+    /** One search of the scholarly index. The query goes to the index, and never stands in an address. */
+    scholarSearch: (orgId: string | null, body: Schemas["ScholarSearchRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scholar/search", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/scholar/search", { body, ...viaProvider }),
+      ),
+    /** The work that has `doi`, written in any way people paste one. NOT_FOUND where the index has no such work. */
+    scholarLookup: (orgId: string | null, doi: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scholar/lookup", {
+              params: org(orgId),
+              body: { doi },
+              ...viaProvider,
+            })
+          : client.POST("/api/v1/scholar/lookup", { body: { doi }, ...viaProvider }),
+      ),
+    /** `works` cited in a style. The server writes the citations itself and asks no index: the usual deadline holds. */
+    scholarCitations: (orgId: string | null, body: Schemas["ScholarCitationsRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scholar/citations", { params: org(orgId), body })
+          : client.POST("/api/v1/scholar/citations", { body }),
+      ),
+    // pack:scholar:end
     // pack:files:start
     listFiles: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
       const query = { limit: 20, cursor: cursor || undefined };
@@ -762,6 +790,199 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
             }),
       ),
     // pack:outgoing-webhooks:end
+    // pack:rerank:start
+    /** One reranking call. The question and the passages go to the reranking provider. */
+    rerank: (orgId: string | null, body: Schemas["RerankRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/rerank", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/rerank", { body, ...viaProvider }),
+      ),
+    // pack:rerank:end
+    // pack:app-search:start
+    /**
+     * One search over the app's own rows: the caller's own, or one organization's. A POST, so that the words are
+     * in no address (FIND-03), and a read all the same: the search box aborts the one it replaces (`{ signal }`).
+     */
+    appSearch: (orgId: string | null, body: Schemas["AppSearchRequest"], readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/search", {
+              params: org(orgId),
+              body,
+              ...readInit(readOptions),
+            })
+          : client.POST("/api/v1/search", { body, ...readInit(readOptions) }),
+      ),
+    // pack:app-search:end
+    // pack:nlp:start
+    /** The languages a text can be translated to or summarized in, each with the tag to ask for it with. */
+    textLanguages: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/nlp/languages", readInit(readOptions))),
+    /** A summary of a text. A model writes it, part by part for a long text: the longer deadline. */
+    summarizeText: (orgId: string | null, body: Schemas["SummarizeRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/summarize", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/nlp/summarize", { body, ...viaProvider }),
+      ),
+    /** The labels a text fits, of those offered. A model chooses them: the longer deadline. */
+    classifyText: (orgId: string | null, body: Schemas["ClassifyRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/classify", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/nlp/classify", { body, ...viaProvider }),
+      ),
+    /** The value of each field in a text. A model reads them: the longer deadline. */
+    extractFromText: (orgId: string | null, body: Schemas["ExtractRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/extract", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/nlp/extract", { body, ...viaProvider }),
+      ),
+    /** A text in another language. A model writes it, part by part for a long text: the longer deadline. */
+    translateText: (orgId: string | null, body: Schemas["TranslateRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/translate", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/nlp/translate", { body, ...viaProvider }),
+      ),
+    /** A text with a mark where an IBAN, an address or a number stood. No model is asked. */
+    redactFromText: (orgId: string | null, body: Schemas["RedactRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/nlp/redact", { params: org(orgId), body })
+          : client.POST("/api/v1/nlp/redact", { body }),
+      ),
+    // pack:nlp:end
+    // pack:feature-flags:start
+    /** The caller's value of each public feature flag, for what a page shows: never for what is allowed. */
+    featureFlags: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/feature-flags", {
+              params: org(orgId),
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/feature-flags", readInit(readOptions)),
+      ),
+    // pack:feature-flags:end
+    // pack:first-steps:start
+    /** The caller's first steps in this context, each with whether it is done, and whether they put the list away. */
+    firstSteps: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/first-steps", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/first-steps", readInit(readOptions)),
+      ),
+    /** Puts the caller's list of first steps away in this context, or shows it again (STEP-04). */
+    setFirstStepsDismissed: (orgId: string | null, dismissed: boolean) =>
+      send(
+        orgId
+          ? client.PUT("/api/v1/orgs/{org_id}/first-steps/dismissal", {
+              params: org(orgId),
+              body: { dismissed },
+            })
+          : client.PUT("/api/v1/first-steps/dismissal", { body: { dismissed } }),
+      ),
+    // pack:first-steps:end
+    // pack:import-export:start
+    /** The kinds of rows the caller may export or import in this context, with their columns (CSV-01). */
+    rowFormats: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/row-formats", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/row-formats", readInit(readOptions)),
+      ),
+    /** One CSV file of a kind's rows: from the start, or after the file before it, by its cursor (CSV-03). */
+    exportRows: async (
+      orgId: string | null,
+      kind: string,
+      cursor: string | null,
+      readOptions?: ReadOptions,
+    ) => {
+      const query = { cursor: cursor ?? undefined };
+      const request = {
+        ...readInit(readOptions),
+        parseAs: "blob" as const,
+        headers: { Accept: "text/csv" },
+        fetch: transport(timeoutMs, getToken, csvBody),
+      };
+      const settled = await (orgId
+        ? client.GET("/api/v1/orgs/{org_id}/exports/{kind}", {
+            params: { path: { org_id: orgId, kind }, query },
+            ...request,
+          })
+        : client.GET("/api/v1/exports/{kind}", { params: { path: { kind }, query }, ...request }));
+      return rowFile(await send(Promise.resolve(settled)), settled.response.headers, kind);
+    },
+    /** What an import of `text` would do, writing nothing (CSV-05). */
+    checkImport: (orgId: string | null, kind: string, text: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/imports/{kind}/check", {
+              params: { path: { org_id: orgId, kind } },
+              body: { text },
+            })
+          : client.POST("/api/v1/imports/{kind}/check", { params: { path: { kind } }, body: { text } }),
+      ),
+    /**
+     * Imports `text`, every row or none, once for `idempotencyKey` (API-05). A thousand rows take a while: the longer
+     * deadline.
+     */
+    importRows: (orgId: string | null, kind: string, text: string, idempotencyKey: string) => {
+      const header = { "Idempotency-Key": idempotencyKey };
+      return send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/imports/{kind}", {
+              params: { path: { org_id: orgId, kind }, header },
+              body: { text },
+              ...viaProvider,
+            })
+          : client.POST("/api/v1/imports/{kind}", {
+              params: { path: { kind }, header },
+              body: { text },
+              ...viaProvider,
+            }),
+      );
+    },
+    // pack:import-export:end
+    // pack:api-keys:start
+    /** The caller's keys of the app's API in this context, what may be done with them and what a new one may hold. */
+    listApiKeys: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/api-keys", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/api-keys", readInit(readOptions)),
+      ),
+    /**
+     * Makes a key: this answer holds its text, and no other does. No `Idempotency-Key`: the stored answer would keep
+     * the key's text. A request whose answer is lost may have made a key, which the list then shows.
+     */
+    createApiKey: (orgId: string | null, body: Schemas["ApiKeyCreate"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/api-keys", { params: org(orgId), body })
+          : client.POST("/api/v1/api-keys", { body }),
+      ),
+    revokeApiKey: (orgId: string | null, id: string): Promise<void> =>
+      send(
+        orgId
+          ? client.DELETE("/api/v1/orgs/{org_id}/api-keys/{key_id}", {
+              params: { path: { org_id: orgId, key_id: id } },
+            })
+          : client.DELETE("/api/v1/api-keys/{key_id}", { params: { path: { key_id: id } } }),
+      ),
+    // pack:api-keys:end
+    // pack:ocr:start
+    /** Whether scans are read, and how many pages of today are left to the caller. */
+    getOcr: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/ocr", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/ocr", readInit(readOptions)),
+      ),
+    // pack:ocr:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

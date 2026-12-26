@@ -10,6 +10,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.files.domain import (
     Extraction,
@@ -111,6 +112,8 @@ class FileRepository(Protocol):
 
     def list(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> list[File]: ...
 
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]: ...  # pack:app-search
+
     def get(self, ctx: TenantContext, file_id: UUID) -> File | None: ...
 
     def stored(self, ctx: TenantContext, file_id: UUID) -> StoredFile | None: ...
@@ -199,3 +202,10 @@ class Extractor(Protocol):
     def extract(self, data: bytes, declared_type: str) -> Extraction:
         """The text of ``data``, or why there is none. Raises ``ExtractionError`` when the extraction could not run."""
         ...
+
+    # pack:ocr:start
+    def from_scan(self, pages: Sequence[str], *, of_pages: int, detected_type: str) -> Extraction:
+        """The pages a recognizer read from a scan of ``of_pages`` pages, as parts within the same bounds."""
+        ...
+
+    # pack:ocr:end

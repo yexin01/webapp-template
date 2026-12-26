@@ -46,9 +46,13 @@ const SERVER_ONLY_NAMES = [
   "LLM_EMBEDDING_API_KEY", // pack:llm
   "WEBSEARCH_API_KEY", // pack:websearch
   "SCRAPE_API_KEY", // pack:scrape
+  "SCHOLAR_API_KEY", // pack:scholar
+  "SCHOLAR_CONTACT_EMAIL", // pack:scholar
   "CONNECTORS_TOKENS", // pack:connectors
   "RESEND_API_KEY", // pack:resend
   "OUTGOING_WEBHOOKS_SIGNING_KEY", // pack:outgoing-webhooks
+  "RERANK_API_KEY", // pack:rerank
+  "OCR_API_KEY", // pack:ocr
   "SENTRY_AUTH_TOKEN", // pack:sentry
   "CRON_SECRET",
 ];

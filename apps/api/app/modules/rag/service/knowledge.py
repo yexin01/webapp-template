@@ -24,8 +24,10 @@ from app.kernel.errors import (
     NotConfiguredError,
     NotFoundError,
 )
+from app.kernel.first_steps import FirstStep  # pack:first-steps
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
+from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.kernel.text import one_line, shows_something, visible
 from app.modules.files.api import FileService, FileStatus
@@ -68,7 +70,9 @@ from app.modules.rag.domain import (
     asked,
     clean_query,
     content_hash,
+    embedded_text,  # pack:rerank
     fused,
+    joined,  # pack:mcp
     keep_citations,
     may_delete,
     may_delete_any,
@@ -77,6 +81,7 @@ from app.modules.rag.domain import (
 )
 from app.modules.rag.ports import KnowledgeRepository, NewDocument
 from app.modules.rag.service.ingestion import FEATURE
+from app.modules.rerank.api import RerankService  # pack:rerank
 from app.modules.scrape.api import ScrapeService  # pack:scrape
 
 _NO_EMBEDDINGS = (
@@ -89,6 +94,10 @@ _NOTHING_READ = (  # of a page that was cut before its text was reached: whether
     "None of this page's text could be read, so it cannot be added. It is too large, or reading it took too long."
 )
 _EMPTY_ANSWER = "The model gave no answer. Try again."
+# pack:mcp:start
+# The most passages of a document that its agent resource reads (AGT-09): more than a result holds.
+_PASSAGES_READ = 100
+# pack:mcp:end
 _NO_TIME = "The search took so long that no time was left to write an answer. Try again."
 _TOO_SLOW = "The answer took too long to write. A narrower question may fit."
 
@@ -113,6 +122,7 @@ class KnowledgeService:
         limits: KnowledgeLimits,
         clock: Clock,
         scrape: ScrapeService | None = None,  # pack:scrape
+        rerank: RerankService | None = None,  # pack:rerank
     ) -> None:
         self._tx = tx
         self._files = files
@@ -122,6 +132,7 @@ class KnowledgeService:
         self._limits = limits
         self._clock = clock
         self._scrape = scrape  # pack:scrape
+        self._rerank = rerank  # pack:rerank
 
     @property
     def available(self) -> bool:
@@ -146,6 +157,33 @@ class KnowledgeService:
             documents = t.repo.list(ctx, bounded_limit(limit), after)
         return [self._presented(ctx, document) for document in documents]
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The documents the list shows whose title holds every word of ``query``, the best first (FIND-02,
+        FIND-04)."""
+        authorize(ctx, KNOWLEDGE_READ)
+        with self._tx.as_tenant(ctx) as t:
+            return t.repo.search_titles(ctx, query, bounded_limit(limit))
+
+    def search_source(self) -> SearchSource:
+        """How the search finds documents by their title (FIND-01). No page opens one document by its address: a
+        hit opens the knowledge base, which lists them."""
+        return SearchSource("documents", "Knowledge base", KNOWLEDGE_READ, self.search_titles, "/knowledge")
+
+    # pack:app-search:end
+    # pack:first-steps:start
+    def first_step(self) -> FirstStep:
+        """A first document (STEP-01): done while ``list`` reads one in the caller's context (STEP-02)."""
+        return FirstStep(
+            key="rag.add_document",
+            title="Add to the knowledge base",
+            description="Add a first document, so that it can be searched.",
+            path="/knowledge",
+            permission=KNOWLEDGE_ADD,
+            done=lambda ctx: bool(self.list(ctx, 1, None)),
+        )
+
+    # pack:first-steps:end
     def get(self, ctx: TenantContext, document_id: UUID) -> Document:
         """``NotFoundError`` for a document of another user or organization."""
         authorize(ctx, KNOWLEDGE_READ)
@@ -153,6 +191,18 @@ class KnowledgeService:
             document = self._found(t, ctx, document_id)
         return self._presented(ctx, document)
 
+    # pack:mcp:start
+    def text(self, ctx: TenantContext, document_id: UUID) -> tuple[Document, str, bool]:
+        """A document as ``get`` returns it, the text of its first passages as it was cut, and whether more follow
+        (AGT-09). Only a ready document has a text: the search reads no other."""
+        document = self.get(ctx, document_id)
+        if document.status is not DocumentStatus.READY:
+            return document, "", False
+        with self._tx.as_tenant(ctx) as t:
+            passages = t.repo.first_passages(ctx, document_id, _PASSAGES_READ + 1)
+        return document, joined(passages[:_PASSAGES_READ]), len(passages) > _PASSAGES_READ
+
+    # pack:mcp:end
     def add_text(self, ctx: TenantContext, title: str, text: str) -> tuple[Document, bool]:
         """Add a typed text. Returns the document, and whether the knowledge base held it already (RAG-02)."""
         authorize(ctx, KNOWLEDGE_ADD)
@@ -279,6 +329,7 @@ class KnowledgeService:
     def search(self, ctx: TenantContext, query: str, limit: int = DEFAULT_PASSAGES) -> SearchResults:
         """The passages nearest ``query`` by meaning and by words, best first, from the tenant's ready documents of the
         model in use (RAG-05, RAG-06). It counts against the user's searches per minute."""
+        started = self._clock.now()  # pack:rerank
         authorize(ctx, KNOWLEDGE_READ)
         query = clean_query(query)
         self._require_embeddings()
@@ -289,6 +340,18 @@ class KnowledgeService:
             by_meaning = t.repo.by_meaning(ctx, vector, model, CANDIDATES)
             by_words = t.repo.by_words(ctx, query, vector, model, CANDIDATES)
             waiting = t.repo.waiting_for_reindex(ctx, model)
+        # pack:rerank:start
+        # The first candidates in a reranker's order (RRK-05). It is asked here, once the read has ended, so its call
+        # holds no connection; it gets each passage as the embedding model did, under its document's title; and it
+        # never fails a search: when it gives no order, the fused one below stands and `reranked` stays False.
+        if self._rerank is not None:
+            candidates = fused(by_meaning, by_words)
+            texts = [embedded_text(one.title, one.label, one.text) for one, _ in candidates]
+            order = self._rerank.order_for_search(ctx, query, texts, self._seconds_left(started))
+            if order is not None:
+                reordered = passages_of([candidates[index] for index in order], max(1, min(limit, MAX_PASSAGES)))
+                return SearchResults(tuple(reordered), waiting, reranked=True)
+        # pack:rerank:end
         passages = passages_of(fused(by_meaning, by_words), max(1, min(limit, MAX_PASSAGES)))
         return SearchResults(tuple(passages), waiting)
 

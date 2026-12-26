@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 
 from app.kernel.infrastructure.tenant_sql import KEYSET_ORDER, keyset_filter, owner_columns, tenant_filter
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found, title_match  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.files.domain import File, FileCode, FilePart, FileStatus, FileText, StoredFile
 
@@ -66,6 +67,24 @@ class PgFileRepository:
         )
         return [_file(row) for row in rows]
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The files the list shows whose name holds every word of ``query``: the list's tenant predicate, with
+        the kernel's match and order (FIND-02, FIND-04)."""
+        tenant_sql, params = tenant_filter(ctx)
+        match = title_match(query, "name", newest="created_at")
+        rows = self._rows(
+            f"""
+            SELECT id, name, created_at FROM app.files
+            WHERE {tenant_sql} AND {match.where}
+            ORDER BY {match.order_by}
+            LIMIT %s
+            """,  # noqa: S608 - fragments are constants; values are bound parameters
+            [*params, *match.where_params, *match.order_params, limit],
+        )
+        return tuple(Found(id=row["id"], title=row["name"], updated_at=row["created_at"]) for row in rows)
+
+    # pack:app-search:end
     def get(self, ctx: TenantContext, file_id: UUID) -> File | None:
         stored = self.stored(ctx, file_id)
         return stored.file if stored else None

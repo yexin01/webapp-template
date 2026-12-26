@@ -27,6 +27,7 @@ from app.bootstrap import Container, build_container, registered_permissions
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, IntegrationProbe, Verdict
 from app.kernel.events import DomainEvent, EventHandlers, StoredEvent
+from app.kernel.http.agent_resources import AgentPrompt, AgentResource  # pack:mcp
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import requires
 from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
@@ -50,9 +51,13 @@ from app.modules.files.module import build_files  # pack:files
 from app.modules.identity.domain import UserDeleted  # pack:stripe
 from app.modules.identity.module import build_identity
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
+from app.modules.nlp.domain import NLP_RUN  # pack:nlp
+from app.modules.ocr.domain import OCR_RUN  # pack:ocr
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
 from app.modules.rag.domain import KNOWLEDGE_ADD, KNOWLEDGE_DELETE, KNOWLEDGE_READ  # pack:rag
+from app.modules.rerank.domain import RERANK_RUN  # pack:rerank
+from app.modules.scholar.domain import SCHOLAR_RUN  # pack:scholar
 from app.modules.scrape.domain import SCRAPE_RUN  # pack:scrape
 from app.modules.websearch.domain import WEB_SEARCH_RUN  # pack:websearch
 from app.settings import Settings
@@ -99,6 +104,7 @@ HANDLERS["rag.document_ready"].append("outgoing_webhooks.fan_out")  # pack:rag
 HANDLERS.setdefault("identity.user_deleted", []).append("outgoing_webhooks.forget_user")
 HANDLERS["outgoing_webhooks.delivery_due"] = ["outgoing_webhooks.deliver"]
 # pack:outgoing-webhooks:end
+HANDLERS.setdefault("identity.user_deleted", []).append("api_keys.forget_user")  # pack:api-keys
 SLOW_TYPES = [
     # The types with a slow handler, whose events run apart from the others (ARCH-15): a module that subscribes one as
     # slow adds its type here. (The comment also keeps the list's shape when every pack's line is removed.)
@@ -189,6 +195,9 @@ def also_contribute(
     # pack:mcp:start
     # Maps the module's own agent tools to those it contributes.
     agent_tools: Callable[[list[AgentTool]], list[AgentTool]] | None = None,
+    # Its own agent resources and prompts, likewise.
+    agent_resources: Callable[[list[AgentResource]], list[AgentResource]] | None = None,
+    agent_prompts: Callable[[list[AgentPrompt]], list[AgentPrompt]] | None = None,
     # pack:mcp:end
     # pack:assistant:start
     # Maps the module's own tools for the assistant to those it contributes.
@@ -214,6 +223,10 @@ def also_contribute(
         # pack:mcp:start
         if agent_tools is not None:
             module.contribution.agent_tools = agent_tools(module.contribution.agent_tools)
+        if agent_resources is not None:
+            module.contribution.agent_resources = agent_resources(module.contribution.agent_resources)
+        if agent_prompts is not None:
+            module.contribution.agent_prompts = agent_prompts(module.contribution.agent_prompts)
         # pack:mcp:end
         # pack:assistant:start
         if model_tools is not None:
@@ -392,6 +405,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         }
         assert {
             "identity",
+            "feature_flags",  # pack:feature-flags
             "notifications",  # pack:notifications
             "audit",  # pack:audit
             "billing",  # pack:stripe
@@ -402,6 +416,12 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "rag",  # pack:rag
             "websearch",  # pack:websearch
             "scrape",  # pack:scrape
+            "rerank",  # pack:rerank
+            "ocr",  # pack:ocr
+            "scholar",  # pack:scholar
+            "nlp",  # pack:nlp
+            "first_steps",  # pack:first-steps
+            "import_export",  # pack:import-export
             "connectors",  # pack:connectors
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
@@ -654,17 +674,25 @@ def test_closing_a_built_container_runs_every_closer_once_in_order(monkeypatch: 
 # The module builders, in the order build_container calls them.
 BUILDERS = [
     "build_identity",
+    "build_feature_flags",  # pack:feature-flags
     "build_notifications",  # pack:notifications
     "build_audit",  # pack:audit
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend
+    "build_ocr",  # pack:ocr
     "build_files",  # pack:files
     "build_projects",
     "build_websearch",  # pack:websearch
     "build_scrape",  # pack:scrape
+    "build_rerank",  # pack:rerank
+    "build_scholar",  # pack:scholar
     "build_llm",  # pack:llm
     "build_rag",  # pack:rag
+    "build_nlp",  # pack:nlp
     "build_outgoing_webhooks",  # pack:outgoing-webhooks
+    "build_app_search",  # pack:app-search
+    "build_first_steps",  # pack:first-steps
+    "build_import_export",  # pack:import-export
 ]
 
 
@@ -1198,6 +1226,10 @@ def test_the_refusal_names_each_method_of_a_route_and_only_the_permission_no_mod
         PROJECT_READ,
         LLM_CHECK,  # pack:llm
         WEB_SEARCH_RUN,  # pack:websearch
+        RERANK_RUN,  # pack:rerank
+        SCHOLAR_RUN,  # pack:scholar
+        OCR_RUN,  # pack:ocr
+        NLP_RUN,  # pack:nlp
         Access.OWN_ACCOUNT,
         Access.ANY_MEMBER,
     ],
@@ -1262,6 +1294,57 @@ def test_an_agent_tool_that_declares_a_permission_no_module_registers_stops_star
     with pytest.raises(ValueError, match="no module registers") as caught:
         build_container(make_settings(mcp_enabled=enabled))
     assert str(caught.value).startswith(f"{REFUSAL}agent tool 'declaring_probe' declares {requirement.name}. ")
+    assert closed == ["build_projects", "database"]
+
+
+def with_a_resource(**changes: Any) -> Callable[[list[AgentResource]], list[AgentResource]]:
+    def resources(own: list[AgentResource]) -> list[AgentResource]:
+        [projects] = [resource for resource in own if resource.kind == "projects"]
+        probe = dataclasses.replace(projects, kind="declaring-probes", name="declaring_probe", **changes)
+        return [*own, probe]
+
+    return resources
+
+
+def with_a_prompt(**changes: Any) -> Callable[[list[AgentPrompt]], list[AgentPrompt]]:
+    def prompts(own: list[AgentPrompt]) -> list[AgentPrompt]:
+        [summarize] = [prompt for prompt in own if prompt.name == "summarize_project"]
+        return [*own, dataclasses.replace(summarize, name="declaring_probe", **changes)]
+
+    return prompts
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("requirement", [UNREGISTERED, REDEFINED], ids=["made-up", "registered-name"])
+def test_an_agent_resource_or_prompt_that_declares_an_unregistered_permission_stops_startup(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool, requirement: Permission
+) -> None:
+    """MCP on or off, as for the tools."""
+    closed = also_contribute(
+        monkeypatch,
+        "build_projects",
+        agent_resources=with_a_resource(requirement=requirement),
+        agent_prompts=with_a_prompt(requirement=requirement),
+    )
+    note_database_close(monkeypatch, closed)
+    with pytest.raises(ValueError, match="no module registers") as caught:
+        build_container(make_settings(mcp_enabled=enabled))
+    refused = [
+        f"agent resource 'declaring-probes' declares {requirement.name}",
+        f"agent prompt 'declaring_probe' declares {requirement.name}",
+    ]
+    assert str(caught.value).startswith(f"{REFUSAL}{'; '.join(refused)}. ")
+    assert closed == ["build_projects", "database"]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_an_agent_prompt_that_breaks_a_rule_stops_startup_and_closes_the_container(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    closed = also_contribute(monkeypatch, "build_projects", agent_prompts=with_a_prompt(attaches=("nothing",)))
+    note_database_close(monkeypatch, closed)
+    with pytest.raises(ValueError, match=r"invalid agent resources and prompts: .*attaches 'nothing'"):
+        build_container(make_settings(mcp_enabled=enabled))
     assert closed == ["build_projects", "database"]
 
 
@@ -1342,11 +1425,15 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         # pack:files:end
         WEB_SEARCH_RUN,  # pack:websearch
         SCRAPE_RUN,  # pack:scrape
+        SCHOLAR_RUN,  # pack:scholar
         # pack:rag:start
         KNOWLEDGE_READ,
         KNOWLEDGE_ADD,
         KNOWLEDGE_DELETE,
         # pack:rag:end
+        RERANK_RUN,  # pack:rerank
+        NLP_RUN,  # pack:nlp
+        OCR_RUN,  # pack:ocr
     } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}
     assert UNREGISTERED not in registered

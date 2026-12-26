@@ -17,6 +17,7 @@ import {
 import { loadEnvFiles, strayEnvFiles } from "./src/lib/env-files";
 import { ConfigError, isWebVariable, loadServerEnv } from "./src/lib/env.server";
 import { sentryBuildOptions, sourceMapUploadProblems } from "./src/sentry.build"; // pack:sentry
+import { siteNameFromLayout } from "./src/seo.build"; // pack:seo
 
 const webDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(webDir, "../..");
@@ -141,6 +142,12 @@ function nextConfig(phase: string): NextConfig {
       NEXT_PUBLIC_CLERK_TELEMETRY_DISABLED: "1",
       // The clerk-js version Clerk's provider loads (Clerk's documented variable for it): the installed anchor above.
       ...(clerkJsVersion ? { NEXT_PUBLIC_CLERK_JS_VERSION: clerkJsVersion } : {}),
+      // pack:seo:start
+      // For the pages a search engine reads (docs/features/seo.md): the origin of APP_BASE_URL, and the app's name,
+      // read from the root layout's title. `next start` serves a build that holds both already.
+      NEXT_PUBLIC_SITE_ORIGIN: env.siteOrigin,
+      ...(phase === PHASE_PRODUCTION_SERVER ? {} : { NEXT_PUBLIC_SITE_NAME: siteNameFromLayout(webDir) }),
+      // pack:seo:end
     },
     async rewrites() {
       // The browser calls the Python API same-origin; no CORS and no API secrets in the web app.

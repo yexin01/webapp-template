@@ -133,6 +133,10 @@ class ReadOnlyTransactionError(RuntimeError):
     """
 
 
+def _refused_write(work: str) -> ReadOnlyTransactionError:
+    return ReadOnlyTransactionError(f"{work} tried to write to the database, but its transactions are read-only.")
+
+
 @contextmanager
 def read_only_transactions(work: str) -> Iterator[None]:
     """Run the body with every transaction it opens read-only, on either pool: for work that must never write.
@@ -141,7 +145,8 @@ def read_only_transactions(work: str) -> Iterator[None]:
     pooler is not affected and no extra round trip is made. PostgreSQL then refuses every write (a table, a sequence,
     a row lock) and any attempt to make the transaction writable again. A write raises ``ReadOnlyTransactionError``,
     which names ``work``. Transactions opened before or after, such as those that count a request or update the
-    identity mirror, are not affected. A block cannot join a request transaction meanwhile (``Database.transaction``).
+    identity mirror, are not affected. A block cannot join a request transaction that was begun outside it
+    (``Database.transaction``).
 
     The block is a context variable, so it covers the thread that entered it and work handed to another thread with
     its context (starlette's ``run_in_threadpool``, ``asyncio.to_thread``, ``contextvars.copy_context().run``), but
@@ -156,6 +161,56 @@ def read_only_transactions(work: str) -> Iterator[None]:
         _READ_ONLY_WORK.reset(token)
 
 
+# pack:app-search:start
+# The statement timeout asked for in this context, in milliseconds; None outside ``statement_timeout``.
+_STATEMENT_TIMEOUT_MS: contextvars.ContextVar[int | None] = contextvars.ContextVar("statement_timeout_ms", default=None)
+
+
+@contextmanager
+def statement_timeout(milliseconds: int) -> Iterator[None]:
+    """Run the body with a shorter statement timeout in every transaction it opens, on either pool: for a read that
+    must not hold its caller up, such as one source of a search (FIND-05).
+
+    The setup statement sets it, transaction-local like the rest of it, so no extra round trip is made and nothing
+    outlives the transaction. It is never longer than ``DATABASE_STATEMENT_TIMEOUT_MS``, nor than the timeout of a
+    block around this one. The server cancels a statement that runs longer (SQLSTATE 57014), and the transaction
+    then ends as one whose database is unavailable does (``DependencyUnavailableError``, nothing committed): the
+    caller decides what that means. The client-side deadline of a round trip stays the configured one, so a server
+    that stops responding is given up on no sooner than elsewhere.
+
+    The block is a context variable, as ``read_only_transactions`` is: it covers the thread that entered it and work
+    handed to another thread with its context, not work on a thread given no context. Inside a request transaction
+    the timeout holds for the blocks opened inside it only, but a cancelled statement there rolls the whole request
+    back: bound a read that may fail in a transaction of its own.
+    """
+    if milliseconds < 1:
+        raise ValueError("A statement timeout is at least one millisecond.")
+    outer = _STATEMENT_TIMEOUT_MS.get()
+    token = _STATEMENT_TIMEOUT_MS.set(milliseconds if outer is None else min(milliseconds, outer))
+    try:
+        yield
+    finally:
+        _STATEMENT_TIMEOUT_MS.reset(token)
+
+
+# pack:app-search:end
+# pack:import-export:start
+# Whether this context must not commit the request transaction early: inside ``keeping_the_request_transaction``.
+_KEPT: contextvars.ContextVar[bool] = contextvars.ContextVar("request_transaction_kept", default=False)
+
+
+@contextmanager
+def keeping_the_request_transaction() -> Iterator[None]:
+    """Run the body with ``release()`` refused (``RuntimeError``): for work that the request transaction must commit all
+    of or none of, such as the rows of an import (CSV-05). A release would commit what was written so far."""
+    token = _KEPT.set(True)
+    try:
+        yield
+    finally:
+        _KEPT.reset(token)
+
+
+# pack:import-export:end
 # How long a thread of the pass after a response waits for a connection, in all: for one of the places the pass may
 # use (``Database.keeping_a_worker_connection_free``) and then in the pool. It is no request thread, so it can wait far
 # longer than the connect timeout: the outcome of a handler that has run is then recorded, and it does not run again.
@@ -414,6 +469,10 @@ class Database:
         if read_only:
             pairs.append(("transaction_read_only", "on"))
         pairs.append(("statement_timeout", str(self._statement_timeout_ms)))
+        # pack:app-search:start
+        if (asked := _STATEMENT_TIMEOUT_MS.get()) is not None:  # inside ``statement_timeout``: the shorter of the two
+            pairs[-1] = ("statement_timeout", str(min(asked, self._statement_timeout_ms)))
+        # pack:app-search:end
         if self._idle_in_transaction_timeout_ms > 0:
             # Only when configured: a transaction-local '0' would switch off a timeout that an operator set on the
             # role or the database, while leaving the setting out keeps whatever the server has in force.
@@ -478,6 +537,17 @@ class Database:
         query, params = self.setup_statement(role, context, read_only=read_only_work is not None)
         scope = self._scope.get()
         if scope is not None and role == API_ROLE and not scope.ended:
+            # pack:api-keys:start
+            if scope.read_only_work is not None:
+                # Begun inside ``read_only_transactions`` (a request an API key made): every block of the request is
+                # read-only, so a block joins it, and a write is refused as one outside the scope is.
+                try:
+                    with scope.block(query, params) as conn:
+                        yield conn
+                except psycopg.errors.ReadOnlySqlTransaction as exc:
+                    raise _refused_write(scope.read_only_work) from exc
+                return
+            # pack:api-keys:end
             if read_only_work is not None:
                 # Joined, it would leave the rest of the request's transaction read-only; run apart, it would hold a
                 # second request connection. No route runs read-only work in a request transaction: refuse it.
@@ -495,9 +565,7 @@ class Database:
         except psycopg.errors.ReadOnlySqlTransaction as exc:
             if read_only_work is None:  # a server that is itself read-only (a standby): as before, not ours to name
                 raise
-            raise ReadOnlyTransactionError(
-                f"{read_only_work} tried to write to the database, but its transactions are read-only."
-            ) from exc
+            raise _refused_write(read_only_work) from exc
 
     def _begin_outside_scope(
         self, stack: ExitStack, role: str, query: sql.Composed, params: list[str], give_up: float | None
@@ -657,6 +725,10 @@ class RequestScope:
         self.rolled_back = False
         self.released = False  # committed early, and the place handed back: the next block reopens
         self.ended = False  # the request has ended (``Database.end_request_scope``)
+        # pack:api-keys:start
+        # The work ``read_only_transactions`` named when the request began, or None.
+        self.read_only_work = _READ_ONLY_WORK.get()
+        # pack:api-keys:end
 
     @property
     def is_open(self) -> bool:
@@ -756,6 +828,10 @@ class RequestScope:
             raise RuntimeError("release() cannot be called inside a database block.")
         if self.rolled_back:
             raise RuntimeError("The request transaction was rolled back by an earlier error.")
+        # pack:import-export:start
+        if _KEPT.get():
+            raise RuntimeError("release() would commit part of what must be committed as one.")
+        # pack:import-export:end
         try:
             self.commit()
         finally:

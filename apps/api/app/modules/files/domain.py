@@ -38,6 +38,12 @@ MAX_PENDING_UPLOADS = 50
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+EPUB = "application/epub+zip"
+ODT = "application/vnd.oasis.opendocument.text"
+ODS = "application/vnd.oasis.opendocument.spreadsheet"
+ODP = "application/vnd.oasis.opendocument.presentation"
+RTF = "application/rtf"
+EMAIL = "message/rfc822"  # a .eml file, which has no magic bytes: the declared type says that it is one
 # The label of a part that stands for no place in its file: a text, Markdown or HTML file, read as one, and what stands
 # before a Word document's first heading. A long one is cut, and its later pieces are numbered ("Document (2)").
 NO_PLACE_LABEL = "Document"
@@ -50,6 +56,13 @@ DECLARED_TYPES = frozenset(
         DOCX,
         PPTX,
         XLSX,
+        EPUB,
+        ODT,
+        ODS,
+        ODP,
+        RTF,
+        "text/rtf",  # what some systems call a .rtf file
+        EMAIL,
         "text/plain",
         "text/markdown",
         "text/x-markdown",
@@ -59,6 +72,10 @@ DECLARED_TYPES = frozenset(
         "text/html",
         "application/json",
         "application/octet-stream",  # the browser does not know the type
+        "image/png",  # pack:ocr
+        "image/jpeg",  # pack:ocr
+        "image/webp",  # pack:ocr
+        "image/tiff",  # pack:ocr
     }
 )
 _MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,127}")
@@ -89,16 +106,25 @@ class FileCode(StrEnum):
     UNSAFE_XML = "unsafe_xml"  # a document type or entities
     OBJECT_MISSING = "object_missing"
     PROCESSING_FAILED = "processing_failed"
+    SCAN_LIMIT = "scan_limit"  # pack:ocr
 
 
-_UNSUPPORTED = frozenset({FileCode.NO_TEXT, FileCode.UNSUPPORTED_TYPE, FileCode.ENCRYPTED, FileCode.MACROS})
+_UNSUPPORTED = frozenset(
+    {
+        FileCode.NO_TEXT,
+        FileCode.UNSUPPORTED_TYPE,
+        FileCode.ENCRYPTED,
+        FileCode.MACROS,
+        FileCode.SCAN_LIMIT,  # pack:ocr
+    }
+)
 # Why a file cannot be read, in the words of the page (apps/web/src/features/files/describe.ts holds them, and a test
 # holds the two together), so that a notice and the page it links to say the same.
 REASONS: Mapping[FileCode, str] = MappingProxyType(
     {
         FileCode.NO_TEXT: "it holds no text (a scanned or empty document)",
         FileCode.UNSUPPORTED_TYPE: "this kind of file cannot be read",
-        FileCode.ENCRYPTED: "it is protected by a password",
+        FileCode.ENCRYPTED: "it is encrypted or protected",
         FileCode.MACROS: "it holds macros",
         FileCode.DAMAGED: "it is damaged",
         FileCode.TOO_LARGE: "it is too large",
@@ -106,6 +132,7 @@ REASONS: Mapping[FileCode, str] = MappingProxyType(
         FileCode.UNSAFE_XML: "its XML was refused as unsafe",
         FileCode.OBJECT_MISSING: "its bytes are no longer in the store",
         FileCode.PROCESSING_FAILED: "reading it failed",
+        FileCode.SCAN_LIMIT: "too few of today's pages for scans are left (upload it again tomorrow)",  # pack:ocr
     }
 )
 # A name is at most 255 characters and a notice's body 500: cut here, so that the reason is never what is cut.
@@ -197,6 +224,7 @@ class Extraction:
     code: FileCode | None
     detected_type: str | None
     parts: tuple[tuple[str, str], ...] = ()  # (label, text)
+    pages: int = 0  # of a PDF without text, so that a scan can be read page by page  # pack:ocr
 
     @property
     def characters(self) -> int:
@@ -244,7 +272,11 @@ def declared_media_type(value: str) -> str:
     if not _MEDIA_TYPE.fullmatch(essence) or (parameters and not _PARAMETERS.fullmatch(";" + parameters)):
         raise InvalidRequestError("The media type is not one a file can be declared as.")
     if essence not in DECLARED_TYPES:
-        raise InvalidRequestError("Text can be read from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files.")
+        raise InvalidRequestError(
+            "Text can be read from PDF, Word, PowerPoint, Excel, OpenDocument, EPUB, RTF, email, HTML, text, CSV and "
+            "JSON files."
+            " Scans as pictures (PNG, JPEG, WebP, TIFF) are accepted too."  # pack:ocr
+        )
     return essence
 
 
