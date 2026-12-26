@@ -1,4 +1,4 @@
-"""API keys: configuration (KEY-08, KEY-11)."""
+"""API keys: configuration (KEY-07, KEY-11)."""
 
 from __future__ import annotations
 

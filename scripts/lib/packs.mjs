@@ -530,6 +530,7 @@ export const PACKS = [
       "apps/api/tests/integration/test_api_keys_rls.py",
       "apps/api/tests/integration/test_api_keys_sweep.py",
       "apps/api/tests/unit/test_api_keys_domain.py",
+      "apps/api/tests/unit/test_api_keys_in_this_repository.py",
       "supabase/migrations/20261226000100_api_keys.sql",
       "apps/web/src/features/api-keys/",
       "apps/web/src/app/api-keys/",

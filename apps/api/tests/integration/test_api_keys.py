@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -25,6 +26,7 @@ from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_contract_conformance import _clerk_signed
 from tests.integration.test_platform import SVIX_SECRET
+from tests.lock_waits import wait_for_lock_wait
 
 pytestmark = pytest.mark.db
 
@@ -37,6 +39,7 @@ PROJECTS = "/api/v1/projects"
 ACME_PROJECTS = f"/api/v1/orgs/{ACME}/projects"
 READ, CREATE, DELETE = "project:read", "project:create", "project:delete"
 STALE = 301  # past MEMBERSHIP_MAX_STALENESS_SECONDS: the membership is read again
+GIVE_UP_SECONDS = 60.0  # ends a broken test; nothing measures it
 
 Make = Callable[..., Harness]
 Headers = dict[str, str]
@@ -390,6 +393,41 @@ def test_ten_keys_per_user_and_context(harness: Harness) -> None:
     [first, *_] = listed(harness, alice)["items"]
     assert status(harness, "DELETE", f"{PERSONAL}/{first['id']}", alice) == 204
     assert status(harness, "POST", PERSONAL, alice, json=body) == 201
+
+
+def test_two_keys_made_at_once_do_not_pass_the_limit(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KEY-07: with nine keys, two requests arrive together; the lock on the user's count lets one look at a time."""
+    alice, _ = world(harness)
+    for _ in range(9):
+        make(harness, alice, READ)
+    count = PgApiKeyRepository.count_for_new_key
+    counted: list[int] = []
+    both = threading.Event()  # a second request counted while the first had not committed
+    queued: list[bool] = []
+
+    def count_then_wait(self: PgApiKeyRepository, ctx: Any) -> int:
+        found = count(self, ctx)
+        counted.append(found)
+        if len(counted) > 1:
+            both.set()
+        else:  # the first goes on once the other request waits for this lock
+            wait_for_lock_wait(harness.database_url, timeout=GIVE_UP_SECONDS, or_until=both)
+            queued.append(not both.is_set())
+        return found
+
+    monkeypatch.setattr(PgApiKeyRepository, "count_for_new_key", count_then_wait)
+    body = {"name": "x", "scopes": [READ], "expires_in_days": 1}
+    answers: list[int] = []
+    senders = [
+        threading.Thread(target=lambda: answers.append(status(harness, "POST", PERSONAL, alice, json=body)))
+        for _ in range(2)
+    ]
+    for sender in senders:
+        sender.start()
+    for sender in senders:
+        sender.join(2 * GIVE_UP_SECONDS)
+    assert queued == [True]
+    assert (sorted(answers), counted) == ([201, 409], [9, 10])
 
 
 def test_requests_per_key_per_minute_are_bounded(make_harness: Make) -> None:

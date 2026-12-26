@@ -19,7 +19,7 @@ import pytest
 from fastapi import APIRouter
 
 from app.kernel.http.app import (
-    API_KEY_AUTH,  # pack:api-keys
+    API_KEY_AUTH,
     API_VERSION,
     BEARER_AUTH,
 )
@@ -69,9 +69,7 @@ def operation_id_problems(app: Any) -> list[str]:
 def _session_security(operation: dict[str, Any]) -> list[dict[str, list[str]]]:
     """The operation's security without what a key adds: the module that issues keys has a test of its own for that."""
     security: list[dict[str, list[str]]] = operation["security"]
-    # pack:api-keys:start
     return [alternative for alternative in security if list(alternative) != [API_KEY_AUTH]]
-    # pack:api-keys:end
 
 
 def test_an_operation_asks_for_the_bearer_token_exactly_when_its_route_authenticates(harness: Harness) -> None:
