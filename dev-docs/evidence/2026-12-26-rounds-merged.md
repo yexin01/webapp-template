@@ -4,10 +4,10 @@
 |---|---|
 | Scope | The integrations round ([its record](2026-12-26-integrations-round.md)) merged into `main`, which already held the second round of toolkit features ([its record](2026-12-26-toolkit-round-2.md)); what was written so that the two are one; a review of the seams; and the runs on the merged tree. The app now has 28 packs |
 | Why | The owner asked on 2026-12-26 that everything the two rounds had built be published on one branch, `main`, with nothing in it twice |
-| Method | The branch of the integrations round had taken in the second round before it ended, and that merge was the starting point. Three comparisons were then made of what each round had alone, and what either tree had lost was brought back, or is written down here as left out. The round went on while this was done, so its branch was merged twice more. Agents that had written none of it reviewed the seams. The runs are the commands of `pnpm verify` and of CI's jobs |
-| Environment | macOS 26.6.2 (Apple M5, 10 CPUs, 16 GB, shared with other work), Node 25.8.2 (CI runs 24), pnpm 10.34.10, uv 0.11.1, Python 3.12.13, Docker 29.8.0, PostgreSQL 17.12 with pgvector 0.8.7 from `pnpm db:up` at `127.0.0.1:54329` |
+| Method | The branch of the integrations round had taken in the second round before it ended, and that merge was the starting point. Three comparisons were then made of what each round had alone, and what either tree had lost was brought back, or is written down here as left out. The round went on while this was done, so its branch was merged three times more. Agents that had written none of it reviewed the seams. The runs are the commands of `pnpm verify` and of CI's jobs |
+| Environment | macOS 26.6.2 (Apple M5, 10 CPUs, 16 GB, shared with other work), Node 25.8.2 (CI runs 24), pnpm 10.34.10, uv 0.11.1, Python 3.12.13, Docker 29.8.0 with Compose 5.5.1 and Buildx 0.37.1, PostgreSQL 17.12 with pgvector 0.8.7 from `pnpm db:up` at `127.0.0.1:54329` |
 | Integration mode | `mocked` and `local`. **Nothing is `sandbox` or `live`: no provider's account was used.** A few requests with the placeholder keys of the template reached Clerk's API, which refused them ([below](#the-template-as-a-newcomer-finds-it)) |
-| Remote actions | None while the checks ran. Reads only: this repository's branches on GitHub, package and container registries, and their advisory services. `main` was then pushed on the owner's word of 2026-12-26 ("just publish everything we did, all the new features etc. into 1 endpoint branch which is main") |
+| Remote actions | None while the checks ran. Reads only: this repository's branches on GitHub, package and container registries, and their advisory services. `main` was then pushed on the owner's word of 2026-12-26 ("just publish everything we did, all the new features etc. into 1 endpoint branch which is main"), three times: at `389052d3`, at `b690d8b6`, and at the commit that brings this record up to date |
 
 ## Labels
 
@@ -30,7 +30,7 @@ Where both rounds had built the same thing, the version that was already on `mai
 | A pinned version of `glob` under Sentry's build plugin | Nothing: the plugin's own range now asks for the repaired version | The override `@sentry/bundler-plugins>glob` |
 | After the first merge, on the keys that are kept: the bound on how many are signed in at once, the notice of a new key, the reference of the API | The ones written here (KEY-07, KEY-11, KEY-12), with what the others had and these lacked: more tests, and the chosen organization's ID beside the examples | The others' code and pages |
 
-## The three merges
+## The four merges
 
 The integrations round's own commits are in the history of `main`, each as it was made, but for two lines that a tool had added to each message; the author of each is the owner.
 
@@ -39,6 +39,7 @@ The integrations round's own commits are in the history of `main`, each as it wa
 | `b6a8e1dc` | The round as it stood when the merging began: 371 commits |
 | `f7debd79` | 57 more. Among them: the rule for provider addresses, held by the connectors too; no scan of a deleted owner sent to a provider; gates for bursts of reads; a build on Vercel without the relay that Sentry's SDK adds; the merged app walked in its containers; browser tests of what search engines read; a keyboard focus that stays on the page after "Try again"; a word search over the catalogue |
 | `ff15b6db` | Nine more: the operators' console waits its turn as the other bursts do, and the local proof of DEC-001 runs again |
+| `5472de20` | 75 more. Among them: a uv without known vulnerabilities in CI, the image and the dev container, and an audit that reads its version; a connection place after a response that goes to whoever waited longest; a scan of the history that reads what the resolution of a merge added; commands in the documents that can be pasted into a Mac's terminal; no empty table in an app that left packs out; and tests of some thirty rules that could have been taken out unseen |
 
 ## What was written for the merged tree
 
@@ -59,6 +60,10 @@ The integrations round's own commits are in the history of `main`, each as it wa
 | `2cc7962d` | Four more places write a moment with that element, and the language models' usage writes its counts in English, as every other page does |
 | `430a5e2d`, `4ea7141b` | What Clerk is asked for a key takes nothing from sessions: not their reads, their place in a read, their turn to ask again, nor the wait after a failure (KEY-05). A key that needs no lookup to be refused is refused before it waits (KEY-02) |
 | `d8c17c49` | The lookup of a key makes that check itself too, as before `430a5e2d`: a copy of the pack, written by its guide, calls it alone |
+| `b690d8b6` | The containers build with an up-to-date Docker ([below](#what-ci-found)) |
+| `0b934885` | The report of a dry run of `init-template` is whole when it is read through a pipe, which had cut it after 64 KiB |
+| `face281b` | The tests of the link card have the time limit of the other heavy ones: one ran over its five seconds on a busy machine |
+| `2571659e` | The containers' guide says how a build reaches a proxy on the same machine. The setting it had named for that is one that an up-to-date Docker refuses. The separate session found this |
 
 ## The review of the seams
 
@@ -107,41 +112,53 @@ It also made an app without `api-keys`: nothing about keys is left in the code t
 
 ## The runs
 
-Every result is `local`, with every provider `mocked`. A run names the commit whose files it ran on.
+Every result but CI's is `local`, with every provider `mocked`. A run names the commit whose files it ran on. `face281b` holds the whole tree: after it only words were changed, in `2571659e` and in the commit that brings this record up to date.
 
 | Check | Result | Files of |
 |---|---|---|
-| `pnpm verify`: `api-tests` | PASS: 18,285 passed, 11 skipped (9 of the Stripe sandbox suite, 2 that only Linux can run), 12m10s | `d8c17c49` |
-| `pnpm verify`: `api-lint`, `api-format`, `api-imports`, `api-migrations`, `api-types`, `api-audit` | PASS | `d8c17c49` |
-| `pnpm verify`: `web-format`, `web-lint`, `web-types`, `web-tests` | PASS: 4,172 tests | the commit that adds this record |
-| `pnpm verify`: `contracts`, `contracts-compat` | PASS: against `0c59c79b`, the published `main`, no breaking change (10 notices) | the commit that adds this record |
-| `pnpm verify`: `packs`, `placeholders`, `links`, `scripts-tests`, and the API's tests of the feature guides | PASS: 854 tests of the scripts, 178 of the guides | the commit that adds this record |
-| `pnpm verify`: `build`, `audit-self-test`, `web-audit`, `licenses-self-test`, `licenses`, `secrets-self-test` | PASS | the commit that adds this record |
-| `pnpm verify`: `e2e` (account-free, Chromium, desktop and mobile) | PASS: 126 passed, 16 skipped (the sandbox tier) | `d8c17c49` |
-| `pnpm verify`: `init-template`, `factory-tests` | PASS: 608 factory tests | `d8c17c49` |
-| `pnpm verify`: `new-module` | PASS: the whole API and web suites with three generated modules in them, 29m07s | `d8c17c49` |
-| `pnpm verify`: `secrets` | SKIPPED: gitleaks is not installed. gitleaks 8.30.1 in a container without network read every commit after `0c59c79b`: no leak | the commit that adds this record |
-| `pnpm test:recipe` | PASS, 5m16s | `d8c17c49` |
-| `pnpm test:supabase` | PASS: 3,701 passed, 10 skipped, on `supabase/postgres:17.6.1.106` | `d8c17c49` |
+| `pnpm verify`: `api-tests` | PASS: 18,342 passed, 11 skipped (9 of the Stripe sandbox suite, 2 that only Linux can run), 23m54s beside other runs | `face281b` |
+| `pnpm verify`: `api-lint`, `api-format`, `api-imports`, `api-migrations`, `api-types`, `api-audit` | PASS | `face281b` |
+| `pnpm verify`: `web-format`, `web-lint`, `web-types`, `web-tests` | PASS: 4,174 tests | `face281b` |
+| `pnpm verify`: `contracts`, `contracts-compat` | PASS: no breaking change against `389052d3`, which had been compared with `0c59c79b`, the `main` before the merge, in the same way | `face281b` |
+| `pnpm verify`: `packs`, `placeholders`, `links`, `scripts-tests`, and the API's tests of the feature guides | PASS: 868 tests of the scripts, 201 of the guides | the commit that brings this record up to date |
+| `pnpm verify`: `build`, `audit-self-test`, `web-audit`, `licenses-self-test`, `licenses`, `secrets-self-test` | PASS | `face281b` |
+| `pnpm verify`: `e2e` (account-free, Chromium, desktop and mobile) | PASS: 126 passed, 16 skipped (the sandbox tier) | `face281b` |
+| `pnpm verify`: `init-template`, `factory-tests` | PASS: 608 factory tests | `face281b` |
+| `pnpm verify`: `new-module` | PASS: the whole API and web suites with three generated modules in them, 24m28s | `face281b` |
+| `pnpm verify`: `secrets` | SKIPPED: gitleaks is not installed. gitleaks 8.30.1 in a container without network read every commit after `0c59c79b`: no leak | the commit that brings this record up to date |
+| `pnpm test:recipe` | PASS | `face281b` |
+| `pnpm test:supabase` | PASS: 3,706 passed, 10 skipped, on `supabase/postgres:17.6.1.106` | `face281b` |
 | `pnpm db:restore-drill`, from a copy of its script with only the names of the database and of the dump changed, on a scratch database with all 37 migrations, the seed and an API key | PASS: 31 tables, with their rows, owners, privileges and policies as they were | `d8c17c49` |
-| `pnpm test:docker` | PASS: 79 checks; the stack was built, started, restarted and removed, 3m17s | `d8c17c49` |
-| `pnpm test:vercel-build` | PASS: 15 checks of the packaged output, on this machine; nothing was deployed | `d8c17c49` |
-| A quick check of trimmed copies: `no-ocr`, `no-backoffice`, `no-connectors`, `no-nlp`, `no-docker` | PASS, 5 of 5 | `430a5e2d` |
-| The same for `core`, `readme-example`, `no-api-keys`, `no-seo`, `no-feature-flags`, `no-first-steps`, `no-import-export`, `no-mcp`, `no-stripe`, `no-sentry` | PASS, 10 of 10 | `d8c17c49` |
+| `pnpm test:docker` | PASS: 80 checks; the stack was built, started, restarted and removed | `face281b` |
+| The same on Docker Engine 28.0.4 with Compose 2.38.2 and Buildx 0.39.1, the versions of GitHub's runners, in a container | PASS: 78 checks (there two services are one image) | `b690d8b6` |
+| `pnpm test:vercel-build` | PASS: 15 checks of the packaged output, on this machine; nothing was deployed | `face281b` |
+| CI on GitHub, on Linux: 36 jobs | FAIL: 35 jobs passed, and the containers' failed ([below](#what-ci-found)) | `389052d3` |
+| The same | Waiting for runners when this was written: Dependabot's pull requests of that evening were before it. `NOT RUN` until then | `b690d8b6` |
 | `pnpm test:compose --selection core --e2e --install` | PASS, 27 steps: 4,726 API, 1,718 web, 58 browser and 590 script tests | `85ff076e` |
 | `pnpm test:compose --selection no-api-keys --e2e --install` | PASS, 27 steps: 17,782 API, 3,965 web, 106 browser and 624 script tests | `85ff076e` |
 | `pnpm test:compose --selection readme-example --e2e --install` | PASS, 27 steps: 5,549 API, 2,145 web, 64 browser and 609 script tests | `85ff076e` |
 | `pnpm test:compose --selection no-notifications --e2e --install` | PASS, 27 steps: 17,995 API, 4,097 web, 108 browser and 625 script tests | `2cc7962d` |
 
-The quick check of a copy makes it as `pnpm test:compose` does and runs that command's static steps, web tests, script tests, footprint, links and contract. In place of the whole API suite it runs the tests of the architecture and of how the app is put together, and collects all the others. It leaves out the build, the browser tests and the generated module.
+Before the last merge, trimmed copies had a quick check on this machine: a copy is made as `pnpm test:compose` makes it, and that command's static steps, web tests, script tests, footprint, links and contract run on it. In place of the whole API suite it runs the tests of the architecture and of how the app is put together, and it leaves out the build, the browser tests and the generated module. 23 selections passed: `no-ocr`, `no-backoffice`, `no-connectors`, `no-nlp` and `no-docker` at `430a5e2d`; `core`, `readme-example`, `no-api-keys`, `no-seo`, `no-feature-flags`, `no-first-steps`, `no-import-export`, `no-mcp`, `no-audit`, `no-site`, `no-notifications`, `no-outgoing-webhooks`, `no-stripe`, `no-sentry`, `no-posthog`, `no-resend`, `no-llm` and `no-files` at `d8c17c49`. In `no-scrape` one web test ran over its time limit on the busy machine; alone it took a third of it, and `face281b` raises the limit. The other six did not have the quick check: by then CI had passed every gate on all 30.
 
-One run failed on the way, and is repaired: the whole API suite on `eeb4549f` had one failure of 18,204, the guide of `seo` that `acadd825` corrects.
+Two runs failed on the way, and are repaired: the whole API suite on `eeb4549f` had one failure of 18,204, the guide of `seo` that `acadd825` corrects; and CI's containers job, which the next section is about.
+
+## What CI found
+
+CI ran this tree on Linux for the first time at `389052d3`, the commit that added this record. 35 of its 36 jobs passed: the API, Supabase's image, the web app, the deployment's configuration, the scan for secrets, and all 30 selections of packs with every gate. One failed: the containers' job, which had never run on GitHub before. It had two causes, and `b690d8b6` repairs both:
+
+| Cause | Repair |
+|---|---|
+| Since version 0.38, Buildx refuses to read a build secret's file outside the project unless it is told that it may, and Compose does not tell it (2.38.2 and 5.5.1 were tried). `docker/compose.yaml` had `/dev/null` stand for "no extra certificates", so nobody with an up-to-date Docker could build the stack. The machine of these runs has Buildx 0.37.1, which does not ask | An empty file of the project, `docker/no-extra-ca`, stands for it. A unit test holds that, `pnpm test:docker` builds once without a bundle, and the guide says to keep a company's bundle in the project |
+| With Docker 28 the jobs and the API are one image under one ID. The check of the stack lists the images by ID, kept the last name of each, and then did not find the API's | It keeps the first. The fault was the check's: the images were right |
+
+Both were seen here, on the versions of GitHub's runners, before the repair and not after it.
 
 ## What was not run
 
 - The sandbox tier: `NOT RUN`. `pnpm verify:sandbox`, `E2E_SANDBOX=1 pnpm test:e2e` and the Stripe sandbox suite need the owner's provider accounts and word (DEC-006). So no page behind the sign-in was seen in a browser with a real session; the tests render those pages with a stub of the API.
-- `pnpm test:compose`, every gate, for the selections not named with it above: `NOT RUN` on this machine. Fifteen of CI's 30 selections had the quick check when this was written. Fourteen had neither: `no-posthog`, `no-resend`, `no-llm`, `no-scrape`, `no-files`, `no-rag`, `no-websearch`, `no-assistant`, `no-audit`, `no-site`, `no-outgoing-webhooks`, `no-rerank`, `no-scholar`, `no-app-search`. CI runs every gate on all 30 with each push to `main`.
-- Anything on Linux: `NOT RUN` before the push. CI runs the whole of it there.
+- `pnpm test:compose`, every gate, for the selections not named with it above: `NOT RUN` on this machine. CI ran every gate on all 30, as the table says.
+- CI on the commit that brings this record up to date: `NOT RUN` when this was written. It runs with the push.
 - The local proof of DEC-001 on this machine: `NOT RUN`. The integrations round ran it again on Linux ([its record](2026-12-26-integrations-round.md)).
 - Anything `live`: `NOT RUN`. Nothing was deployed.
 
