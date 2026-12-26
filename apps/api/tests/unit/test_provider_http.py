@@ -146,7 +146,15 @@ class TestAWaitAProviderAsksFor:
             monkeypatch.undo()
             getattr(time, "tzset", lambda: None)()
 
-    @pytest.mark.parametrize("given", ["Fri, 99 Dec 2026 12:00:00 GMT", "Fri, 25 Dec 99999999 12:00:00 GMT", ":::"])
+    @pytest.mark.parametrize(
+        "given",
+        [
+            "Fri, 99 Dec 2026 12:00:00 GMT",
+            "Fri, 25 Dec 99999999 12:00:00 GMT",
+            "Fri, 25 Dec 99999999999999999999 12:00:00 GMT",  # too large to be a number of the calendar at all
+            ":::",
+        ],
+    )
     def test_a_date_that_is_none_is_no_wait(self, given: str) -> None:
         assert retry_after({"retry-after": given}) is None
 
