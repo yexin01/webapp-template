@@ -89,11 +89,11 @@ HANDLERS = {
     "rag.passages_stored": ["rag.embed"],  # pack:rag
 }
 HANDLERS["files.file_failed"].append("rag.file_failed")  # pack:rag
+HANDLERS.setdefault("identity.user_deleted", []).append("flags.forget_user")  # pack:flags
 # pack:api-keys:start
 HANDLERS["api_keys.created"] = ["api_keys.tell_created"]
 HANDLERS.setdefault("identity.user_deleted", []).append("api_keys.forget_user")
 # pack:api-keys:end
-HANDLERS.setdefault("identity.user_deleted", []).append("flags.forget_user")  # pack:flags
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
 HANDLERS["files.file_deleted"].append("outgoing_webhooks.fan_out")  # pack:files
