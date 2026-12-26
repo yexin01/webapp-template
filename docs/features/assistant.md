@@ -7,6 +7,7 @@ A chat inside the app: a language model answers from what the signed-in user may
 ## What it does
 
 - A page, `/assistant`, in the Tools menu: the person's conversations (new, open, delete), the thread, a box to write in (Enter sends, Shift+Enter starts a new line), Stop while an answer is written, and each tool as a line that opens to its arguments and the addresses it returned. Under a line whose result came from documents their titles stand, without opening it: three, then how many more; the opened line lists them all (AST-10). On a narrow screen the conversation stands below the list, which scrolls on its own, and choosing one brings it into view.
+- Where a conversation starts, the page says in plain text that the answers come from an AI model and can be wrong: the transparency a deployer owes its users (`FROM_A_MODEL` in `apps/web/src/features/assistant/thread.tsx`). Keep it, or say it your own way, wherever else your app shows an answer.
 - The API, in personal and organization contexts: conversations, their messages, and the answer to a message as a stream of server-sent events.
 - `RunService` and `ConversationService` for your own code, without the page.
 - Tools: `current_time` (its own), `list_projects` (the projects module), and whatever a module offers as a `ModelTool`. The page names no tool: it shows the label, the addresses and the documents each event carries.

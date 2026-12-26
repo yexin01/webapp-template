@@ -750,6 +750,34 @@ describe("an answer the API removes while this page waits for it", () => {
   });
 });
 
+describe("where a conversation starts", () => {
+  const FROM_A_MODEL = "The answers come from an AI model and can be wrong: check what matters.";
+
+  it("says, before anything is asked, that the answers come from an AI model and can be wrong", async () => {
+    await renderPanel();
+    expect(await screen.findByText("No messages yet")).toBeInTheDocument();
+    expect(within(thread()).getByText(FROM_A_MODEL)).toBeInTheDocument();
+  });
+
+  it("says it above the first question, once the start of the conversation is shown", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Long one")]));
+    api.listMessages
+      .mockResolvedValueOnce(messages([said("u2", "user", "Newer")], "c-older"))
+      .mockResolvedValueOnce(messages([said("u1", "user", "Older")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    await screen.findByText("Newer");
+    expect(within(thread()).queryByText(FROM_A_MODEL)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Show earlier messages" }));
+
+    const line = await within(thread()).findByText(FROM_A_MODEL);
+    const [first] = within(thread()).getAllByRole("listitem");
+    expect(first).toHaveTextContent("Older");
+    expect(line.compareDocumentPosition(first!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe("earlier messages", () => {
   it("are loaded above the ones shown", async () => {
     api.listConversations.mockResolvedValue(conversations([conversation("c1", "Long one")]));
