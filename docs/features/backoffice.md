@@ -187,7 +187,7 @@ The tests are in `apps/api/tests/`.
 
 ## Limits and cost
 
-- A count costs at most four index reads of 10,000 rows each, and a page of dead events one index read of that page. On an outbox of a few thousand events both take milliseconds.
+- A count costs at most four index reads of 10,000 rows each, and a page of dead events one index read of that page. With 20,000 events in each state the counts took 18 ms and a page of 20 dead events under 0.1 ms in one run of `EXPLAIN ANALYZE` (`local`, PostgreSQL 17, warm cache).
 - The migration builds `outbox_status_age_idx` with a plain `CREATE INDEX`, which blocks writes to the outbox while it runs. On a large outbox, build it `CONCURRENTLY` first ([operations.md](../operations.md#migrations)).
 - The console counts and lists what is there: processed events are pruned after their retention (`prune-expired`).
 
