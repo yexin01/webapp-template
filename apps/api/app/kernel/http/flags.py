@@ -26,12 +26,10 @@ class FlagValues(BaseModel):
     )
 
 
-def build_flags_router(
-    flags: Flags, declared: FlagRegistry, auth: AuthDeps, request_transaction: Any
-) -> APIRouter:
+def build_flags_router(flags: Flags, declared: FlagRegistry, auth: AuthDeps, request_transaction: Any) -> APIRouter:
     # A read of one's own values, with nothing to count. Every page that asks about a flag asks once, so it is
     # admitted as any request that only reads the database: many at once wait without a thread instead of being
-    # refused. The values are read on a connection of the other pool (``app.modules.flags``).
+    # refused. The values are read on a connection of the worker pool.
     router = APIRouter(
         tags=["flags"],
         dependencies=[Depends(auth.authenticate), Depends(request_transaction, scope="function")],
