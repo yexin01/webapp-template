@@ -668,7 +668,7 @@ describe("the Clerk instance's public key (CLERK_JWT_KEY)", () => {
 
   // It generates an RSA key of 4096 bits, whose search for primes can take seconds on a slow runner.
   it(
-    "is a 2048-bit RSA key with the exponent 65537, the only kind the proxy's SDK verifies with",
+    "is a 2048-bit RSA key with the exponent 65537, as Clerk issues, and no other",
     { timeout: 30_000 },
     () => {
       expect(problems({ ...base, CLERK_JWT_KEY: pem })).toEqual([]);
@@ -678,12 +678,12 @@ describe("the Clerk instance's public key (CLERK_JWT_KEY)", () => {
         publicPem("rsa", { modulusLength: 1024 }),
         publicPem("rsa", { modulusLength: 4096 }),
         publicPem("rsa", { publicExponent: 3 }),
-        // The same key framed as PKCS#1, which the SDK cannot cut the modulus out of.
+        // The same key framed as PKCS#1, which is not the framing Clerk shows.
         pem
           .replace("BEGIN PUBLIC KEY", "BEGIN RSA PUBLIC KEY")
           .replace("END PUBLIC KEY", "END RSA PUBLIC KEY"),
         pem.replace(/\n(?=-----END)/, "\nAAAA\n"), // a 2048-bit key with something after it
-        pem.replace("\n", "\n "), // a space inside the body, which the SDK keeps in the modulus
+        pem.replace("\n", "\n "), // a space inside the body, which Clerk's PEM does not have
       ]) {
         expect(problems({ ...base, CLERK_JWT_KEY: other })).toEqual([JWT_KEY_PROBLEM]);
       }

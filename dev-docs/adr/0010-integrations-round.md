@@ -202,7 +202,29 @@ Residual: that each agent loads these files is its own behavior, read from its d
 
 ## G11 — The dependency refresh
 
-*(The `deps` lane fills this section.)*
+The dependencies were brought up to date within SEC-04: every release taken had been published for 15 days (the cutoff was 2026-12-11). Nothing else changed. The versions before and after are in [the evidence record](../evidence/2026-12-26-integrations-round.md#the-dependency-refresh). Each item is one commit and can be reversed alone; the lockfile is then made again with `pnpm install` or `pnpm api:lock`.
+
+1. **The web's test and lint tools:** Vitest 5.1.2, Prettier 3.10.2, axe 4.14.1 and the type packages.
+2. **Next.js 16.5.1.**
+3. **The Clerk packages**, the pinned `clerk-js` release that browsers load among them (6.50.2). `@clerk/backend` 3.38.0 reads a `CLERK_JWT_KEY` of any RSA size, which 3.28.0 did not. Both apps still accept only a 2048-bit key: the rule is unchanged, and the comments and documents that gave the old reader as its reason now say so.
+4. **The Sentry web SDK 11.26.0.** Built with reporting on against a local sink, the old and the new version send the same spans and addresses; one more attribute, a release name, is there because the copy of the old tree had no commit to name.
+5. **`posthog-js` 1.458.7.**
+6. **Three development-only packages moved past their advisories** (`cross-spawn`, `parse5`, `glob`), each inside the range its dependents declare.
+7. **The Python packages inside their declared ranges.** Two of the transitive ones are new majors: `cryptography` 51 and `python-dateutil` 4. ruff 0.17.7 reports a nested condition in a test helper, now one condition.
+8. **Four Python ranges moved:** FastAPI 0.167, httpx 0.29, Uvicorn 0.56 and squawk 2.75. The OpenAPI document did not change, and FastAPI's new limits on a request's body are unset by default. `scripts/tests/uv-lock.test.mjs` names the new httpx range.
+9. **pnpm 10.34.10**, which fixes a command injection on Windows (GHSA-ghv9-86vm-4v8m). The web image and the dev container pin the same release.
+10. **The Vercel CLI 65.17.0**, with the builders it pins.
+
+**Left, and why** (nothing here is a decision that these stay):
+
+- **Playwright 1.64.1:** 1.66.0 is old enough, but its browser build could not be downloaded where this ran, so the browser tests could not prove it.
+- **TypeScript 7 and ESLint 10:** the specification has them wait for the lint toolchain (§23).
+- **stripe 16.0.1:** 16.1.0 changes the Stripe API version the SDK pins, which the specification leaves to the owner (§23); 17 is a major.
+- **`sentry-sdk` 3 and `posthog` 8 (Python):** majors that change what is sent. The redaction and the data inventory would have to be proven again.
+- **`jsdom` 31 and `jest-dom` 8:** majors of test tools, not tried.
+- **`@types/node` 26:** the runtime is Node 24. **pnpm 11 and 12:** majors.
+- **The Vercel CLI 66 and later:** majors. They ship the CLI as one native program with no dependencies, which would remove most of the 70 advisories left in development-only packages; the DEC-001 proof uses `vercel dev` and would have to be run again. 65.17.0 removes none of them.
+- **GitHub Actions, the container images, uv 0.11.1 in CI and Python 3.12.13:** the Actions run only on GitHub; no newer pin of the others was proven here.
 
 ## G12 — Optimizations that a measurement justified
 

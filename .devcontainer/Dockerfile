@@ -14,4 +14,4 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=gitleaks /usr/bin/gitleaks /usr/local/bin/gitleaks
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-    && npm install --global pnpm@10.34.9
+    && npm install --global pnpm@10.34.10
