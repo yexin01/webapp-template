@@ -112,6 +112,17 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The check that a declared permission was granted (TEN-02) catches mistakes, not deliberate code: a `TenantContext` built by hand in the organization the request resolved, with an elevated role or another user's ID, still satisfies it. Evaluate permissions in the context `AuthDeps` returns.
 - HSTS is kept per host. The web app sends `Strict-Transport-Security: max-age=63072000` for its own host, with no `includeSubDomains`, so a sibling subdomain that is still plain HTTP keeps working and is not covered. The API sets no HSTS header ([deployment.md](deployment.md#preview-details), [ADR-0004 §24](../dev-docs/adr/0004-cycle-1-adopted-decisions.md)).
 
+<!-- pack:backoffice:start -->
+**The operators' console**
+
+- A deployed bundle holds the API's package and no `supabase/` folder, so the console cannot tell there which migrations are pending: it shows what the database applied and says so. `pnpm db:migrate --plan`, from a checkout of the release, tells.
+- `app.outbox` records neither when an attempt failed nor when a lease began, so the console shows when a dead event occurred and when its last attempt fell due, and no age for leased events.
+- Counting stops at 10,000 events of a state: beyond that the total reads "or more", and each type's count of that state is a lower bound.
+- A job's record is its last run alone, and a run that was stopped reads as running for up to 15 minutes, then as unfinished. So does a run from the command line that takes longer than that and still goes on.
+- Reading the console writes no audit entry, like the report of the Integrations page. Only `outbox retry` is audited, with no actor, since nobody is signed in on the command line.
+- The page and its routes were checked with tests and in no deployment (NOT RUN).
+
+<!-- pack:backoffice:end -->
 <!-- pack:notifications:start -->
 **Notifications**
 
