@@ -2,12 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Scope | *(the orchestrator fills this table after the final runs)* |
+| Scope | What was built for the owner's request of 2026-12-25, from `b54ebf5d` to `3bc8330f`: seven packs (which makes twenty), the catalogue, `pnpm pack:take`, a server that tells an agent about the toolkit, skills, entry files and a dev container, a dependency refresh and measured optimizations; two rounds of adversarial review; and the merge with the owner's own updates of the same day (`1004dc5f`). 364 commits, 69 of them merges, before this record's own |
 | Why | The owner asked on 2026-12-25 for every integration and function a web app should offer, and for a repository agents can take from ([ADR-0010](../adr/0010-integrations-round.md), DEC-018) |
-| Method | |
-| Environment | |
+| Method | Twelve lanes, each built by an agent on a branch and a worktree of its own and recorded below. Then fourteen reviews in two rounds, by agents that had written none of what they read ([The reviews](#the-reviews)). The integrator read every branch and merged it through the same gate: formatting, lint, import boundaries, the packs' footprint, links and the tests of what it touched. The final runs were made on the merged tree, with the Node version of CI |
+| Environment | One Linux container (kernel 6.18, x86-64, 4 CPUs, 15 GB), shared by up to eight agents at a time. Node 22.24.0 for the lanes and 24.24.0 for the final runs, pnpm 10.34.9 and then 10.34.10, uv 0.11.32 (CI pins 0.11.1), Python 3.12.13, Docker 29.10.2, PostgreSQL 17 with pgvector 0.8.7 from `pnpm db:up`. The browser tests ran on Chromium 159.0.8154.112 (build 1243), which the machine has: Playwright 1.65.2 pins build 1255, and the network refuses its download. No `.env` in the working tree |
 | Integration mode | `mocked` and `local`. **Nothing is `sandbox` or `live`: no provider was called** |
-| Remote actions | |
+| Remote actions | The development branch was pushed after the second round of review (at `d1330f81`, `2e079800` and `3bc8330f`), to try the README's commands against GitHub's own archive and to keep the work. While the last runs were going, the owner's second round of toolkit features reached `main` (`0c59c79b`), so this tree did not go there as it is: the merge of the two has a record of its own. Nothing was deployed or published, and no provider was contacted. Read only: the package registries and their advisory services, public documentation, public repositories, and this repository's own workflow logs and settings. One disclosed accident: a command of the dev containers CLI, run to read a feature's manifest from GitHub's container registry, offered that registry the machine's GitHub token on its own; the registry refused it, and nothing was printed or stored |
 
 ## Labels
 
@@ -457,12 +457,107 @@ The same loop run again, while the load rose from 0.3 to 10, was slower througho
 
 ## The reviews
 
-*(The orchestrator fills this section: what each adversarial review read, found and repaired.)*
+Two rounds, each by agents that had written none of what they read. A fault was shown before it was repaired: by a failing test, by a command or a request to the running application, or, for a test that could not fail, by a mutation it let through. Each reviewer worked on a branch of its own, and the integrator read each branch before merging it.
+
+Severity: `critical` (data of another tenant, a secret, code of someone else's choosing), `high` (a permission passed, data lost or put at risk by a promise that does not hold, a required check that fails), `medium` (a wrong result, a promise that does not hold, a step that stops a newcomer), `low` (the rest).
+
+### Round 1: feature by feature
+
+No finding was critical.
+
+| Area | High | Medium | Low | The most serious, and what holds now |
+|---|---|---|---|---|
+| API keys (`lane/r1-keys`) | 0 | 5 | 7 | No way was found for a key to cross a tenant, pass its scopes or reach a route of a session. Nobody but the user could revoke their personal keys, while the guide told an operator to: `python -m app.cli api-keys revoke --user <Clerk user ID>` does it. The example for a terminal hung in zsh, the shell of macOS. An operator's key could run the check of the language model, a tool of the operators' own: no key can. A request with a key made 14 round trips to the database where a session's makes 6: 11 |
+| The audit log and the operators' console (`lane/r1-audit-backoffice`) | 0 | 4 | 3 | A value such as `a;"=1+1` left the CSV export as it was, and a spreadsheet that splits at `;` ran the formula: guarded behind any space or quote. An export of October in Berlin, 31 days and an hour, was refused: 31 calendar days are accepted across a change of the clocks. A job's run recorded while a clock was far ahead hid every run after it: replaced by the next |
+| Feature flags and the public site (`lane/r1-flags-site`) | 1 | 1 | 9 | `pnpm test:init-template`, a step of CI, failed on the merged tree over a placeholder that the site's own test wrote out: it reads the word from the list. A page copied from a legal page kept its placeholders and passed the check: every page is read. Reported, and then repaired by the integrator: a staging copy asked search engines to list it (none does, built with `APP_ENV=preview`), and an app could go live with the template's own headline (the check names it) |
+| Connectors and the assistant (`lane/r1-connectors`) | 1 | 1 | 3 | The guide said that a tool of another system is called as the person who asks. It is called with the server's one token, so each user of the app can read what a listed tool returns with it: the guide, the threat and the setting say so now, and whether the design should change is a question for the owner. A tool whose schema is no valid JSON Schema was offered, and a provider that checks schemas could have refused every message: it is not offered. A server that hangs held each message for 10 s: 3 s, and all servers are asked at once |
+| Containers, dependencies and CI (`lane/r1-docker-deps`) | 0 | 3 | 8 | A host whose clock was ahead and was then corrected ran no job for as long as it had been wrong, and stayed healthy: the schedule follows the clock. `docker compose restart` ended with an error: it restarts the stack, and `pnpm test:docker` holds it. A second copy on one host takes over the first one's containers and database: the guide says how to name it |
+| What an agent takes (`lane/r1-agents`) | 0 | 3 | 6 | `pnpm pack:take docker` copied nothing and said nothing: it says what to do instead. The toolkit's prompt for a new app told the agent to ask for the keys in the conversation: it names the settings to fill in |
+| Performance and the seams of the merge (`lane/r1-seams`) | 0 | 1 | 4 | The merges lost and doubled nothing. The documents said that the worker's role reaches no tenant's data, and by now it reaches the files' text, the knowledge base, the webhook endpoints and more: corrected, with the question of a login of its own (DB-11) back to the owner |
+
+### Round 2: question by question, on the merged tree
+
+The second round asked questions that cross the features, of other agents, after every repair of the first. No finding was critical.
+
+| Question | High | Medium | Low | The most serious, and what holds now |
+|---|---|---|---|---|
+| Can anyone do or see what they should not? (`lane/r2-access`) | 0 | 0 | 1 | 114 operations asked for by 29 kinds of caller, 282 identifiers of one context tried in another, 30 tables read as the runtime roles: nothing passed. Where `CLERK_ALLOW_IMPERSONATION=true`, a session that someone else started can leave a webhook endpoint behind, though it can make no key: written down, and a question for the owner ([ADR-0009](../adr/0009-toolkit-features.md#open-for-the-owner), item 6) |
+| Is every sentence true, and needed? (`lane/r2-docs`) | 0 | 3 | 7 | Documents and code disagreed on one promise: an event of the outbox held the name that a user had typed for a key. It holds identifiers only now. `API_KEYS_ENABLED=false` was said to refuse every key at once: it does so from the next start or deployment |
+| What happens when many come at once? (`lane/r2-load`) | 1 | 1 | 3 | Forty connections with made-up API keys, which cost no account, made 19 of 40 writes of a signed-in user answer `503`: keys are looked up two at a time in each process, and the rest wait without a thread. Twenty pages that asked for their flags at once got three `503`s: admitted as any other read. Reported: a filtered page of the audit log reads that organization's whole log until it has enough (about 200 ms in 700,000 entries) |
+| Can an agent that knows nothing get what its user asked for? (`lane/r2-newcomer`) | 0 | 5 | 7 | From the documents alone: a customer portal of seven packs, three packs taken into somebody else's FastAPI project, and parts of two into a Next.js one. Every app with API keys failed `pnpm verify` and CI at the web lint from its first commit, over types that only the template's own tests use: they leave with those tests, and a test takes the template's part away and looks for what is left without a use. A guide did not name a function the copied code calls, so the first request with a key ended in a `500`: named, and held by a test |
+| Would the tests notice if the code were wrong? (`lane/r2-tests`) | 0 | 0 | 1 | About 570 changes of one thing each to the round's code. About 185 passed every test of their file; about 50 still do, most of them without effect. The code was right in all but one: a user ID pasted into the audit log's filter with a space before it lost its last character. No test had held, among others, that a tool which is gone is not called for another declared alike, that a new key leaves a page which is hidden, that `pack:take` follows no link out of the folder, or that a rule's share of 0% is not saved as none |
+| Does every combination give an app that is whole, and nothing more? (`lane/r2-combos`) | 0 | 3 | 4 | Nine selections of its own through the gates of `test:compose` (the browser tests on one), packs added back to an app that had left them out, and the footprint check fed with faults, all of which it caught. Three repairs newer than the last selection runs broke a gate: the check of the placeholders in every selection without the public site, three script tests in every new app, and the lint above. An app also read of a download link, a checkout or a key that it did not have, in three documents |
+| Is every new page good for the person in front of it? (`lane/r2-screen`) | 0 | 4 | 10 | The built app in Chromium, signed in to a stand-in for Clerk, by keyboard, with axe, at 320 px and with text at twice its size. The console's tables broke words in the middle, and the example of a new key could not be scrolled by keyboard. The framework's update wrote a notice into the tracked `apps/web/AGENTS.md` at each start of the development server: turned off. Reported, and then repaired by the integrator: "Try again" dropped the keyboard's focus on eight pages, older ones among them, and an export was named by UTC's days |
+
+### The last commits, read once more
+
+The commits after `d1330f81`, which repaired what the final runs had found, were read at `dbbe53be` by an agent that had written none of them. Every finding was repaired in `0b880cfd`, or by this record.
+
+| Severity | Finding | What holds now |
+|---|---|---|
+| critical until this record was filled | The specification and `AGENTS.md` cited results that this record did not hold yet | They are below |
+| medium | The test that holds every drop of a test's database to `WITH (FORCE)` read lines, so a drop in lower case, one without `IF EXISTS` or a `(FORCE)` in a comment passed it. Two scripts, of the performance harness and of the DEC-001 proof, still ended each connection first | The test reads the statements of the sources, and those of the two scripts as well |
+| medium | The specification said that every document gives the catalogue's address. The setup guide gave none, and the test read three files | The guide gives it. The test reads every address in the documents people start from, and every command in the others that clones or downloads |
+| low, five | A repository's name with a dot was cut by that test; a sentence promised more of `FORCE` than PostgreSQL does; the state of the DEC-001 proof was put too simply; Supabase's image was looked for in the second registry from one side only, and with a tag alone; the two causes below did not say where they were read | Corrected. Two changes of the download's code that no test had noticed are now noticed |
 
 ## The final runs
 
-*(The orchestrator fills this section.)*
+On `d1330f81`, the merged tree after both rounds of review, or on a commit after it, as each row says. The commits after it changed documents, the address in the catalogue, tests and the scripts that run them, and one thing of the product: the accessible name of a form in the web app (`0b880cfd`). `local`, with providers `mocked`. Node 24.24.0, as in CI.
+
+| Run | On | Result |
+|---|---|---|
+| `pnpm verify` | `d1330f81` | **PASS: 28 of 28 steps, none skipped**, on a clean tree, in 28m40s. API tests 11,964 passed, 9 skipped (they need a Stripe sandbox); web 3,375 passed in 119 files; scripts 828; factory 590, and 18 skipped (its fence is macOS's sandbox); browser tests 104 passed, 16 skipped (signed in). The module generator ran the whole API suite again over a generated module. No known vulnerability in what ships. gitleaks 8.30.1 over the whole history, 1,588 commits: no leak |
+| `pnpm verify` again, the browser tests by themselves, so that they took turns with a selection's | `3bc8330f`, the last commit before this record | **PASS: 28 of 28 steps**, on a clean tree, in 46m08s beside another run. API tests 11,972 passed, 9 skipped; web 3,375; scripts 836; factory 590; browser tests 104 passed, 16 skipped. gitleaks over 1,595 commits: no leak |
+| `pnpm test:vercel-build` | `2e079800` | PASS: 15 checks. Local packaging only; nothing was deployed |
+| `pnpm test:supabase`, Supabase's image `17.6.1.106` by digest | `5bd66f0d` | PASS: 2,853 passed, 11 skipped (they need a superuser), in 19m14s |
+| `pnpm test:recipe` | `5bd66f0d` | PASS: every block of the worked example applies to a new module, and its checks pass |
+| `pnpm test:docker`, with the two variables the guide names for a proxy with a certificate of its own | `5bd66f0d` | PASS, in 5m32s: both images built, and the stack run from the documented files over HTTP |
+| `pnpm db:restore-drill`, on a database migrated and filled for it (50 users, 50 API keys, 2,000 entries of the audit log among them) | `1ec8a635`; no migration and nothing of the drill changed after it | PASS: 30 tables, no mismatch, the roles of the new packs handed back |
+| The README's two commands for a start without git, on the archive that GitHub makes of the pushed branch | `2e079800` | An app with `assistant,files,stripe` and what they need, in 26 s. Its `AGENTS.md` names that commit, and its 592 script tests pass |
+| The API's start, by a reviewer: `b54ebf5` and the merged tree in turn, 30 cold starts each, on a loaded machine | the tree of round 1 | Median 1,313 ms before, 1,073 ms after; the first answer 167 ms and 115 ms; 1,497 modules and 1,156, with 20 more operations. The scripts of the home page: 232,664 bytes and 235,516, gzipped |
+
+### Supported selections, each in full
+
+What `pnpm test:compose --selection <name> --e2e --install` runs, as CI does: a copy trimmed to the selection, with every static gate, the API, web and browser tests, a build, the script tests, the contract check and a module generated into it. A runner that is not committed called the script's own steps and gates, so that two selections could share the machine and take turns at the browser tests, which use fixed ports. On `2e079800`. Test counts are passes.
+
+| Selection | Result | API | Web | Browser | Time |
+|---|---|---|---|---|---|
+| `core` | PASS, 27 steps | 4,553 | 1,690 | 58, 10 skipped | 6 min |
+| `readme-example` | PASS, 27 steps | 5,376 | 2,117 | 64, 16 skipped | 8 min |
+| `no-llm` | PASS, 27 steps | 9,118 | 2,899 | 100, 16 skipped | 19 min |
+| `no-connectors` | PASS, 27 steps | 11,443 | 3,374 | 104, 16 skipped | 22 min |
+| `no-audit` | PASS, 27 steps | 11,688 | 3,336 | 102, 16 skipped | 25 min |
+| `no-site` | PASS, 27 steps | 11,829 | 3,337 | 90, 16 skipped | 36 min |
+| `no-api-keys` | PASS, 27 steps | 11,651 | 3,204 | 100, 16 skipped | 30 min |
+| `no-flags` | PASS, 27 steps | 11,763 | 3,335 | 102, 16 skipped | 22 min |
+| `no-backoffice` | PASS, 27 steps | 11,695 | 3,330 | 100, 16 skipped | 20 min |
+| `no-docker` | PASS, 27 steps | 11,736 | 3,373 | 104, 16 skipped | 26 min |
+
+The other 12 were not run in full on this tree (`NOT RUN`): `no-stripe`, `no-sentry`, `no-posthog`, `no-resend`, `no-scrape`, `no-files`, `no-rag`, `no-mcp`, `no-websearch`, `no-assistant`, `no-notifications`, `no-outgoing-webhooks`. For all twenty-two, the quick gates passed on `5fd66eb2`, after the second round's repairs: the app made, locked, installed and committed, then its web types and web lint, links, footprint, contract check and placeholders, and `init-template` run again. On `0b880cfd`, the last commit with a test in it, `core`, `readme-example` and `no-rag` passed them once more, with the lint and types of the API and the app's own script tests.
+
+### Failures on the way, and what was done about them
+
+| Seen in | What failed | Cause | Repair |
+|---|---|---|---|
+| CI on `main` at `1004dc5f`, the owner's push of the same day | 1 of 20 jobs: a test of the outbox, in the selection `no-rag` | The test made every wait of a pass half a second long, those that must succeed included, and opening a connection took longer on a busy runner | Only the waits that must end in a refusal are short (`7f240f6b`) |
+| The API suite of the merged tree at `f8d4a213` | 4 of 11,785 tests | Seams of the merge, in lists that several packs add to: the verbs an operation's ID may start with, the answer to a body that no one can read, and the handlers of a deleted user | `89fa8a0d`, `6c69cd57`, `7cf41d9e` |
+| Round 2, in apps made with a selection | The check of the placeholders in every selection without the public site; three script tests in every new app; the web lint in every app with API keys | Repairs made after the last selection runs | `6683b791`, `948385df`, `21deab7e` |
+| `pnpm test:supabase` on `2e079800` | 2,852 tests passed, and two errors came while a test's database was dropped | Before the drop, the tests ended each of its connections. PostgreSQL refuses that for an autovacuum worker when the administrator is no superuser, as on Supabase's image, and a worker is there now and then. Reproduced on the image with a worker held in a database | `DROP DATABASE ... WITH (FORCE)`, and a test that holds every place to it (`f6c0263b`) |
+| `pnpm test:recipe` on `2e079800` | 1 of 1,446 tests of the worked example's app | Another seam of the merge: the guide said to add a handler to a list, not where, and two new packs add to the same list | One marked place in the list, which the guide names (`6d02345c`) |
+
+Two failures that were older than the round were explained on the way:
+
+- **CI's Supabase job on `61400d59`** (2026-12-24, run 51677196564), whose cause the record of 2026-12-25 left open: its log, read on 2026-12-26, says that `public.ecr.aws` refused the image four times in 65 seconds (`toomanyrequests: Data limit exceeded`). It limits what an address that is not signed in may download, and CI's runners share theirs. The check now names the image by its digest and asks two registries that hold it (`6d02345c`).
+- **Dependabot's updates of the image pins**, which `docs/limitations.md` called NOT VERIFIED: the logs of its runs of 2026-12-19 (50517211833) and 2026-12-24 (51677127871), read on 2026-12-26, say that it found an update of Supabase's image and that GitHub refused the pull request, as other projects report for files under `.github/`. The file is now `scripts/pins/Dockerfile` (`6d02345c`). That the pull requests open from there is for Dependabot's next run to show.
+
+Every run above is newer than the repairs of both rounds. Those of the last reading (`0b880cfd`) are newer than the special runs and the selections: the second `pnpm verify` ran them.
 
 ## What was not run
 
-*(The orchestrator fills this section.)*
+- **No provider was called**: no language model, web search, page reader, file store, Clerk, Stripe, Resend, Sentry or PostHog, and no server of tools outside this machine. `pnpm verify:sandbox`, `E2E_SANDBOX=1 pnpm test:e2e`, `pnpm test:stripe-sandbox`, `pnpm setup:stripe` and `pnpm check:setup` in any `sandbox` mode: NOT RUN.
+- **A deployment**, on Vercel or of the containers on a host behind a TLS proxy: NOT RUN. A pause of the host, a reboot, arm64 and a hosting platform's own scheduler: NOT VERIFIED.
+- **The signed-in pages against Clerk**: NOT RUN. A review looked at each new page in Chromium, signed in to a stand-in. Safari, Firefox, a phone and a screen reader: NOT RUN.
+- **Playwright's own browser**: this machine has build 1243 of Chromium and cannot download 1255, which Playwright 1.65.2 names. CI installs that one.
+- **A coding agent with the toolkit's MCP server**, a build of the dev container with its feature from the registry, and the reference validator of the skills format: NOT RUN. An export of the audit log opened in a spreadsheet application: NOT RUN.
+- **Load** from more than one machine, and any figure of a hosted database or a real cold start: NOT RUN. The measurements here compare two trees on one loaded machine.
+- The proof of DEC-001 (`proofs/dec-001/run.sh`): NOT RUN in this round. Its four runs of 2026-12-21 failed, three of them at step 6 (§23 of the specification).
