@@ -125,6 +125,21 @@ describe("the stylesheet, beyond color (FE-01)", () => {
     expect(values(narrow, ".nav-menu > ul", "margin-top")).toEqual(["0.5rem"]);
   });
 
+  // The controls beside the links are pushed to the right. In one row too narrow for them, what overflows leaves the
+  // screen at its left, where no one can scroll to it: at 320 px the search button lay 71 px outside, in Chromium.
+  it("lets the header's account controls wrap, so that none lies off the screen at 320 px (WCAG 1.4.10)", () => {
+    expect(values(always, ".nav-actions", "flex-wrap").at(-1)).toBe("wrap");
+  });
+
+  // With an entry for each tool, the list is taller than a laptop's window or a phone held sideways (619 px of 16
+  // entries, measured in Chromium). It scrolls in its own box instead, and each link draws its focus ring inside
+  // itself, where that box does not cut it off.
+  it("keeps the Tools menu on the screen, however many tools it lists (WCAG 1.4.10, 2.4.7)", () => {
+    expect(values(always, ".nav-menu > ul", "overflow-y")).toEqual(["auto"]);
+    expect(values(always, ".nav-menu > ul", "max-height").at(-1)).toMatch(/^calc\(100d?vh - [\d.]+rem\)$/);
+    expect(values(always, ".nav-menu > ul a:focus-visible", "outline-offset").at(-1)).toMatch(/^-/);
+  });
+
   // An input is as wide as its browser makes it unless told it may be narrower: at 320 px it stood out of its card.
   // Measured in Chromium (272 px in a row of 246) on the built pages whose card holds such a form.
   it("lets a form's text input be as narrow as its row (WCAG 1.4.10)", () => {
