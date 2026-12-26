@@ -150,7 +150,7 @@ def _document_keys(document: dict[str, Any], routes: Sequence[Any]) -> dict[str,
                 operation["responses"].setdefault(str(status), _problem_response(status))
             operation["responses"] = dict(sorted(operation["responses"].items()))
     document["components"]["securitySchemes"][API_KEY_AUTH] = dict(_API_KEY_SCHEME)
-    document["info"]["description"] = f"{document['info']['description']}\n{_KEY_DESCRIPTION}"
+    document["info"]["description"] = f"{document['info']['description']}\n\n{_KEY_DESCRIPTION}"
     return document
 
 
