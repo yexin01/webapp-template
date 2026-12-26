@@ -605,6 +605,7 @@ def test_a_value_is_read_by_its_column_s_type(column: Any, cell: str, value: Any
         ("datetime", "2026-12-25T10:30", "Use a time with its offset from UTC, as 2026-12-31T13:45:00+01:00."),
         ("datetime", "2026-12-25 10:30Z", "Use a time with its offset from UTC, as 2026-12-31T13:45:00+01:00."),
         ("datetime", "2026-12-25T25:00Z", "That time does not exist."),
+        ("datetime", "2026-12-25T10:30+01:75", "That time does not exist."),
         ("datetime", "9999-12-31T23:59:59-01:00", "That time does not exist."),
         ("datetime", "0001-01-01T00:00:00+01:00", "That time does not exist."),
     ],
