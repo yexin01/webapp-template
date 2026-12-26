@@ -48,6 +48,8 @@ _COMMON = frozenset({"a", "an", "and", "current", "find", "get", "list", "my", "
 _QUOTE = 300  # characters of the user's text an answer repeats
 _BLANK_LINES = re.compile(r"\n\s*\n")  # what ends a paragraph
 _REPORT = 600  # characters of a tool's result an answer repeats
+# A line that is one tag and nothing else: what a prompt puts around text for a model to know it by.
+_MARK = re.compile(r"^</?[a-z][^<>\n]*>(?:\n|$)", re.M)
 _CHUNK = 24  # characters of a streamed answer per event
 
 
@@ -131,7 +133,8 @@ def _tokens(text: str) -> int:
 
 
 def _report(result: ToolResult) -> str:
-    shown = result.content if len(result.content) <= _REPORT else result.content[:_REPORT] + "…"
+    content = _MARK.sub("", result.content).strip("\n")
+    shown = content if len(content) <= _REPORT else content[:_REPORT] + "…"
     return f"The tool {result.name} {'failed' if result.is_error else 'returned'}: {shown}"
 
 
