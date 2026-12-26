@@ -154,6 +154,8 @@ CI ran this tree on Linux for the first time at `389052d3`, the commit that adde
 
 Both were seen here, on the versions of GitHub's runners, before the repair and not after it.
 
+CI on `b690d8b6`, with both repairs: [36 of 36 jobs passed](https://github.com/yexin01/webapp-template/actions/runs/52002484361), the containers' among them. CI on what came after it is in [the next record](2026-12-26-joined-app-reviews.md#after-the-push).
+
 ## What was not run
 
 - The sandbox tier: `NOT RUN`. `pnpm verify:sandbox`, `E2E_SANDBOX=1 pnpm test:e2e` and the Stripe sandbox suite need the owner's provider accounts and word (DEC-006). So no page behind the sign-in was seen in a browser with a real session; the tests render those pages with a stub of the API.

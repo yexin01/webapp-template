@@ -535,7 +535,7 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 
 The app also runs without Vercel, in containers on one host: `docker/compose.yaml` with the images of `docker/api/` and `docker/web/` ([how to use it](features/docker.md)). Vercel stays the deployment this guide describes; nothing about its build changes.
 
-**Verified:** `local` only, on one machine with Docker: `pnpm test:docker` builds the images, starts the stack and checks it, and CI's `docker` job runs the same. **NOT VERIFIED:** any hosting platform, a TLS proxy in front, a real Clerk instance, a host reboot, and building on arm64.
+**Verified:** `local` only, on a Mac with Docker (arm64) and on GitHub's runners (x86-64): `pnpm test:docker`, which CI's `docker` job runs, builds the images, starts the stack and checks it. **NOT VERIFIED:** any hosting platform, a TLS proxy in front, a real Clerk instance, and a host reboot.
 
 **The rules of a deployment hold without Vercel's variables.** A container is a deployment: `APP_ENV` is `preview` or `production` (the API image refuses `local` and `test`, and the web image is not built for them), every `*_MODE` is named, `production` needs an `https` `APP_BASE_URL` and refuses the modes `mock` and `sandbox`, and `preview` refuses `live`. `VERCEL_ENV` is not set, so nothing is compared with it, and no deployment URL is added to the authorized origins: list every origin that serves the app in `CLERK_AUTHORIZED_PARTIES` when there is more than `APP_BASE_URL`'s.
 

@@ -483,7 +483,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 <!-- pack:docker:start -->
 **Containers**
 
-- Verified on one machine only (`local`): no hosting platform, TLS proxy, real Clerk instance, host reboot or arm64 build was tried.
+- Verified `local` only, on a Mac with Docker (arm64) and on GitHub's runners (x86-64): no hosting platform, TLS proxy, real Clerk instance or host reboot was tried.
 - One host and one instance of each service: no replicas, no certificates, no backups of the database volume, no image published.
 - A container keeps its pinned base and locked packages until it is built again.
 - The API, the web app and the jobs share a network namespace. A restart of the service that holds it makes them restart too (their health checks end them); if it is stopped and started by hand, run `docker compose -f docker/compose.yaml up -d` again.
@@ -509,7 +509,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - `scripts/check-secret-scan.mjs` ran on Node 25 only. CI's secret scan job runs it on the runner's own Node (the job has no setup-node step), whose version is NOT VERIFIED; the script uses no API newer than Node 20.
 - CI and CodeQL run for every pull request and every push to `main` (CodeQL also weekly); a push to any other branch runs nothing until a pull request is opened for it. Neither runs in your repository until you push it.
 <!-- template-only:start -->
-  The template's own first run (2026-11-01, `6f9f33f`): CodeQL, the secret scan and `deploy-config` passed; the two API jobs stopped at `actions/setup-node` (it looked for a pnpm the job never installed) and the web job at a test that depended on the runner's release variable. Both are fixed ([record](../dev-docs/evidence/2026-11-02-readiness-audit.md)), and every job has passed on GitHub since, all 30 on 2026-12-26 last (`0c59c79b`, [record](../dev-docs/evidence/2026-12-26-toolkit-round-2.md)).
+  The template's own first run (2026-11-01, `6f9f33f`): CodeQL, the secret scan and `deploy-config` passed; the two API jobs stopped at `actions/setup-node` (it looked for a pnpm the job never installed) and the web job at a test that depended on the runner's release variable. Both are fixed ([record](../dev-docs/evidence/2026-11-02-readiness-audit.md)), and every job has passed on GitHub since, all 36 on 2026-12-26 last (`6687af9e`, [record](../dev-docs/evidence/2026-12-26-joined-app-reviews.md#after-the-push)).
 <!-- template-only:end -->
 - `pnpm test:init-template`, `pnpm test:new-module` and the verify steps that copy the tracked files need a git repository. In an unpacked archive, run `git init && git add -A` first; the scripts say so. `pnpm test:new-module` and `pnpm verify` also stop at any file git neither tracks nor ignores (an editor or sync-conflict copy included, and what `pnpm new:module` adds): `git add -A`, delete or ignore it. `pnpm init-template` stages the one file it adds, `dev-docs/evidence/README.md` ([setup.md](setup.md#steps)).
 

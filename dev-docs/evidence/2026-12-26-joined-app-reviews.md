@@ -89,6 +89,17 @@ All `local`, with every provider `mocked`, on 2026-12-26. "The line" is these co
 
 The `new-module` step of `pnpm verify` makes three modules and runs every test of both apps with them. Here one was made and the tests above were run; CI runs the whole step, as it does the thirty selections of packs, the API on Supabase's image, the Vercel configuration and the guide's worked example. [The record before this one](2026-12-26-rounds-merged.md#the-runs) has all of these on `face281b`, which lacks only the 20 commits.
 
+## After the push
+
+`main` was `ce1b9a9d` after the push and `a4053768` 22 minutes later, with the format of what `init-template` writes. CI ran on neither: each waited until a newer push took its place. On both it would have failed. A new test asks every signed-in page for its heading, and the page of the guide's worked example had none: `pnpm test:recipe`, run on another machine (macOS, `local`), failed on `a4053768`. `6687af9e` gives the page its heading.
+
+| Check on `6687af9e`, on GitHub's runners (Ubuntu 24.04, x86-64), providers `mocked` | Result |
+|---|---|
+| [CI](https://github.com/yexin01/webapp-template/actions/runs/52014510317), 36 minutes | **36 of 36 jobs passed**: the API, Supabase's image, the web app with the module generator and the worked example, the deployment's configuration, the containers, the scan for secrets, and every gate on all 30 selections of packs |
+| CodeQL | Passed. Its alerts need a sign-in and were not read |
+
+The runner builds the container images for x86-64, as the machine of this record did. For arm64 they were built and checked on the Mac of [the record before this one](2026-12-26-rounds-merged.md#the-runs).
+
 ## What was not run
 
 - **No provider was called**: `pnpm verify:sandbox`, `E2E_SANDBOX=1 pnpm test:e2e`, `pnpm test:stripe-sandbox`, `pnpm setup:stripe` and `pnpm check:setup` in any `sandbox` mode are `NOT RUN`. They need the owner's accounts and word (DEC-006).
