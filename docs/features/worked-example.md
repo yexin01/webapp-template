@@ -784,7 +784,7 @@ and add two cases beside "shows a name the server rejects next to the field", fo
   });
 ```
 
-Create `apps/web/src/app/page-watches/page.tsx`:
+Create `apps/web/src/app/page-watches/page.tsx`, with its heading where every signed-in page has it:
 
 ```tsx
 import { PageWatchesPanel } from "@/features/page-watches";
@@ -792,7 +792,14 @@ import { PageWatchesPanel } from "@/features/page-watches";
 export const metadata = { title: "Watched pages" };
 
 export default function PageWatchesPage() {
-  return <PageWatchesPanel />;
+  return (
+    <div className="stack">
+      <div className="page-heading">
+        <h1>Watched pages</h1>
+      </div>
+      <PageWatchesPanel />
+    </div>
+  );
 }
 ```
 

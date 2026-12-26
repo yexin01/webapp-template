@@ -497,7 +497,9 @@ Next steps:
   3. pnpm test                   # the generated tests: tests/integration/test_${name}.py and the panel test
   4. Mount <${M}Panel /> from "@/features/${tokens.__path__}" in a page (for example the dashboard); it takes no props.
      A new page requires sign-in; only paths listed in apps/web/src/lib/page-access.ts are public.
-     List a page of its own in TOOLS of apps/web/src/ui/tools-menu.tsx, or only its address reaches it.
+     A page of its own starts with an <h1> in a .page-heading, first in a .stack, as the other pages do
+     (apps/web/src/page-headings.test.tsx asks for it); list it in TOOLS of apps/web/src/ui/tools-menu.tsx,
+     or only its address reaches it.
 ${modelling.join("\n")}
   6. For a new action, declare its Permission in domain.py and evaluate it in the use case, then add a flag
      for it to Capabilities (domain.py), service.capabilities, ${Entity}Capabilities (routes.py) and the panel.
