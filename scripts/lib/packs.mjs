@@ -538,6 +538,10 @@ export const PACKS = [
       "scripts/toolkit-mcp.mjs",
       "scripts/lib/toolkit-mcp.mjs",
       "scripts/tests/toolkit-mcp.test.mjs",
+      // The commit an archive of the template records (init-template reads it where there is no .git).
+      "scripts/templates/.gitattributes",
+      "scripts/templates/source-commit.txt",
+      "scripts/tests/tarball.test.mjs",
       "scripts/test-compose.mjs",
       "scripts/tests/compose.test.mjs",
       "scripts/test-recipe.mjs",
