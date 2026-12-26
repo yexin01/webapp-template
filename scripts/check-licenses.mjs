@@ -96,15 +96,6 @@ const EXCEPTIONS = [
     // File-level copyleft: Mozilla's CA bundle, used unmodified.
     reason: "unmodified; file-level copyleft",
   },
-  {
-    ecosystem: "pypi",
-    name: /^tzdata$/,
-    license: "",
-    // Required only on Windows (sys_platform == 'win32'), so it is not
-    // installed where this check runs and its metadata cannot be read. The
-    // upstream package declares Apache-2.0.
-    reason: "Windows-only; not installed here",
-  },
 ];
 
 /** PyPI trove classifiers and other common non-SPDX spellings, mapped to SPDX. */
