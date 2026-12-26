@@ -55,6 +55,13 @@ def test_a_key_declared_twice_is_refused_and_neither_declaration_of_the_call_is_
     assert [flag.key for flag in registry.all()] == ["tests.off"]
 
 
+def test_one_declaration_that_names_a_key_twice_is_refused() -> None:
+    registry = declared()
+    with pytest.raises(ValueError, match="declared twice"):
+        registry.register([OFF, Flag(OFF.key, "The same key again.")])
+    assert registry.all() == []
+
+
 def test_without_a_store_every_flag_answers_its_default() -> None:
     flags = DefaultFlags(declared(OFF, ON))
     assert (flags.is_on(CTX, "tests.off"), flags.is_on(CTX, "tests.on")) == (False, True)
