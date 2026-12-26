@@ -126,7 +126,7 @@ describe("the stylesheet, beyond color (FE-01)", () => {
   });
 
   // An input is as wide as its browser makes it unless told it may be narrower: at 320 px it stood out of its card.
-  // Measured in Chromium (272 px in a row of 246), on the dashboard, webhooks, API keys and flags pages.
+  // Measured in Chromium (272 px in a row of 246) on the built pages whose card holds such a form.
   it("lets a form's text input be as narrow as its row (WCAG 1.4.10)", () => {
     expect(values(always, ".inline-form input", "min-width").at(-1)).toBe("0");
   });

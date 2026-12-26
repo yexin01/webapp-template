@@ -119,7 +119,7 @@ function nextConfig(phase: string): NextConfig {
       // and `next dev` listens on every interface: off unless NEXT_DEV_MCP_ENABLED=true.
       mcpServer: env.devMcpServer,
       // Off: Next.js would write a block into the tracked AGENTS.md on every `next dev`, and end a coding agent's first
-      // `next dev` or `next build` with a reminder to upgrade. Updates come by Dependabot (DEP-09), reviewed.
+      // `next dev` or `next build` with a reminder to upgrade. Updates come by Dependabot, reviewed (SEC-04).
       agentUpgrade: false,
       // pack:files:start
       // In mock the browser sends a file to the API through the rewrite below, and Next.js, which buffers every request
