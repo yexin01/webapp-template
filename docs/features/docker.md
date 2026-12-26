@@ -39,6 +39,8 @@ docker compose -f docker/compose.yaml up --build --wait
 
 Open `http://localhost:3000` and `http://localhost:3000/integrations`. Stop it with `docker compose -f docker/compose.yaml down`; `down -v` also deletes the database.
 
+**Update** to a new version with the same command, after `git pull`: it builds, applies the migrations and replaces the containers. It replaces the changed containers before the migrations run, so the API is down while they do. Should one fail, the API stays down until you fix it, or check out the previous commit and run the command again: migrations are backward compatible, so the old code runs on the newer schema.
+
 **Two copies on one host** (a staging stack beside production, say): the stack's name comes from `name:` in `docker/compose.yaml`, not from the folder, so a second copy started as above takes over the first one's containers **and database**. Give it a name of its own before its first start, `COMPOSE_PROJECT_NAME=<name>` in its `docker/.env` (or `-p <name>` on every command), and its own `WEB_PORT`.
 
 Behind a company proxy, or with a certificate authority of your own, the build takes the usual `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables, and the bundle named by `DOCKER_BUILD_CA_FILE`; set `DOCKER_BUILD_NETWORK=host` when the proxy listens on this machine's loopback. The bundle is a build secret: no layer of an image holds it.
