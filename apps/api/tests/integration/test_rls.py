@@ -30,6 +30,12 @@ ACME_ROADMAP = "00000000-0000-4000-8000-000000000201"  # created by alice, in ac
 GLOBEX_PLAN = "00000000-0000-4000-8000-000000000301"  # created by bob, in globex
 ALICE_PERSONAL = "00000000-0000-4000-8000-000000000101"
 EDIT_GRANT = "GRANT UPDATE (name, org_id, owner_user_id) ON app.projects TO app_api"
+# What the request role may do with the audit log: add to it. Nobody rewrites it.
+AUDIT_API_PRIVILEGES = {"INSERT"}
+# pack:audit:start
+# And read it, under the pack's policy (tests/integration/test_audit_log_rls.py).
+AUDIT_API_PRIVILEGES |= {"SELECT"}
+# pack:audit:end
 
 
 @pytest.fixture(name="seeded")
@@ -275,11 +281,13 @@ def test_api_role_cannot_modify_memberships(seeded: str) -> None:
 
 
 def test_api_role_cannot_read_audit_or_ledgers(seeded: str) -> None:
-    for table in (
-        "audit_log",
+    unreadable = [
         "billing_events",  # pack:stripe
         "identity_events",
-    ):
+    ]
+    if "SELECT" not in AUDIT_API_PRIVILEGES:
+        unreadable.append("audit_log")
+    for table in unreadable:
         with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(seeded, "app_api", user_id=ALICE) as conn:
             conn.execute(f"SELECT * FROM app.{table}")
 
@@ -608,8 +616,9 @@ def test_public_holds_nothing_in_app(db: str) -> None:
 @pytest.mark.parametrize(
     ("role", "table", "allowed"),
     [
-        # The audit trail is append-only for the application: requests write, the worker also reads, nobody rewrites.
-        ("app_api", "audit_log", {"INSERT"}),
+        # The audit trail is append-only for the application: requests write (and may read their own), the worker writes
+        # and reads, nobody rewrites.
+        ("app_api", "audit_log", AUDIT_API_PRIVILEGES),
         ("app_worker", "audit_log", {"SELECT", "INSERT"}),
         # Requests append events and never read, change, or delete them; the worker dispatches them.
         ("app_api", "outbox", {"INSERT"}),

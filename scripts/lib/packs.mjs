@@ -474,6 +474,29 @@ export const PACKS = [
       /modules[./]notifications\b|features\/notifications\b|(?<![\w.-])\/notifications\b|\bapp\.notification(?:s|_preferences)\b|\btest_notifications|\bprune[-_]notifications\b|\bbuild_notifications\b|\bNotifications(?:Module|Panel)\b|\bNotification(?:Bell|Page|Service|Preferences?|Repository)\b|\b(?:list|unread)Notifications\b|\bmark(?:All)?Notifications?Read\b|\b(?:set)?[nN]otificationPreferences?\b|\bno-notifications\b|`notifications`/i,
   }),
   pack({
+    name: "audit",
+    aliases: ["audit-log", "activity"],
+    job: "Administrators read their organization's audit log and export it",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module, the migration that lets the request role read the log (and only as the policy says), their tests, the
+    // page /audit-log and its guide. The log itself, its table and what writes it stay in every app.
+    owns: [
+      "apps/api/app/modules/audit/",
+      "apps/api/tests/integration/test_audit_log.py",
+      "apps/api/tests/integration/test_audit_log_rls.py",
+      "apps/api/tests/unit/test_audit_domain.py",
+      "supabase/migrations/20261226000200_audit_log_reading.sql",
+      "apps/web/src/features/audit-log/",
+      "apps/web/src/app/audit-log/",
+      "docs/features/audit.md",
+    ],
+    // The module, the page's and the API's paths, the permissions, the names the web app calls, the migration, its
+    // tests and the pack by name. Never the log that every app keeps (`app.audit_log`, `AuditEntry`, `audit`).
+    identifiers:
+      /modules[./]audit\b|features\/audit-log\b|(?<![\w.-])\/audit-log\b|\btest_audit_(?:log|domain)|\bbuild_audit\b|\bAudit(?:Module|Service|Outcome|ExportFormat)\b|\bAuditLog(?:Entry|Page|Export(?:Request)?|Panel)\b|\bAUDIT_(?:READ|EXPORT)\b|\baudit_log:(?:read|export)\b|\b(?:list|export)(?:Org)?AuditLog\b|\baudit_api_select\b|\baudit_log_reading\b|\bno-audit\b|`audit`(?= pack)/i,
+  }),
+  pack({
     name: "outgoing-webhooks",
     aliases: ["webhooks"],
     job: "Signed events to your customers' servers",

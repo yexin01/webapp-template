@@ -23,6 +23,7 @@ from app.kernel.authorization import (
 )
 from app.kernel.errors import ForbiddenError, NotFoundError
 from app.kernel.tenancy import ContextKind, Role, TenantContext
+from app.modules.audit.domain import AUDIT_EXPORT, AUDIT_READ  # pack:audit
 from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE  # pack:stripe
 from app.modules.identity.domain import is_valid_external_org_id, role_from_external
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
@@ -43,6 +44,8 @@ ALL = (
     WEB_SEARCH_RUN,  # pack:websearch
     SCRAPE_RUN,  # pack:scrape
     WEBHOOK_MANAGE,  # pack:outgoing-webhooks
+    AUDIT_READ,  # pack:audit
+    AUDIT_EXPORT,  # pack:audit
 )
 
 

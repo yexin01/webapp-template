@@ -392,6 +392,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         assert {
             "identity",
             "notifications",  # pack:notifications
+            "audit",  # pack:audit
             "billing",  # pack:stripe
             "email",  # pack:resend
             "files",  # pack:files
@@ -652,6 +653,7 @@ def test_closing_a_built_container_runs_every_closer_once_in_order(monkeypatch: 
 BUILDERS = [
     "build_identity",
     "build_notifications",  # pack:notifications
+    "build_audit",  # pack:audit
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend
     "build_files",  # pack:files

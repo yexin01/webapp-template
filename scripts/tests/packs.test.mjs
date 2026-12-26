@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "audit", "outgoing-webhooks"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -83,6 +83,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
+      ["audit", ["audit-log", "activity"], "Administrators read their organization's audit log and export it", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -101,6 +102,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
+      "None",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "",
@@ -467,6 +469,39 @@ test("notifications' identifiers match its module, routes, tables and names, and
     "Chromium reports this benign layout notification as an uncaught error.",
   ]) {
     assert.doesNotMatch(miss, notifications, miss);
+  }
+});
+
+test("audit's identifiers match its module, routes, permissions and names, and never the log that every app keeps", () => {
+  const audit = PACKS.find((p) => p.name === "audit").identifiers;
+  for (const hit of [
+    "from app.modules.audit.module import AuditModule, build_audit",
+    'import { AuditLogPanel } from "@/features/audit-log";',
+    '{ href: "/audit-log", label: "Audit log" },',
+    'sweep("GET", f"{api}/audit-log", 200)',
+    "const page = await api.listAuditLog(null, {});",
+    "await client.exportOrgAuditLog(orgId, body);",
+    'Schemas["AuditLogExportRequest"]',
+    "AUDIT_EXPORT,",
+    'Permission("audit_log:read", personal=True)',
+    "CREATE POLICY audit_api_select ON app.audit_log",
+    "uv run pytest tests/integration/test_audit_log_rls.py",
+    "tests/unit/test_audit_domain.py",
+    "--selection no-audit",
+    "[the guide](docs/features/audit.md), the `audit` pack",
+  ]) {
+    assert.match(hit, audit, hit);
+  }
+  for (const miss of [
+    "INSERT INTO app.audit_log (actor_user_id, org_id, action)",
+    "CREATE POLICY audit_api_insert ON app.audit_log FOR INSERT TO app_api",
+    "CREATE INDEX audit_log_org_idx ON app.audit_log (org_id, occurred_at DESC);",
+    "t.audit(AuditEntry(ctx.user_id, ctx.org_id, permission.name, target_type, target_id, outcome, request_id))",
+    "``as_tenant`` with ``audit``",
+    "guarded_write audits the outcome, in the audit log",
+    "def test_the_audit_trail_and_the_outbox_grant_exactly_what_the_design_needs",
+  ]) {
+    assert.doesNotMatch(miss, audit, miss);
   }
 });
 
