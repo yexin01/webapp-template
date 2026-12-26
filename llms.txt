@@ -22,6 +22,7 @@ If you were asked to build a feature with this repository as the reference, read
 - [Files](docs/features/files.md): uploads straight to an S3-compatible store, and each file's text read in the background <!-- pack:files -->
 - [Notifications](docs/features/notifications.md): a bell, a list and each user's switches, inside the app <!-- pack:notifications -->
 - [Audit log](docs/features/audit.md): an organization's administrators read what was done in it, and export it <!-- pack:audit -->
+- [Public site](docs/features/site.md): landing sections, legal pages, and what search engines and link previews read <!-- pack:site -->
 - [Outgoing webhooks](docs/features/outgoing-webhooks.md): your app's events sent to your customers' servers, signed and retried <!-- pack:outgoing-webhooks -->
 - [Feature flags](docs/features/flags.md): flags declared in code, turned on for everyone, a percentage or chosen users by your operators <!-- pack:flags -->
 - [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->

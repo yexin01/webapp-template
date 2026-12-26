@@ -1254,7 +1254,16 @@ The kernel and the modules write the audit log (ADM-01). This pack reads it, and
 
 ### 10.14 The public site (the `site` pack, DEC-018)
 
-*(Requirements SITE-01 onward: the `site` lane.)*
+- **SITE-01** With the pack, the home page has sections about the adopter's product (what a customer gets, how it works, common questions) in placeholder words, never words about the template. Without the pack the home page is what it is without this requirement.
+- **SITE-02** `/terms` and `/privacy` are open to anyone. While any of its text is a placeholder, a page says that it is one and is not legal advice. No real company, address or jurisdiction is written.
+- **SITE-03** A footer on every page links the two legal pages.
+- **SITE-04** The absolute addresses search engines and link previews read (sitemap, `robots.txt`, canonical links, preview image) are built from `APP_BASE_URL`'s origin when the web app is built, never from a request.
+- **SITE-05** `/sitemap.xml` lists the public pages only: each entry of `PUBLIC_PAGES` that is one page, so another pack's public page is listed exactly while that pack is kept. A way of signing in is not listed. `/robots.txt` names the sitemap and keeps crawlers out of `/api/`.
+- **SITE-06** The app has a web manifest with its name, its start page and its icon.
+- **SITE-07** A page is marked not to be indexed unless it asks to be, so every page that needs sign-in is, the pages added later included. A public page that is listed asks to be. A test loads every page and layout and holds both.
+- **SITE-08** Every page has a title and a description, and link previews get a preview image that is a file of the repository, not one drawn at request time.
+- **SITE-09** Everything the pack adds is static (the rendering baseline of ADR-0004 §6, and the pinned headers, are unchanged), and each page it adds has one `h1`, named landmarks and links, and no finding of an automated accessibility check.
+- **SITE-10** `pnpm check:placeholders` fails in a renamed project while the text of the public site is a placeholder, and names the files.
 
 ### 10.15 Connectors (the `connectors` pack, DEC-018)
 
@@ -1425,7 +1434,7 @@ A successful scan is evidence only of the checks it performed. It is never a gua
 | T-37 | The audit log reaches someone it should not (a member, another organization, another user), or its export runs a formula in the reader's spreadsheet or takes away more than one reader should | 1, 2 | AUD-01, AUD-02, AUD-05 to AUD-07. Residual: an administrator's account that someone else holds reads and exports what its administrator could (at most 10 exports an hour); an exported file is outside the application's control and retention; what a module wrote into a target is shown as it is (ADM-01 forbids secrets and request bodies there) | The rows of AUD-01 to AUD-07 in §21 |
 | T-38 | A feature flag is read or changed by someone who is no operator, names a hidden feature to a customer, tells one tenant about another, or an operator's change silently undoes another's (a feature turned off during an incident comes back) | 1, 2 | FLAG-04 (the operator policy before input, audit, revision precondition), FLAG-05 (browser-visible values only), FLAG-02 (nothing looked up about a target), DB-06 (no request role has a privilege on the table). Residual: an operator is one factor (DEC-014); a flag is no access control, so code that treats one as such is not protected by it | `test_flags_api.py`, `test_flag_values.py`, `test_flag_rules.py`, `flags-panel.test.tsx` (local, mocked sign-in) |
 | T-39 | *(the `backoffice` lane)* | | | |
-| T-40 | *(the `site` lane)* | | | |
+| T-40 | The public side misleads or gives away more than it should: a page that needs sign-in is listed by a search engine, an address in the sitemap or a link preview is taken from a request's headers, or a placeholder legal text is published as if it were the adopter's | 1, 6 | SITE-07 (not indexed unless a page asks), SITE-04 (the origin is configuration, read at build time), SITE-02 and SITE-10 (a placeholder says so, and fails a renamed project's checks). Residual: `noindex` asks a crawler and stops nobody (access stays with the proxy, the page gate and the API, FE-05); `robots.txt` and the sitemap tell anyone which pages are public; nothing checks that the adopter's own text is right | The rows of SITE-04, SITE-07 and SITE-10 in §21 |
 | T-41 | *(the `connectors` lane)* | | | |
 | T-42 | *(the `connectors` lane)* | | | |
 | T-43 | *(the `docker` lane)* | | | |
@@ -1956,7 +1965,11 @@ The requirements are in §10.10 to §10.16 and REPO-15 to REPO-20, and the recor
 
 | Requirements | Summary | Verification | Gate | Blocked by | Status |
 |---|---|---|---|---|---|
-| *(the `site` lane)* | | | | | |
+| SITE-01 to SITE-03 | Landing sections in placeholder words, the legal pages and their notice, the footer | `scripts/tests/site-template.test.mjs` (the template's sections and legal pages say placeholder words only; without the pack the home page keeps no wrapper of it); `app/public-pages.test.tsx` (one `h1`, the notice exactly while a placeholder is left); `features/site/components.test.tsx` (named regions, the footer); `features/site/legal-page.test.tsx`; `apps/web/e2e/site.spec.ts` (served signed out, on desktop and mobile); `pnpm test:compose --selection no-site` (the trimmed app's gates) | B | — | PARTIAL (mocked; local): the named test files passed, the browser spec in an earlier version. `test:compose` NOT RUN on the lane's own tree; see the record's final runs |
+| SITE-04 to SITE-06, SITE-08 | Addresses from `APP_BASE_URL`, the sitemap, `robots.txt`, the manifest, descriptions and the preview image | `features/site/origin.test.ts` (the origin the build derives); `features/site/seo.test.ts` (only public pages; another pack's public page; no way of signing in; the image's size and type, and that no code draws one); `apps/web/e2e/site.spec.ts` (what the production build serves) | B | A deployment | PASS (mocked; local; the browser spec on an earlier commit). NOT RUN: a search engine or a link preview service reading a deployed app |
+| SITE-07 | Not indexed unless a page asks | `features/site/indexing.test.ts` (every page and layout of `src/app`; a signed-in page or layout that asks, a listed page that does not, and one that would lose the preview image each fail it; checked by planting each in the real tree); `apps/web/e2e/site.spec.ts` (every prerendered page's HTML) | B, C | — | PASS (mocked; local) |
+| SITE-09 | Static, and accessible | `rendering-baseline.test.ts` and `pnpm build:check` (every page prerendered); axe in `app/public-pages.test.tsx`, `features/site/components.test.tsx` and `apps/web/e2e/site.spec.ts`; the headers' tests unchanged | B | — | PASS (mocked; local) |
+| SITE-10 | A renamed project fails while the public site's text is a placeholder | `scripts/tests/site-placeholders.test.mjs` (with a community placeholder too, both are named); `scripts/tests/site-template.test.mjs` (each listed file holds the words looked for); `pnpm test:init-template` (a renamed copy is refused by name, then passes once the text is written) | A | — | PARTIAL (local): the script's tests pass. `test:init-template` NOT RUN on the lane's own tree since its repair; see the record's final runs |
 
 #### Connectors
 

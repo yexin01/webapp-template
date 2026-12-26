@@ -497,6 +497,34 @@ export const PACKS = [
       /modules[./]audit\b|features\/audit-log\b|(?<![\w.-])\/audit-log\b|\btest_audit_(?:log|domain)|\bbuild_audit\b|\bAudit(?:Module|Service|Outcome|ExportFormat)\b|\bAuditLog(?:Entry|Page|Export(?:Request)?|Panel)\b|\bAUDIT_(?:READ|EXPORT)\b|\baudit_log:(?:read|export)\b|\b(?:list|export)(?:Org)?AuditLog\b|\baudit_api_select\b|\baudit_log_reading\b|\bno-audit\b|`audit`(?= pack)/i,
   }),
   pack({
+    name: "site",
+    aliases: ["marketing", "landing", "seo"],
+    job: "The public side: landing sections, legal pages, search engines and link previews",
+    provider: "None: static pages",
+    keys: "None (built from APP_BASE_URL)",
+    // The web feature (the sections, the footer, the legal page, what search engines read), the legal pages, Next.js's
+    // metadata files (robots, sitemap, web manifest, preview image), their browser tests and the guide.
+    owns: [
+      "apps/web/src/features/site/",
+      "apps/web/src/app/terms/",
+      "apps/web/src/app/privacy/",
+      "apps/web/src/app/robots.ts",
+      "apps/web/src/app/sitemap.ts",
+      "apps/web/src/app/manifest.ts",
+      "apps/web/src/app/opengraph-image.png",
+      "apps/web/src/app/opengraph-image.alt.txt",
+      "apps/web/src/app/public-pages.test.tsx",
+      "scripts/tests/site-placeholders.test.mjs",
+      "apps/web/e2e/site.spec.ts",
+      "docs/features/site.md",
+    ],
+    // The feature and its names, the legal pages' and metadata files' paths, the origin the web build derives, the
+    // placeholders of its text, its requirements and the pack by name. Never "site" alone, which is prose and what the
+    // scrape pack reads, nor a bare sitemap, robots.txt or footer, which it reads too.
+    identifiers:
+      /features\/site\b|app\/(?:terms|privacy)\b|["'`]\/(?:terms|privacy)(?=["'`?#/])|app\/(?:robots|sitemap|manifest)\.ts\b|opengraph-image|\b(?:SiteFooter|LandingSections|LegalPage|LegalSection|siteMetadata|indexedPage|SITE_PLACEHOLDERS)\b|\bsiteOrigin\b|\bNEXT_PUBLIC_SITE_ORIGIN\b|\bSITE-\d\d\b|`site` pack\b/i,
+  }),
+  pack({
     name: "outgoing-webhooks",
     aliases: ["webhooks"],
     job: "Signed events to your customers' servers",
@@ -606,6 +634,7 @@ export const PACKS = [
       "scripts/tests/compose.test.mjs",
       "scripts/test-recipe.mjs",
       "scripts/tests/recipe.test.mjs",
+      "scripts/tests/site-template.test.mjs",
       // What a feature guide says to copy, and the code it shows, are checked where the guides are written, not in an app.
       "apps/api/tests/feature_guides.py",
       "apps/api/tests/unit/test_feature_guides.py",

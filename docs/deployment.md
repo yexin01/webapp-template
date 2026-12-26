@@ -459,6 +459,7 @@ Only the owner can give these; an agent never does them on its own initiative.
 The template leaves these decisions to each adopter ([ADR-0002](../dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). **[YOU D17]** Make and record them.
 
 1. Security and conduct contacts, and the code owners: `pnpm init-template` asks for them, and CI fails while placeholders remain.
+   The public site's words too: the home page's sections, its one-sentence description and both legal pages ([Public site](features/site.md#write-your-text)). <!-- pack:site -->
 2. Data retention, deletion, export, and analytics consent: [data-inventory.md](data-inventory.md#adopter-decision-checklist). This includes account deletion: whether users may delete their own account in Clerk (S12 in [setup.md](setup.md#clerk)), and what you do about a deleted user's data. The template refuses the user's remaining tokens and keeps their data ([operations.md](operations.md#a-user-deleted-in-clerk)).
    With billing, it also expires the user's open Checkout Sessions and ends the user's subscription at the period's end. <!-- pack:stripe -->
 3. Backup objectives, plus a timed hosted restore test: [operations.md](operations.md#backup-and-restore).

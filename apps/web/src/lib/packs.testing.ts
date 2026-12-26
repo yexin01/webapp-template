@@ -18,6 +18,7 @@ export const PACKS: readonly string[] = [
   "assistant", // pack:assistant
   "notifications", // pack:notifications
   "audit", // pack:audit
+  "site", // pack:site
   "outgoing-webhooks", // pack:outgoing-webhooks
   "api-keys", // pack:api-keys
   "flags", // pack:flags

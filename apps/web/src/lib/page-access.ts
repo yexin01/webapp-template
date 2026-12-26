@@ -13,7 +13,13 @@
  * Next.js serves them, without route groups. page-access.test.ts walks
  * src/app and fails when a page is public that was not meant to be.
  */
-export const PUBLIC_PAGES = ["/", "/sign-in/*", "/sign-up/*"] as const;
+export const PUBLIC_PAGES = [
+  "/",
+  "/sign-in/*",
+  "/sign-up/*",
+  "/privacy", // pack:site
+  "/terms", // pack:site
+] as const;
 
 export function isPublicPage(pathname: string): boolean {
   return PUBLIC_PAGES.some((entry) => {
