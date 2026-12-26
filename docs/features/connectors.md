@@ -176,7 +176,7 @@ Around the files, do what the index lists under [What the template does around e
 
 ## Limits and cost
 
-A run asks every server for its tools once, and each call asks again and then calls: with servers that answer in 100 ms, a run with one call adds three requests and about 300 ms. A server of the older revisions costs two requests more per operation, and one to end its session. What a server charges for is between the operator and the server. The limits above bound calls per person; nothing bounds them for everyone together but the servers' own.
+A run asks every server for its tools once, and each call asks again and then calls: with servers that answer in 100 ms, a run with one call adds three requests and about 300 ms. A server of the older revisions costs three requests more per operation (the refused one and the two of the handshake), and one more where it gives a session to end. What a server charges for is between the operator and the server. The limits above bound calls per person; nothing bounds them for everyone together but the servers' own.
 
 ## What it does not do
 
