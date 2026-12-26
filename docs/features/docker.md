@@ -100,7 +100,7 @@ Another application needs what the stack expects of it:
 - **The images.** `docker/api/Dockerfile` builds two: `api`, laid out as a deployed bundle (`/srv/index.py`, `/srv/app`), and `migrate`, laid out as a checkout (`apps/api`, `supabase/migrations`, the file that marks the root), with the same dependencies, installed from `uv.lock` by a `uv` whose wheel is pinned by hash. `docker/web/Dockerfile` installs from `pnpm-lock.yaml` with a `pnpm` whose tarball is pinned by hash, builds with `next build`, runs the bundle secret scan of the Vercel build, and copies the production dependencies, `.next`, `next.config.ts` and `src` into the image. Each build context lets in only what is listed (`Dockerfile.dockerignore`), so no `.env` file reaches a build.
 - **The network.** The `app` service holds a network namespace and publishes the web port; it only sleeps. The API, the web app and the jobs join its namespace: the API listens on its loopback address alone, which the web app and the scheduler reach and nothing else does. The web app keeps the development default `API_ORIGIN`, so no rule of its configuration changes.
 - **The database.** The `migrate` step joins the database's namespace and connects on `127.0.0.1`, the way the migration commands require of a database that is not named with `--allow-remote`. The API connects as `app_login`, which row-level security cannot be skipped by (DB-06), with its password in `PGPASSWORD`.
-- **The jobs.** `docker/api/scheduler.py`, standard library only, reads the crons of `vercel.json` (the image holds it: there is no other copy) and, at each minute in UTC, calls the due routes on threads of their own. A minute that passed while it was not running is not run later.
+- **The jobs.** `docker/api/scheduler.py`, standard library only, reads the crons of `vercel.json` (the image holds it: there is no other copy) and, at each minute in UTC, calls the due routes on threads of their own. A minute that passed while it was not running is not run later. A clock set back by more than five minutes is followed, and the minutes it repeats run again, so a job may run twice; a smaller correction repeats none.
 - **Health and recovery.** A container that loses its network, which happens when the `app` service restarts on its own, has no route left; its health check ends its process then, and the restart policy brings it back into the new namespace.
 
 ## Edge cases handled
@@ -113,6 +113,7 @@ Another application needs what the stack expects of it:
 | A job route answers with a redirect | `test_a_redirect_is_not_followed_so_the_secret_goes_nowhere_else` |
 | A proxy in the scheduler's environment | `test_the_environments_proxy_is_not_used` |
 | The machine slept across a job's minute | `test_a_minute_that_passed_while_asleep_is_not_run_later` |
+| The clock is set back, a long way or a little | `test_a_clock_set_back_is_followed_instead_of_waited_for`, `test_a_small_correction_of_the_clock_repeats_no_job` |
 | A job that is running or ran a moment ago | `test_a_job_that_does_not_answer_200_did_not_run` |
 | A schedule the scheduler cannot read | `test_a_schedule_that_cannot_be_read_stops_the_start`, `test_every_cron_of_vercel_json_is_scheduled_as_written` |
 | The API container gets the owner's password from `docker/.env` | `test_the_api_never_gets_the_database_owners_password` |
