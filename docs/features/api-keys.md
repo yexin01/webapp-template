@@ -108,6 +108,8 @@ A key made at `/api/v1/api-keys` works on the paths without `{org_id}`. A key ma
 
 It is for signed-in users, as `/api-keys`, and is not indexed. It shows what the app answers, so nothing about an operation is written for it: a new route with a permission is on it at the next build, with the words of its `summary`, its handler's docstring and its models. So write those for the person who calls the route.
 
+A route of your own never stops the build for the sake of this page. What the reference has no words for it shows as the document writes it, under "As the document writes it" or "Also in the document".
+
 ### From another module
 
 Declare a permission on the route, as every route that decides by role already does, and it takes a key:
@@ -212,7 +214,8 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_api_keys_rls.py` | The database and the template's migration | The request role reads no digest, and the lookup role reaches one key by its digest and nothing else |
 | `tests/integration/test_api_keys_document.py` | The template's OpenAPI document | Your document says which operations take a key, as your app decides it |
 | `features/api-keys/api-keys-panel.test.tsx` | The template's web kit | The key leaves the page when it is closed; revoking asks first |
-| `features/api-reference/model.test.ts` | Reads this repository's committed document | Each operation that takes a key is in the model once, and a keyword the model does not know fails |
+| `features/api-reference/model.test.ts` | Reads this repository's committed document | Each operation that takes a key is in the model once, and a keyword the model does not know is kept as it is written |
+| `features/api-reference/written.test.tsx` | Renders your pages for a made-up document that stands in for yours | What your pages have no words for is on them all the same |
 | `features/api-reference/sources.test.ts` | Reads this repository's sources, stylesheet and container files | Only a server-only module imports your document |
 | `app/api-keys/reference/pages.test.tsx` | Renders your pages and compares them with this repository's document | The same against your document |
 
@@ -229,7 +232,13 @@ Around the files, do what the index lists under [What the template does around e
 The reference is made when the web app is built:
 
 1. `features/api-reference/contract.ts` imports `packages/contracts/openapi.json` (the file `pnpm contracts` writes and CI compares with the code). It is marked `server-only`: a client component that imported it fails the build, so the document never reaches the browser's bundle.
-2. `model.ts` reads it into the operations that list `apiKeyAuth`, `schema.ts` their shapes and `curl.ts` their examples. Whatever they cannot show is an error that names the keyword and the place: a combinator (`oneOf`, `allOf`), another media type, a parameter in a cookie, a second tag. The build and the tests fail; nothing is left out.
+2. `model.ts` reads it into the operations that list `apiKeyAuth`, `schema.ts` their shapes and `curl.ts` their examples. `oneOf` (with or without a discriminator), `anyOf` and `allOf` are opened part by part. Nothing is left out or guessed, and nothing stops the build short of a file that is no OpenAPI document:
+   - a schema with a keyword the page does not know (`prefixItems`, `patternProperties`) is printed as its JSON where its shape would stand, its `$ref`s as names;
+   - every media type is named, with its schema if it has one, and a parameter in a cookie is listed as one;
+   - an operation with several tags stands under its first, and one without a tag in a group of its own, "other operations", at the end;
+   - anything else (callbacks, links, a requirement written another way) stands beside its operation, or on the first page, as JSON;
+   - where an example cannot be filled in, the line of its body says so.
+   The template's own API needs none of this, and `features/api-reference/model.test.ts` holds that and names the place when it stops being true. <!-- pack:template -->
 3. The pages are server components, prerendered: one for the start and one for each tag (`generateStaticParams`, `dynamicParams = false`). The only client code of theirs writes the browser's address into the example's `APP_URL` and scrolls to the operation a link names, which the page's sign-in gate renders after the browser looked for it.
 
 So a change of the API shows on the pages after `pnpm contracts` and a new build of the web app. The pages describe the committed document, not the API that happens to run: deploy the two from one commit.
@@ -259,7 +268,8 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 | A key in a log line, a bundle or a commit | Redacted in the logs; refused by the bundle scan and by the secret scan | `tests/unit/test_api_keys_in_this_repository.py::test_the_shape_is_no_provider_key_of_this_repository_and_the_logs_redact_it` (the logs); `node scripts/check-bundle-secrets.mjs --self-test` and `node scripts/check-secret-scan.mjs --self-test` (the two scans) |
 | The database role that serves requests reads a digest, or calls the lookup | Refused by the database | `tests/integration/test_api_keys_rls.py::test_no_request_reads_a_digest_changes_a_key_or_looks_one_up` |
 | The reference misses an operation that takes a key, or lists one that takes none | It cannot: each is on its tag's page exactly once, with the document's scopes | `features/api-reference/model.test.ts`, `app/api-keys/reference/pages.test.tsx` |
-| The document gains a construct the reference cannot show | The build fails, naming the keyword and the place | `features/api-reference/model.test.ts` |
+| A route of yours holds what the reference has no words for: a tuple, a map with constrained keys, an upload, a CSV answer, a cookie, two tags or none | It is shown as the document writes it and the build goes on; an example that cannot be filled in says so | `features/api-reference/model.test.ts`, `features/api-reference/written.test.tsx` |
+| `packages/contracts/openapi.json` is no OpenAPI document | The build fails and says so | `features/api-reference/model.test.ts` |
 | A client component imports the document | The build fails (`server-only`); the import has one place | `features/api-reference/sources.test.ts` |
 | A long path, name or example on a narrow screen | Breaks and wraps; no box scrolls on its own | `features/api-reference/sources.test.ts` (the rules; jsdom lays nothing out) |
 | A link to one operation, behind the sign-in gate | The page scrolls to it once it is rendered | `app/api-keys/reference/pages.test.tsx` |
