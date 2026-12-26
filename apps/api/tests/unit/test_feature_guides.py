@@ -124,6 +124,17 @@ def test_a_guide_says_that_the_routes_one_writes_answer_the_refusals(guide: str)
     assert [row for row in rows if "DomainError" in row and pointer in row]
 
 
+@pytest.mark.parametrize("guide", [page for page in PAGES if page not in WITHOUT_BLOCK])
+def test_a_guide_names_what_the_copied_code_asks_of_a_transaction_to_count(guide: str) -> None:
+    """``RateLimiter.count`` adds its hit through ``Tx.count_hit`` of the caller's own transaction, not through the
+    store ``hit`` uses: whoever writes the transactions from the guide's table must be told that name."""
+    own = parse(block_of(REPO, guide) or "")
+    files = [REPO / path for path in own["files"] if path.endswith(".py")]
+    if any("limiter.count(" in path.read_text(encoding="utf-8") for path in files if path.is_file()):
+        rows = [line for line in (GUIDES / guide).read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+        assert [row for row in rows if "count_hit" in row], f"{guide} does not name Tx.count_hit"
+
+
 def test_the_body_limit_and_its_test_are_taken_alone(tmp_path: Path) -> None:
     """The index says: copy that file, with its test. So the two need starlette and the test's own tools alone."""
     api = "apps/api/"
