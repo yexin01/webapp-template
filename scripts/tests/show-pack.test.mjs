@@ -8,7 +8,7 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PACKS, PYTHON_MANIFEST, dependentsOf, linePacks, ownedBy, planRemoval, pythonDependencyLines, removalWrites, resolveSelection, syntaxFor, trackedFiles } from "../lib/packs.mjs";
+import { PACKS, PYTHON_MANIFEST, dependentsOf, linePacks, ownedBy, packsMeantBy, planRemoval, pythonDependencyLines, removalWrites, resolveSelection, syntaxFor, trackedFiles } from "../lib/packs.mjs";
 import { describePack, main, renderSummary, renderText } from "../show-pack.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -561,4 +561,5 @@ test("a word that is no pack's name is answered with the packs that do it, befor
     assert.equal(main([word], { log: () => {}, error: (text) => err.push(text) }), 2, word);
     assert.match(err.join("\n"), new RegExp(`does not know "${word}"\\. By what it does: ${meant}\\b`), word);
   }
+  assert.deepEqual(packsMeantBy("??"), []); // no word in it: it means no pack, not every pack
 });
