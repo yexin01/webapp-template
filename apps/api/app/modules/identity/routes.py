@@ -5,6 +5,8 @@ the Clerk webhook."""
 # dependency aliases defined inside the router factories at definition time.
 
 import logging
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -12,7 +14,7 @@ from fastapi import APIRouter, Depends, Path, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from app.kernel.access_keys import AccessKeys
+from app.kernel.access_keys import AccessKeys, VerifiedKey
 from app.kernel.authorization import Access
 from app.kernel.errors import (
     AuthenticationError,
@@ -46,10 +48,24 @@ def build_auth(
     verifier: IdentityVerifier,
     resolver: ContextResolver,
     keys: AccessKeys,
+    key_turns: Callable[[], AbstractAsyncContextManager[None]],
     *,
     allow_actor_sessions: bool = False,
 ) -> AuthDeps:
-    def authenticate(request: Request, _recording: Annotated[None, Depends(recording_request)]) -> VerifiedIdentity:
+    async def looked_up(request: Request) -> VerifiedKey | None:
+        """What is known of the key a request came with; None for any other token. A key is looked up in the database
+        before anyone is known, so only so many are at once (``key_turns``) and the rest wait without a thread."""
+        token = bearer_token(request.headers.get("authorization", ""))
+        if token is None or not keys.recognizes(token):
+            return None
+        async with key_turns():
+            return await run_in_threadpool(keys.verify, token)
+
+    def authenticate(
+        request: Request,
+        _recording: Annotated[None, Depends(recording_request)],
+        asked: Annotated[VerifiedKey | None, Depends(looked_up)] = None,
+    ) -> VerifiedIdentity:
         """Verify the bearer token. Cookies are deliberately not accepted (API-04).
 
         A token written as a key is goes to ``keys``, and the route's declaration then says whether it takes one
@@ -66,7 +82,7 @@ def build_auth(
         if token is None:
             raise AuthenticationError()
         if keys.recognizes(token):
-            verified = keys.verify(token)  # it has counted the request
+            verified = asked or keys.verify(token)  # it has counted the request
             identity = verified.identity
             if (key := identity.key) is None:  # a contract broken: never admitted as a session would be
                 raise AuthenticationError()

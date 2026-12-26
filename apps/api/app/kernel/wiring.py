@@ -7,6 +7,7 @@ Used only by each module's ``module.py`` and by ``app.bootstrap``.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, TypeVar
@@ -24,6 +25,7 @@ from app.kernel.flags import Flag, FlagRegistry, Flags
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
 from app.kernel.http.idempotency import IdempotentCreates
+from app.kernel.http.request_scope import taking_turns
 from app.kernel.http.write_limit import limit_writes
 from app.kernel.infrastructure.db import Database, PgTransactions
 from app.kernel.infrastructure.observability import AnalyticsEvents
@@ -72,6 +74,12 @@ class Kernel:
     def transactions(self, factory: Callable[[psycopg.Connection], R]) -> PgTransactions[R]:
         """Transactions whose blocks build the given module repository."""
         return PgTransactions(self.database, factory, self.on_record, self.clock)
+
+    @cached_property
+    def key_turns(self) -> Callable[[], AbstractAsyncContextManager[None]]:
+        """The turn a key waits for before it is looked up: one worker connection fewer than the pool has, so that
+        one stays free for the rest, however many keys are asked about at once (``taking_turns``)."""
+        return taking_turns(max(1, self.database.worker_pool_size - 1), self.database.connect_timeout)
 
     @cached_property
     def idempotent_creates(self) -> IdempotentCreates:
