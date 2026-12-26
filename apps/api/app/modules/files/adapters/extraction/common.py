@@ -43,6 +43,7 @@ class Parts:
     def __init__(self) -> None:
         self.found: list[tuple[str, str]] = []
         self.characters = 0
+        self.pages = 0  # of a PDF, as its reader counted them  # pack:ocr
 
     @property
     def remaining(self) -> int:

@@ -91,6 +91,7 @@ export default defineConfig({
             FILES_MODE: "mock", // pack:files
             OUTGOING_WEBHOOKS_MODE: "mock", // pack:outgoing-webhooks
             RERANK_MODE: "mock", // pack:rerank
+            OCR_MODE: "mock", // pack:ocr
             ANALYTICS_MODE: "disabled", // pack:posthog
             ERROR_REPORTING_MODE: "disabled", // pack:sentry
           },

@@ -30,6 +30,7 @@ def read_pdf(data: bytes, parts: Parts) -> None:
                     raise UnreadableError(FileCode.ENCRYPTED)
             if len(reader.pages) > MAX_PAGES:
                 raise UnreadableError(FileCode.TOO_LARGE)
+            parts.pages = len(reader.pages)  # pack:ocr
             for number, page in enumerate(reader.pages, start=1):
                 parts.add(f"Page {number}", page.extract_text() or "")
     except LimitReachedError as error:

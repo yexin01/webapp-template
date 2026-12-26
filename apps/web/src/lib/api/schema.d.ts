@@ -830,6 +830,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ocr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ocr Status
+         * @description Whether scans and pictures are read, and how many pages of today are left.
+         */
+        get: operations["get_ocr_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org_id}/api-keys": {
         parameters: {
             query?: never;
@@ -1291,6 +1311,26 @@ export interface paths {
          * @description The text in another language, as a member of the organization.
          */
         post: operations["run_org_translation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org_id}/ocr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Org Ocr Status
+         * @description The same, for a member of the organization: the pages are the member's own.
+         */
+        get: operations["get_org_ocr_status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2972,7 +3012,7 @@ export interface components {
          * @description Why a file is unsupported or failed.
          * @enum {string}
          */
-        FileCode: "no_text" | "unsupported_type" | "encrypted" | "macros" | "damaged" | "too_large" | "too_slow" | "unsafe_xml" | "object_missing" | "processing_failed";
+        FileCode: "no_text" | "unsupported_type" | "encrypted" | "macros" | "damaged" | "too_large" | "too_slow" | "unsafe_xml" | "object_missing" | "processing_failed" | "scan_limit";
         /** FileOut */
         FileOut: {
             /** Can Delete */
@@ -3145,7 +3185,7 @@ export interface components {
          * @description An external service that diagnostics can describe and check.
          * @enum {string}
          */
-        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "scrape" | "scholar" | "analytics" | "error_reporting" | "rerank";
+        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "scrape" | "scholar" | "analytics" | "error_reporting" | "rerank" | "ocr";
         /**
          * IntegrationMode
          * @enum {string}
@@ -3386,6 +3426,39 @@ export interface components {
         NotificationPreferences: {
             /** Items */
             items: components["schemas"]["NotificationPreference"][];
+        };
+        /**
+         * OcrStatus
+         * @description Whether scans are read, and the caller's pages of today (OCR-04).
+         */
+        OcrStatus: {
+            /**
+             * Enabled
+             * @description Whether scans and pictures are read: false when OCR_MODE is disabled
+             */
+            enabled: boolean;
+            /**
+             * Max Pages Per File
+             * @description The most pages of one file that are read, from its first
+             */
+            max_pages_per_file: number;
+            /** @description OCR_MODE: disabled, mock (no provider is called and no file is read; the text it gives says so), sandbox or live */
+            mode: components["schemas"]["IntegrationMode"];
+            /**
+             * Pages Left Today
+             * @description What is left of the caller's day, and never more than what is left of everyone's
+             */
+            pages_left_today: number;
+            /**
+             * Pages Per Day
+             * @description The most pages a day for one user (OCR_PAGES_PER_USER_PER_DAY)
+             */
+            pages_per_day: number;
+            /**
+             * Pages Used Today
+             * @description The caller's pages of today (UTC) that were counted
+             */
+            pages_used_today: number;
         };
         /** OfferedEvent */
         OfferedEvent: {
@@ -7918,6 +7991,55 @@ export interface operations {
             };
         };
     };
+    get_ocr_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OcrStatus"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_org_api_keys: {
         parameters: {
             query?: never;
@@ -10358,6 +10480,76 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_org_ocr_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OcrStatus"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
                 };
             };
             /** @description Service Unavailable */

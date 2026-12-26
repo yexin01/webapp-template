@@ -42,6 +42,7 @@ from app.modules.files.routes import (
 from app.modules.files.service import FileLimits, FileService
 from app.modules.files.settings import LARGEST_FILE_BYTES, FilesSettings
 from app.modules.files.tools import build_model_tools  # pack:assistant
+from app.modules.ocr.api import OcrService  # pack:ocr
 
 
 @dataclass
@@ -51,7 +52,12 @@ class FilesModule:
 
 
 def build_files(
-    kernel: Kernel, auth: AuthDeps, settings: FilesSettings, core: CoreSettings, overrides: Mapping[str, Any]
+    kernel: Kernel,
+    auth: AuthDeps,
+    settings: FilesSettings,
+    core: CoreSettings,
+    overrides: Mapping[str, Any],
+    ocr: OcrService | None = None,  # pack:ocr
 ) -> FilesModule:
     store: FileStore = pick(overrides, "file_store", lambda: _store(settings, core, kernel.clock))
     extractor = pick(
@@ -76,6 +82,7 @@ def build_files(
         ),
         kernel.notifier,
         available=settings.files_mode is not Mode.DISABLED,
+        ocr=ocr,  # pack:ocr
     )
     write_limit = kernel.limit_writes(auth)
     routers = [

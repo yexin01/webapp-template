@@ -135,6 +135,10 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/rerank", 200, json=documents, headers=a)
     sweep("POST", f"{api}/orgs/{ORG}/rerank", 200, json=documents, headers=a)
     # pack:rerank:end
+    # pack:ocr:start
+    sweep("GET", f"{api}/ocr", 200, headers=a)
+    sweep("GET", f"{api}/orgs/{ORG}/ocr", 200, headers=a)
+    # pack:ocr:end
     # pack:scrape:start
     page = {"url": "https://example.com/article"}
     for scrape in (f"{api}/scrape", f"{api}/orgs/{ORG}/scrape"):
@@ -335,6 +339,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:rerank:end
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/search", 404, json={"query": "one"}, headers=a)  # pack:app-search
     sweep("GET", f"{api}/orgs/{OTHER_ORG}/feature-flags", 404, headers=a)  # pack:feature-flags
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/ocr", 404, headers=a)  # pack:ocr
     # pack:first-steps:start
     sweep("GET", f"{api}/orgs/{OTHER_ORG}/first-steps", 404, headers=a)
     sweep("PUT", f"{api}/orgs/{OTHER_ORG}/first-steps/dismissal", 404, json={"dismissed": True}, headers=a)

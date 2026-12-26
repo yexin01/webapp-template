@@ -70,4 +70,5 @@ def test_a_probe_contributed_by_any_module_is_listed(
         "analytics",  # pack:posthog
         "error_reporting",  # pack:sentry
         "rerank",  # pack:rerank
+        "ocr",  # pack:ocr
     }

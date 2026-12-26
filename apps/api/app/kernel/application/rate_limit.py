@@ -34,6 +34,35 @@ class RateLimiter:
         if count > limit:
             raise RateLimitedError(retry_after_seconds=start + window_seconds - epoch)
 
+    # pack:ocr:start
+    def take(self, bucket: str, amount: int, limit: int, window_seconds: int) -> datetime:
+        """Count ``amount`` at once, all of it or none: ``RateLimitedError``, and nothing counted, where the window
+        would hold more than ``limit``. Returns the window it was counted in, for ``settle``. Committed in its own
+        worker transaction, as ``hit`` is."""
+        epoch = int(self._clock.now().timestamp())
+        start = epoch - epoch % window_seconds
+        window = datetime.fromtimestamp(start, UTC)
+        with self._tx.as_system() as t:
+            counted = t.repo.add_to_counter(bucket, window, amount, limit)
+        if counted is None:
+            raise RateLimitedError(retry_after_seconds=start + window_seconds - epoch)
+        return window
+
+    def settle(self, bucket: str, window_start: datetime, delta: int) -> None:
+        """Correct what ``take`` counted, in its window: what was not used is given back (``delta`` below 0), what was
+        used more is added, past the limit too."""
+        if delta:
+            with self._tx.as_system() as t:
+                t.repo.add_to_counter(bucket, window_start, delta, None)
+
+    def used(self, bucket: str, window_seconds: int) -> int:
+        """What the current window of ``bucket`` holds."""
+        epoch = int(self._clock.now().timestamp())
+        with self._tx.as_system() as t:
+            return t.repo.read_counter(bucket, datetime.fromtimestamp(epoch - epoch % window_seconds, UTC))
+
+    # pack:ocr:end
+
     def prune(self, time_budget_seconds: float) -> int:
         """Delete windows older than two days (longer than any configured window), in batches."""
         cutoff = self._clock.now() - _RETENTION
@@ -43,6 +72,16 @@ class RateLimiter:
                 return t.repo.prune_counters(cutoff, _PRUNE_BATCH)
 
         return prune_in_batches(batch, _PRUNE_BATCH, time_budget_seconds)
+
+
+def say_exhausted(limiter: RateLimiter, name: str, seconds: int, log: logging.Logger) -> None:
+    """Log ``<name>_budget_exhausted`` on ``log``, once a day on every instance together: everyone's day of ``name``
+    is used up, for ``seconds`` more."""
+    try:
+        limiter.hit(f"{name}:exhausted", 1, _DAY)
+    except RateLimitedError:
+        return  # said today
+    log.warning(f"{name}_budget_exhausted", extra={"scope": "global", "retry_after_seconds": seconds})
 
 
 class DailyBudget:
@@ -85,15 +124,8 @@ class DailyBudget:
         try:
             self._limiter.hit(f"{self._name}:global", self._global, _DAY)
         except RateLimitedError as refusal:
-            self._say_exhausted(refusal.retry_after_seconds)
+            say_exhausted(self._limiter, self._name, refusal.retry_after_seconds, self._log)
             raise BudgetExceededError(refusal.retry_after_seconds) from refusal
-
-    def _say_exhausted(self, seconds: int) -> None:
-        try:
-            self._limiter.hit(f"{self._name}:exhausted", 1, _DAY)
-        except RateLimitedError:
-            return  # said today
-        self._log.warning(f"{self._name}_budget_exhausted", extra={"scope": "global", "retry_after_seconds": seconds})
 
 
 def hit_write_limit(limiter: RateLimiter, external_user_id: str, per_minute: int) -> None:

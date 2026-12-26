@@ -14,8 +14,10 @@ import os
 import signal
 import subprocess
 import sys
+from collections.abc import Sequence  # pack:ocr
 from pathlib import Path
 
+from app.modules.files.adapters.extraction.common import Parts, UnreadableError  # pack:ocr
 from app.modules.files.domain import Extraction, FileCode, FileStatus, unreadable
 from app.modules.files.ports import ExtractionError, ExtractionPostponedError
 
@@ -40,6 +42,25 @@ class ChildProcessExtractor:
         path = os.pathsep.join([str(_APPLICATION), *(entry for entry in sys.path if entry)])
         kept = {name: os.environ[name] for name in ("LD_LIBRARY_PATH", "SYSTEMROOT") if name in os.environ}
         return {**kept, "PYTHONPATH": path}
+
+    # pack:ocr:start
+    def from_scan(self, pages: Sequence[str], *, of_pages: int, detected_type: str) -> Extraction:
+        """The pages a recognizer read, as parts labelled "Page 3 (scan)" within the bounds of any file (OCR-03): a
+        scan of ``of_pages`` pages of which fewer were read says so in the label of its last part."""
+        parts = Parts()
+        try:
+            for number, text in enumerate(pages, start=1):
+                parts.add(f"Page {number} (scan)", text)
+        except UnreadableError as refusal:
+            return unreadable(refusal.code, detected_type)
+        if not parts.found:
+            return unreadable(FileCode.NO_TEXT, detected_type)
+        if of_pages > len(pages):
+            label, text = parts.found[-1]
+            parts.found[-1] = (f"{label}, the first {len(pages)} of {of_pages} pages", text)
+        return Extraction(FileStatus.READY, None, detected_type, tuple(parts.found))
+
+    # pack:ocr:end
 
     def extract(self, data: bytes, declared_type: str) -> Extraction:
         try:
@@ -73,6 +94,7 @@ class ChildProcessExtractor:
                 FileCode(code) if code is not None else None,
                 answer["detected_type"],
                 tuple((str(label), str(text)) for label, text in answer["parts"]),
+                int(answer.get("pages", 0)),  # pack:ocr
             )
         except (ValueError, KeyError, TypeError):
             # ``from None``: the error would quote the output, which holds the file's text.

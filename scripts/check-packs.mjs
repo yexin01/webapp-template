@@ -23,12 +23,14 @@
  *      of pyproject.toml's `dependencies` list that name one of the pack's `python` packages are covered, and a marker
  *      on such a line is a problem (the removal would not find it). The files, regions, dependency lines and JSON
  *      entries of a pack that `requires` it, directly or not, may name them too: removing it removes that pack as well,
- *      so nothing is left. Nothing else is relaxed, and not --absent;
+ *      so nothing is left. A word that two packs use (SHARED_WORDS, each with its reason) is, in the files and regions
+ *      of the pack that shares it, no footprint of the other, under --absent too. Nothing else is relaxed;
  *   5  every .env.example variable that matches a pack carries `pack=<that pack>` in its tag line;
  *   6  a JSON file with a match is one of the pack's `edits` (or the package.json of one of its `npm` dirs), and then it
  *      is checked after the edits: the pack's edits and npm removals are applied to the parsed file in memory, and every
  *      match they leave is a problem naming its JSON path and its line in the file as it is;
- *   7  every ALLOW entry has a reason (else the check throws) and matches a tracked file.
+ *   7  every ALLOW entry has a reason (else the check throws) and matches a tracked file; a SHARED_WORDS entry names
+ *      two packs, a global expression and a reason (else the check throws).
  * The manifest itself is validated too: `requires` names packs that exist, never the pack itself, the template's own
  * tooling or a cycle (else the check throws), `owns` entries are normalised, a `deleteWhere` has a match, an `npm`
  * dir is `.` or `apps/web`, no edited file lies inside the pack's own folders, an edited JSON file is in the canonical
@@ -57,6 +59,7 @@ import {
   ManifestError,
   PACKS,
   PYTHON_MANIFEST,
+  SHARED_WORDS,
   distName,
   jsonEdit,
   jsonEditProblem,
@@ -178,6 +181,15 @@ function checkAllow(allow, names) {
     }
     const listed = Array.isArray(entry.packs) && entry.packs.length > 0 && entry.packs.every((name) => names.has(name));
     if (entry.packs !== "*" && !listed) throw new FootprintError(`ALLOW entry "${entry.path}": packs must be "*" or a list of pack names`);
+  }
+}
+
+function checkShared(shared, names) {
+  for (const entry of shared) {
+    const label = `SHARED_WORDS entry of "${entry.pack}" and "${entry.of}"`;
+    if (!names.has(entry.pack) || !names.has(entry.of) || entry.pack === entry.of) throw new FootprintError(`${label}: it must name two packs`);
+    if (!(entry.words instanceof RegExp) || !entry.words.global) throw new FootprintError(`${label}: words must be a regular expression with the g flag`);
+    if (typeof entry.reason !== "string" || entry.reason.trim() === "") throw new FootprintError(`${label} has no reason: say why two packs use the words`);
   }
 }
 
@@ -345,13 +357,13 @@ function leftAfterEdits(pack, lenders, rel, text) {
 
 /**
  * Checks the tree at `root` (a git repository). `options.packs` limits rules 3 to 6 to the named packs, `options.absent`
- * names packs that must be gone, `options.manifest` (`{ packs, allow }`, for tests) replaces `PACKS` and `ALLOW`.
- * Throws `FootprintError` for an unknown pack name, a `requires` that cannot be honoured, or an ALLOW entry without a
- * reason.
+ * names packs that must be gone, `options.manifest` (`{ packs, allow, shared }`, for tests) replaces `PACKS`, `ALLOW`
+ * and `SHARED_WORDS`. Throws `FootprintError` for an unknown pack name, a `requires` that cannot be honoured, or an
+ * ALLOW or SHARED_WORDS entry that is not whole.
  * @returns {{ problems: Array<{ file: string, line: number, pack: string | null, message: string }>, files: number, markers: number }}
  */
 export function footprintReport(root, options = {}) {
-  const { packs: manifest, allow } = options.manifest ?? { packs: PACKS, allow: ALLOW };
+  const { packs: manifest, allow, shared = [] } = options.manifest ?? { packs: PACKS, allow: ALLOW, shared: SHARED_WORDS };
   const names = new Set(manifest.map((pack) => pack.name));
   let needs;
   try {
@@ -361,6 +373,7 @@ export function footprintReport(root, options = {}) {
     throw error;
   }
   checkAllow(allow, names);
+  checkShared(shared, names);
   for (const given of [options.packs ?? [], options.absent ?? []]) {
     const unknown = given.filter((name) => !names.has(name));
     if (unknown.length) throw new FootprintError(`no such pack: ${unknown.join(", ")}; the packs are ${[...names].join(", ")}`);
@@ -385,6 +398,10 @@ export function footprintReport(root, options = {}) {
 
   const problems = [];
   const add = (file, line, pack, message) => problems.push({ file, line, pack, message });
+  const ownsOf = new Map(manifest.map((pack) => [pack.name, pack.owns]));
+  /** `text` without the words of `pack`'s identifiers that a pack uses too, where that pack, kept, `holds` the text. */
+  const unshared = (text, pack, holds) =>
+    shared.filter((entry) => entry.of === pack.name && !absent.has(entry.pack) && holds(entry.pack)).reduce((left, entry) => left.replace(entry.words, ""), text);
 
   for (const pack of audited) for (const message of manifestProblems(pack)) add(MANIFEST, 1, pack.name, message);
   for (const pack of live) for (const { file, message } of treeProblems(pack, root, files, fileSet)) add(file, 1, pack.name, message);
@@ -400,7 +417,8 @@ export function footprintReport(root, options = {}) {
         [gone, "the path names a pack the tree does not keep: the removal should have deleted it (add it to the pack's owns)", (pack) => [pack]],
       ]) {
         for (const pack of packs) {
-          if (!pack.identifiers?.test(rel) || allowed.packs.has(pack.name) || owners(pack).some((owner) => ownedBy(rel, owner.owns))) continue;
+          const named = unshared(rel, pack, (name) => ownedBy(rel, ownsOf.get(name)));
+          if (!pack.identifiers?.test(named) || allowed.packs.has(pack.name) || owners(pack).some((owner) => ownedBy(rel, owner.owns))) continue;
           add(rel, 1, pack.name, message);
         }
       }
@@ -475,10 +493,11 @@ export function footprintReport(root, options = {}) {
       const lent = new Set(lenders.flatMap((lender) => [...pythonLines(lender, rel, text).keys()]));
       const marked = (index) => [pack, ...lenders].some((owner) => sets?.[index].has(owner.name));
       lines.forEach((raw, index) => {
-        const hit = pack.identifiers.exec(raw);
+        const line = unshared(raw, pack, (name) => ownedBy(rel, ownsOf.get(name)) || sets?.[index].has(name));
+        const hit = pack.identifiers.exec(line);
         if (!hit || dependency.has(index) || lent.has(index) || marked(index) || inTemplate(index) || flagged.has(index + 1) || recorded.has(index)) return;
         const variable = isEnv ? ENV_VARIABLE.exec(raw) : null;
-        const token = tokenAround(raw, hit);
+        const token = tokenAround(line, hit);
         let message = `"${token}" outside the pack's paths and markers: ${regionHint(syntax, pack.name)}`;
         if (variable) message = `.env.example variable ${variable[1]} lacks pack=${pack.name} in its tag line`;
         else if (syntax === "json") {
@@ -497,9 +516,10 @@ export function footprintReport(root, options = {}) {
       }
       if (!pack.identifiers) continue;
       lines.forEach((raw, index) => {
-        const hit = pack.identifiers.exec(raw);
+        const line = unshared(raw, pack, (name) => ownedBy(rel, ownsOf.get(name)) || sets?.[index].has(name));
+        const hit = pack.identifiers.exec(line);
         if (!hit || marked.has(index + 1) || inTemplate(index) || recorded.has(index)) return;
-        add(rel, index + 1, pack.name, `"${tokenAround(raw, hit)}" is left in a tree that does not keep the pack: the removal should have deleted it (own it, mark it, or add a manifest edit)`);
+        add(rel, index + 1, pack.name, `"${tokenAround(line, hit)}" is left in a tree that does not keep the pack: the removal should have deleted it (own it, mark it, or add a manifest edit)`);
       });
     }
   }

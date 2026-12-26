@@ -24,6 +24,7 @@ Each integration has a mode in `.env`:
 | `OUTGOING_WEBHOOKS_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:outgoing-webhooks -->
 | `RERANK_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:rerank -->
 | `SCHOLAR_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scholar -->
+| `OCR_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:ocr -->
 | `ANALYTICS_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:posthog -->
 | `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:sentry -->
 
@@ -57,6 +58,7 @@ Status in this repository on 2026-12-22. Nothing has been run against a real pro
 | Reranking (Cohere, Voyage, Jina, a server of your own) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the check of a provider's answer and the privacy of the question and the passages (`apps/api/tests/unit/test_rerank_adapters.py`, `test_rerank_domain.py`, `test_rerank_service.py`, `tests/integration/test_rerank_routes.py`); the page with its tests and axe. A real call | `mocked` and `local`. Real calls `NOT RUN` | `pnpm check:setup` (one call, with `RERANK_MODE=sandbox`) | <!-- pack:rerank -->
 | Scholarly works (OpenAlex, Crossref, Semantic Scholar) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the cleaning of records, DOIs, the four citation formats, and that neither the key, the contact address nor what was asked reaches a log (`apps/api/tests/unit/test_scholar_*.py`, `tests/integration/test_scholar_routes.py`); the page with its tests and axe. A real search and a real lookup | `mocked` and `local`. Real calls `NOT RUN` | `pnpm check:setup` (one lookup, with `SCHOLAR_MODE=sandbox`) | <!-- pack:scholar -->
 | Resend | Settings, message limits, the sandbox recipient rule, the adapter's requests, retries and refusals against a stub transport, the mock, and the check (`apps/api/tests/unit/test_email.py`, `tests/integration/test_email_check.py`). A real domain read and send | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (reads the domain), then `pnpm check:setup --send-test-events` (one email to `delivered@resend.dev`) | <!-- pack:resend -->
+| Reading scans (Mistral OCR) | The adapter's request, answers and refusals against stubs, the mock, the bounds, the pages of a day, the files worker with the mock and a scripted recognizer, and that neither the key, the file nor its text reaches a log (`apps/api/tests/unit/test_ocr_*.py`, `tests/integration/test_ocr_*.py`); the line of `/files` with its tests and axe. A real call | `mocked` and `local`. Real calls `NOT RUN` | `pnpm check:setup` (one page, with `OCR_MODE=sandbox`) | <!-- pack:ocr -->
 | Vercel | Packaging and routing of the root `vercel.json` with the pinned CLI, no deployment (`pnpm test:vercel-build`) | `local`. The platform: `NOT VERIFIED` | A preview deployment you authorize ([deployment.md](deployment.md#verify-the-first-preview)) |
 
 ## Checking an integration
@@ -69,6 +71,7 @@ The preflight of `pnpm dev`, then the checks behind the Integrations page, run f
 - With `WEBSEARCH_MODE=sandbox` the plain command spends one search of your provider's plan: run it only with the owner's go-ahead then. <!-- pack:websearch -->
 - With `RERANK_MODE=sandbox` the plain command spends one reranking call of your provider's plan: run it only with the owner's go-ahead then. <!-- pack:rerank -->
 - With `SCHOLAR_MODE=sandbox` the plain command asks the scholarly index for one work by its DOI, which counts against the index's allowance: run it only with the owner's go-ahead then. <!-- pack:scholar -->
+- With `OCR_MODE=sandbox` the plain command reads one page at your provider: run it only with the owner's go-ahead then. <!-- pack:ocr -->
 - `--send-test-events` also sends one test event from each of these integrations that is in sandbox mode. Run it only with the owner's go-ahead.
   - PostHog: one event, to the sandbox project <!-- pack:posthog -->
   - Sentry: one issue, to the sandbox project <!-- pack:sentry -->
@@ -94,6 +97,7 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | Scholarly works | Looks one fixed work up by its DOI (`10.7717/peerj.4375`), and fails when the index answers that it has none | One lookup, counted against the index's allowance and against the application's limits as one search | <!-- pack:scholar -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
 | Sentry | Sends a synthetic `IntegrationTestError` and flushes it | One issue in your project | <!-- pack:sentry -->
+| Reading scans | Shows the recognizer a picture of the word `SCAN`, drawn by the API, and says whether its answer holds the word | One page of your provider's plan, counted against the application's pages of the day | <!-- pack:ocr -->
 
 The browser checks show the Clerk session state and send a test event or error from each telemetry provider's browser SDK. Each browser SDK is downloaded only while its mode is enabled, and starts a moment after the page. Outcomes:
 
@@ -634,6 +638,31 @@ The adapters' facts come from the indexes' documentation, read on 2026-12-25, an
 | `scholar_records_left_out` in the logs | A record of the index could not be made a work, and the search answered with the others | `parts` names what did not fit. If it repeats, the index changed a field: read its adapter's docstring against the index's documentation |
 
 <!-- pack:scholar:end -->
+<!-- pack:ocr:start -->
+## Reading scans
+
+A scanned PDF or a picture (PNG, JPEG, WebP, TIFF) made into text, page by page. API: `apps/api/app/modules/ocr` (the `TextRecognizer` port, an adapter for Mistral OCR over `httpx`, a mock, the pages of a day and the check); web: `apps/web/src/features/ocr`, a line of `/files`. The files pack's worker reads an uploaded scan with it. The whole feature, with its rules and limits: [features/ocr.md](features/ocr.md). Steps: [setup.md](setup.md#reading-scans).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `OCR_MODE` | api | `mock` (the default: the text of each page says that no provider read it, and nothing is called), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (nothing is read) |
+| `OCR_PROVIDER` | api | `mistral`, the only one |
+| `OCR_API_KEY` | api | Required with `sandbox` and `live`. Set a spending limit at the provider |
+| `OCR_MODEL` | api | Optional: without it, `mistral-ocr-latest` |
+| `OCR_TIMEOUT_SECONDS`, `OCR_MAX_PAGES_PER_FILE`, `OCR_MAX_CONCURRENT_CALLS`, `OCR_PAGES_PER_USER_PER_DAY`, `OCR_PAGES_GLOBAL_PER_DAY` | api | Limits, in [`.env.example`](../.env.example) |
+
+**The provider receives the whole file**, every page of a PDF included, not only the pages it reads. What it keeps of it, and for how long, is its terms': read them before real users' files go there. The API logs neither the file nor its text, and sends the file in the body of a request.
+
+The adapter's facts come from Mistral's documentation, read on 2026-12-25, and no provider has been called: its docstring names the pages, and [limitations](limitations.md) lists what was not observed.
+
+| What you see | Why | What to do |
+|---|---|---|
+| A scan stays `processing` | The provider cannot be reached, or answers `429` or `503`, or refuses the key or the model, or its plan is used up | `ocr_request_failed` in the log (`http_status`, `reason`), then the key, `OCR_MODEL` and the plan |
+| A scan is `processing_failed` | A call may have been billed and its answer was lost or could not be used, or the provider refused the file, or it stayed unreachable | `ocr_request_failed` and `files_scan_not_read` |
+| A file is `unsupported` with `scan_limit` | Fewer pages of today are left than it needs: the uploader's, or everyone's (`ocr_budget_exhausted`) | Upload it again tomorrow, or raise `OCR_PAGES_PER_USER_PER_DAY` or `OCR_PAGES_GLOBAL_PER_DAY` |
+| A file is `unsupported` with `no_text` or `unsupported_type` | `OCR_MODE=disabled`, or the recognizer found no words | `OCR_MODE`; a scan of blank pages holds none |
+
+<!-- pack:ocr:end -->
 ## Callback URL summary
 
 | Provider | URL | Environment |

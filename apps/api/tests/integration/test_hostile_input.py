@@ -59,6 +59,7 @@ SWEPT_AT_LEAST = [
     (6, 6),  # pack:scholar
     (9, 8),  # pack:stripe
     (2, 2),  # pack:rerank
+    (2, 2),  # pack:ocr
 ]
 # The signature headers each webhook's verifier reads: one hostile case for each.
 WEBHOOK_HEADERS = {

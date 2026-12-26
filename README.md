@@ -21,6 +21,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **A list of first steps** for a new user, taken from your modules: what to do first and what is done, on the dashboard | `first-steps` | [First steps](docs/features/first-steps.md) | <!-- pack:first-steps -->
 | **CSV import and export**: the rows of a list out to a file a spreadsheet opens, and back in: every row or none | `import-export` | [Import and export of rows](docs/features/import-export.md) | <!-- pack:import-export -->
 | **Keys for your app's API**: a user makes a key, and their program reads with their rights, and changes nothing | `api-keys` | [API keys](docs/features/api-keys.md) | <!-- pack:api-keys -->
+| **Scans read as text**: a scanned PDF and a picture, page by page, through Mistral OCR, in the background | `ocr` | [Reading scans](docs/features/ocr.md) | <!-- pack:ocr -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
@@ -94,6 +95,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `first-steps` | `onboarding`, `getting-started`, `checklist` | A short list of first steps for a new user, taken from the modules | None: the app's own database | - | The first_steps module: the routes under `/api/v1/first-steps`; the contract by which a module says what its step is, and the steps of projects, files, the knowledge base and conversations; the dashboard's card and `/first-steps`; one table ([guide](docs/features/first-steps.md)) | None | <!-- pack:first-steps -->
 | `import-export` | `csv`, `import`, `export` | Export a module's rows as a CSV file, and import one through the module's own create | None: the app's own database | - | The import_export module: a list's rows as a CSV file, and an import that makes every row with the module's create, or none; the contract by which a module says what its file holds, and the format of projects; the buttons of the projects panel and `/import-export`; the format of a module made by `pnpm new:module` ([guide](docs/features/import-export.md)) | None | <!-- pack:import-export -->
 | `api-keys` | `api-tokens`, `personal-access-tokens` | Keys that let a program read the app's API | None: the app's own database | - | The api_keys module: a key shown once, in one context, holding read permissions its owner has, taken only by the routes that say so (the two project lists), whose requests are read-only; `/api-keys` to make, list and revoke them; off until `API_KEYS_ENABLED=true`; one table ([guide](docs/features/api-keys.md)) | None | <!-- pack:api-keys -->
+| `ocr` | `text-recognition`, `scans` | Read scanned PDFs and pictures as text | Mistral OCR | `files` | The ocr module (its port, the Mistral adapter and a mock that reads no file); a PDF without a text layer and a picture (PNG, JPEG, WebP, TIFF) read in the background by the files pack; `GET /api/v1/ocr`; a line on `/files`; the check ([guide](docs/features/ocr.md)) | `OCR_API_KEY` | <!-- pack:ocr -->
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -217,6 +219,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `first_steps`: what a new user does first, each step a module's own, on the dashboard <!-- pack:first-steps -->
   - `import_export`: the rows of a list out to a CSV file and back in, through the module's own list and create <!-- pack:import-export -->
   - `api_keys`: a user's keys for the app's API, for the routes that take one, read-only <!-- pack:api-keys -->
+  - `ocr`: a scanned PDF or a picture read as text through a recognizer <!-- pack:ocr -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

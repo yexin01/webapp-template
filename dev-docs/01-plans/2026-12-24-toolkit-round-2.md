@@ -346,6 +346,26 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Done when:** as Task 1, with the removal checks of `no-api-keys` and `no-mcp` (the two doors must not depend on each other).
 
+### Task 12: `ocr`
+
+**Goal:** design §17: a scanned PDF and a picture become text through a recognizer, in the worker of `files`, as a pack of its own.
+
+**Read first:** design §3 and §17; ADR-0010 G16; the `rerank` pack whole (a small provider pack); the outbox handler and readers of `files`; the kernel's rate limits; Mistral's documentation of OCR, read and dated (R10).
+
+**Build**
+
+1. The kernel's counters take several at once, give back and are read.
+2. The module: domain, port, the Mistral adapter and the mock, service, settings, routes, probe, wiring.
+3. The lines of `files`: the worker reads a scan, pictures may be declared, the code `scan_limit`; tests with a scripted recognizer.
+4. The contract, and the line of the files page.
+5. The pack's manifest entry, markers and shared places, `docs/features/ocr.md`; OCR-01 to OCR-06, T-42, §15.3, §21, ADR-0010 G16 and design §17.
+
+**Edge cases, each with a test:** design §17 and the guide's table.
+
+**Requirement IDs:** OCR-01 to OCR-06 (§10.19).
+
+**Done when:** the tests of the pack, of `files` and of `rag`, the tests that hold the whole together, the web tests, the linters and type checks, the checks of the footprint, contracts and links, and the removal checks of `no-ocr`, `no-files` and `no-rag`.
+
 ## Rulings made while the plan ran
 
 What the orchestrating session decided without asking the owner while the plan ran, in order, each with what it costs if it is wrong. The decisions about behaviour are also in [ADR-0010](../adr/0010-toolkit-round-2.md); the rest is how the work was run.

@@ -22,6 +22,7 @@ from app.modules.billing.domain import PortalConfiguration  # pack:stripe
 from app.modules.billing.ports import PriceDescription  # pack:stripe
 from app.modules.files.adapters.local import LocalFileStore  # pack:files
 from app.modules.identity.domain import ExternalMembership
+from app.modules.ocr.adapters import MockRecognizer  # pack:ocr
 from app.settings import Settings
 from tests.conftest import (
     PRICE_MONTHLY,  # pack:stripe
@@ -53,6 +54,7 @@ SECRETS = {
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
     "rerank_api_key": "rerank-" + "k" * 30,  # pack:rerank
+    "ocr_api_key": "ocr-" + "k" * 30,  # pack:ocr
 }
 OPERATORS = {"diagnostics_operator_ids": "user_a,user_b"}
 SANDBOX = {
@@ -74,6 +76,7 @@ SANDBOX = {
     "posthog_project_api_key": "phc_test_only",  # pack:posthog
     "error_reporting_mode": "sandbox",  # pack:sentry
     "rerank_mode": "sandbox",  # pack:rerank
+    "ocr_mode": "sandbox",  # pack:ocr
     **SECRETS,
 }
 
@@ -145,6 +148,7 @@ def sandbox_fixture(make_harness: Callable[..., Harness]) -> Callable[..., Harne
         overrides.setdefault("error_reporter", FakeErrorReporter())
         overrides.setdefault("email_sender", FakeEmailSender())  # pack:resend
         overrides.setdefault("file_store", file_store())  # pack:files
+        overrides.setdefault("text_recognizer", MockRecognizer())  # pack:ocr
         h = make_harness({**SANDBOX, **(settings or {})}, **overrides)
         for configure in CONFIGURED:
             configure(h)
@@ -190,6 +194,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "analytics": "sandbox",  # pack:posthog
         "error_reporting": "sandbox",  # pack:sentry
         "rerank": "sandbox",  # pack:rerank
+        "ocr": "sandbox",  # pack:ocr
     }
     raw = response.text
     for name, value in SECRETS.items():
@@ -224,6 +229,7 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
     skipped.append("analytics")  # pack:posthog
     skipped.append("error_reporting")  # pack:sentry
     skipped.append("rerank")  # pack:rerank
+    skipped.append("ocr")  # pack:ocr
     for key in skipped:
         body = check(h, key)
         assert body["outcome"] == "skipped", key

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
+import { ScanNote } from "@/features/ocr"; // pack:ocr
 import { useApi } from "@/lib/api/use-api";
 import { severalFinished, useProcessingRefresh } from "@/lib/api/use-processing-refresh";
 import { usePagedList } from "@/lib/use-paged-list";
@@ -102,6 +103,7 @@ function Files({ orgId }: { orgId: string | null }) {
   const [looked, setLooked] = useState<ReadonlyMap<string, Schemas["FileOut"]>>(new Map());
   const [reading, setReading] = useState<{ id: string; opener: HTMLElement; asked: number } | null>(null);
   const focusAfterRender = useFocusAfterRender();
+  const [finished, setFinished] = useState(0); // files read since the page was opened  // pack:ocr
 
   // A file still in the upload list is not a row of this one too.
   const uploading = new Set(uploads.map((upload) => upload.fileId));
@@ -128,6 +130,7 @@ function Files({ orgId }: { orgId: string | null }) {
         return undefined;
       },
       report: (news) => {
+        setFinished((before) => before + news.length); // pack:ocr
         const count = (outcome: Schemas["FileStatus"]) =>
           news.filter((each) => each.outcome === outcome).length;
         const ready = count("ready");
@@ -182,6 +185,9 @@ function Files({ orgId }: { orgId: string | null }) {
   return (
     <div className="stack">
       {!stored && <NoStore />}
+      {/* pack:ocr:start */}
+      {stored && <ScanNote orgId={orgId} finished={finished} />}
+      {/* pack:ocr:end */}
       {(canUpload || uploads.length > 0) && (
         <UploadArea queue={queue} uploads={uploads} canCreate={canUpload} />
       )}

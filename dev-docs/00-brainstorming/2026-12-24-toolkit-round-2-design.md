@@ -37,7 +37,7 @@ Three waves. A wave is designed when it starts: this document holds the first, a
 | 1 | `rerank` | `reranker`, `ranking` | Put passages in the order of their relevance to a question | Cohere, Voyage, Jina, or a server of your own | | section 5 |
 | 1 | `nlp` | `text`, `text-tools` | Summarize, classify, extract fields from, translate and redact a text | The `llm` pack's model | `llm` | section 6 |
 | 1 | `app-search` | `find`, `command-palette` | One search box over the app's own rows | None: the app's own database | | section 7 |
-| 1 | OCR and more formats | | Text from scanned PDF files and images; EPUB, RTF, OpenDocument, email | to be designed | `files` | after the review round |
+| 1 | `ocr` | `text-recognition`, `scans` | Text from scanned PDF files and pictures; the other formats are `files`' own (section 15) | Mistral OCR | `files` | section 17 |
 | 1 | a site into the knowledge base | | The pages of a site as documents, read again on a schedule | to be designed | `scrape`, `rag` | after the review round |
 | 2 | `feature-flags` | `flags`, `toggles` | Turn a feature on for everyone, a share of users, one organization or one user, without a deploy | None: the app's own database | | section 10 |
 | 2 | `first-steps` | `onboarding`, `getting-started`, `checklist` | What a new user or organization does first, as a list that knows what is done | None: the app's own rows | | section 12 |
@@ -260,3 +260,17 @@ A second way into the API: a person makes a key, and a program that sends it rea
 | The pack removed | No trace of the second door (the removal checks) |
 
 **Edge cases:** off; a key of the wrong form, one character short, or with a changed checksum; an expired one; a revoked one; one of another organization of the same user; a member removed and added again (the key works again, as their sessions do, until it is revoked or expires); a deleted organization; a role reduced below a permission the key holds; ten keys and an eleventh, two at once; a name with characters that hide or reorder; an expiry of 0 or 366 days; a permission the caller lacks, or that no route takes; a key on `POST`, `DELETE`, `/me`, the MCP endpoint and a job; a key in the query, a cookie or another header; the list after a revocation; an impersonated session.
+
+## 17. `ocr`
+
+A scanned PDF holds pictures of its words and no text, and a picture holds none at all: the readers of `files` find nothing. This pack has them read by a recognizer. The owner's words: "document ingestions, pdf and other formats".
+
+- **Where it runs:** in the outbox handler of `files`, on lines marked `pack:ocr`, after the reading child answered that a PDF holds no text, or when the file's first bytes are a picture's (PNG, JPEG, WebP, TIFF: never its name or declared type). Never in the child, which gets no key. The file's bytes go to the provider, a new processor of what users upload (the data inventory, DEC-006).
+- **Automatic:** an uploaded scan becomes parts labelled `Page N (scan)`, so that it goes into the knowledge base like any file and a citation says where the words are from. Pictures may be declared and uploaded (`DECLARED_TYPES`), and TIFF's first bytes join the reader's binary signatures.
+- **Port** `TextRecognizer`: `recognize(data, media_type, max_pages) -> Recognition(pages, pages_billed, cut)`, and the recognizer's bounds (`max_document_bytes`, `max_document_pages`). Adapters: `mistral` (`POST /v1/ocr`, the file as a data URI, `pages` for a PDF, the blocks of a page to find words invented for a blank one; one deadline, and at most two more tries, only where the call surely did not run) and a mock that reads nothing and says so. `azure` was not built (ADR-0010, G16, item 5).
+- **Bounds:** before the call, in this order: the picture's header, the provider's size and page bounds, a place among the calls in flight (2 per instance; the worker waits up to 20 s), and the pages of the day, all or none (of a file the first 50; 100 per user, 1,000 for everyone). After it, what was billed stays counted and a call that surely did not run gives its pages back. The kernel's rate limits gain `take`, `settle` and `used`, on lines marked for the pack.
+- **When it cannot run:** off, or the pack removed: a file is what it was (`no_text`, `unsupported_type`). Too few pages of the day left: `unsupported` with `scan_limit`. The provider out of reach, busy or refusing the key or the model: the outbox tries again. A used-up plan: put off for an hour, spending no attempt. A call that may have been billed: `processing_failed`, never sent again.
+- **Routes** `GET /api/v1/ocr` and its organization twin (`ocr:run`): whether scans are read, the mode, the caller's pages of today and what is left. No route takes a file: the files page is its page, with a line about scans. From another module: `OcrService.recognize(ctx, data, page_count=…)`. A check on the integrations page, of one page. No tool: the assistant reads a scan's text with `read_file`.
+- **Settings:** `OCR_MODE`, `_PROVIDER`, `_API_KEY`, `_MODEL`, `_TIMEOUT_SECONDS` (120), `_MAX_PAGES_PER_FILE` (50), `_MAX_CONCURRENT_CALLS` (2), `_PAGES_PER_USER_PER_DAY` (100), `_PAGES_GLOBAL_PER_DAY` (1,000).
+- **Threats:** T-42 (specification §13.2).
+- **Edge cases**, each with a test: the table of the pack's guide, [`docs/features/ocr.md`](../../docs/features/ocr.md#edge-cases-handled).

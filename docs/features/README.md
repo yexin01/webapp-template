@@ -33,6 +33,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | What a new user or organization does first: a list on the dashboard, each step done while the thing exists | pack `first-steps` | the dashboard's card, `/first-steps`, `GET /api/v1/first-steps` | a `FirstStep` in the module's `Contribution` | [First steps](first-steps.md) | <!-- pack:first-steps -->
 | A list's rows as a CSV file, and a CSV file imported through the module's own create: checked first, every row or none, no text taken for a formula | pack `import-export` | **Export CSV** and **Import CSV** on the projects list, `/import-export`, `GET /api/v1/exports/{kind}` | a `RowFormat` in the module's `Contribution` | [Import and export of rows](import-export.md) | <!-- pack:import-export -->
 | Keys that let a user's program read the app's API with their rights, in one context, changing nothing | pack `api-keys` | `/api-keys`, `POST /api/v1/api-keys` | `requires(PERMISSION, accepts_api_key=True)` on a route | [API keys](api-keys.md) | <!-- pack:api-keys -->
+| A scanned PDF or a picture read as text, page by page, through Mistral OCR, when it is uploaded | pack `ocr` | `/files`, `GET /api/v1/ocr` | `OcrService.recognize(ctx, data, page_count=...)` (`app.modules.ocr.api`) | [Reading scans](ocr.md) | <!-- pack:ocr -->
 
 A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
 

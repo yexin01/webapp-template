@@ -202,3 +202,10 @@ class Extractor(Protocol):
     def extract(self, data: bytes, declared_type: str) -> Extraction:
         """The text of ``data``, or why there is none. Raises ``ExtractionError`` when the extraction could not run."""
         ...
+
+    # pack:ocr:start
+    def from_scan(self, pages: Sequence[str], *, of_pages: int, detected_type: str) -> Extraction:
+        """The pages a recognizer read from a scan of ``of_pages`` pages, as parts within the same bounds."""
+        ...
+
+    # pack:ocr:end

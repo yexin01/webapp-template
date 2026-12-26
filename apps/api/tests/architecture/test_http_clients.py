@@ -35,6 +35,7 @@ CLIENTS: dict[str, str] = {
     "app/modules/scrape/adapters/firecrawl.py": "api.firecrawl.dev, written in the code",  # pack:scrape
     "app/modules/websearch/adapters/http.py": "api.search.brave.com, api.tavily.com or api.exa.ai, written in the code",  # pack:websearch
     "app/modules/rerank/adapters/http.py": "a reranker's host written in the code, or that of RERANK_BASE_URL",  # pack:rerank
+    "app/modules/ocr/adapters/mistral.py": "api.mistral.ai, written in the code",  # pack:ocr
     "app/modules/scholar/adapters/http.py": "api.openalex.org, api.crossref.org or api.semanticscholar.org, written in the code",  # pack:scholar
 }
 # A file that builds a PublicHttp of the product, by its path from ROOT: one each, with its user agent alone.

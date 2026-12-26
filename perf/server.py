@@ -367,6 +367,7 @@ def build_app(
         # pack:llm:end
         websearch_mode="mock",  # pack:websearch
         rerank_mode="mock",  # pack:rerank
+        ocr_mode="mock",  # pack:ocr
         scholar_mode="mock",  # pack:scholar
         # Generous, so the write class measures latency, not the rate limiter.
         writes_per_user_per_minute=600,

@@ -144,6 +144,18 @@ class KernelStore(Protocol):
         """Delete up to ``limit`` expired windows; returns how many were deleted."""
         ...
 
+    # pack:ocr:start
+    def add_to_counter(self, bucket_key: str, window_start: datetime, amount: int, limit: int | None) -> int | None:
+        """Add ``amount`` to a window's counter and return what it then holds. With ``limit``, only where that is at
+        most ``limit``: otherwise nothing is added, and None is returned. A counter never goes below 0."""
+        ...
+
+    def read_counter(self, bucket_key: str, window_start: datetime) -> int:
+        """What a window's counter holds, 0 where there is none."""
+        ...
+
+    # pack:ocr:end
+
     def claim_outbox(
         self,
         *,

@@ -11,6 +11,7 @@ import pytest
 from app.kernel.errors import InvalidRequestError
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.files.domain import (
+    DECLARED_TYPES,
     DOCX,
     EMAIL,
     EPUB,
@@ -36,6 +37,7 @@ from app.modules.files.domain import (
     unreadable,
     why_unreadable,
 )
+from app.modules.ocr.api import PICTURE_TYPES  # pack:ocr
 
 FILE = UUID("00000000-0000-4000-8000-00000000f11e")
 USER = UUID("00000000-0000-4000-8000-00000000a11c")
@@ -137,7 +139,7 @@ def test_the_declared_types_text_can_be_read_from_are_accepted(declared: str, st
     "declared",
     [
         "",
-        "image/png",
+        "image/gif",
         "application/zip",
         "application/msword",
         "application/vnd.ms-word.document.macroEnabled.12",
@@ -157,6 +159,13 @@ def test_another_declared_type_is_refused(declared: str) -> None:
     """FILE-02, T-31: a macro document and anything no text can be read from."""
     with pytest.raises(InvalidRequestError):
         declared_media_type(declared)
+
+
+def test_the_only_pictures_accepted_are_those_that_can_be_read() -> None:
+    """FILE-02: no picture holds text that the file's reader can read, so none is accepted without a reader of them."""
+    readable: set[str] = set()
+    readable |= set(PICTURE_TYPES)  # pack:ocr
+    assert {declared for declared in DECLARED_TYPES if declared.startswith("image/")} == readable
 
 
 def test_a_declared_size_within_the_limit_is_accepted() -> None:

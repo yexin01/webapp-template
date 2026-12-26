@@ -62,6 +62,7 @@ def test_the_application_composes_several_settings_classes() -> None:
         "ScholarSettings",  # pack:scholar
         "AssistantSettings",  # pack:assistant
         "NlpSettings",  # pack:nlp
+        "OcrSettings",  # pack:ocr
         "DiagnosticsSettings",
     } <= bases
 

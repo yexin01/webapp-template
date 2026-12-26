@@ -9,6 +9,7 @@ Upload files from a page or from your own code, straight to an S3-compatible sto
 - A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry, retry all), see every file with its size and state, read its text, download it, delete it. With `FILES_MODE=disabled` the page says what to set in place of the upload area, offers no download, and keeps what is stored listed.
 - An upload in three steps (declare, send the bytes to the store, complete) under `POST /api/v1/files`, and the same under `/api/v1/orgs/{org_id}/files` in an organization.
 - Text from PDF, Word, PowerPoint, Excel, OpenDocument (text, spreadsheet, presentation), EPUB, RTF, email (`.eml`), HTML, text, CSV and JSON files, in labelled parts (pages, sheets, slides, sections, chapters; an email's headers, body and attachments' names).
+- With [reading scans](ocr.md), the text of a scanned PDF and of a picture too, each page a part. <!-- pack:ocr -->
 - An EPUB gives a part for each chapter, in the order of the book, without the chapters' `<title>`s and the readings written over words (ruby); an OpenDocument file gives what the Word, Excel or PowerPoint reader would (sections; a part for each sheet; `Slide 1`, `Slide 2`, …); an RTF file its text, footnotes and endnotes. An email gives its subject, sender, recipients and date as they are written, its body (the plain text if there is any, else the HTML as text), the messages inside it and the names of its attachments, which are never read.
 - A spreadsheet's cells read as their sheet shows them: a decimal to the 15 digits Excel keeps (`19.99`, not `19.989999999999998`; a formula's total `1072.11`, not `1072.1100000000001`), and a date, a time or a percentage by the cell's style (`2026-12-31`, `14:30`, `2.5%`), in either of Excel's calendars.
 - `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted` for your own modules.
@@ -41,6 +42,7 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 | `FILES_LOCAL_DIR` | | `mock` only: the folder. Empty: one under the system's temporary folder |
 
 `mock` needs no account at a provider: run `pnpm dev`, open `/files` and upload. The mock's signed addresses point at the web app's own origin (`APP_BASE_URL`), whose `/api/v1/…` rewrite hands them to the API, so no store origin is needed.
+Where scans are read, a call to the recognizer follows the reading of a scan, within the same run of the function: leave room for it too ([its limits](ocr.md#limits-and-cost)). <!-- pack:ocr -->
 
 **In an app as shipped, run the job `drain-outbox` every minute** (or every few minutes) if your plan allows it. Reading a file, and deleting a deleted one's object, are slow events of the outbox ([which events wait for which](../operations.md#outbox)): after a response they run when one of the four places for slow events on that instance is free. One left over is taken by a run that is going, by a later request that records an event, or by the job, which takes slow events after every other. Until then the file stays `processing`, as it does when a reading failed and waits for its retry. As shipped the job runs once a day, so a file can stay like that for a day; from ten minutes after it was added, its row says that reading is taking longer than usual, that it is tried again by itself and that nothing has to be done ([Scheduled jobs](../operations.md#scheduled-jobs)). On a laptop: `cd apps/api && uv run python -m app.cli job drain-outbox`.
 
@@ -194,6 +196,8 @@ In any other codebase, copy the files of this list as they are, then write what 
 [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
+needs:
+  ocr.md <!-- pack:ocr -->
 files:
   apps/api/app/__init__.py
   apps/api/app/kernel/__init__.py
@@ -369,7 +373,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | Two files of one name | Buttons are described by the size; the question before a deletion gives size and date | panel: "tells two files of one name apart, by their size on the buttons and in the question" |
 | A file name that is markup | Shown as text | panel: "names a file as text, never as markup" |
 | A name that is a path, has control or reordering characters, or shows nothing (a combining mark alone, the blank braille pattern) | Refused | `unit/test_files_domain.py`: `test_a_name_that_could_mislead_or_escape_is_refused` |
-| A page, a sheet or a whole document of which nothing can be seen (joiners, accents with no letter, the blank braille pattern) | The page or sheet is no part and counts no characters; a file of nothing else is `unsupported` with `no_text`, as a scanned PDF is | `unit/test_files_extraction.py`: `test_a_text_of_which_nothing_is_seen_is_unsupported`, `test_a_part_of_which_nothing_is_seen_is_not_kept_or_counted` |
+| A page, a sheet or a whole document of which nothing can be seen (joiners, accents with no letter, the blank braille pattern) | The page or sheet is no part and counts no characters; a file of nothing else is `unsupported` with `no_text`, as a scanned PDF is where nothing reads scans | `unit/test_files_extraction.py`: `test_a_text_of_which_nothing_is_seen_is_unsupported`, `test_a_part_of_which_nothing_is_seen_is_not_kept_or_counted` |
 | An upload address still valid after completion | Cannot change the file | `integration/test_files_api.py`: `test_an_upload_address_that_is_still_valid_cannot_change_a_completed_file` |
 | A file, or a list of files, longer than one result of the assistant's tools | `read_file` gives a portion of at most 18,000 characters as JSON, never cutting a letter from its marks, and says where to go on in `next_part` and `next_character`; `list_files` lists the newest that fit and says `has_more` | `integration/test_files_model_tools.py`: `test_a_file_is_read_to_its_end_with_nothing_skipped_and_nothing_twice`, `test_what_the_tools_return_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 | The object replaced between the check and the copy | Not taken | `integration/test_files_api.py`: `test_an_object_replaced_between_the_check_and_the_copy_is_not_taken` |
@@ -422,7 +426,8 @@ The defaults bound one file to 20 MB, one owner to 1 GB, and one user to 50 uplo
 - The child process that reads a file bounds time and memory and gets no secret in its environment, but it is **not a sandbox**: it runs as the same user as the API.
 - A `POST /files` answered again from the idempotency store does not sign a new address: it can have expired, and the client then asks for a new upload, as the page does.
 - Deleting an account in Clerk only marks the user deleted, as for projects (DEC-004): their files, texts and objects stay until an operator erases the row.
-- It does not preview files (no images, no PDF viewer) and does not read the text of scans.
+- It does not preview files (no images, no PDF viewer), and its readers read no text of a scan or a picture.
+  [Reading scans](ocr.md) does that, where it is on. <!-- pack:ocr -->
 - It does not read the older binary formats (`.doc`, `.xls`, `.ppt`), OpenDocument drawings, templates and single XML files (`.fodt`), or Outlook's `.msg`: declared as itself, such a file is refused at `POST /files` (400); sent as `application/octet-stream` (or as `application/vnd.ms-excel`, as Windows calls a `.xls`), it ends `unsupported` with `unsupported_type`. It does not read an email's attachments (upload each as a file of its own), the pictures and drawings of an EPUB, or the headers, footers and comments of a document.
 - A chapter of an EPUB is labelled by its first heading (`h1` to `h6`), else `Chapter N`: the book's table of contents is not read, so a book whose titles are styled paragraphs (LibreOffice's export is one) gets numbers.
 - It does not resume an upload after the page is closed, and does not split a large file into parts.

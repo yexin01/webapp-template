@@ -82,6 +82,7 @@ from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
 from app.modules.nlp.module import NlpModule, build_nlp  # pack:nlp
 from app.modules.notifications.module import NotificationsModule, build_notifications  # pack:notifications
+from app.modules.ocr.module import OcrModule, build_ocr  # pack:ocr
 from app.modules.outgoing_webhooks.module import (  # pack:outgoing-webhooks
     OutgoingWebhooksModule,  # pack:outgoing-webhooks
     build_outgoing_webhooks,  # pack:outgoing-webhooks
@@ -124,6 +125,7 @@ class Container:
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
     rerank: RerankModule  # pack:rerank
+    ocr: OcrModule  # pack:ocr
     scholar: ScholarModule  # pack:scholar
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
@@ -428,7 +430,19 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # pack:notifications:end
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend
-    files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
+    ocr = built.add(build_ocr(settings, kernel, identity.auth, overrides))  # pack:ocr
+    # pack:files:start
+    files = built.add(
+        build_files(
+            kernel,
+            identity.auth,
+            settings,
+            settings,
+            overrides,
+            ocr=ocr.service,  # pack:ocr
+        )
+    )
+    # pack:files:end
     projects = built.add(build_projects(kernel, identity.auth))
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
@@ -515,6 +529,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
         rerank=rerank,  # pack:rerank
+        ocr=ocr,  # pack:ocr
         scholar=scholar,  # pack:scholar
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks

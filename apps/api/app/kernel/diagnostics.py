@@ -35,6 +35,7 @@ class IntegrationKey(StrEnum):
     ANALYTICS = "analytics"  # pack:posthog
     ERROR_REPORTING = "error_reporting"  # pack:sentry
     RERANK = "rerank"  # pack:rerank
+    OCR = "ocr"  # pack:ocr
 
 
 class IntegrationMode(StrEnum):

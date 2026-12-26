@@ -82,6 +82,7 @@ const LABELS = {
   errors: "error reporting", // pack:sentry
   outgoingWebhooks: "outgoing webhooks", // pack:outgoing-webhooks
   rerank: "reranking", // pack:rerank
+  ocr: "reading scans", // pack:ocr
 };
 
 /** What --send-test-events sends, in the words of the API's evidence record (app/doctor.py, _TEST_EVENTS). */
@@ -126,6 +127,7 @@ export function configuration(env) {
     analytics: env.ANALYTICS_MODE?.trim() || "disabled", // pack:posthog
     errors: env.ERROR_REPORTING_MODE?.trim() || "disabled", // pack:sentry
     rerank: env.RERANK_MODE?.trim() || "mock", // pack:rerank
+    ocr: env.OCR_MODE?.trim() || "mock", // pack:ocr
   };
 }
 
