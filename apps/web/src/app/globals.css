@@ -157,12 +157,18 @@ a:has(> .new-tab-words) {
   border-top-color: currentColor;
   transform: translateY(0.15em);
 }
+/* With an entry for each tool, the list is taller than a small screen: it scrolls in itself, ending above the foot of
+   the screen. 9rem is more than where it begins, below a header of three rows. */
 .nav-menu > ul {
   position: absolute;
   z-index: 10;
   top: calc(100% + 0.5rem);
   left: 0;
   min-width: 11rem;
+  max-height: calc(100vh - 9rem);
+  max-height: calc(100dvh - 9rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 0;
   padding: 0.5rem 0;
   list-style: none;
@@ -174,6 +180,10 @@ a:has(> .new-tab-words) {
 .nav-menu > ul a {
   display: block;
   padding: 0.4rem 1rem;
+}
+/* Inside the link, where the list that scrolls does not cut it off. */
+.nav-menu > ul a:focus-visible {
+  outline-offset: -3px;
 }
 /* On a narrow screen the button can stand anywhere in a wrapped row of links, and a list that began under it could end
    beyond the screen. There the list begins at the row's left edge instead, still below the button (top: auto). */
@@ -189,9 +199,12 @@ a:has(> .new-tab-words) {
     margin-top: 0.5rem;
   }
 }
+/* In one row too narrow for them, what overflows would leave the screen at its left, where no one can scroll to it. */
 .nav-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.75rem;
   align-items: center;
 }

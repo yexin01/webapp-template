@@ -13,6 +13,11 @@ import ApiReferencePage, { metadata } from "./page";
  * held against the document itself, so an app that left packs out is held to the same rules with fewer operations. The
  * page of an app where no operation takes a key is held by `no-operation.test.tsx`.
  */
+const clerk = vi.hoisted(() => ({ organization: null as { id: string } | null }));
+vi.mock("@clerk/nextjs", () => ({
+  useOrganization: () => ({ isLoaded: true, organization: clerk.organization }),
+}));
+
 type Operation = {
   operationId: string;
   security?: Record<string, string[]>[];
@@ -66,6 +71,13 @@ async function shown() {
   }
   return entries;
 }
+
+const commandsOf = (container: Element) =>
+  [...container.querySelectorAll("pre code")].flatMap((block) => block.textContent.split("\n"));
+
+beforeEach(() => {
+  clerk.organization = null;
+});
 
 describe("the pages of the reference", () => {
   it("show each operation that takes a key once, and no other", async () => {
@@ -180,14 +192,35 @@ describe("the first page", () => {
 });
 
 describe.runIf(keyOperations.length)("the first page, how to call the API", () => {
-  it("types no comment after a command: zsh would take its words for words of that command", () => {
-    const { container } = render(<ApiReferencePage />);
-
-    const commands = [...container.querySelectorAll("pre code")].flatMap((block) =>
-      block.textContent.split("\n"),
-    );
+  it("types no comment beside a command, on any page: zsh would take its words for words of that command", async () => {
+    clerk.organization = { id: "org_2abc" };
+    const commands = commandsOf(render(<ApiReferencePage />).container);
+    cleanup();
+    for (const slug of slugs()) {
+      commands.push(...commandsOf((await tagPage(slug)).container));
+      cleanup();
+    }
     expect(commands).toContain("read -rs API_KEY");
-    expect(commands.filter((line) => /\s#/.test(line))).toEqual([]);
+    expect(commands.filter((line) => /(^|\s)#/.test(line))).toEqual([]);
+  });
+
+  it("sets every variable the examples read that is not the caller's to choose: the address, the organization, the key", () => {
+    const set = () =>
+      commandsOf(render(<ApiReferencePage />).container).filter((line) => /^(export|read) /.test(line));
+    const organizations = keyOperations.some((operation) => operation.route.includes("{org_id}"));
+    const address = `export APP_URL=${window.location.origin}`;
+
+    expect(set()).toEqual([address, "read -rs API_KEY"]);
+    expect(screen.queryAllByText(/choose the organization/)).toHaveLength(organizations ? 1 : 0);
+    cleanup();
+
+    clerk.organization = { id: "org_2abc" };
+    expect(set()).toEqual([
+      address,
+      ...(organizations ? ["export ORG_ID=org_2abc"] : []),
+      "read -rs API_KEY",
+    ]);
+    expect(screen.queryAllByText(/is the organization you have chosen/)).toHaveLength(organizations ? 1 : 0);
   });
 
   it("says it once: the address, the header, a whole call, errors, limits and pages", () => {

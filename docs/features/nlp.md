@@ -2,6 +2,11 @@
 
 Summarize a text, sort it into labels, read fields out of it, translate it, or take out of it what identifies a person, from a page or from your own code. The first four run on the language model of the `llm` pack and return answers that were checked; redaction is patterns with checksums and asks no model. Pack `nlp` (aliases `text-tools`, `text-operations`; it needs `llm`), requirements TXT-01 to TXT-06 (§10.12 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this for one operation on one text at a time, with the answer checked.
+For a chat, take the [Assistant](assistant.md). <!-- pack:assistant -->
+For a call to a model of your own design, use the [llm pack](llm.md), which this one keeps.
+It translates a text a person gives it: translating the app's own interface is not built.
+
 **The provider of the language model receives every text that is summarized, sorted, read for fields or translated**, with its labels and its fields, and can read them. With `redact`, the text first loses what has the form of an IBAN, an email address, an IP address, a card number or a phone number. **Redaction does not find names or street addresses**: those still go to the provider. Tell your users so if a text can be about a person.
 
 ## What it does

@@ -418,7 +418,7 @@ def test_every_real_route_depends_on_the_context_its_declaration_and_path_name(h
     app, auth = harness.client.app, harness.container.identity.auth
     assert context_problems(app, auth) == []
     examined = Counter(wanted for _, _, wanted, _ in context_dependencies(app, auth))
-    # 4 and 8 in the complete template (tests/api_surface.py).
+    # Floors: tests/api_surface.py.
     assert examined["organization"] >= SURFACE["organization_routes"] - 1
     assert examined["personal"] >= SURFACE["personal_routes"] - 3
 

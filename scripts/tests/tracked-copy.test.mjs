@@ -36,19 +36,23 @@ test("a repository with nothing added, or without git at all, is told that too",
   assert.match(gitRepositoryProblem(dir, { env: { ...env, PATH: "" } }), /^this step needs git, which is not installed or not on PATH\.$/);
 });
 
-// The scripts that copy the tracked files, run from a ZIP copy of the template (no .git): one line, no stack trace.
+// The scripts that copy the tracked files, run from a ZIP copy of the template (no .git): one line, no stack trace, and
+// no folder left behind.
 test("test:init-template, test:new-module and test:vercel-build end with the instruction in a copy without .git", (t) => {
   const { dir, env } = scratch(t);
   cpSync(path.join(repo, "scripts"), path.join(dir, "scripts"), { recursive: true });
   cpSync(path.join(repo, "package.json"), path.join(dir, "package.json"));
   mkdirSync(path.join(dir, "node_modules/.bin"), { recursive: true });
   writeFileSync(path.join(dir, "node_modules/.bin/vercel"), ""); // present, so the check that comes first passes
+  const temporary = path.join(dir, "temporary");
+  mkdirSync(temporary);
   for (const script of ["test-init-template", "test-new-module", "test-vercel-build"]) {
-    const run = spawnSync(process.execPath, [path.join(dir, "scripts", `${script}.mjs`)], { cwd: dir, env, encoding: "utf8" });
+    const run = spawnSync(process.execPath, [path.join(dir, "scripts", `${script}.mjs`)], { cwd: dir, env: { ...env, TMPDIR: temporary }, encoding: "utf8" });
     assert.equal(run.status, 1, `${script}: ${run.stderr}`);
     assert.match(run.stderr, /this step needs a git repository, because it works on a copy of the tracked files: run `git init && git add -A`/, script);
     assert.doesNotMatch(run.stderr, /\n\s+at |node:internal|fatal:/, `${script} printed a stack trace or git's message:\n${run.stderr}`);
     assert.ok(run.stderr.trim().split("\n").length <= 2, `${script} printed more than a line:\n${run.stderr}`);
+    assert.deepEqual(readdirSync(temporary), [], `${script} left a folder behind`);
   }
 });
 

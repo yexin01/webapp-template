@@ -8,6 +8,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -87,9 +88,29 @@ def test_neither_the_event_nor_the_notice_holds_what_was_typed(harness: Harness,
 
 def test_a_key_that_was_not_made_tells_nobody(harness: Harness, told: Told) -> None:
     alice, _ = world(harness)
-    refused = harness.client.post(PERSONAL, json={"name": "ci", "permissions": ["no:read"]}, headers=alice)
+    body = {"name": "ci", "permissions": ["project:read"]}
+    refused = harness.client.post(PERSONAL, json={**body, "permissions": ["no:read"]}, headers=alice)
     assert refused.status_code == 400
     assert events(harness) == []
+    for _ in range(10):
+        make_key(harness, alice)
+    assert harness.client.post(PERSONAL, json=body, headers=alice).status_code == 409  # one too many
+    assert len(events(harness)) == len(told.notices) == 10
+
+
+def test_a_key_whose_event_cannot_be_recorded_is_not_made(
+    harness: Harness, told: Told, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both in one transaction, so that no key is ever made that its owner is not told of."""
+    alice, _ = world(harness)
+
+    def refused(*_: object) -> None:
+        raise psycopg.errors.InsufficientPrivilege("the outbox takes no event")
+
+    monkeypatch.setattr("app.kernel.infrastructure.db.insert_outbox_event", refused)
+    body = {"name": "ci", "permissions": ["project:read"]}
+    assert harness.client.post(PERSONAL, json=body, headers=alice).status_code == 500
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.api_keys") == [(0,)]
     assert told.notices == []
 
 

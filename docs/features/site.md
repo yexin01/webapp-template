@@ -2,12 +2,16 @@
 
 What a visitor reads before signing in, for you to write. The pack is `site` (aliases `marketing`, `landing`, `legal`). It has no API, no table, no provider and no key: every page it adds is written when the web app is built.
 
+Take this for what a visitor reads before signing in: sections of the home page, terms, privacy, a footer.
+To be found by search engines and shown as a card when shared, take [Public pages for search engines](seo.md). <!-- pack:seo -->
+
 Requirements: SITE-01 to SITE-06 ([specification §10.22](../../dev-docs/engineering-implementation-plan.md)).
 
 ## What it does
 
 - Adds three sections to the home page: what a customer gets, how it works, and common questions.
 - Adds `/terms` and `/privacy`, open to anyone, and a footer on every page that links them.
+- With the search-engine pack, `/terms` and `/privacy` are described to a search engine and a link preview: each has a canonical address and the site's card, is in the sitemap, and may be indexed in a production build and in no other ([public pages for search engines](seo.md)). <!-- pack:seo -->
 - Serves `/manifest.webmanifest`: the app's name and icon where someone installs it or keeps a shortcut to it.
 
 All its words about your product are placeholders in square brackets, starting `[Placeholder:`. The legal pages are not legal advice, and say at the top that they are placeholders for as long as one is left.
@@ -35,6 +39,8 @@ Once you have a headline of your own, nothing checks the sentence under it.
 
 A page needs sign-in by existing. To open one to anyone, add its path to `PUBLIC_PAGES` (`apps/web/src/lib/page-access.ts`) and its route to `EXPECTED_PUBLIC_ROUTES` (`apps/web/src/lib/app-routes.testing.ts`), and give it a title and a description.
 Give it both with `pageMetadata`, or no search engine may show it: [Make a page public and found](seo.md#make-a-page-public-and-found). <!-- pack:seo -->
+
+With the search-engine pack, a public page's `metadata` comes from `pageMetadata` as well, as the two legal pages do, or a test fails ([make a page public and found](seo.md#make-a-page-public-and-found)). <!-- pack:seo -->
 
 ## Take it elsewhere
 

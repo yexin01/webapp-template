@@ -2,6 +2,10 @@
 
 Tell a user inside the app that something happened: a bell in the header, a page with the list, read and unread, and a switch for each kind that does not guard the account. The pack is `notifications` (alias `inbox`). It has no provider, no key and no mode: it works whenever the app keeps it, and its data is in the app's own database.
 
+Take this to tell your own users something inside the app. It sends no email and calls no other server.
+For your customers' servers, take [Outgoing webhooks](outgoing-webhooks.md). <!-- pack:outgoing-webhooks -->
+For email, take the `resend` pack ([Resend](../integrations.md#resend)). <!-- pack:resend -->
+
 Requirements: NTF-01 to NTF-06 ([specification §10.8](../../dev-docs/engineering-implementation-plan.md)).
 
 ## What it does

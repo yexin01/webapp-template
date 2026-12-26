@@ -96,6 +96,8 @@ vi.mock("./contract", async () => {
   };
 });
 
+vi.mock("@clerk/nextjs", () => ({ useOrganization: () => ({ isLoaded: true, organization: null }) }));
+
 const written = (within: Element) =>
   [...within.querySelectorAll("pre code")].map((code) => code.textContent).join("\n");
 

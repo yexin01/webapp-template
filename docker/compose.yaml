@@ -113,6 +113,9 @@ services:
     build: *api-build
     network_mode: "service:app"
     init: true
+    # A stop (a restart, an update) lets what runs end: a job stops starting new work after 60 s. Docker's default,
+    # 10 s, cut it off with its lease held for 15 minutes.
+    stop_grace_period: 90s
     # Every setting of the API may go in docker/.env. The two database passwords do not reach it (below).
     env_file:
       - .env

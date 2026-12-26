@@ -114,5 +114,7 @@ it("shows a failed read with a way to try again", async () => {
 
   await user.click(await screen.findByRole("button", { name: "Try again" }));
 
+  // The button goes with its message: the heading takes the keyboard, not the page's body (FE-09).
+  expect(screen.getByRole("heading", { level: 1, name: "First steps" })).toHaveFocus();
   expect(await list()).toBeInTheDocument();
 });

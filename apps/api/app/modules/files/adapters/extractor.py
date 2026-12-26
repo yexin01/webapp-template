@@ -17,7 +17,6 @@ import sys
 from collections.abc import Sequence  # pack:ocr
 from pathlib import Path
 
-from app.modules.files.adapters.extraction.common import Parts, UnreadableError  # pack:ocr
 from app.modules.files.domain import Extraction, FileCode, FileStatus, unreadable
 from app.modules.files.ports import ExtractionError, ExtractionPostponedError
 
@@ -47,6 +46,10 @@ class ChildProcessExtractor:
     def from_scan(self, pages: Sequence[str], *, of_pages: int, detected_type: str) -> Extraction:
         """The pages a recognizer read, as parts labelled "Page 3 (scan)" within the bounds of any file (OCR-03): a
         scan of ``of_pages`` pages of which fewer were read says so in the label of its last part."""
+        # Here, not with the module's imports: the package of the parts imports every reader and its library, which
+        # the child process needs and the start of the API does not.
+        from app.modules.files.adapters.extraction.common import Parts, UnreadableError
+
         parts = Parts()
         try:
             for number, text in enumerate(pages, start=1):

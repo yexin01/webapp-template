@@ -2,6 +2,10 @@
 
 A signed-in person makes a key; a program that sends it reads your app's API with that person's rights, in one context (their own, or one organization), and can change nothing. Pack `api-keys` (aliases `api-tokens`, `personal-access-tokens`), requirements KEY-01 to KEY-12 (§10.18 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this for a program that calls your HTTP API with a key.
+For an AI agent that reads the app over the Model Context Protocol, take the `mcp` pack ([MCP clients](../integrations.md#mcp-clients-optional)). <!-- pack:mcp -->
+For your app to read from other systems, take [Tools of other systems](connectors.md). <!-- pack:connectors -->
+
 **Keys are off until you turn them on** (`API_KEYS_ENABLED=true`), and **a key works for whoever holds it**, until it is revoked or expires. It is a second way into your API beside the sign-in, so every choice here is the narrow one.
 
 ## What it does
@@ -11,7 +15,7 @@ A signed-in person makes a key; a program that sends it reads your app's API wit
 - A page for whoever writes such a program, `/api-keys/reference` ("API reference", linked from `/api-keys`), lists every operation that takes a key: [the API's reference](#the-apis-reference).
 - A notice to the person when a key is made in their name, so that one that somebody else made from their open session does not go unseen.
   The notifications pack shows it. <!-- pack:notifications -->
-- Two routes take a key: `GET /api/v1/projects` and `GET /api/v1/orgs/{org_id}/projects`. Every other route answers a key with `401`, as it answers an unknown token. [Let a route take a key](#let-a-route-take-a-key) says how to add one.
+- Two routes take a key: `GET /api/v1/projects` and `GET /api/v1/orgs/{org_id}/projects`. Every other route that asks for a sign-in answers a key with `401`, as it answers an unknown token. [Let a route take a key](#let-a-route-take-a-key) says how to add one.
 
 There is no provider: the keys are rows in your database, stored as hashes.
 
@@ -30,7 +34,7 @@ Before it honours a key, the API asks Clerk whether its owner is barred ([what a
 
 ### Try it
 
-Set `API_KEYS_ENABLED=true` in `.env`, start the app (`pnpm dev`), open `/api-keys`, make a key that may read projects, and copy it. Then:
+Set `API_KEYS_ENABLED=true` in `.env`, start the app (`pnpm dev`), open `/api-keys`, make a key that may read projects, and copy it (`/api-keys/reference` says how to call with it). Then:
 
 ```bash
 curl http://127.0.0.1:8000/api/v1/projects -H "Authorization: Bearer $KEY"
@@ -102,10 +106,10 @@ A key is `<app>_apikey_` (the app's slug, which `pnpm init-template` sets), 43 r
 For a leaked key, a compromised account or a person who left, an operator with the database's address ends every key of one user, in every organization and in their personal workspace. From `apps/api/`:
 
 ```bash
-uv run python -m app.cli api-keys revoke --user user_2abc   # the Clerk user ID, or the ID that GET /api/v1/me gives
+uv run python -m app.cli api-keys revoke --user user_2abc
 ```
 
-It prints `{"user": "<id>", "revoked": ["<key id>", …]}`, writes each end to the audit log with no user as its actor, works while keys are off, and refuses a database that is not on this machine without `--allow-remote`. A user it does not know ends it with status 2 and changes nothing.
+`--user` takes the Clerk user ID, or the ID that `GET /api/v1/me` gives. It prints `{"user": "<id>", "revoked": ["<key id>", …]}`, writes each end to the audit log with no user as its actor, works while keys are off, and refuses a database that is not on this machine without `--allow-remote`. A user it does not know ends it with status 2 and changes nothing.
 On the audit log's page, an organization's administrators read the ends of its keys, as made by "an operator, or a user since removed". The end of a personal key names no user and no organization, so nobody finds it there: read it in the table. <!-- pack:audit -->
 
 ### In the UI
@@ -116,7 +120,7 @@ On the audit log's page, an organization's administrators read the ends of its k
 
 ### The API's reference
 
-`/api-keys/reference` says how to call the API with a key: the address, the header, what a key may do, what it is refused with and the form of an error. It lists every operation that takes a key. Each group of them (a tag of the OpenAPI document) has a page of its own, `/api-keys/reference/<tag>`, where every operation has its method and path, the permission and the context a key needs, its parameters, the fields of its answer, the statuses it refuses with, and a `curl` example that reads the key from `$API_KEY`. With the template's two routes that is one group, `projects`.
+`/api-keys/reference` says how to call the API with a key: the address, the ID of the organization you have chosen, the header, what a key may do, what it is refused with and the form of an error. It lists every operation that takes a key. Each group of them (a tag of the OpenAPI document) has a page of its own, `/api-keys/reference/<tag>`, where every operation has its method and path, the permission and the context a key needs, its parameters, the fields of its answer, the statuses it refuses with, and a `curl` example that reads the key from `$API_KEY`. With the template's two routes that is one group, `projects`.
 
 It is for signed-in users, as `/api-keys` is, and is not indexed. It shows the committed document (`packages/contracts/openapi.json`), so nothing about an operation is written for it: a route that comes to take a key is on it at the next build, with the words of its handler's docstring and of its models. Write those for the person who calls the route.
 
@@ -180,6 +184,7 @@ tests:
   apps/api/tests/__init__.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_api_keys_domain.py
+  apps/api/tests/unit/test_api_keys_lookup.py
 packages:
   psycopg[binary]>=3.3,<3.4
   pytest>=9.1,<10
@@ -192,14 +197,13 @@ web files:
   apps/web/src/features/api-reference/reference.module.css.d.ts
   apps/web/src/features/api-reference/schema.ts
   apps/web/src/features/api-reference/scroll-to-fragment.tsx
-  apps/web/src/features/api-reference/setup.tsx
   apps/web/src/features/api-reference/shape-view.tsx
 web packages:
   next@16.5.1
   react@19.3.1
 ```
 
-`pytest tests/unit` checks the key's form, its checksum, names, permissions and lifetimes with no database. `domain.py` uses no framework, and `service.py` takes ports. The web files read an OpenAPI document and draw its operations: `model.ts`, `schema.ts` and `curl.ts` use no framework.
+`pytest tests/unit` checks the key's form, its checksum, names, permissions and lifetimes, and the lookup's own refusals, with no database. `domain.py` uses no framework, and `service.py` takes ports. The web files read an OpenAPI document and draw its operations: `model.ts`, `schema.ts` and `curl.ts` use no framework.
 
 Write or adapt these:
 
@@ -223,6 +227,7 @@ The web part is under `apps/web/src/`. The page of the keys uses the template's 
 |---|---|---|
 | `features/api-reference/contract.ts` | The `server-only` marker, which Next.js resolves, and an OpenAPI 3.1 document whose requirement of a key is `apiKeyAuth` | One module, marked `server-only`, that imports your document and gives it to `buildReference` of `model.ts` |
 | `features/api-reference/index-page.tsx`, `features/api-reference/tag-page.tsx`, `features/api-reference/index.ts` | The classes `page-heading`, `muted` and `badge` and the color `--border` of `globals.css`, the type of an error's code | Your own words on how to call your API and what refuses a key; a page for each of the reference's `tags`, with an `OperationEntry` for each operation |
+| `features/api-reference/setup.tsx` | `lib/use-active-tenant.ts`, which asks Clerk for the chosen organization | The commands that set `APP_URL`, `ORG_ID` and `API_KEY`, which the examples read, with your own way to know the organization |
 | `app/api-keys/reference/page.tsx`, `app/api-keys/reference/[tag]/page.tsx` | The Next.js App Router | Two routes, the second prerendered for each tag and closed to any other (`generateStaticParams`, `dynamicParams = false`) |
 | The `server-only` line in `apps/web/vitest.config.ts` | Vitest does not know the marker that Next.js resolves | The same alias, or a test runner that takes it |
 | The lines on `packages/contracts/openapi.json` in `docker/web/Dockerfile` and its `.dockerignore` | A web image built from this repository's layout | Whatever puts your document where the build of your web app reads it | <!-- pack:docker -->
@@ -348,7 +353,7 @@ Tests are under `apps/api/tests/`, and those of the pages under `apps/web/src/`;
 
 ## Limits and cost
 
-No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read, one write of its limit's counter and the checks of a session (and, at most once a minute, the write of when it was last used), and now and then one read of the owner from Clerk: when what was read is older than 300 seconds, or Clerk has reported a change of them; a flood of made-up keys with a right checksum costs one indexed read each, a few at a time ([How it works](#how-it-works)), and keeps requests with real keys waiting meanwhile: nothing limits it by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted. The reference costs a step of the web app's build, and no request to the API.
+No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read, one write of its limit's counter and the checks of a session (and, at most once a minute, the write of when it was last used), and now and then one read of the owner from Clerk: when what was read is older than 300 seconds, or Clerk has reported a change of them. In round trips to the database that is at most 20 for a personal list and 24 for an organization's, about three times what a session's request takes, whatever the number of rows (a test holds both numbers). A flood of made-up keys with a right checksum costs one indexed read each, a few at a time ([How it works](#how-it-works)), and keeps requests with real keys waiting meanwhile: nothing limits it by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted. The reference costs a step of the web app's build, and no request to the API.
 
 ## What it does not do
 
@@ -365,6 +370,6 @@ The reference sends no request (it is no console), is no client library, and is 
 `mocked` and `local`: session tokens, the membership directory, what Clerk says of a user, and its events are stubs of the tests (which changes Clerk reports with `user.updated` was never observed; its documentation names it for a deprovisioning); the rules, the table, its row-level security and the read-only transactions run against local PostgreSQL; the pages run with their test tools and axe. The reference was also looked at in Chromium, at 320 and 1280 pixels, light and dark, in a local production build that made its pages public for the run. **No key has been used against a deployed API** (`NOT RUN`).
 
 ```bash
-cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_account.py tests/unit/test_api_keys_turns.py tests/integration/test_api_keys.py tests/integration/test_api_keys_bursts.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_notice.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
+cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_lookup.py tests/unit/test_api_keys_account.py tests/unit/test_api_keys_turns.py tests/integration/test_api_keys.py tests/integration/test_api_keys_bursts.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_notice.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
 cd ../.. && pnpm --filter web exec vitest run src/features/api-keys src/features/api-reference src/app/api-keys
 ```

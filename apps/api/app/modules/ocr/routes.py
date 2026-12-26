@@ -4,17 +4,21 @@
 # No ``from __future__ import annotations`` here: FastAPI must evaluate the
 # dependency aliases defined inside the router factories at definition time.
 
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.kernel.diagnostics import IntegrationMode
+from app.kernel.http.admission import Admission as RequestAdmission
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.schemas import errors
 from app.kernel.tenancy import TenantContext
 from app.modules.ocr.domain import OCR_RUN
 from app.modules.ocr.service import OcrService
+
+logger = logging.getLogger(__name__)
 
 # Besides 500: 401, 403 and 503 of any signed-in call (503 while tokens cannot be verified or the database is
 # down). An organization route also answers 404 to a caller who is not a member (TEN-05).
@@ -38,8 +42,29 @@ class OcrStatus(BaseModel):
     max_pages_per_file: int = Field(description="The most pages of one file that are read, from its first")
 
 
-def build_router(ocr: OcrService, auth: AuthDeps, mode: IntegrationMode) -> APIRouter:
-    router = APIRouter(tags=["ocr"])
+class Admission(RequestAdmission):
+    """The gate of the status reads (``kernel.http.admission``), of the same size and wait as request transactions
+    (``module.py``).
+
+    A status read has no request-scoped transaction and reads the day's counters on worker connections. Without a
+    gate, each of a burst would wait for one on a request thread, and those past the places to wait would be refused.
+    """
+
+    def __init__(self, places: int, wait_seconds: float) -> None:
+        super().__init__(
+            places,
+            wait_seconds,
+            timeout_event="ocr_admission_timeout",
+            busy_message="The server is busy. Try again shortly.",
+            log=logger,
+        )
+
+
+def build_router(ocr: OcrService, auth: AuthDeps, mode: IntegrationMode, admission: Admission) -> APIRouter:
+    # The token is verified before a request takes its place.
+    router = APIRouter(
+        tags=["ocr"], dependencies=[Depends(auth.authenticate), Depends(admission.place, scope="function")]
+    )
     Personal = Annotated[TenantContext, Depends(auth.personal)]
     Organization = Annotated[TenantContext, Depends(auth.organization)]
 

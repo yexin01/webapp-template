@@ -164,41 +164,95 @@ const packCalled = (catalog, word) => {
   return catalog.packs.find((pack) => pack.name === wanted || pack.aliases.includes(wanted));
 };
 
-const COMMON = new Set(["a", "an", "and", "are", "can", "do", "for", "how", "i", "in", "is", "it", "me", "my", "need", "of", "on", "or", "that", "the", "to", "want", "what", "with", "your", "app", "add", "feature"]);
+const COMMON = new Set([
+  ..."a an and are as at be by can do for from how i in into is it me my need of on or our out so some take that the their them they this to up use using want we what when which who will with you your".split(" "),
+  ..."app add all also any better feature get give let make more new one other people read".split(" "),
+]);
 
-/** How well a pack answers the words asked: its names count most, then what it is for, then what its guide says. */
-function scoreOf(pack, terms, guides) {
+/** The words of a text as they are compared: in lower case, without a plural's s. */
+const wordsOf = (text) =>
+  text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((word) => (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word));
+
+/** Whether a word asked is one of `words`, or, being five letters or more, begins one: "mode" is no "model". */
+const found = (words, term) => words.has(term) || (term.length > 4 && [...words].some((word) => word.startsWith(term)));
+
+/** The words of the longest of `phrases` that has two words or more, all of which were asked: how much it says. */
+const phraseWords = (phrases, asked) =>
+  Math.max(0, ...phrases.map(wordsOf).map((words) => (words.length > 1 && words.every((word) => asked.has(word)) ? words.length : 0)));
+
+/** What the search reads of a pack: each field with its weight, a name counting most and the guide's words least. */
+function fieldsOf(pack, guides) {
   const file = guides.get(pack.name);
   const what = file ? (sectionsOf(textOf(file)).get("what")?.text ?? "") : "";
-  const fields = [
-    [[pack.name, ...pack.aliases].join(" "), 8],
-    [pack.job, 4],
-    [pack.features.map((feature) => feature.feature).join(" "), 3],
-    [pack.provider, 2],
-    [what, 1],
-  ].map(([text, weight]) => [text.toLowerCase(), weight]);
-  return terms.reduce((sum, term) => sum + fields.reduce((best, [text, weight]) => (new RegExp(`(?<![a-z0-9])${term}`).test(text) ? Math.max(best, weight) : best), 0), 0);
+  return [
+    [[pack.name, ...pack.aliases], 8],
+    [pack.keywords ?? [], 6],
+    [[pack.job], 4],
+    [pack.features.map((feature) => feature.feature), 3],
+    [[pack.provider], 2],
+    [[what], 1],
+  ].map(([texts, weight]) => [new Set(texts.flatMap(wordsOf)), weight]);
 }
+
+/**
+ * The packs that the words asked for touch, the closest first. A word counts by the best field that has it, and more
+ * the fewer packs have it; a phrase of a name or a keyword counts when all its words were asked. `strong` says that a
+ * phrase matched, or a word in a field of at least `needed` weight.
+ */
+function ranked(packs, guides, terms, asked, needed) {
+  const read = packs.map((pack) => ({ pack, fields: fieldsOf(pack, guides) }));
+  const weights = read.map(({ fields }) => terms.map((term) => Math.max(0, ...fields.map(([words, weight]) => (found(words, term) ? weight : 0)))));
+  const rarity = terms.map((_, at) => Math.log(1 + packs.length / Math.max(1, weights.filter((each) => each[at]).length)));
+  return read
+    .map(({ pack }, index) => {
+      const phrase = phraseWords([pack.name, ...pack.aliases, ...(pack.keywords ?? [])], asked);
+      const own = weights[index];
+      return { pack, score: own.reduce((sum, weight, at) => sum + weight * rarity[at], 0) + 8 * phrase, strong: phrase > 0 || own.some((weight) => weight >= needed) };
+    })
+    .filter((each) => each.score > 0)
+    .sort((a, b) => b.score - a.score || (a.pack.name < b.pack.name ? -1 : 1));
+}
+
+/** The share of the best score below which a feature only mentions the words, and how many of those are named. */
+const CLOSE = 0.35;
+const MENTIONED = 6;
 
 function searchFeatures(root, { query = "" }) {
   const catalog = catalogOf(root);
-  const terms = [...new Set(query.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 1 && !COMMON.has(term)))];
+  const asked = new Set(wordsOf(query));
+  const terms = [...asked].filter((term) => term.length > 1 && !COMMON.has(term));
   const core = `Every app has: ${catalog.core.features.map((feature) => feature.feature).join("; ")}.`;
   const footer = "Read one with get_feature (name, or `core`).";
   if (!terms.length) return [`${catalog.packs.length} optional features (packs):`, ...catalog.packs.map(oneLine), "", core, footer].join("\n");
   const guides = guidesOf(root);
-  const found = catalog.packs
-    .map((pack) => ({ pack, score: scoreOf(pack, terms, guides) }))
-    .filter((each) => each.score > 0)
-    .sort((a, b) => b.score - a.score || (a.pack.name < b.pack.name ? -1 : 1));
-  const holds = (text, term) => new RegExp(`(?<![a-z0-9])${term}`).test(text.toLowerCase());
-  const inCore = catalog.core.features.filter((feature) => terms.some((term) => holds(feature.feature, term)));
+  // Words of what every app has are answered by the core: "authentication" is not something to choose a pack for. A
+  // pack then has to be about them by its name or its keywords, not by a word of its job.
+  const coreAsked = (catalog.core.keywords ?? []).some((keyword) => wordsOf(keyword).every((word) => asked.has(word)));
+  const matched = ranked(catalog.packs, guides, terms, asked, coreAsked ? 6 : 2);
+  const best = Math.max(0, ...matched.filter((each) => each.strong).map((each) => each.score));
+  const close = matched.filter((each) => each.strong && each.score >= CLOSE * best);
+  const mention = matched.filter((each) => !close.includes(each)).slice(0, MENTIONED);
+  const inCore = coreAsked ? catalog.core.features : catalog.core.features.filter((feature) => terms.some((term) => found(new Set(wordsOf(feature.feature)), term)));
   const recipes = guides.has("recipes") ? [...sectionsOf(textOf(guides.get("recipes"))).values()] : [];
-  const combined = recipes.filter((recipe) => terms.filter((term) => holds(recipe.title, term)).length >= 2);
+  const combined = recipes.filter((recipe) => terms.filter((term) => found(new Set(wordsOf(recipe.title)), term)).length >= 2);
+  let packs;
+  if (close.length) {
+    packs = [`${close.length} of ${catalog.packs.length} optional features match, the closest first:`, ...close.map((each) => oneLine(each.pack))];
+    if (mention.length) packs.push(`Also mention these words: ${mention.map((each) => each.pack.name).join(", ")}.`);
+  } else if (inCore.length) {
+    packs = ["No optional feature is needed for that: every app has it."];
+    if (mention.length) packs.push(`Optional features that mention these words: ${mention.map((each) => each.pack.name).join(", ")}.`);
+  } else if (mention.length) {
+    packs = ["No optional feature is about that. These mention the words:", ...mention.map((each) => oneLine(each.pack))];
+  } else {
+    packs = ["No optional feature matches. All of them:", ...catalog.packs.map(oneLine)];
+  }
   return [
-    found.length ? `${found.length} of ${catalog.packs.length} optional features match, the closest first:` : "No optional feature matches. All of them:",
-    ...(found.length ? found.map((each) => each.pack) : catalog.packs).map(oneLine),
-    // Words that match nothing of the core may still ask for what it does: "authentication" is not something to build.
+    ...packs,
     ...(inCore.length ? ["", "Already in every app:", ...inCore.map((feature) => `- ${feature.feature}`)] : ["", core]),
     ...(combined.length ? ["", `Recipes that combine features (resource ${URI}recipes):`, ...combined.map((recipe) => `- ${recipe.title}`)] : []),
     "",
@@ -256,6 +310,9 @@ function coreFeature(root, catalog, part, page) {
   return paged(catalog.docs.features, "What every app has", rows.join("\n"), page);
 }
 
+/** What a guide says before its sections, the title aside: what it is, and when a neighbour is the one to take. */
+const introOf = (text) => unmarked(text).split(/^## /m)[0].replace(/^# .*/, "").replace(/\n{3,}/g, "\n\n").trim();
+
 function overview(root, catalog, pack) {
   const guides = guidesOf(root);
   const file = guides.get(pack.name);
@@ -263,6 +320,7 @@ function overview(root, catalog, pack) {
   return [
     `${pack.name}: ${pack.job} (${pack.provider})`,
     ...(pack.aliases.length ? [`Also called: ${pack.aliases.join(", ")}`] : []),
+    ...(file ? ["", introOf(textOf(file)), ""] : []),
     ...pack.features.map((feature) => `${feature.feature}. In code: ${feature.reach}`),
     `Keeping it keeps: ${pack.keeps.join(", ") || "nothing more"}. Leaving it out loses: ${pack.requiredBy.join(", ") || "nothing more"}.`,
     `Keys to bring: ${pack.keys || "none"}. ${pack.settings.length} settings (part "settings"). Pages and API paths: ${pack.pages.length} and ${pack.api.length} (part "api").`,

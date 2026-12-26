@@ -411,7 +411,7 @@ class FileService:
         """A picture, or a PDF the reader found no text in, read by the recognizer where one is set up (OCR-01): its
         pages as parts, or why it has none. The pages count against the uploader's day (OCR-04). A call that may have
         been billed is never made again: the file then fails (ADR-0010 G16, item 4). Without a recognizer, ``result``
-        stands."""
+        stands, and so it does for a file whose owner's account was deleted while it waited: no provider is sent it."""
         ocr = self._ocr
         if ocr is None or not ocr.available:
             return result
@@ -422,6 +422,9 @@ class FileService:
             pages = result.pages
         else:
             return result
+        with self._tx.as_system() as t:
+            if not t.repo.has_owner(file.id):
+                return result
         payer = file.created_by or file.owner_user_id or file.org_id or file.id  # whose pages of today these are
         try:
             reading = ocr.read(data, page_count=pages, charged_to=payer)

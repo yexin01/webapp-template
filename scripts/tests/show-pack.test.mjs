@@ -553,3 +553,12 @@ test("the template pack owns pack:show and its test, and removes the package.jso
   assert.ok(owner.edits.some((edit) => edit.file === "package.json" && edit.op === "deleteKeys" && edit.at.join(".") === "scripts" && edit.keys.includes("pack:show")));
   assert.equal(JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")).scripts["pack:show"], "node scripts/show-pack.mjs");
 });
+
+test("a word that is no pack's name is answered with the packs that do it, before the names", () => {
+  // The repository's own manifest: the words are each pack's keywords and job.
+  for (const [word, meant] of [["command palette", "app-search"], ["translate", "nlp"], ["rollout", "feature-flags"]]) {
+    const err = [];
+    assert.equal(main([word], { log: () => {}, error: (text) => err.push(text) }), 2, word);
+    assert.match(err.join("\n"), new RegExp(`does not know "${word}"\\. By what it does: ${meant}\\b`), word);
+  }
+});

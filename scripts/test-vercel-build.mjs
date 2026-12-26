@@ -143,6 +143,7 @@ const emptyGlobalConfig = path.join(work, "no-credentials");
 mkdirSync(repo);
 mkdirSync(emptyGlobalConfig);
 let ok = false;
+let started = false; // whether there is a build to look at
 try {
   if (!existsSync(cli)) fail("the pinned Vercel CLI is not installed. Run `pnpm install`.");
   const files = exportTree(repo);
@@ -170,6 +171,7 @@ try {
   const env = buildEnvironment();
   console.log(`\n$ vercel build (${run(cli, ["--version"], { env }).stdout.trim().split("\n").pop()})`);
   const log = path.join(work, "vercel-build.log");
+  started = true;
   const build = run(cli, ["build", "-Q", emptyGlobalConfig, "--non-interactive"], {
     cwd: repo,
     env,
@@ -217,6 +219,6 @@ try {
   console.error(`\ntest-vercel-build: ${error.message}`);
   process.exitCode = 1;
 } finally {
-  if (ok && !keep) rmSync(work, { recursive: true, force: true });
-  else console.log(`\nKept ${work} (build log: vercel-build.log). Remove it when done.`);
+  if (started && (keep || !ok)) console.log(`\nKept ${work} (build log: vercel-build.log). Remove it when done.`);
+  else rmSync(work, { recursive: true, force: true });
 }

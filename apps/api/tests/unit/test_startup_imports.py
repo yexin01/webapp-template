@@ -68,6 +68,15 @@ def test_svix_is_loaded_by_the_first_delivery_and_not_by_the_start() -> None:
     assert run["event_type"] == "user.updated"
 
 
+# pack:files:start
+def test_the_pdf_library_is_left_to_the_process_that_reads_files() -> None:
+    """A file is read in a child process (FILE-06), so the API's own start loads no reader and no library of one."""
+    run = start()
+
+    assert "pypdf" not in run["at_start"]
+
+
+# pack:files:end
 # pack:posthog:start
 def test_the_analytics_sdk_is_loaded_at_the_start_only_when_analytics_is_on() -> None:
     off = start()

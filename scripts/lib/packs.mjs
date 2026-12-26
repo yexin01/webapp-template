@@ -19,6 +19,11 @@ export { MarkerError, syntaxFor };
 
 export const CORE_NAMES = ["clerk", "postgres", "supabase", "vercel"];
 
+// The words a person who has not read the repository uses for what every app has, and each pack's `keywords` for what
+// it does: the toolkit's MCP server searches them, and the catalogue lists them. Lower case; a phrase counts when all
+// its words are asked. Never a name `--with` takes: those are `aliases`.
+export const CORE_KEYWORDS = ["authentication", "login", "sign in", "sign up", "single sign-on", "organizations", "multi-tenant", "teams", "roles", "permissions", "row level security", "tenants", "multi-tenancy", "database", "rate limiting", "idempotency", "background jobs", "scheduled jobs", "outbox", "clerk", "postgres", "supabase", "vercel"];
+
 /** The template's own tooling, which an app does not get: in the manifest, never in a catalogue or a selection. */
 const TEMPLATE = "template";
 
@@ -27,9 +32,9 @@ const TEMPLATE = "template";
 // JsonEdit: { file, op: "deleteKeys", at: string[], keys: string[] } deletes keys of the object at the JSON path
 // `at`; { file, op: "deleteWhere", at: string[], match: Record<string, string> } deletes the elements of the
 // array at `at` whose listed fields equal `match`.
-const pack = (fields) => ({ aliases: [], requires: [], owns: [], npm: [], python: [], edits: [], ...fields });
+const pack = (fields) => ({ aliases: [], keywords: [], requires: [], owns: [], npm: [], python: [], edits: [], ...fields });
 
-/** @type {Array<{ name: string, aliases: string[], job: string, provider: string, keys: string, requires: string[], owns: string[], npm: Array<{ dir: string, packages: string[] }>, python: string[], edits: object[], identifiers: RegExp | null }>} */
+/** @type {Array<{ name: string, aliases: string[], job: string, provider: string, keys: string, keywords: string[], requires: string[], owns: string[], npm: Array<{ dir: string, packages: string[] }>, python: string[], edits: object[], identifiers: RegExp | null }>} */
 export const PACKS = [
   pack({
     name: "stripe",
@@ -37,6 +42,7 @@ export const PACKS = [
     job: "Free and Pro subscriptions",
     provider: "Stripe",
     keys: "STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY",
+    keywords: ["payments", "take payments", "subscriptions", "monthly and yearly plans", "paywall", "checkout", "customer portal", "credit card", "monetize", "upgrade to paid"],
     // The billing module (Stripe's adapters, the entitlement error, the probe, the setup command's work), its tables
     // and their migrations, and the tests of billing and of Stripe, the sandbox suite among them. In the web app, the
     // billing feature (the billing page's panel, Checkout's confirmation, the paywall, the plan badge, the Pro
@@ -103,6 +109,7 @@ export const PACKS = [
     job: "Error monitoring",
     provider: "Sentry",
     keys: "SENTRY_DSN, NEXT_PUBLIC_SENTRY_DSN",
+    keywords: ["error tracking", "error monitoring", "crash reporting", "exceptions", "stack traces", "source maps"],
     // The API's adapter (options, scrubbers, reporter, probe and the hooks it adds to the kernel's), the browser SDK's
     // start, scrubbers, server configuration and build options, its card on /integrations, and their tests. The
     // error-reporting port, NoopErrorReporter, the hooks' registries, the logs' redaction and reportError stay in every app.
@@ -155,6 +162,7 @@ export const PACKS = [
     job: "Product analytics",
     provider: "PostHog",
     keys: "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
+    keywords: ["product analytics", "event tracking", "usage metrics", "funnels", "track events"],
     // The API's adapter, settings and probe, the browser's provider and its card on /integrations, the real-SDK tests
     // (the files lint lets import posthog-js), and their transport stub. The analytics port, its allowlist and track() stay in every app.
     owns: [
@@ -200,6 +208,7 @@ export const PACKS = [
     job: "Transactional email",
     provider: "Resend",
     keys: "RESEND_API_KEY, EMAIL_FROM",
+    keywords: ["send email", "transactional email", "email delivery", "mail"],
     owns: [
       "apps/api/app/modules/email/",
       "apps/api/tests/unit/test_email.py",
@@ -218,6 +227,7 @@ export const PACKS = [
     job: "Language models: text, tools, embeddings",
     provider: "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
     keys: "LLM_PROVIDER, LLM_API_KEY, LLM_MODEL",
+    keywords: ["language model", "claude", "gpt", "ollama", "embeddings", "structured output", "tool calling", "token budget", "token usage"],
     owns: [
       // The packs together: it goes when any pack it needs does.
       "apps/api/tests/integration/test_packs_together.py",
@@ -264,6 +274,7 @@ export const PACKS = [
     job: "Read a web page as Markdown",
     provider: "The API's own fetcher, or Firecrawl",
     keys: "SCRAPE_API_KEY (Firecrawl only)",
+    keywords: ["web scraping", "crawl a website", "crawler", "read a url", "fetch a page", "web page markdown", "page as markdown", "firecrawl"],
     // The module and its adapters, the page /scrape, their tests and the feature's page. `public_http`, the one way to
     // request an address somebody else named, and its tests are the kernel's: every app keeps them.
     owns: [
@@ -286,6 +297,7 @@ export const PACKS = [
     job: "Upload files straight to storage, read their text (PDF, Office, OpenDocument, EPUB, RTF, email, HTML, text, CSV)",
     provider: "Any S3-compatible store",
     keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_REGION (not for R2), FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
+    keywords: ["upload files", "file upload", "object storage", "s3", "r2 bucket", "attachments", "download links", "pdf text", "document text"],
     // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
     // with the stub that answers as an S3 store and the documents the tests make; the page and its documents.
     owns: [
@@ -335,6 +347,7 @@ export const PACKS = [
     job: "A knowledge base: documents in, passages and cited answers out",
     provider: "PostgreSQL with pgvector, and the llm pack's models",
     keys: "None of its own (the llm pack's)",
+    keywords: ["retrieval augmented generation", "semantic search", "vector search", "vector database", "pgvector", "chat with documents", "chat with pdf", "knowledge base", "answer with sources", "cited answers", "search my documents"],
     requires: ["llm", "files"],
     // The module (with its tool for the assistant), its tables and their tests, with the helpers they share; the page
     // /knowledge and the feature's page.
@@ -364,6 +377,7 @@ export const PACKS = [
     job: "Read-only access for AI agents",
     provider: "MCP with Clerk OAuth",
     keys: "MCP_ENABLED (Clerk OAuth, no new account)",
+    keywords: ["mcp server", "model context protocol", "ai agents outside the app", "agent access", "oauth for agents"],
     // The endpoint, the contracts the modules contribute tools, resources and prompts through, the identity module's
     // access-token verifier, and their tests.
     owns: [
@@ -402,6 +416,7 @@ export const PACKS = [
     job: "Search the web",
     provider: "Tavily, Brave or Exa",
     keys: "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
+    keywords: ["web search", "search the internet", "google search", "search engine api", "tavily", "brave", "exa"],
     owns: [
       "apps/api/app/modules/websearch/",
       "apps/api/tests/*/test_websearch_*.py",
@@ -422,6 +437,7 @@ export const PACKS = [
     job: "An AI agent in a chat, with tools",
     provider: "The llm pack's model",
     keys: "None of its own (the llm pack's)",
+    keywords: ["chatbot", "chatgpt", "ai chat", "ai assistant", "copilot", "conversations", "agent loop", "streaming answers"],
     requires: ["llm"],
     // The tools the modules offer to its model (their contract in the kernel, each module's tools.py and their tests,
     // the generator's templates for them), and the module that talks to the model and runs them, with its tables.
@@ -457,6 +473,7 @@ export const PACKS = [
     job: "Tools of other systems for the assistant",
     provider: "None: the servers you name",
     keys: "CONNECTORS_TOKENS",
+    keywords: ["mcp client", "connect to mcp servers", "external tools", "third party tools", "remote mcp", "tool integrations"],
     requires: ["assistant"],
     // The module (a client of the Model Context Protocol, its settings and probe), its tests and their server, and the
     // guide. It has no table, route or page.
@@ -476,6 +493,7 @@ export const PACKS = [
     job: "Notifications inside the app: a bell, a list, preferences",
     provider: "None: the app's own database",
     keys: "None",
+    keywords: ["in-app notifications", "bell", "unread messages", "alerts", "notify users", "notification preferences"],
     // The module (its table, routes, job and the adapter of the kernel's Notifier port), its migration and tests, the
     // web feature with the bell, its page, and its guide. The port itself (app/kernel/notices.py), the adapter that
     // tells nobody and the notices the modules send stay in every app.
@@ -507,6 +525,7 @@ export const PACKS = [
     job: "Administrators read their organization's audit log and export it",
     provider: "None: the app's own database",
     keys: "None",
+    keywords: ["audit trail", "audit log", "activity log", "who did what", "compliance", "security log"],
     // The module, the migration that lets the request role read the log (and only as the policy says), their tests, the
     // page /audit-log and its guide. The log itself, its table and what writes it stay in every app.
     owns: [
@@ -531,6 +550,7 @@ export const PACKS = [
     job: "Sections for the home page, terms and privacy pages to write, a footer",
     provider: "None: static pages",
     keys: "None",
+    keywords: ["landing page", "home page", "terms of service", "privacy policy", "legal pages", "footer", "marketing site", "web manifest"],
     // The web feature (the sections, the footer, the legal page, the web manifest), the legal pages, their tests and
     // the guide. What search engines read is the seo pack's.
     owns: [
@@ -555,6 +575,7 @@ export const PACKS = [
     job: "Signed events to your customers' servers",
     provider: "None: the customer's server",
     keys: "OUTGOING_WEBHOOKS_SIGNING_KEY",
+    keywords: ["webhooks", "send events to customers", "event delivery", "callbacks", "standard webhooks", "signed events"],
     // The module, the contract by which a module offers an event (app.kernel.public_events), the two tables, the
     // page /webhooks, their tests and the guide.
     owns: [
@@ -597,6 +618,7 @@ export const PACKS = [
     job: "Put passages in the order of their relevance to a question",
     provider: "Cohere, Voyage, Jina, or a server of your own",
     keys: "RERANK_PROVIDER, RERANK_API_KEY",
+    keywords: ["reranker", "relevance", "sort results", "better search results", "order passages"],
     // The module, its tests, the page /rerank and the guide. The knowledge base's search in a reranker's order is
     // marked lines of the rag pack's files, and their test goes with either pack.
     owns: [
@@ -619,6 +641,7 @@ export const PACKS = [
     job: "Find scholarly works, look one up by its DOI, write citations",
     provider: "OpenAlex, Crossref or Semantic Scholar",
     keys: "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
+    keywords: ["academic papers", "research papers", "literature review", "scientific articles", "journal", "doi", "bibtex", "bibliography", "citations", "openalex", "crossref", "semantic scholar"],
     // The module (its port, the adapters of the three indexes and the mock, the citation writers, the tool for the
     // assistant), its tests, the page /scholar and the feature's guide.
     owns: [
@@ -641,6 +664,7 @@ export const PACKS = [
     job: "Search over the app's own rows, from a box on every page",
     provider: "None: the app's own database",
     keys: "None",
+    keywords: ["search box", "global search", "search my data", "find records", "quick search", "command palette", "cmd k", "full text search", "spotlight"],
     // The module that asks every source, the contract by which a module says how its rows are found
     // (app.kernel.search_sources), the rules every source is tested by, the search box of the header, the page
     // /search, their tests and the guide. A module's own source is marked lines of that module.
@@ -675,6 +699,7 @@ export const PACKS = [
     job: "Summarize, classify, extract from, translate and redact a text",
     provider: "The llm pack's model",
     keys: "None of its own (the llm pack's)",
+    keywords: ["summarize", "summary", "translate", "translation", "classify", "categorize", "labels", "extract fields", "data extraction", "redact", "anonymize", "remove personal data", "pii"],
     requires: ["llm"],
     // The module (no table, no mode of its own: the llm pack's model does the work, and redaction needs none), the
     // page /text-tools, their tests and the guide.
@@ -697,8 +722,9 @@ export const PACKS = [
     job: "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data",
     provider: "None: the app itself",
     keys: "None (APP_BASE_URL)",
+    keywords: ["search engine optimization", "search engines", "sitemap", "robots.txt", "social card", "open graph", "twitter card", "meta tags", "canonical url", "json-ld", "google indexing"],
     // The web app alone: the feature, the three metadata files of src/app and their tests, the build helper that
-    // reads the app's name, and the guide.
+    // reads the app's name, the browser tests of what is served, and the guide.
     owns: [
       "apps/web/src/features/seo/",
       "apps/web/src/app/robots.ts",
@@ -708,6 +734,7 @@ export const PACKS = [
       "apps/web/src/app/seo-pages.test.ts",
       "apps/web/src/seo.build.ts",
       "apps/web/src/seo.build.test.ts",
+      "apps/web/e2e/seo.spec.ts",
       "docs/features/seo.md",
     ],
     // The pack by name, what it names in code and settings, and its files of src/app by their names. Never "robots"
@@ -721,6 +748,7 @@ export const PACKS = [
     job: "Turn a feature on for one user, one organization or a share of users",
     provider: "None: the app's own database",
     keys: "None",
+    keywords: ["rollout", "roll out", "percentage rollout", "canary release", "gradual release", "toggle", "kill switch", "beta users", "enable for some users"],
     // The kernel's contract by which a module declares a flag and code asks for one, the dependency that closes a
     // route while a flag is off, the module (its table of rules, the command's changes and two routes), its migration
     // and tests, the web feature and its page, and the guide. A module's own flag is a marked line of that module.
@@ -746,6 +774,7 @@ export const PACKS = [
     job: "A short list of first steps for a new user, taken from the modules",
     provider: "None: the app's own database",
     keys: "None",
+    keywords: ["onboarding", "onboarding checklist", "getting started", "welcome", "setup guide", "product tour", "new user"],
     // The module, the contract by which a module says what its step is (app.kernel.first_steps), the table of the
     // lists put away, the dashboard's card and the page /first-steps, their tests and the guide. A module's own step
     // is marked lines of that module.
@@ -768,6 +797,7 @@ export const PACKS = [
     job: "Export a module's rows as a CSV file, and import one through the module's own create",
     provider: "None: the app's own database",
     keys: "None",
+    keywords: ["csv upload", "csv import", "csv export", "export data", "import data", "bulk import", "spreadsheet", "excel", "download rows"],
     // The module (no table: it reads through a module's list and writes through its create), the contract by which a
     // module says what file it has (app.kernel.row_formats), the rules every format is tested by, the buttons of a
     // list and the page /import-export, the client's reading of a CSV answer, their tests and the guide. A module's
@@ -796,6 +826,7 @@ export const PACKS = [
     job: "Keys that let a program read the app's API",
     provider: "None: the app's own database",
     keys: "None",
+    keywords: ["api key", "access token", "personal access token", "programmatic access", "bearer token", "developer keys", "cli access"],
     // The module (its table, settings and routes), the kernel's contract by which sign-in asks whether a token is a
     // key and its HTTP side, the migration, the tests and the guide; the web feature and its page, and the API's
     // reference with its pages under that one.
@@ -825,6 +856,7 @@ export const PACKS = [
     job: "Read scanned PDFs and pictures as text",
     provider: "Mistral OCR",
     keys: "OCR_API_KEY",
+    keywords: ["optical character recognition", "scanned pdf", "invoices", "receipts", "image to text", "extract text from images", "text recognition", "photo of a document", "scans"],
     requires: ["files"],
     // The module (the port, the Mistral adapter and the mock), its tests and their pictures, the note of the files
     // page and the guide. The files pack's worker reads scans on marked lines; the knowledge base's test of a scan goes
@@ -851,6 +883,7 @@ export const PACKS = [
     job: "An operators' console: the outbox, the jobs and the migrations",
     provider: "None: the app's own database",
     keys: "None",
+    keywords: ["operations console", "admin panel", "dead letter queue", "stuck jobs", "failed jobs", "cron status", "outbox", "migrations applied"],
     // The module (its routes and the record of each job's runs), its migration and tests, the web feature, its page
     // and its guide. The port that hears of each job run (app.kernel.jobs) stays in every app.
     owns: [
@@ -875,6 +908,7 @@ export const PACKS = [
     job: "Run the app in containers, without Vercel",
     provider: "None: Docker on your own host",
     keys: "None",
+    keywords: ["self host", "containers", "on premise", "vps", "docker compose", "without vercel", "dockerfile"],
     // The stack (images, compose file, settings, the job scheduler), the command that builds and checks it, its tests
     // and its guide. The dependency group `container` of apps/api/pyproject.toml (the server Vercel brings itself) is
     // a marked region there, as is the CI job.
@@ -1078,6 +1112,14 @@ const publicPacks = (packs = PACKS) => packs.filter((p) => p.name !== TEMPLATE);
 export function packNamed(word, packs = PACKS) {
   const wanted = word.trim().toLowerCase();
   return publicPacks(packs).find((p) => p.name === wanted || p.aliases.includes(wanted));
+}
+
+/** The packs whose names, job or keywords hold every word of `text`: what a person who typed it for a name may mean. */
+export function packsMeantBy(text, packs = PACKS) {
+  const wordsOf = (phrase) => phrase.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const asked = wordsOf(text);
+  const holds = (phrase) => asked.every((word) => wordsOf(phrase).includes(word));
+  return asked.length ? publicPacks(packs).filter((p) => [p.name, ...p.aliases, p.job, ...(p.keywords ?? [])].some(holds)) : [];
 }
 
 /** The packs a developer can choose, each with its aliases, for a message that lists what a name can be. */

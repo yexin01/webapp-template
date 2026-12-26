@@ -2,6 +2,9 @@
 
 A search engine is shown the public pages of the web app and asked to leave the rest alone, and a link to one of them shows as a card. Pack `seo` (aliases `sitemap`, `robots`, `open-graph`), requirements SEO-01 to SEO-05 (§10.15 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this to be found by search engines and shown as a card when shared. It writes no page of its own.
+For sections on the home page and pages for terms and privacy, take [Public site](site.md). <!-- pack:site -->
+
 **`robots.txt` and `noindex` ask a crawler to stay out; they keep nobody out.** What is behind the sign-in is kept there by the sign-in, which this pack does not change.
 
 ## What it does
@@ -148,7 +151,7 @@ web packages:
   vitest@5.1.2
 ```
 
-The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data need a DOM: they name `jsdom` as their environment.
+The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data run in `jsdom`, as their first line says, so it is a development dependency.
 
 Write or adapt these:
 
@@ -173,6 +176,7 @@ Tests that stay behind, and what to test in their place:
 | `app/seo-card.test.tsx` | It loads the template's proxy and mocks Clerk | The card is a PNG of 1200 by 630 drawn with nothing fetched, and what guards your pages lets its address through |
 | `seo.build.test.ts` | It reads the template's root layout | `siteNameFromLayout` reads your layout |
 | `features/seo/robots.test.ts` | It names the template's signed-in pages | No page behind your sign-in, and no API address, may be fetched under the rules |
+| `apps/web/e2e/seo.spec.ts` | It uses this app's browser harness and its list of public routes | Ask your built, served app, signed out, for the three addresses and each public page |
 
 ## How it works
 
@@ -214,6 +218,7 @@ Tests are under `apps/web/src/`.
 | The app renamed (`pnpm init-template`) | The name is read from the layout when the web app is built: these pages keep no copy of it | `seo.build.test.ts` |
 | A root layout without a `title.default` written out as a string | The build stops and says what to write | `seo.build.test.ts`: "is asked for in %j with what to write" |
 | `APP_BASE_URL` with capitals, a default port or a final slash | Written in its one form, the origin | `lib/env.server.test.ts`: "is the origin of %j" |
+| The app built and served, asked by nobody signed in | `robots.txt`, the sitemap and each public page's card answer; canonical and card addresses are on `APP_BASE_URL`; each page behind the sign-in says `noindex` | `apps/web/e2e/seo.spec.ts` (the account-free tier: a test build, so `robots.txt` disallows everything there) |
 
 ## Extend it
 
@@ -356,7 +361,7 @@ It does not keep an address out of a search engine's list. A search engine that 
 
 ## Evidence
 
-`local`: the tests named above, and two production builds of the web app with `APP_ENV=local` on this machine: one was served and asked for the three addresses and the public pages, the other's 404 page was read for its card's address. No search engine or social network was asked about any page (`NOT RUN`), and what a production deployment answers is asserted by tests alone.
+`local`: the tests named above, the browser tests of `apps/web/e2e/seo.spec.ts` against a served test build (`pnpm test:e2e`), and two production builds of the web app with `APP_ENV=local` on this machine: one was served and asked for the three addresses and the public pages, the other's 404 page was read for its card's address. No search engine or social network was asked about any page (`NOT RUN`), and what a production deployment answers is asserted by tests alone.
 
 ```bash
 pnpm --filter web exec vitest run src/features/seo src/app/seo-pages.test.ts src/app/seo-card.test.tsx src/seo.build.test.ts

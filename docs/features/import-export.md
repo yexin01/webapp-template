@@ -2,6 +2,9 @@
 
 The rows of a list go out to a CSV file and come in from one: **Export CSV** and **Import CSV** on the list, for every module that says what its columns are. The pack is `import-export` (aliases `csv`, `import`, `export`). It has no provider, no key, no mode, no table and no migration: a module says what its file holds, and the pack reads the rows with the module's list and makes them with the module's create.
 
+Take this to move the rows of a list as a CSV file. It stores no file.
+To keep uploaded files and read their text, take [Files](files.md). <!-- pack:files -->
+
 Requirements: CSV-01 to CSV-07 ([specification §10.17](../../dev-docs/engineering-implementation-plan.md)).
 
 ## What it does
@@ -182,8 +185,10 @@ The types of a column, as a file writes them and as an import reads them:
 On a list, one line:
 
 ```tsx
-<ImportExportButtons orgId={orgId} kind="tasks" onImported={list.restart} />
+<ImportExportButtons orgId={orgId} kind="tasks" onImported={list.restart} retryFocus={headingRef} />
 ```
+
+`retryFocus` is an element of the list that stays, its heading as a rule (with `tabIndex={-1}`): where the buttons could not be read, the keyboard goes there when **Try again** is pressed.
 
 It shows what `row-formats` says the caller may do: **Export CSV** saves the file (and offers **Download the next file** while there are more rows), **Import CSV** opens a dialog. In the dialog a person chooses a file, reads what the check says (the rows that are ready, or the problems in a table by row and column), and presses **Import N rows**. The page `/import-export`, in the Tools menu, lists every kind with its columns, what each holds, and **Download an empty file**: the header row of the columns an import reads.
 

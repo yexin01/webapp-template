@@ -63,7 +63,8 @@ def test_the_pack_has_no_setting_but_its_three_bounds() -> None:
 
 def test_the_module_is_built_on_the_model_it_is_given_and_adds_routes_and_nothing_else() -> None:
     """TXT-01, AST-04: no probe (the model's is the ``llm`` pack's), no job, no table, and no tool for a model."""
-    kernel = SimpleNamespace(rate_limiter=None)  # only handed on to the service
+    # The limiter is only handed on to the service; the list of languages runs in a request transaction.
+    kernel = SimpleNamespace(rate_limiter=None, request_transaction=lambda: None)
     auth = SimpleNamespace(authenticate=lambda: None, personal=lambda: None, organization=lambda: None)
     settings = make_settings(nlp_run_seconds=45, nlp_max_concurrent_runs=2, nlp_calls_per_user_per_minute=7)
     model = LanguageModelService(MockChatModel())

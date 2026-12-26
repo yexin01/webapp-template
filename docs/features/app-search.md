@@ -2,6 +2,10 @@
 
 One box on every signed-in page finds the rows of the app that the signed-in person may list, in every module: projects, and with their packs files, documents of the knowledge base and conversations, and the rows of each module you add. The pack is `app-search` (aliases `find`, `command-palette`). It has no provider, no key, no mode, no table and no migration: every module says how its own rows are found, and the search asks each of them.
 
+Take this to find rows the app already holds, by their titles.
+For the public web, take [Web search](websearch.md). <!-- pack:websearch -->
+To search the text inside documents and answer from it, take [A knowledge base](rag.md). <!-- pack:rag -->
+
 Requirements: FIND-01 to FIND-06 ([specification §10.13](../../dev-docs/engineering-implementation-plan.md)).
 
 ## What it does

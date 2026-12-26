@@ -850,5 +850,14 @@ describe("projects panel import and export (CSV-05)", () => {
     expect(screen.getByText("Imported 1 row.")).toBeInTheDocument();
     expect(api.listProjects).toHaveBeenLastCalledWith(null, null, aSignal);
   });
+
+  it("leaves the keyboard on the list's heading when its buttons are asked for again (FE-09)", async () => {
+    api.rowFormats.mockRejectedValueOnce(ApiError.network());
+    await renderPanel();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+    expect(screen.getByRole("heading", { name: "Projects" })).toHaveFocus();
+  });
 });
 // pack:import-export:end

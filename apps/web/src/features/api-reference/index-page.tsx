@@ -55,11 +55,13 @@ export function ReferenceIndex() {
 
 /** `first` is the operation whose call is the example. */
 function Calling({ first }: { first: Operation }) {
-  const { keyScheme } = reference;
+  const { keyScheme, tags } = reference;
   return (
     <section aria-labelledby="calling">
       <h2 id="calling">Calling the API</h2>
-      <Setup />
+      <Setup
+        organizations={tags.some((tag) => tag.operations.some(({ context }) => context === "organization"))}
+      />
       {keyScheme === undefined ? (
         <p>
           Send the key in the <code>Authorization</code> header, as{" "}

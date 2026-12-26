@@ -13,7 +13,7 @@ from app.kernel.wiring import Contribution, Kernel, pick
 from app.modules.ocr.adapters import MistralRecognizer, MockRecognizer
 from app.modules.ocr.ports import TextRecognizer
 from app.modules.ocr.probe import OcrProbe
-from app.modules.ocr.routes import build_router
+from app.modules.ocr.routes import Admission, build_router
 from app.modules.ocr.service import OcrService
 from app.modules.ocr.settings import OcrSettings, model_of
 
@@ -39,8 +39,10 @@ def build_ocr(settings: OcrSettings, kernel: Kernel, auth: AuthDeps, overrides: 
         pages_per_user_per_day=settings.ocr_pages_per_user_per_day,
         pages_global_per_day=settings.ocr_pages_global_per_day,
     )
+    # As many reads at once as the request transactions admit, waiting as long for a place (request_scope.py).
+    admission = Admission(kernel.database.api_pool_size, kernel.database.connect_timeout)
     contribution = Contribution(
-        routers=[build_router(service, auth, IntegrationMode(settings.ocr_mode.value))],
+        routers=[build_router(service, auth, IntegrationMode(settings.ocr_mode.value), admission)],
         probes=[OcrProbe(describe(settings), service)],
         closers=closers,
     )

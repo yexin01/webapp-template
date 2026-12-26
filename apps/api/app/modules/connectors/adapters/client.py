@@ -11,8 +11,13 @@ answered (no capability is declared), no authorization flow is followed (a fixed
 followed, and an answer that asks for input is a failure.
 
 One deadline for the whole operation: looking the host up, and every read and write of its connection, get only the
-time left. No answer is read past its bound. Nothing here logs anything: an address, a token, an argument and a
-result are all somebody's.
+time left. No answer is read past its bound. The address is held to the one rule for where a key and a caller's words
+may be sent (``kernel.infrastructure.provider_address``), and no proxy of the environment is asked to carry a call.
+Nothing here logs anything: an address, a token, an argument and a result are all somebody's.
+
+This is not ``kernel.infrastructure.provider_http``'s way of reading, which reads an ``httpx`` answer and checks the
+deadline between its pieces: here a single read cannot outlast the deadline either (``public_http.BoundedStream``),
+since a run of the assistant waits for the answer.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from urllib.parse import urlsplit
 
 import httpcore
 
+from app.kernel.infrastructure.provider_address import may_be_sent
 from app.kernel.infrastructure.public_http import BoundedStream, OutOfTimeError, look_up, time_left
 from app.modules.connectors.ports import Failure, ServerError
 
@@ -72,6 +78,12 @@ class HttpToolServer:
         *,
         ssl_context: ssl.SSLContext | None = None,
     ) -> None:
+        # The settings refuse this too. An application that has settings of its own is held to it here.
+        if not may_be_sent(url):
+            raise ValueError(
+                "A server's address is an https URL without credentials, query or fragment; http is accepted only to "
+                "this machine."
+            )
         self.name = name
         self.tools = tools
         parts = urlsplit(url)
@@ -334,7 +346,11 @@ def _failure(status: int) -> Failure:
 def _read(response: httpcore.Response, request_id: int | None) -> _Answer:
     """What the answer holds. ``request_id`` is None for a notification, whose answer has nothing to read."""
     status = response.status
-    headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in response.headers}
+    headers: dict[str, str] = {}
+    for name, value in response.headers:
+        key, text = name.decode("latin-1").lower(), value.decode("latin-1")
+        # A header sent twice is both, as for every other answer the API reads: the second takes nothing's place.
+        headers[key] = f"{headers[key]}, {text}" if key in headers else text
     if headers.get("content-encoding", "identity").strip().lower() != "identity":
         raise ServerError(Failure.UNREADABLE)
     if request_id is None:
@@ -390,6 +406,9 @@ def events(chunks: Iterable[bytes]) -> Iterator[bytes]:
 
 
 def _parsed(data: bytes) -> Any:
+    """The JSON of ``data``, or ``None``. Stricter than ``provider_http.parsed``, which takes ``NaN`` and ``Infinity``
+    for the sake of an answer of which only some fields are read: a server's schema and result are written into the
+    JSON of a request to a model, where these are no numbers."""
     try:
         return json.loads(data, parse_constant=_not_json)
     except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
@@ -397,7 +416,7 @@ def _parsed(data: bytes) -> Any:
 
 
 def _not_json(constant: str) -> float:
-    raise ValueError(constant)  # NaN and Infinity, which are not JSON
+    raise ValueError(constant)
 
 
 def _answers(message: object, request_id: int) -> bool:

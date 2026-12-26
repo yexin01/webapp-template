@@ -551,6 +551,8 @@ The app also runs without Vercel, in containers on one host: `docker/compose.yam
 
 `DATABASE_URL`, `MIGRATION_DATABASE_URL` and `UVICORN_HOST` are set by the compose file, and `API_ORIGIN` stays unset: the web app reaches the API on the loopback address of the network they share. A change to a value fixed into the web image needs `docker compose -f docker/compose.yaml up --build`.
 
+`robots.txt`, `sitemap.xml`, the canonical addresses and the link card are among what is fixed: they are written when the image is built, from `APP_ENV` and `APP_BASE_URL`, and only a `production` build lets search engines index. <!-- pack:seo -->
+
 <!-- pack:docker:end -->
 ## Rollback
 

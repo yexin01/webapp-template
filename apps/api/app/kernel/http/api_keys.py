@@ -45,7 +45,8 @@ _API_KEY_SCHEME = {
 _DESCRIPTION = """
 
 **API keys.** An operation that also names `apiKeyAuth` takes a key of this app as the bearer token in place of the \
-session token. Any other operation answers a key with 401, as it answers an unknown token."""
+session token. Any other operation with the `bearerAuth` requirement answers a key with 401, as it answers an unknown \
+token."""
 
 
 def accepted_permission(route: object) -> Permission | None:

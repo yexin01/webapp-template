@@ -9,31 +9,31 @@ A **Next.js** (TypeScript, strict) web app and a **Python (FastAPI)** API. What 
 | You get | Pack | Guide |
 |---|---|---|
 | Sign-in, organizations and roles with **Clerk**; each user's and organization's data kept apart by the database (**Supabase/PostgreSQL**, forced row-level security) | core | [Clerk](docs/integrations.md#clerk), [architecture](docs/architecture.md) |
+| Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
+| **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | **A chat with an AI assistant**: it calls your app's tools and answers as it writes | `assistant` | [Assistant](docs/features/assistant.md) | <!-- pack:assistant -->
 | **Tools of other systems** for the assistant: the servers you name, only the tools you list, read-only | `connectors` | [Tools of other systems](docs/features/connectors.md) | <!-- pack:connectors -->
 | **A knowledge base**: documents in, and passages and answers that cite them out | `rag` | [Knowledge base](docs/features/rag.md) | <!-- pack:rag -->
+| **Reranking**: passages in the order of how well each answers a question, through Cohere, Voyage, Jina or a server of your own | `rerank` | [Reranking](docs/features/rerank.md) | <!-- pack:rerank -->
+| **Text tools**: a text summarized, sorted into labels, read for fields or translated by the language model, each answer checked; its email addresses and its phone, card and account numbers taken out by pattern | `nlp` | [Text tools](docs/features/nlp.md) | <!-- pack:nlp -->
 | **Web search** through Tavily, Brave or Exa | `websearch` | [Web search](docs/features/websearch.md) | <!-- pack:websearch -->
 | **Reading a web page**, or a site's pages, as Markdown, without reaching your own network | `scrape` | [Reading web pages](docs/features/scrape.md) | <!-- pack:scrape -->
-| **Uploads** straight to an S3-compatible store, with each file's text read in the background | `files` | [Files](docs/features/files.md) | <!-- pack:files -->
-| **Notifications** inside the app: a bell, a list, each user's switches | `notifications` | [Notifications](docs/features/notifications.md) | <!-- pack:notifications -->
-| **An audit log** that an organization's administrators read and export | `audit` | [Audit log](docs/features/audit.md) | <!-- pack:audit -->
-| **A public side** to write: sections on the home page, terms, privacy, a footer | `site` | [Public site](docs/features/site.md) | <!-- pack:site -->
-| **Outgoing webhooks**: your customers register an address and are sent your app's events, signed | `outgoing-webhooks` | [Outgoing webhooks](docs/features/outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
-| **Reranking**: passages in the order of how well each answers a question, through Cohere, Voyage, Jina or a server of your own | `rerank` | [Reranking](docs/features/rerank.md) | <!-- pack:rerank -->
 | **Scholarly works** found through OpenAlex, Crossref or Semantic Scholar, looked up by DOI, and cited as BibTeX, RIS, CSL-JSON or APA | `scholar` | [Scholarly works](docs/features/scholar.md) | <!-- pack:scholar -->
-| **Search over your app's own rows**: one box on every page finds what the signed-in person may list, in every module | `app-search` | [Search over the app's rows](docs/features/app-search.md) | <!-- pack:app-search -->
-| **Text tools**: a text summarized, sorted into labels, read for fields or translated by the language model, each answer checked; its email addresses and its phone, card and account numbers taken out by pattern | `nlp` | [Text tools](docs/features/nlp.md) | <!-- pack:nlp -->
-| **Found by search engines, shared as a card**: `robots.txt`, a sitemap, canonical addresses, social cards and structured data; crawlers asked to leave what is behind the sign-in alone | `seo` | [Public pages for search engines](docs/features/seo.md) | <!-- pack:seo -->
-| **Feature flags**: a feature turned on for one user, one organization or a growing share of users, and off again, without a deployment | `feature-flags` | [Feature flags](docs/features/feature-flags.md) | <!-- pack:feature-flags -->
-| **A list of first steps** for a new user, taken from your modules: what to do first and what is done, on the dashboard | `first-steps` | [First steps](docs/features/first-steps.md) | <!-- pack:first-steps -->
-| **CSV import and export**: the rows of a list out to a file a spreadsheet opens, and back in: every row or none | `import-export` | [Import and export of rows](docs/features/import-export.md) | <!-- pack:import-export -->
-| **Keys for your app's API**: a user makes a key, and their program reads with their rights, and changes nothing; a page lists what a key can call | `api-keys` | [API keys](docs/features/api-keys.md) | <!-- pack:api-keys -->
+| **Uploads** straight to an S3-compatible store, with each file's text read in the background | `files` | [Files](docs/features/files.md) | <!-- pack:files -->
 | **Scans read as text**: a scanned PDF and a picture, page by page, through Mistral OCR, in the background | `ocr` | [Reading scans](docs/features/ocr.md) | <!-- pack:ocr -->
-| **An operators' console**: the outbox's dead events, how each job last ran and the migrations applied, with no one's data | `backoffice` | [Operators' console](docs/features/backoffice.md) | <!-- pack:backoffice -->
-| **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
-| Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
+| **CSV import and export**: the rows of a list out to a file a spreadsheet opens, and back in: every row or none | `import-export` | [Import and export of rows](docs/features/import-export.md) | <!-- pack:import-export -->
+| **Search over your app's own rows**: one box on every page finds what the signed-in person may list, in every module | `app-search` | [Search over the app's rows](docs/features/app-search.md) | <!-- pack:app-search -->
+| **Notifications** inside the app: a bell, a list, each user's switches | `notifications` | [Notifications](docs/features/notifications.md) | <!-- pack:notifications -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
+| **A list of first steps** for a new user, taken from your modules: what to do first and what is done, on the dashboard | `first-steps` | [First steps](docs/features/first-steps.md) | <!-- pack:first-steps -->
+| **Keys for your app's API**: a user makes a key, and their program reads with their rights, and changes nothing; a page lists what a key can call | `api-keys` | [API keys](docs/features/api-keys.md) | <!-- pack:api-keys -->
+| **Outgoing webhooks**: your customers register an address and are sent your app's events, signed | `outgoing-webhooks` | [Outgoing webhooks](docs/features/outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
 | Read-only access for AI agents outside the app, over **MCP** | `mcp` | [MCP clients](docs/integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
+| **A public side** to write: sections on the home page, terms, privacy, a footer | `site` | [Public site](docs/features/site.md) | <!-- pack:site -->
+| **Found by search engines, shared as a card**: `robots.txt`, a sitemap, canonical addresses, social cards and structured data; crawlers asked to leave what is behind the sign-in alone | `seo` | [Public pages for search engines](docs/features/seo.md) | <!-- pack:seo -->
+| **An audit log** that an organization's administrators read and export | `audit` | [Audit log](docs/features/audit.md) | <!-- pack:audit -->
+| **Feature flags**: a feature turned on for one user, one organization or a growing share of users, and off again, without a deployment | `feature-flags` | [Feature flags](docs/features/feature-flags.md) | <!-- pack:feature-flags -->
+| **An operators' console**: the outbox's dead events, how each job last ran and the migrations applied, with no one's data | `backoffice` | [Operators' console](docs/features/backoffice.md) | <!-- pack:backoffice -->
 | Error monitoring with **Sentry** | `sentry` | [Sentry](docs/integrations.md#sentry) | <!-- pack:sentry -->
 | Product analytics with **PostHog** | `posthog` | [PostHog](docs/integrations.md#posthog) | <!-- pack:posthog -->
 | **Containers**: the whole app without Vercel, from two images and a compose file that runs the database, the migrations, the API, the web app and the jobs | `docker` | [Containers](docs/features/docker.md) | <!-- pack:docker -->

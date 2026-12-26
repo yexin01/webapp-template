@@ -20,8 +20,10 @@ KEY = "test-key-not-a-real-one"
 
 
 def build(settings: Any, **overrides: Any) -> OcrModule:
-    kernel = SimpleNamespace(rate_limiter=None)  # only handed on to the service
-    auth = SimpleNamespace(personal=lambda: None, organization=lambda: None)
+    # The limiter is only handed on to the service; the gate of the status reads takes its size and wait from the
+    # database.
+    kernel = SimpleNamespace(rate_limiter=None, database=SimpleNamespace(api_pool_size=5, connect_timeout=3.0))
+    auth = SimpleNamespace(authenticate=lambda: None, personal=lambda: None, organization=lambda: None)
     return build_ocr(settings, kernel, auth, overrides)
 
 

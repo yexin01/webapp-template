@@ -22,7 +22,7 @@ from app.kernel.authorization import ADMIN_ONLY, Permission, authorize
 from app.kernel.http.auth import requires
 from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.ports import AuditEntry
-from app.kernel.tenancy import Role, TenantContext
+from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.api_keys import domain as keys_domain
 from app.modules.api_keys.adapters import PgApiKeyRepository
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
@@ -32,6 +32,7 @@ from app.modules.projects.adapters import PgProjectRepository
 from app.modules.projects.domain import PROJECT_READ
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_platform import SVIX_SECRET, _api_routes, _requires_auth, clerk_send
+from tests.integration.test_query_counts import counting_round_trips
 from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
@@ -159,6 +160,11 @@ def mount_probes(harness: Harness) -> None:
     def admins_only(ctx: Annotated[TenantContext, Depends(auth.organization)]) -> dict[str, str]:
         authorize(ctx, PROBE_READ)
         return {"data": "for admins"}
+
+    @router.post("/posts", dependencies=[requires(PROJECT_READ, accepts_api_key=True)])
+    def posts(ctx: Annotated[TenantContext, Depends(auth.personal)]) -> dict[str, str]:
+        authorize(ctx, PROJECT_READ)
+        return {"posted": "with a session"}
 
     harness.client.app.include_router(router, prefix="/api/v1")  # type: ignore[attr-defined]
     harness.container.api_keys.service.offer(
@@ -756,3 +762,89 @@ def test_two_creations_at_once_never_make_an_eleventh_key(harness: Harness) -> N
         thread.join(timeout=30)
     assert sorted(statuses) == [201, 409]
     assert superuser_query(harness.database_url, "SELECT count(*) FROM app.api_keys") == [(10,)]
+
+
+def test_no_other_method_takes_a_key_even_where_the_route_declares_it(harness: Harness) -> None:
+    alice, _ = world(harness)
+    mount_probes(harness)
+    token = make_key(harness, alice)["key"]
+
+    assert refusal(harness.client.post(f"{PROBES}/posts", headers=bearer(token))) == unknown_token_refusal(harness)
+    assert harness.client.post(f"{PROBES}/posts", headers=alice).status_code == 200  # the route is there
+
+
+def test_a_revoked_key_leaves_the_list_and_is_revoked_once(harness: Harness) -> None:
+    alice, _ = world(harness)
+    gone = make_key(harness, alice, name="gone")["id"]
+    kept = make_key(harness, alice, name="kept")["id"]
+
+    assert harness.client.delete(f"{PERSONAL}/{gone}", headers=alice).status_code == 204
+    assert harness.client.delete(f"{PERSONAL}/{gone}", headers=alice).status_code == 404
+    assert [key["id"] for key in harness.client.get(PERSONAL, headers=alice).json()["items"]] == [kept]
+
+
+def test_a_revoked_key_is_audited_only_where_it_would_have_been_taken(harness: Harness) -> None:
+    """KEY-06: used where it could not have been taken, a revoked key tells nothing worth an entry."""
+    alice, _ = world(harness)
+    mount_probes(harness)
+    narrow = make_key(harness, alice, IN_ACME)  # project:read, which the probe does not ask for
+    assert harness.client.delete(f"{IN_ACME}/{narrow['id']}", headers=alice).status_code == 204
+    used = "SELECT count(*) FROM app.audit_log WHERE action = 'api_key:use_revoked'"
+
+    assert get(harness, f"{PROBES}/orgs/{ACME}/admins-only", narrow["key"]).status_code == 401
+    assert superuser_query(harness.database_url, used) == [(0,)]
+    harness.clock.advance(seconds=61)  # one look a minute for each key
+    assert get(harness, ACME_PROJECTS, narrow["key"]).status_code == 401
+    assert superuser_query(harness.database_url, used) == [(1,)]
+
+
+def test_the_adapter_keeps_to_the_contexts_own_keys_without_row_level_security(harness: Harness) -> None:
+    """TEN-03: the adapter's predicates are a second guard. As the administrator no policy applies."""
+    alice, bob = world(harness)
+    mine = make_key(harness, alice)["id"]
+    ours = make_key(harness, alice, IN_ACME)["id"]
+    make_key(harness, bob, IN_ACME)
+    [(user,)] = superuser_query(harness.database_url, "SELECT id FROM app.users WHERE clerk_user_id = 'user_alice'")
+    [(org,)] = superuser_query(
+        harness.database_url, "SELECT id FROM app.organizations WHERE clerk_org_id = %s", (ACME,)
+    )
+    personal = TenantContext(user, "user_alice", ContextKind.PERSONAL)
+    team = TenantContext(user, "user_alice", ContextKind.ORGANIZATION, org, ACME, Role.ADMIN)
+    now = harness.clock.now()
+
+    with psycopg.connect(harness.database_url) as conn:
+        repo = PgApiKeyRepository(conn)
+        for ctx, own, other in ((personal, mine, ours), (team, ours, mine)):
+            assert [str(key.id) for key in repo.listed(ctx, now, 10)] == [own]
+            assert repo.count_live(ctx, now) == 1
+            assert not repo.revoke(ctx, uuid.UUID(other), now)
+            assert repo.revoke(ctx, uuid.UUID(own), now)
+            assert not repo.revoke(ctx, uuid.UUID(own), now)  # ended once: the time of its end is not written again
+        conn.rollback()
+
+        # The operator's end of every key of a user writes no key's end twice either.
+        assert repo.revoke(personal, uuid.UUID(mine), now)
+        assert repo.revoke_all_of_user(user, now) == [(uuid.UUID(ours), org)]
+        conn.rollback()
+
+
+@pytest.mark.parametrize(
+    ("path", "keys_path", "most"), [(PROJECTS, PERSONAL, 20), (ACME_PROJECTS, IN_ACME, 24)], ids=["personal", "org"]
+)
+def test_a_request_with_a_key_makes_a_bounded_number_of_round_trips(
+    harness: Harness, path: str, keys_path: str, most: int
+) -> None:
+    """ARCH-08: what a key's request costs, whatever the number of rows. The guide names these numbers."""
+    alice, _ = world(harness)
+    token = make_key(harness, alice, keys_path)["key"]
+    assert get(harness, path, token).status_code == 200  # reads the owner at the provider, writes "last used"
+
+    def trips() -> int:
+        with counting_round_trips() as counted:
+            assert get(harness, path, token).status_code == 200
+        return counted.total
+
+    few = trips()
+    for number in range(20):
+        make_project(harness, alice, f"p{number}", path)
+    assert trips() == few <= most

@@ -176,7 +176,7 @@ function ProjectList({ orgId }: { orgId: string | null }) {
         </button>
       )}
       {/* pack:import-export:start */}
-      <ImportExportButtons orgId={orgId} kind="projects" onImported={list.restart} />
+      <ImportExportButtons orgId={orgId} kind="projects" onImported={list.restart} retryFocus={headingRef} />
       {/* pack:import-export:end */}
     </section>
   );
