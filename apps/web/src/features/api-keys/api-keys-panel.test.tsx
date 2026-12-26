@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity } from "react";
@@ -187,6 +190,16 @@ describe("API keys panel", () => {
     expect(screen.getByRole("heading", { name: "Your keys" })).toHaveFocus();
   });
 
+  it("wraps the example rather than scrolling it, which the keyboard could not do", () => {
+    // jsdom lays nothing out. At 320 px the block scrolled sideways and could not be focused (axe,
+    // scrollable-region-focusable, in Chromium); the reference's blocks wrap.
+    const css = readFileSync(path.join(import.meta.dirname, "api-keys.module.css"), "utf8");
+    const rule = /\.example\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("white-space: pre-wrap");
+    expect(rule).toContain("overflow-wrap: anywhere");
+    expect(rule).not.toContain("overflow-x");
+  });
+
   it("says so when the key cannot be copied", async () => {
     // setup() gives the window a clipboard to refuse with.
     const user = userEvent.setup();
@@ -330,7 +343,18 @@ describe("API keys panel", () => {
     api.createApiKey.mockRejectedValue(new ApiError(409, "CONFLICT", "At most 10 keys.", "req2"));
     await renderPanel();
     await makeKey();
-    expect(await screen.findByText("At most 10 keys.")).toBeInTheDocument();
+    const refusal = await screen.findByText("At most 10 keys.");
+    // Not the name's fault, so not under the name: the form is long, and there it stands out of sight of the button.
+    const name = screen.getByLabelText("Name of the new key");
+    expect(name).not.toHaveAttribute("aria-invalid");
+    expect(name).not.toHaveAccessibleDescription();
+    const button = screen.getByRole("button", { name: "Make key" });
+    expect(refusal.closest("[role=alert]")).not.toBeNull();
+    // Between the last choice of the form and the button that was pressed.
+    expect(screen.getByLabelText("Expires after").compareDocumentPosition(refusal)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(refusal.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("loads the next page", async () => {

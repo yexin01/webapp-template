@@ -37,7 +37,11 @@ export function readIds(text: string): { value: string[] } | { error: string } {
   const typed = text.split(/[\s,]+/).filter(Boolean);
   const wrong = typed.find((id) => !ID.test(id));
   if (wrong !== undefined) {
-    return { error: `“${wrong.length > 40 ? `${wrong.slice(0, 40)}…` : wrong}” is not an ID.` };
+    // The sign-in service's IDs are the ones at hand, and not the ones a rule holds.
+    const meant = /^(user|org)_/.test(wrong)
+      ? " A rule takes this app’s own ID, such as 123e4567-e89b-12d3-a456-426614174000, not the sign-in service’s."
+      : "";
+    return { error: `“${wrong.length > 40 ? `${wrong.slice(0, 40)}…` : wrong}” is not an ID.${meant}` };
   }
   const ids = [...new Set(typed.map((id) => id.toLowerCase()))];
   if (ids.length > MAX_TARGETS) return { error: `Name at most ${MAX_TARGETS.toLocaleString("en-US")}.` };

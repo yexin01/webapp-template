@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -284,6 +287,29 @@ describe("operators' console", () => {
     expect(shown).toHaveTextContent("1 applied.");
     expect(shown).toHaveTextContent("pnpm db:migrate --plan");
     expect(within(shown).queryByRole("table", { name: "Migrations that need a look" })).toBeNull();
+  });
+
+  it("lets a table scroll sideways, by keyboard too, rather than breaking its words", async () => {
+    await loaded();
+    await userEvent.click(screen.getByText("All migrations"));
+    const tables = screen.getAllByRole("table");
+    expect(tables).toHaveLength(4);
+    for (const table of tables) {
+      // jsdom lays nothing out: what is held is what makes the browser's layout right. At 320 px, and with text at
+      // twice its size, headers read "Sc he dul e" and "No ne" while a cell broke its words to fit (seen in Chromium).
+      const scroller = table.parentElement!;
+      expect(scroller).toHaveAttribute("tabindex", "0");
+      expect(scroller).toBe(
+        screen.getByRole("region", { name: table.querySelector("caption")!.textContent! }),
+      );
+    }
+    const css = readFileSync(path.join(import.meta.dirname, "backoffice.module.css"), "utf8");
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
+    for (const [, selector = "", body = ""] of rules) {
+      if (selector.includes(".scroll")) expect(body).toContain("overflow-x: auto");
+      if (selector.includes(".table")) expect(body).not.toContain("overflow-wrap");
+    }
+    expect(css).toContain(".scroll");
   });
 
   it("is not available to whom the API answers 404, and asks for nothing else", async () => {

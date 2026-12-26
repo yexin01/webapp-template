@@ -236,7 +236,12 @@ describe("changing a rule", () => {
     ["Percentage, 0 to 100 (empty: none)", "101", "Enter a whole number from 0 to 100, or leave it empty."],
     ["Percentage, 0 to 100 (empty: none)", "2.5", "Enter a whole number from 0 to 100, or leave it empty."],
     ["Users who get it (user IDs, one a line)", "ada@example.com", "“ada@example.com” is not an ID."],
-    ["Organizations that get it (organization IDs, one a line)", "org_acme", "“org_acme” is not an ID."],
+    [
+      "Organizations that get it (organization IDs, one a line)",
+      "org_acme",
+      // The sign-in service's ID is the one at hand, and looks like an ID: say which one is meant.
+      "“org_acme” is not an ID. A rule takes this app’s own ID, such as 123e4567-e89b-12d3-a456-426614174000, not the sign-in service’s.",
+    ],
   ])("refuses %s of %j before anything is sent", async (label, typed, message) => {
     render(<FlagsPanel />);
     await change("flags.preview");
