@@ -229,7 +229,7 @@ The owner made a refresh of the same packages on the same day, and it reached `m
 - **`sentry-sdk` 3 and `posthog` 8 (Python):** majors that change what is sent. The redaction and the data inventory would have to be proven again.
 - **`jsdom` 31 and `jest-dom` 8:** majors of test tools, not tried.
 - **`@types/node` 26:** the runtime is Node 24. **pnpm 11 and 12:** majors.
-- **The Vercel CLI 66 and later:** majors. They ship the CLI as one native program with no dependencies, which would remove most of the 70 advisories left in development-only packages; the DEC-001 proof uses `vercel dev` and would have to be run again. 65.17.0 removes none of them.
+- **The Vercel CLI 66 and later:** majors. They ship the CLI as one native program with no dependencies, which would remove most of the 69 advisories left in development-only packages; the DEC-001 proof uses `vercel dev` and would have to be run again. 65.17.0 removes none of them.
 - **The container images, uv 0.11.1 in CI and Python 3.12.13:** no newer pin of them was proven here.
 
 ## G12 — Optimizations that a measurement justified
