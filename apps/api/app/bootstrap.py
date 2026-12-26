@@ -58,7 +58,7 @@ from app.kernel.infrastructure.sentry import (  # pack:sentry
 )  # pack:sentry
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
-from app.kernel.model_tools import ModelTool, validate_model_tools  # pack:assistant
+from app.kernel.model_tools import ModelTool, ModelToolSource, validate_model_tools  # pack:assistant
 from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
@@ -174,12 +174,22 @@ class Container:
         offer, besides its own. It is no field, so its own contribution is not among theirs; ``contributions()``
         adds it."""
         return build_assistant(
-            self.settings, self.kernel, self.identity.auth, self.llm.language_model, self.model_tools
+            self.settings,
+            self.kernel,
+            self.identity.auth,
+            self.llm.language_model,
+            self.model_tools,
+            self.model_tool_sources,
         )
 
     def model_tools(self) -> list[ModelTool]:
         """The tools the modules offer to the assistant, in the order of their contributions."""
         return [tool for contribution in self.module_contributions() for tool in contribution.model_tools]
+
+    def model_tool_sources(self) -> list[ModelToolSource]:
+        """The sources of the modules' tools that are known only when a run starts, in the order of their
+        contributions."""
+        return [source for contribution in self.module_contributions() for source in contribution.model_tool_sources]
 
     # pack:assistant:end
     def contributions(self) -> list[Contribution]:

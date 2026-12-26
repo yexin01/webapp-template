@@ -25,13 +25,19 @@ a list is not where an answer came from.
 
 A tool's result never repeats an argument, in the message of an error either: "Nothing was found.", never "Nothing was
 found for <query>.". What a result contains, the assistant may let the model open, so an argument that came back would
-teach it an address the model composed (AST-05, T-29). ``tests/model_tool_rules.py`` checks a tool for it.
+teach it an address the model composed (AST-05, T-29). ``tests/model_tool_rules.py`` checks a tool for it. A tool that
+cannot promise this, because another system writes its result, says ``teaches_addresses=False`` instead: then nothing
+is learned from what it returns, so no address in it can be opened, and none is listed as one it returned.
+
+Most tools are known when the application starts. A ``ModelToolSource`` gives those that are not: another system says
+what they are, so they are asked for at the start of each run. Such a tool tells the model what arguments it takes with
+``parameters``, and its ``input`` only bounds what is passed on.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -64,6 +70,21 @@ class ModelTool:
     untrusted: bool = True
     opens: str | None = None
     documents: Callable[[Any], Sequence[str]] | None = None
+    # The JSON schema of an object that the model is told the arguments are, when that is not ``input``'s own.
+    parameters: Mapping[str, Any] | None = None
+    # False for a tool whose result may repeat its arguments (the rule above).
+    teaches_addresses: bool = True
+
+    def schema(self) -> dict[str, Any]:
+        """The arguments as the model is told of them."""
+        return self.input.model_json_schema() if self.parameters is None else dict(self.parameters)
+
+
+# The tools of one run that are not known when the application starts. The assistant asks it with the caller and the
+# seconds the run still has; it returns what that caller may be offered, waits no longer than that, and raises nothing
+# for what another system did: a run goes on with the tools it has. A tool it returns never takes the name of one of
+# the application's own.
+ModelToolSource = Callable[[TenantContext, float], Sequence[ModelTool]]
 
 
 def model_tool_problems(tools: Sequence[ModelTool]) -> list[str]:
@@ -88,6 +109,11 @@ def model_tool_problems(tools: Sequence[ModelTool]) -> list[str]:
             field = tool.input.model_fields.get(tool.opens)
             if field is None or field.annotation is not str:
                 problems.append(f"{where}: opens names {tool.opens!r}, which is not a string argument of its input")
+        if tool.parameters is not None:
+            if tool.parameters.get("type") != "object":
+                problems.append(f"{where}: parameters is the JSON schema of an object")
+            if tool.opens is not None:
+                problems.append(f"{where}: opens names an argument of its input, which parameters replaces")
         if tool.documents is not None and not callable(tool.documents):
             problems.append(f"{where}: documents is a function of the result, not {tool.documents!r}")
         if tool.requirement is Access.OPERATOR:

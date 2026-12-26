@@ -26,7 +26,7 @@ from app.kernel.http.write_limit import limit_writes
 from app.kernel.infrastructure.db import Database, PgTransactions
 from app.kernel.infrastructure.observability import AnalyticsEvents
 from app.kernel.jobs import Job, JobRegistry
-from app.kernel.model_tools import ModelTool  # pack:assistant
+from app.kernel.model_tools import ModelTool, ModelToolSource  # pack:assistant
 from app.kernel.notices import NoticeKind, NoticeKinds, Notifier
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
@@ -119,6 +119,8 @@ class Contribution:
     # Read-only operations the assistant's model may call for the user it answers. Startup checks them
     # (``app.kernel.model_tools``).
     model_tools: list[ModelTool] = field(default_factory=list)
+    # Those of them that are known only when a run starts, asked for at the start of each one.
+    model_tool_sources: list[ModelToolSource] = field(default_factory=list)
     # pack:assistant:end
     # pack:files:start
     # Routes, without the API's prefix, whose PUT takes a body larger than MAX_REQUEST_BODY_BYTES, and the most
