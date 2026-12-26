@@ -57,8 +57,8 @@ REPO-15 to REPO-17 and a start from an archive without git ([ADR-0010](../adr/00
 
 | Check | Result |
 |---|---|
-| `node --test scripts/tests/pack-take.test.mjs` | 16 passed (`local`) |
-| `node --test scripts/tests/catalog.test.mjs` | 14 passed (`local`) |
+| `node --test scripts/tests/pack-take.test.mjs` | 17 passed (`local`) |
+| `node --test scripts/tests/catalog.test.mjs` | 15 passed (`local`) |
 | `node --test scripts/tests/toolkit-mcp.test.mjs` | 20 passed (`local`) |
 | `node --test scripts/tests/tarball.test.mjs` | 3 passed; with `init-template.mjs` as it was, 2 failed: the record named no commit, and in a repository made in the unpacked folder it named that repository's commit and remote (`local`) |
 | Every guide's `take` list copied by `pnpm pack:take` into one empty folder, then `pytest -q tests/unit` there | 3,854 passed in 167.07s (`local`) |
