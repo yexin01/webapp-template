@@ -31,6 +31,8 @@ export function NotificationRow({
 }) {
   const id = useId();
   const { title, body, link, created_at: createdAt } = notification;
+  // Titles repeat ("A document can be searched"): what a row says tells its link and button from the next one's.
+  const saysWhat = body ? `${id}-body` : undefined;
   return (
     // tabIndex -1: the row takes the keyboard when its button goes.
     <li ref={ref} tabIndex={-1} className={`list-item ${styles.row}`} data-read={read}>
@@ -38,7 +40,13 @@ export function NotificationRow({
         <p className={styles.title}>
           {!read && <span className="badge">Unread</span>}{" "}
           {link && isAppPath(link) ? (
-            <Link id={`${id}-title`} href={link} dir="auto" onClick={read ? undefined : onFollow}>
+            <Link
+              id={`${id}-title`}
+              href={link}
+              dir="auto"
+              aria-describedby={saysWhat}
+              onClick={read ? undefined : onFollow}
+            >
               {title}
             </Link>
           ) : (
@@ -48,7 +56,7 @@ export function NotificationRow({
           )}
         </p>
         {body && (
-          <p className={styles.body} dir="auto">
+          <p id={saysWhat} className={styles.body} dir="auto">
             {body}
           </p>
         )}
@@ -69,6 +77,7 @@ export function NotificationRow({
           type="button"
           className="button button-small"
           aria-labelledby={`${id}-read ${id}-title`}
+          aria-describedby={saysWhat}
           disabled={busy}
           onClick={onMarkRead}
         >

@@ -125,6 +125,29 @@ describe("notifications list", () => {
     expect(screen.queryAllByRole("link")).toEqual([]);
   });
 
+  // A title repeats by design: every document that was read is "A document can be searched".
+  it("tells rows of one title apart by what each says, for its link and its button", async () => {
+    api.listNotifications.mockResolvedValue(
+      listing([
+        item("n3", "A document can be searched", { body: "Returns", link: "/knowledge" }),
+        item("n4", "A document can be searched", { body: "Shipping", link: "/knowledge" }),
+      ]),
+    );
+    await show();
+
+    const described = (role: "link" | "button", name: string) =>
+      screen.getAllByRole(role, { name }).map((element) => element.getAttribute("aria-describedby"));
+    for (const [role, name] of [
+      ["link", "A document can be searched"],
+      ["button", "Mark as read A document can be searched"],
+    ] as const) {
+      const [first, second] = screen.getAllByRole(role, { name });
+      expect(first).toHaveAccessibleDescription("Returns");
+      expect(second).toHaveAccessibleDescription("Shipping");
+      expect(new Set(described(role, name)).size).toBe(2);
+    }
+  });
+
   it("says so when there are none", async () => {
     api.listNotifications.mockResolvedValue(listing([]));
     await show();
