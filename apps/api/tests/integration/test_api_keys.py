@@ -6,6 +6,7 @@ literal. Evidence: mocked (tokens, the membership directory, the identity events
 
 # No ``from __future__ import annotations``: FastAPI must evaluate the probe routes' dependency annotations.
 
+import asyncio
 import logging
 import threading
 import uuid
@@ -26,7 +27,7 @@ from app.kernel.infrastructure.db import WORKER_ROLE
 from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.notices import Notice
 from app.kernel.ports import AuditEntry
-from app.kernel.tenancy import ContextKind, Role, TenantContext
+from app.kernel.tenancy import ContextKind, Role, TenantContext, VerifiedIdentity
 from app.modules.api_keys import domain as keys_domain
 from app.modules.api_keys.adapters import PgApiKeyRepository
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
@@ -426,6 +427,27 @@ def test_a_token_with_the_prefix_and_a_dot_is_a_session_token(harness: Harness) 
     jwt_like = f"{API_KEY_PREFIX}header.payload.signature"
     harness.verifier.tokens[jwt_like] = "user_alice"
     assert get(harness, "/api/v1/me", jwt_like).status_code == 200
+
+
+def test_a_sessions_token_is_verified_off_the_event_loop_while_keys_are_on(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifying a session may wait for the identity provider's signing keys: on the event loop, every request waits."""
+    alice, _ = world(harness)
+    on_the_loop: list[bool] = []
+    verify = harness.verifier.verify
+
+    def recorded(token: str) -> VerifiedIdentity:
+        try:
+            asyncio.get_running_loop()
+            on_the_loop.append(True)
+        except RuntimeError:
+            on_the_loop.append(False)
+        return verify(token)
+
+    monkeypatch.setattr(harness.verifier, "verify", recorded)
+    assert harness.client.get("/api/v1/me", headers=alice).status_code == 200
+    assert on_the_loop == [False]
 
 
 def test_a_browser_on_another_origin_gets_nothing_more_for_a_key(harness: Harness) -> None:
