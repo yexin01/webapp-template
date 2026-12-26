@@ -139,7 +139,7 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 | `CONNECTORS_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
 | `CONNECTORS_SERVERS` | api | config | With `sandbox` | With `live` |
 | `CONNECTORS_TOKENS` | api | secret | Where a server wants a token | Where a server wants a token |
-| `CONNECTORS_TIMEOUT_SECONDS`, `CONNECTORS_CALLS_PER_USER_PER_MINUTE`, `CONNECTORS_CALLS_PER_USER_PER_DAY`, `CONNECTORS_MAX_CONCURRENT_CALLS` | api | config | Optional | Optional |
+| `CONNECTORS_TIMEOUT_SECONDS`, `CONNECTORS_LISTING_TIMEOUT_SECONDS`, `CONNECTORS_CALLS_PER_USER_PER_MINUTE`, `CONNECTORS_CALLS_PER_USER_PER_DAY`, `CONNECTORS_MAX_CONCURRENT_CALLS` | api | config | Optional | Optional |
 
 <!-- pack:connectors:end -->
 <!-- pack:websearch:start -->
@@ -427,7 +427,7 @@ A knowledge base also needs an embedding model, or it can neither add nor search
 <!-- pack:connectors:start -->
 ### Tools of other systems in production
 
-**[YOU D24]** If the assistant uses tools of other systems, set `CONNECTORS_SERVERS` to the production servers (each `url` is `https`), `CONNECTORS_TOKENS` to tokens made for this deployment that can do no more than the listed tools need, and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled`. Then run the check of "Tools of other systems" on `/integrations`.
+**[YOU D24]** If the assistant uses tools of other systems, set `CONNECTORS_SERVERS` to the production servers (each `url` is `https`), `CONNECTORS_TOKENS` to tokens made for this deployment that can do no more than the listed tools need and read nothing that some user may not (every user of every organization calls with them), and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled`. Then run the check of "Tools of other systems" on `/integrations`.
 
 <!-- pack:connectors:end -->
 <!-- pack:scrape:start -->
