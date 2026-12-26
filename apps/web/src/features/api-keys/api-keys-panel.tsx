@@ -189,7 +189,9 @@ function Keys({ orgId, heading }: { orgId: string | null; heading: RefObject<HTM
         {announcement}
       </p>
       {list.loading && <LoadingState label="Loading API keys…" />}
-      {list.error !== undefined && <ErrorState error={list.error} onRetry={list.reload} />}
+      {list.error !== undefined && (
+        <ErrorState error={list.error} onRetry={list.reload} retryFocus={heading} />
+      )}
       {data && items.length === 0 && (
         <EmptyState title="No keys yet">
           <p>A key you make is listed here until it is revoked.</p>

@@ -23,6 +23,7 @@ from app.kernel.authorization import Access
 from app.kernel.errors import ConflictError
 from app.kernel.events import StoredEvent
 from app.kernel.infrastructure import migrations
+from app.kernel.infrastructure.db import WORKER_ROLE
 from app.kernel.jobs import Job
 from app.kernel.tenancy import ContextKind, VerifiedIdentity
 from app.modules.backoffice import service as backoffice_service
@@ -30,6 +31,7 @@ from app.modules.backoffice.adapters import PgBackofficeRepository
 from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_diagnostics_access import LOCAL, OPERATORS, asked
+from tests.waiter_places import answers_to_a_burst
 
 pytestmark = pytest.mark.db
 
@@ -183,6 +185,17 @@ def test_no_route_changes_anything_and_none_is_a_write(operator: Harness, path: 
     assert operator.client.get(path, headers=headers).status_code == 200
     assert superuser_query(operator.database_url, "SELECT id, status, attempts, last_error FROM app.outbox") == before
     assert superuser_query(operator.database_url, "SELECT count(*) FROM app.audit_log") == [(0,)]
+
+
+def test_a_burst_of_reads_waits_at_its_gate_and_none_is_refused(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each read is a transaction of the worker role. More at once than there are places to wait for its connections
+    must queue on the event loop, not be refused, nor have others refused (ARCH-08)."""
+    h = make_harness({**OPERATORS, "database_connect_timeout_seconds": 30})  # only ends a broken test
+    operator = h.login("user_ops")
+    assert h.client.get(JOBS, headers=operator).status_code == 200  # the user is known from here
+    assert set(answers_to_a_burst(h, monkeypatch, ROUTES, operator, WORKER_ROLE)) == {200}
 
 
 # -- The outbox --------------------------------------------------------------------------------------------

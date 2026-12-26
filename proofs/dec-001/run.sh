@@ -10,8 +10,7 @@
 # The proof tests the committed HEAD: after the export, every script, config,
 # and API file comes from the export, never from the working tree.
 #
-# Needs Docker Desktop: the pooler container reaches the local PostgreSQL
-# (published on 127.0.0.1) through host.docker.internal. See README.md for Linux.
+# Needs Docker, uv, pnpm, Node, and this checkout's dependencies (`pnpm bootstrap`), the Vercel CLI among them.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,6 +38,8 @@ RUNTIME=dec001-runtime
 export VERCEL_TELEMETRY_DISABLED=1 NEXT_TELEMETRY_DISABLED=1 NO_UPDATE_NOTIFIER=1
 # The CLI reads a token and project link from the environment whatever -Q says.
 unset VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID
+# The CLI that package.json pins, as `pnpm test:vercel-build` runs it.
+export PATH="$REPO/node_modules/.bin:$PATH"
 
 PROOF_DIR=""  # the exported copy of this folder, set after the export
 py() { uv run --project "$REPO/apps/api" --frozen --quiet python "$PROOF_DIR/proof.py" "$@"; }
@@ -62,8 +63,10 @@ stop_dev() {
     wait "$DEV_PID" 2>/dev/null || true
     DEV_PID=""
   fi
-  # vercel dev's children (next dev, the Python server) run from the export.
-  # pkill matches a regular expression, so the path is escaped.
+  # The CLI is a launcher and a program of its own, which outlives the launcher and is known by the configuration
+  # folder it was given; its children (next dev, the Python server) run from the export.
+  # pkill matches a regular expression, so the paths are escaped.
+  pkill -f "$(regex_escape "$WORK/no-credentials")" 2>/dev/null || true
   pkill -f "$(regex_escape "$WORK/repo/")" 2>/dev/null || true
 }
 cleanup() {
@@ -109,7 +112,6 @@ JSON
 # The local database from `pnpm db:up`, as .env.example describes it (init-template keeps it current).
 ADMIN_URL="$(env_value DATABASE_URL)"
 DB_SERVER="${ADMIN_URL%/*}"            # postgresql://user:password@host:port
-DB_PORT="${DB_SERVER##*:}"
 # One instance may hold both of its pools: request (app_api) plus worker (app_worker) connections.
 MAX_DB_CLIENTS=$(( $(env_value DATABASE_POOL_MAX_SIZE) + $(env_value DATABASE_WORKER_POOL_MAX_SIZE) ))
 cat > "$RESULTS/meta.json" <<JSON
@@ -143,23 +145,24 @@ mv "$WORK/repo/.vercel/project.json" "$WORK/repo/.vercel/project.build.json"
   > "$RESULTS/vercel-dev.log" 2>&1 &
 DEV_PID=$!
 wait_http "http://127.0.0.1:$DEV_PORT/api/v1/health" 300 "$DEV_PID"
-py probe --base-url "http://127.0.0.1:$DEV_PORT" --label vercel-dev --web --users "$USERS" \
+py probe --base-url "http://127.0.0.1:$DEV_PORT" --label vercel-dev --web --dev-router --users "$USERS" \
   --max-db-clients "$MAX_DB_CLIENTS" --proof-json "$WORK/keys/proof.json" --results "$RESULTS" \
   --database "$DB_NAME" --admin-url "$ADMIN_URL"
 stop_dev
 
 log "5. PgBouncer in transaction mode (stand-in for a transaction-mode pooler)"
 docker network create "$NETWORK" >/dev/null
-# PgBouncer's resolver (c-ares) does not resolve Docker Desktop's host name, so pass the address.
-HOST_GATEWAY="$(docker run --rm --entrypoint getent "$POOLER_IMAGE" hosts host.docker.internal | awk 'NR==1 {print $1}' || true)"
-if [[ -z "$HOST_GATEWAY" ]]; then
-  echo "host.docker.internal does not resolve inside containers: this proof needs Docker Desktop (see README.md)" >&2
-  exit 2
-fi
-docker run -d --name "$POOLER" --network "$NETWORK" -p "127.0.0.1:$POOLER_PORT:5432" \
-  -e DB_HOST="$HOST_GATEWAY" -e DB_PORT="$DB_PORT" -e DB_USER="$LOGIN_ROLE" -e DB_PASSWORD="$PROOF_LOGIN_PASSWORD" \
+# The pooler joins the network of the local database's container too, and reaches it there: the database's port on this
+# machine is published on 127.0.0.1 only, which a container cannot reach on every Docker.
+DATABASE="$(cd "$REPO" && docker compose ps -q postgres)"
+read -r DATABASE_NETWORK DATABASE_ADDRESS < <(
+  docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{$net.IPAddress}}{{"\n"}}{{end}}' "$DATABASE")
+docker create --name "$POOLER" --network "$NETWORK" -p "127.0.0.1:$POOLER_PORT:5432" \
+  -e DB_HOST="$DATABASE_ADDRESS" -e DB_PORT=5432 -e DB_USER="$LOGIN_ROLE" -e DB_PASSWORD="$PROOF_LOGIN_PASSWORD" \
   -e AUTH_TYPE=scram-sha-256 -e POOL_MODE=transaction -e DEFAULT_POOL_SIZE=4 -e MAX_CLIENT_CONN=500 \
   -e MAX_PREPARED_STATEMENTS=0 -e ADMIN_USERS="$LOGIN_ROLE" "$POOLER_IMAGE" >/dev/null
+docker network connect "$DATABASE_NETWORK" "$POOLER"
+docker start "$POOLER" >/dev/null
 LOGIN_AUTH="$LOGIN_ROLE:$PROOF_LOGIN_PASSWORD"
 py session --pooler-url "postgresql://$LOGIN_AUTH@127.0.0.1:$POOLER_PORT/$DB_NAME" --results "$RESULTS"
 

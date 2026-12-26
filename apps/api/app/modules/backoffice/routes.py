@@ -6,6 +6,7 @@ What an operator then does about it stays on the command line (``python -m app.c
 # No ``from __future__ import annotations`` here: FastAPI must evaluate the
 # dependency aliases defined inside the router factory at definition time.
 
+import logging
 from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Self
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from app.kernel.authorization import Access
 from app.kernel.errors import NotFoundError
+from app.kernel.http.admission import Admission as RequestAdmission
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.schemas import errors
 from app.kernel.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, decode_cursor, encode_cursor
@@ -31,6 +33,8 @@ from app.modules.backoffice.domain import (
     OutboxSummary,
 )
 from app.modules.backoffice.service import BackofficeService
+
+logger = logging.getLogger(__name__)
 
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 Cursor = Annotated[str | None, Query(max_length=200)]
@@ -153,11 +157,36 @@ class BackofficeMigrations(BaseModel):
         )
 
 
+class Admission(RequestAdmission):
+    """The gate of the console's reads (``kernel.http.admission``), of the same size and wait as request transactions
+    (``module.py``).
+
+    Each read is a short system transaction of its own, so no request-scoped one admits it. Without a gate, each of a
+    burst would wait for a worker connection on a request thread, and those past the places to wait would be refused.
+    """
+
+    def __init__(self, places: int, wait_seconds: float) -> None:
+        super().__init__(
+            places,
+            wait_seconds,
+            timeout_event="backoffice_admission_timeout",
+            busy_message="The server is busy. Try again shortly.",
+            log=logger,
+        )
+
+
 def build_router(
-    service: BackofficeService, auth: AuthDeps, may_use_operator_tools: Callable[[TenantContext], bool]
+    service: BackofficeService,
+    auth: AuthDeps,
+    may_use_operator_tools: Callable[[TenantContext], bool],
+    admission: Admission,
 ) -> APIRouter:
-    # Each read is a short system transaction of its own, so no request-scoped one.
-    router = APIRouter(prefix="/backoffice", tags=["backoffice"])
+    # The token is verified before a request takes its place.
+    router = APIRouter(
+        prefix="/backoffice",
+        tags=["backoffice"],
+        dependencies=[Depends(auth.authenticate), Depends(admission.place, scope="function")],
+    )
     Personal = Annotated[TenantContext, Depends(auth.personal)]
 
     def operator(ctx: Personal) -> TenantContext:

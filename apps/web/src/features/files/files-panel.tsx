@@ -186,7 +186,7 @@ function Files({ orgId }: { orgId: string | null }) {
     <div className="stack">
       {!stored && <NoStore />}
       {/* pack:ocr:start */}
-      {stored && <ScanNote orgId={orgId} finished={finished} />}
+      {stored && <ScanNote orgId={orgId} finished={finished} retryFocus={headingRef} />}
       {/* pack:ocr:end */}
       {(canUpload || uploads.length > 0) && (
         <UploadArea queue={queue} uploads={uploads} canCreate={canUpload} />

@@ -535,7 +535,7 @@ What `pnpm test:compose --selection <name> --e2e --install` runs, as CI does: a 
 | `no-backoffice` | PASS, 27 steps | 11,695 | 3,330 | 100, 16 skipped | 20 min |
 | `no-docker` | PASS, 27 steps | 11,736 | 3,373 | 104, 16 skipped | 26 min |
 
-The other 12 were not run in full on this tree (`NOT RUN`): `no-stripe`, `no-sentry`, `no-posthog`, `no-resend`, `no-scrape`, `no-files`, `no-rag`, `no-mcp`, `no-websearch`, `no-assistant`, `no-notifications`, `no-outgoing-webhooks`. For all twenty-two, the quick gates passed on `5fd66eb2`, after the second round's repairs: the app made, locked, installed and committed, then its web types and web lint, links, footprint, contract check and placeholders, and `init-template` run again. On `629c999e`, the last commit with a test in it, `core`, `readme-example` and `no-rag` passed them once more, with the lint and types of the API and the app's own script tests.
+The other 12 were not run in full on this tree (`NOT RUN`): `no-stripe`, `no-sentry`, `no-posthog`, `no-resend`, `no-scrape`, `no-files`, `no-rag`, `no-mcp`, `no-websearch`, `no-assistant`, `no-notifications`, `no-outgoing-webhooks`. For all twenty-two, the quick gates passed on `5fd66eb2` (a commit of that machine, in no pushed history), after the second round's repairs: the app made, locked, installed and committed, then its web types and web lint, links, footprint, contract check and placeholders, and `init-template` run again. On `629c999e`, the last commit with a test in it, `core`, `readme-example` and `no-rag` passed them once more, with the lint and types of the API and the app's own script tests.
 
 ### Failures on the way, and what was done about them
 

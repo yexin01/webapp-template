@@ -464,6 +464,9 @@ Requests with an API key reserve no threads for their sign-in. A key is looked u
 <!-- pack:ocr:start -->
 Reads of the reading-scans status (`GET /api/v1/ocr`, and under `/orgs/{org_id}`) reserve no threads. They are admitted through a gate of their own, of `DATABASE_POOL_MAX_SIZE` places per process: they hold no request transaction and read the day's page counters on the worker's connections, so without it a burst would take every place to wait for one and be refused. A read that finds no place within `DATABASE_CONNECT_TIMEOUT_SECONDS` gets `503 DEPENDENCY_UNAVAILABLE` ("The server is busy. Try again shortly."), and the API logs the WARNING `ocr_admission_timeout` with `limit`.
 <!-- pack:ocr:end -->
+<!-- pack:backoffice:start -->
+The reads of the operators' console (`GET /api/v1/backoffice/…`) reserve no threads. They are admitted through a gate of their own, of `DATABASE_POOL_MAX_SIZE` places per process: each is a short transaction of the worker role and holds no request transaction. A read that finds no place within `DATABASE_CONNECT_TIMEOUT_SECONDS` gets `503 DEPENDENCY_UNAVAILABLE` ("The server is busy. Try again shortly."), and the API logs the WARNING `backoffice_admission_timeout` with `limit`.
+<!-- pack:backoffice:end -->
 Cron job runs are not counted either, but each job runs at most once at a time ([Scheduled jobs](#scheduled-jobs)). Keep `DATABASE_POOL_MAX_SIZE` well below 40 ([architecture](architecture.md#data-access)).
 
 ## Integration diagnostics
@@ -626,6 +629,7 @@ The scheduler of the container stack (the `jobs` service) is not the API and wri
 | `ocr_request_failed` | WARNING | `modules.ocr.adapters.mistral` | `provider`, `reason` (the provider's error code, or the kind of failure), `http_status` (when the provider answered) | A call to read a scan failed or was refused, or its answer could not be used. Never the file, its text, the key or the address. | <!-- pack:ocr -->
 | `ocr_budget_exhausted` | WARNING | `modules.ocr.service` | `scope` (`global`), `retry_after_seconds` | The first reading of a day refused because it does not fit what is left of everyone's pages, once for all instances. Until the day ends, a scan that needs more pages than are left is `scan_limit`. | <!-- pack:ocr -->
 | `ocr_admission_timeout` | WARNING | `modules.ocr.routes` | `limit` | No place for a read of the status came free in time; the request gets `503`. | <!-- pack:ocr -->
+| `backoffice_admission_timeout` | WARNING | `modules.backoffice.routes` | `limit` | No place for a read of the operators' console came free in time; the request gets `503`. | <!-- pack:backoffice -->
 | `files_scan_not_read` | WARNING | `modules.files.service` | `file_id`, `reason` (the error's type) | A scan that the provider refused, or that may have been billed with its answer lost, is `processing_failed` and is not sent again. | <!-- pack:ocr -->
 
 ## Incident response

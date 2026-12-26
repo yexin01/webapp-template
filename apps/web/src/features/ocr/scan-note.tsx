@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
@@ -21,9 +21,18 @@ function words(status: Schemas["OcrStatus"]): string {
 /**
  * On a page that takes uploads: whether scans and pictures are read, and how many pages of today are left (OCR-04).
  * Nothing where reading is off. It asks again when `finished` changes, since a file that finished may have used pages;
- * the last answer stays on screen meanwhile.
+ * the last answer stays on screen meanwhile. `retryFocus`: an element of the page that stays, which takes the keyboard
+ * when Try again goes away with its message (FE-09).
  */
-export function ScanNote({ orgId, finished }: { orgId: string | null; finished: number }) {
+export function ScanNote({
+  orgId,
+  finished,
+  retryFocus,
+}: {
+  orgId: string | null;
+  finished: number;
+  retryFocus?: RefObject<HTMLElement | null>;
+}) {
   const api = useApi();
   const status = useResource(
     (signal) => api.getOcr(orgId, { signal }),
@@ -32,7 +41,9 @@ export function ScanNote({ orgId, finished }: { orgId: string | null; finished: 
   const [shown, setShown] = useState<Schemas["OcrStatus"]>();
   if (status.data && status.data !== shown) setShown(status.data);
 
-  if (status.error !== undefined) return <ErrorState error={status.error} onRetry={status.reload} />;
+  if (status.error !== undefined) {
+    return <ErrorState error={status.error} onRetry={status.reload} retryFocus={retryFocus} />;
+  }
   if (!shown?.enabled) return null;
   return (
     <p className={shown.pages_left_today === 0 ? "notice notice-warning" : "muted"} role="status">
