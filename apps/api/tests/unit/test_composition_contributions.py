@@ -408,6 +408,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "rag",  # pack:rag
             "websearch",  # pack:websearch
             "scrape",  # pack:scrape
+            "connectors",  # pack:connectors
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.

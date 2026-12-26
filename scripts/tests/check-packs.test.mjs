@@ -409,6 +409,18 @@ test("an ALLOW entry that matches no tracked file is a problem, unless the tree 
   assert.deepEqual(run(copy, [stripe()], { allow }), []);
 });
 
+test("an ALLOW entry for files an absent pack owns is no problem: the removal deleted them", (t) => {
+  const owner = posthog({ owns: ["app/posthog/", "tests/*/test_posthog_*.py", "docs/posthog.md"] });
+  const allow = [allowing("app/posthog/", ["stripe"]), allowing("tests/*/test_posthog_*.py", ["stripe"]), allowing("docs/posthog.md", ["stripe"]), allowing("notes.md")];
+  // A tree the pack was removed from, with the footprint check kept: the entry for a file that no pack owns still has to match.
+  const dir = repo(t, { ...SELF, "src/app.ts": "const a = 1;\n" });
+  const problems = run(dir, [stripe(), owner], { allow, absent: ["posthog"] });
+  assert.deepEqual(where(problems), [[MANIFEST, 1, null]]);
+  assert.match(problems[0].message, /^ALLOW entry "notes\.md" matches no tracked file/);
+  // While the pack is there, its entries have to match like any other.
+  assert.equal(run(dir, [stripe(), owner], { allow }).filter(({ message }) => message.startsWith("ALLOW entry")).length, 4);
+});
+
 // ---------------------------------------------------------------------------------------------------- the template pack
 
 test("template files and pack:template regions may name any pack", (t) => {

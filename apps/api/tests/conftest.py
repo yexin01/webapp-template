@@ -59,6 +59,7 @@ _ENV_PREFIXES = (
     "LLM_",  # pack:llm
     "WEBSEARCH_",  # pack:websearch
     "ASSISTANT_",  # pack:assistant
+    "CONNECTORS_",  # pack:connectors
     "ANALYTICS_",  # pack:posthog
     "POSTHOG_",  # pack:posthog
     "ERROR_REPORTING_",  # pack:sentry
@@ -687,6 +688,7 @@ def make_settings(**overrides: Any) -> Settings:
         "llm_mode": "mock",  # pack:llm
         "websearch_mode": "mock",  # pack:websearch
         "scrape_mode": "mock",  # pack:scrape
+        "connectors_mode": "mock",  # pack:connectors
         "email_mode": "mock",  # pack:resend
         "files_mode": "mock",  # pack:files
         "files_local_dir": str(TEST_FILES_DIR),  # pack:files

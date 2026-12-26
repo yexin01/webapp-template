@@ -5,6 +5,9 @@ Modules register jobs at composition. The same registry backs the CLI
 Vercel Cron calls (``GET /api/v1/jobs/<name>``). A job must be safe to run
 repeatedly, or concurrently with itself, and must bound its own work per run.
 The registry logs a job that raises by name (``job_failed``) and raises it again.
+
+It also tells a ``JobRecorder`` when each run starts and how it ends, over HTTP or from the command line. The port is
+in every app: until something that keeps a record connects to it, nothing is recorded.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from typing import Protocol
 
 from app.kernel.errors import DomainError
 
@@ -27,6 +31,26 @@ JobSummary = Mapping[str, int | str | bool]
 # How long one run of a job may keep starting new work. It stays well inside
 # the platform's function duration limit; the next run continues.
 TIME_BUDGET_SECONDS = 60.0
+
+# What notes the end of a run: None for a run that returned, else what it raised.
+RunEnded = Callable[[Exception | None], None]
+
+
+class JobRecorder(Protocol):
+    def started(self, name: str) -> RunEnded:
+        """A run of ``name`` starts; answers what to call when it ends.
+
+        Neither call raises for a failure of its own: a run is never lost, nor failed, for its record. A run that a
+        crash or an interrupt stops has a start and no end.
+        """
+        ...
+
+
+class NoJobRecorder:
+    """The port where nothing keeps a record of runs."""
+
+    def started(self, name: str) -> RunEnded:
+        return lambda error: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,11 +96,29 @@ def _naming_failures(name: str, run: Callable[[], JobSummary]) -> Callable[[], J
 class JobRegistry:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
+        self._recorder: JobRecorder = NoJobRecorder()
+
+    def connect(self, recorder: JobRecorder) -> None:
+        """Record every later run with ``recorder``, of the jobs registered before this call too."""
+        self._recorder = recorder
 
     def register(self, job: Job) -> None:
         if job.name in self._jobs:
             raise ValueError(f"job {job.name!r} is already registered")
-        self._jobs[job.name] = replace(job, run=_naming_failures(job.name, job.run))
+        self._jobs[job.name] = replace(job, run=self._recorded(job.name, _naming_failures(job.name, job.run)))
+
+    def _recorded(self, name: str, run: Callable[[], JobSummary]) -> Callable[[], JobSummary]:
+        def run_and_record() -> JobSummary:
+            ended = self._recorder.started(name)
+            try:
+                summary = run()
+            except Exception as error:
+                ended(error)
+                raise
+            ended(None)
+            return summary
+
+        return run_and_record
 
     def get(self, name: str) -> Job | None:
         return self._jobs.get(name)

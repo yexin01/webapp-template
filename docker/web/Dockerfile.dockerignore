@@ -1,0 +1,19 @@
+# What the web image's build may see of the repository: everything is left out unless a line lets it in. The last lines
+# keep dependencies, build output and environment files out of what was let in.
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/web
+!scripts/check-bundle-secrets.mjs
+apps/web/node_modules
+apps/web/.next
+apps/web/coverage
+apps/web/playwright-report
+apps/web/test-results
+apps/web/blob-report
+**/.env*
+**/*.pem
+**/*.key
+**/*.crt
+**/.DS_Store

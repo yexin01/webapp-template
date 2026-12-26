@@ -31,6 +31,7 @@ for (const path of [
   "/webhooks", // pack:outgoing-webhooks
   "/api-keys", // pack:api-keys
   "/integrations",
+  "/backoffice", // pack:backoffice
   "/files", // pack:files
   "/flags", // pack:flags
 ]) {
@@ -180,6 +181,14 @@ test("integration diagnostics require authentication", async ({ request }) => {
   const access = await request.get("/api/v1/diagnostics/access");
   expect(access.status()).toBe(401);
 });
+
+// pack:backoffice:start
+test("the operators' console requires authentication", async ({ request }) => {
+  for (const path of ["outbox", "outbox/dead-events", "job-runs", "migrations"]) {
+    expect((await request.get(`/api/v1/backoffice/${path}`)).status()).toBe(401);
+  }
+});
+// pack:backoffice:end
 
 // API-04 with a valid token: test_api_security.py::test_api04_a_valid_token_in_the_session_cookie_is_refused
 test("a forged session cookie does not authenticate API requests", async ({ request }) => {

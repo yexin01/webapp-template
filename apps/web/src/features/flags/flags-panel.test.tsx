@@ -221,7 +221,7 @@ describe("changing a rule", () => {
   it("puts what the server says of a field next to it", async () => {
     api.setFlagOverride.mockRejectedValue(
       new ApiError(422, "VALIDATION_FAILED", "The request is invalid.", null, {
-        fieldErrors: [{ location: "body", field: "percentage", message: "Too much." }],
+        fieldErrors: [{ location: "body", field: "percentage", message: "Too much.", type: "value_error" }],
       }),
     );
     render(<FlagsPanel />);

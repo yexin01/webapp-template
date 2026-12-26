@@ -48,6 +48,7 @@ from app.kernel.infrastructure.sentry import describe_error_reporting, init_erro
 from app.kernel.infrastructure.store import OutboxInsertNotGrantedError, refused_outbox_event_types
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.billing.module import describe as describe_billing  # pack:stripe
+from app.modules.connectors.module import describe as describe_connectors  # pack:connectors
 from app.modules.diagnostics.service import run_probe
 from app.modules.email.module import describe as describe_email  # pack:resend
 from app.modules.files.module import describe as describe_files  # pack:files
@@ -136,6 +137,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_files(settings),  # pack:files
         describe_websearch(settings),  # pack:websearch
         describe_scrape(settings),  # pack:scrape
+        describe_connectors(settings),  # pack:connectors
         describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),  # pack:sentry
     ]
@@ -357,6 +359,13 @@ def manual_steps(
     elif scrape_mode not in (None, IntegrationMode.DISABLED) and settings.scrape_provider == "firecrawl":
         steps.append("Firecrawl: watch the account's credits in its dashboard (not checkable beyond the key).")
     # pack:scrape:end
+    # pack:connectors:start
+    if mode(IntegrationKey.CONNECTORS) is IntegrationMode.MOCK:
+        steps.append(
+            "Tools of other systems (optional): name a server and the tools the assistant may use of it in "
+            "CONNECTORS_SERVERS, then set CONNECTORS_MODE=sandbox in .env (docs/features/connectors.md)."
+        )
+    # pack:connectors:end
     # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:

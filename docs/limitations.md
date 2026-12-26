@@ -10,6 +10,7 @@ What is verified, what is only assumed, what was deferred, and what the template
 | AI agent access (MCP, off by default) | **Mocked only.** Tested with access tokens signed locally; no Clerk OAuth token and no MCP client has been seen (DEC-006) | <!-- pack:mcp -->
 | The external providers and hosted Supabase | **Mocked only.** No provider account has been contacted. The per-provider table, the tests behind it, and the command that upgrades each row: [integrations.md](integrations.md#status-of-each-integration) |
 | The assistant | **Mocked and local only:** scripted models and the mock against local PostgreSQL, and the page with its test tools. No provider's model has answered (`NOT RUN`) | <!-- pack:assistant -->
+| Tools of other systems | **Mocked and local only:** servers on the loopback address that this repository's tests play. No server outside this machine has been called (`NOT RUN`) | <!-- pack:connectors -->
 | Vercel deployment | **Not deployed and not verified.** Packaging, routing and the function bundle are built with the pinned Vercel CLI and checked locally (`pnpm test:vercel-build`), which is not platform evidence |
 | Sandbox end-to-end tests (signed-in browser flows) | Written and not run: they need a Clerk development instance |
 | Stripe sandbox suite | Written and not run: it needs your sandbox key | <!-- pack:stripe -->
@@ -112,6 +113,17 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The check that a declared permission was granted (TEN-02) catches mistakes, not deliberate code: a `TenantContext` built by hand in the organization the request resolved, with an elevated role or another user's ID, still satisfies it. Evaluate permissions in the context `AuthDeps` returns.
 - HSTS is kept per host. The web app sends `Strict-Transport-Security: max-age=63072000` for its own host, with no `includeSubDomains`, so a sibling subdomain that is still plain HTTP keeps working and is not covered. The API sets no HSTS header ([deployment.md](deployment.md#preview-details), [ADR-0004 §24](../dev-docs/adr/0004-cycle-1-adopted-decisions.md)).
 
+<!-- pack:backoffice:start -->
+**The operators' console**
+
+- A deployed bundle holds the API's package and no `supabase/` folder, so the console cannot tell there which migrations are pending: it shows what the database applied and says so. `pnpm db:migrate --plan`, from a checkout of the release, tells.
+- `app.outbox` records neither when an attempt failed nor when a lease began, so the console shows when a dead event occurred and when its last attempt fell due, and no age for leased events.
+- Counting stops at 10,000 events of a state: beyond that the total reads "or more", each type's count of that state is a lower bound, and a type whose events of that state all lie beyond the limit is not listed (the pending are counted oldest first, the others newest first).
+- A job's record is its last run alone, and a run that was stopped reads as running for up to 15 minutes, then as unfinished. So does a run from the command line that takes longer than that and still goes on.
+- Reading the console writes no audit entry, like the report of the Integrations page. Only `outbox retry` is audited, with no actor, since nobody is signed in on the command line.
+- The page and its routes were checked with tests and in no deployment (NOT RUN).
+
+<!-- pack:backoffice:end -->
 <!-- pack:notifications:start -->
 **Notifications**
 
@@ -170,6 +182,19 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - On Vercel, that an answer arrives as it is written and may stay open for `ASSISTANT_RUN_SECONDS` is not observed.
 
 <!-- pack:assistant:end -->
+<!-- pack:connectors:start -->
+**Tools of other systems**
+
+- No server outside this machine has been called. The client is written from the protocol's specification (revision 2026-07-28, and the handshake of 2025-11-25 and 2025-06-18, read 2026-12-26) and tested against servers that the tests play.
+- That a tool only reads is its server's word and the operator's list: the application cannot see what a tool does on its own server.
+- A server's description of a tool is text that the model reads. It is marked as the server's words and cleaned, and can still try to steer the model (T-41).
+- No result of these tools teaches the assistant an address, so it cannot open a page one of them found unless the person writes the address.
+- Looking a server's name up is bounded by the machine's resolver, not by the call's deadline, and no proxy of the environment is used.
+- Nothing is kept between operations: a server of the older revisions costs a refused request, a handshake and the end of the session each time.
+- A token is fixed and never refreshed; there is no OAuth. A tool whose schema refers to another schema (`$ref`) is not offered.
+- The places for calls at once are counted per API instance, and no person has a share of them. No limit counts everyone's calls together.
+
+<!-- pack:connectors:end -->
 **Names**
 
 - A project name, and the name field of a module made with `pnpm new:module`, loses its surrounding whitespace. Through the API:
@@ -320,6 +345,17 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A scope is a whole permission. No scope is narrower (one project, read of one kind only), and a key works in one context.
 
 <!-- pack:api-keys:end -->
+<!-- pack:docker:start -->
+**Containers**
+
+- Verified on one machine only (`local`): no hosting platform, TLS proxy, real Clerk instance, host reboot or arm64 build was tried.
+- One host and one instance of each service: no replicas, no certificates, no backups of the database volume, no image published.
+- A container keeps its pinned base and locked packages until it is built again.
+- The API, the web app and the jobs share a network namespace. A restart of the service that holds it makes them restart too (their health checks end them); if it is stopped and started by hand, run `docker compose -f docker/compose.yaml up -d` again.
+- The database is reached without TLS on a private Docker network.
+- Whoever can use Docker on the host can read every secret of the containers.
+
+<!-- pack:docker:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).
@@ -386,6 +422,8 @@ These choices are reversible, and each is recorded with its alternative: those i
 - **No agent write tools.** MCP tools are read-only: the API refuses to start with a tool not declared read-only, and a tool's database transactions are read-only. Write tools are a proposal the owner deferred when deciding DEC-016 on 2026-12-12 and kept as one on 2026-12-16. MCP itself is off by default. <!-- pack:mcp -->
 - **No dynamic client registration by default.** Clerk's DCR opens an unauthenticated registration endpoint; prefer CIMD ([integrations.md](integrations.md#mcp-clients-optional)). <!-- pack:mcp -->
 - **No MCP client configuration in the repository.** No `.mcp.json`, `.vscode/mcp.json` or `.cursor/mcp.json` ships: a project file can start a server without asking in non-interactive agent runs ([setup.md](setup.md#optional-connect-a-coding-agent-to-the-dev-server)).
+- **No project file starts the toolkit's MCP server.** `node scripts/toolkit-mcp.mjs` is started by the agent of whoever added it ([README](../README.md#choose-your-integrations)). A `.mcp.json` or another file of the repository that starts it would run a program of the folder for whoever opens it with an agent, without their asking; a person who wants it adds it in a command of their own. It is the template's tooling, so an app made from the template does not have it. <!-- pack:template -->
+- **No instruction file for agents but `AGENTS.md`.** No `CLAUDE.md`, `.cursor/rules/` or `.github/copilot-instructions.md` ships: each would hide or outrank `AGENTS.md` in some agent. `.gemini/settings.json` and `.aider.conf.yml` name `AGENTS.md` and hold no hook, command or server. The dev container is the one project file that runs commands of the repository when it is opened (`pnpm bootstrap`, `pnpm db:up`), in a privileged container ([setup.md](setup.md#an-agent-on-a-new-machine-or-in-a-sandbox)).
 - **No page of the LLM pack asks a model anything.** It gives other features text, embeddings and budgets ([features/llm.md](features/llm.md)); `LLM_MODE=disabled` is a supported mode. <!-- pack:llm -->
 - **Token budgets are not a bill.** They count tokens, not money; calls under way can pass them by their own size; a count is lost if the process or the database fails between a call and its record; where a provider reports no usage, it is estimated from characters. <!-- pack:llm -->
 - **A text too long to embed may be cut without a word** (Ollama, and perhaps Gemini): keep what you embed under about 8,000 characters. <!-- pack:llm -->

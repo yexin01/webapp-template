@@ -282,6 +282,22 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
     // pack:stripe:end
     llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)), // pack:llm
     llmUsage: (readOptions?: ReadOptions) => send(client.GET("/api/v1/llm/usage", readInit(readOptions))), // pack:llm
+    // pack:backoffice:start
+    /** The operators' console: the outbox, the jobs and the migrations (404 for everyone but operators). */
+    backofficeOutbox: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/backoffice/outbox", readInit(readOptions))),
+    backofficeDeadEvents: (cursor?: string | null, readOptions?: ReadOptions) =>
+      send(
+        client.GET("/api/v1/backoffice/outbox/dead-events", {
+          params: { query: { limit: 20, cursor: cursor || undefined } },
+          ...readInit(readOptions),
+        }),
+      ),
+    backofficeJobs: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/backoffice/job-runs", readInit(readOptions))),
+    backofficeMigrations: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/backoffice/migrations", readInit(readOptions))),
+    // pack:backoffice:end
     // pack:websearch:start
     /** One search of the web. The query goes to the search provider. */
     webSearch: (orgId: string | null, body: Schemas["WebSearchRequest"]) =>

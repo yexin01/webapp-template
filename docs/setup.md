@@ -43,6 +43,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S15 | Optional: to read real web pages, set `SCRAPE_MODE=sandbox` (no account); for pages drawn by JavaScript, create a Firecrawl key with a spending limit | `SCRAPE_MODE`, `SCRAPE_PROVIDER`, `SCRAPE_API_KEY` | [Reading web pages](#reading-web-pages) | <!-- pack:scrape -->
 | S16 | Optional: create a private bucket of an S3-compatible store, a key for it, and a CORS rule for your web app's origin | `FILES_S3_*`, `NEXT_PUBLIC_FILES_ORIGIN`, `FILES_MODE=sandbox` | [File store](#file-store) | <!-- pack:files -->
 | S17 | Optional: to send webhooks for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and a signing key | `OUTGOING_WEBHOOKS_MODE`, `OUTGOING_WEBHOOKS_SIGNING_KEY` | [Sending webhooks](#sending-webhooks) | <!-- pack:outgoing-webhooks -->
+| S18 | Optional: for tools of other systems, name each server and the tools the assistant may use of it, and make a token at each that can do no more than those tools need | `CONNECTORS_SERVERS`, `CONNECTORS_TOKENS`, `CONNECTORS_MODE=sandbox` | [Tools of other systems](#tools-of-other-systems) | <!-- pack:connectors -->
 
 ### Needed to deploy
 
@@ -71,6 +72,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D21 | If the app calls a language model, create a production key with a spending limit; else set `LLM_MODE=disabled` | [Language model production](deployment.md#language-model-production) | <!-- pack:llm -->
 | D22 | If the app searches the web, create a production key with a spending limit; else set `WEBSEARCH_MODE=disabled` | [Web search production](deployment.md#web-search-production) | <!-- pack:websearch -->
 | D23 | If the app reads web pages, set the production mode and your user agent, and for Firecrawl a production key with a spending limit; else set `SCRAPE_MODE=disabled` | [Web page reading production](deployment.md#web-page-reading-production) | <!-- pack:scrape -->
+| D24 | If the assistant uses tools of other systems, set the production servers, tokens and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled` | [Tools of other systems in production](deployment.md#tools-of-other-systems-in-production) | <!-- pack:connectors -->
 
 ### Authorizations only the owner can give
 
@@ -223,6 +225,27 @@ You get: dependencies installed, a migrated local database, a passing test suite
 `pnpm check:setup` exits 0 and `pnpm verify:quick` ends without a failed step. For the checks of CI's api, web and secrets jobs (add the account-free end-to-end tests in a browser, the production build, the audits and the secret scan), install Chromium once, run `git add -A` (step 2), and run `pnpm verify`; it takes several minutes, and a step that cannot run (gitleaks not installed, or no scanner for the secret scan's self-test) is reported as skipped. CI's other jobs have their own commands: `pnpm test:vercel-build` (the deployment configuration) and `pnpm test:supabase` (Supabase's PostgreSQL image, needs Docker); the CodeQL scan runs only on GitHub. `pnpm verify --help` lists its options.
 In the template itself, CI's web job also runs `pnpm test:recipe`, which `pnpm verify` does not. <!-- pack:template -->
 
+### An agent on a new machine or in a sandbox
+
+The rules are in `AGENTS.md`. `.gemini/settings.json` (read by Gemini CLI, in a folder you trust) and `.aider.conf.yml` (read by Aider, started at the repository's root) only point to it; an agent that reads `AGENTS.md` needs no file of its own.
+
+**With the dev container** (`.devcontainer/`, for an editor or a hosted workspace that opens dev containers): Node, pnpm, uv, gitleaks and a Docker daemon of its own are there. When it is created it runs `pnpm bootstrap`, with which uv downloads Python 3.12.13, and at every start it runs `pnpm db:up`. On a folder where you had installed already, the first run replaces `node_modules` and `apps/api/.venv` with the container's: run `pnpm bootstrap` again on your own machine afterwards. Then run `pnpm db:migrate`, and `pnpm hooks:install` once. It runs privileged, for its Docker daemon, and it runs those commands of the repository when you open it: open only code you trust. Where the app is served at another address than `http://localhost:3000`, set `APP_BASE_URL` to the address the browser shows, or sign-in loops (`.env.example`).
+
+**Without it**, in this order:
+
+1. A Docker daemon: `docker info` fails where none runs. Start Docker; on a Linux machine with no service manager, `sudo dockerd >/tmp/dockerd.log 2>&1 &`. Behind a proxy, the daemon needs the proxy's variables too.
+2. `pnpm bootstrap`, with the tools of [Prerequisites](#prerequisites).
+3. `pnpm db:up`, then `pnpm db:migrate`.
+4. Fetch the scanner the commit hook runs, so that it can scan, and `pnpm verify` can test it (it never fetches one):
+
+   ```bash
+   docker pull "$(sed -n 's/^GITLEAKS_IMAGE="\(.*\)"$/\1/p' scripts/git-hooks/pre-commit)"
+   ```
+
+5. `pnpm hooks:install`.
+
+Then run one gate at a time: `pnpm verify`, `pnpm test:init-template` and the like are heavy, and two runs in one checkout share its build folders. On a small machine, `PYTEST_XDIST_AUTO_NUM_WORKERS=2` lowers the number of the API tests' workers. None of this needs an account or a key; [the checklist](#manual-steps-checklist) has what does.
+
 ### Optional: connect a coding agent to the dev server
 
 This repository ships no MCP client configuration, on purpose: a project file can start a server without asking in non-interactive agent runs, and each client trusts it differently. `.mcp.json`, `.vscode/mcp.json` and `.cursor/mcp.json` are ignored by git; keep servers in your own client configuration.
@@ -367,6 +390,15 @@ Language models for the app's features, optional ([features/llm.md](features/llm
 Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, sign in and open `/assistant` ("What time is it?" shows a call of a tool). With a provider (S11), each message goes to it with the conversation and what the tools return ([features/assistant.md](features/assistant.md)).
 
 <!-- pack:assistant:end -->
+<!-- pack:connectors:start -->
+### Tools of other systems
+
+Optional. With `CONNECTORS_MODE=mock`, the default, the assistant has two made-up tools of a built-in server ("What are the office hours?" calls one). For servers of your own:
+
+1. **[YOU S18]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only.
+2. Check: `pnpm check:setup` asks each server for its tools and says which listed ones are offered. It calls none. Then ask the assistant something one of them answers.
+
+<!-- pack:connectors:end -->
 <!-- pack:files:start -->
 ### File store
 
@@ -475,6 +507,8 @@ The first deployment needs `APP_BASE_URL`, and the webhook endpoints (Clerk's, a
    Redeploy, and run checks 4 to 6 again.
 
 You are done with Part 3 when checks 1 to 8 under [Verify the first preview](deployment.md#verify-the-first-preview) pass and you have recorded the results as `sandbox` evidence. Production is a separate sequence ([deployment.md](deployment.md#production)).
+
+Without Vercel, the app runs in containers on a host of your own: [features/docker.md](features/docker.md). <!-- pack:docker -->
 
 ---
 
