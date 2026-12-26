@@ -218,9 +218,21 @@ For an agent that has never seen the repository and wants one tool or a combinat
 1. Measure before you change anything: the API's import time (a cold start of a serverless function), the web app's first-load size per route, the slowest tests, and whatever else the code suggests is paid on every request.
 2. Repair what a measurement shows, with the measurement before and after in the evidence record, each change with a test that would notice its loss; leave the rest alone ("Measured, not guessed", `docs/architecture.md`). No cache (it needs an ADR of its own), no new dependency, and nothing that changes what a user or a client sees.
 
+### Lane `api-docs`: the API's reference, for the people who hold a key
+
+A second wave, cut once `api-keys` is merged. It belongs to that pack (`pack:api-keys`), and is no pack of its own: page `/api-keys/reference`, linked from `/api-keys`.
+
+1. **What it shows.** Every operation of the OpenAPI document that takes a key (its `security` names `apiKeyAuth`), grouped by tag: the method and path, what it does, the scope a key needs, its parameters, the fields of its body and of its answers, the statuses and codes it refuses with, and a `curl` example with `$API_KEY` where the key goes. Before them, once: the address, the header, the form of an error, the limits and `Retry-After`, paging by cursor, and the idempotency key.
+2. **Where it comes from.** The committed document, `packages/contracts/openapi.json`, read when the web app is built. Nothing about an operation is written by hand, so nothing can drift; a construct of the document that the page cannot show fails the build or a test, and is never left out in silence.
+3. **What it costs.** The document is half a megabyte: it must not reach the browser's bundle. The page is static HTML from server components (the rendering baseline holds: no route handler, no request-time API), split where one page would be too long to use; measure the HTML and the JavaScript of each page and write both down.
+4. **Who sees it.** Signed-in users, as `/api-keys`: the API does not publish its document in production either. It is not indexed.
+5. **Every build finds the document**: the Vercel web service (`pnpm test:vercel-build` covers it), the container's image once the `docker` pack is merged (its build context lists what a build may read), `next dev`, and an app that left packs out, whose document has fewer operations.
+6. **Tests**: each operation that takes a key is on a page once, and no other operation is; the scopes are those of the document; long paths and names do not widen a narrow page; the accessibility scan covers the pages; a document with a construct the page does not know fails.
+7. Not in it: a console that sends requests, a client library, the document as a download (`pnpm contracts` writes the file; a team that wants to publish it decides that). Say so in the guide's "What it does not do".
+
 ## After the lanes
 
 1. The orchestrator merges each lane, resolves the lists that several packs added to, regenerates what is generated, and runs the gates on the merged tree.
-2. A lane of its own, after `keys` has landed: the page that documents the API for the people who hold a key, built from the OpenAPI document at build time.
+2. The second wave, `api-docs`, after `keys` has landed.
 3. Two adversarial reviews, each by agents that did not write what they read, with the brief of the review of 2026-12-25: prove it wrong, and show a fault by a failing test before repairing it.
 4. The final runs, the evidence record, and the push.
