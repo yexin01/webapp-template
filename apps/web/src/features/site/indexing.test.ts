@@ -72,14 +72,19 @@ function indexingProblems(pages: Page[], listed: readonly string[]): string[] {
 }
 
 describe("what search engines are told about the application's pages", () => {
-  it("lets them list exactly the pages of the sitemap, and no page that needs sign-in", async () => {
-    const pages = await applicationPages();
-    expect(pages.map(({ pattern }) => pattern)).toEqual(
-      expect.arrayContaining(["/", "/dashboard", "/terms"]),
-    );
-    expect(indexingProblems(pages, indexedPaths())).toEqual([]);
-    expect(indexedPaths().filter((path) => !pages.some(({ pattern }) => pattern === path))).toEqual([]);
-  });
+  // The first to run loads every page of the application, which takes several seconds on a busy machine.
+  it(
+    "lets them list exactly the pages of the sitemap, and no page that needs sign-in",
+    { timeout: 30_000 },
+    async () => {
+      const pages = await applicationPages();
+      expect(pages.map(({ pattern }) => pattern)).toEqual(
+        expect.arrayContaining(["/", "/dashboard", "/terms"]),
+      );
+      expect(indexingProblems(pages, indexedPaths())).toEqual([]);
+      expect(indexedPaths().filter((path) => !pages.some(({ pattern }) => pattern === path))).toEqual([]);
+    },
+  );
 
   it("marks every page noindex in the root layout, which a page that says nothing inherits", async () => {
     const root = await metadataOf("layout.tsx");
