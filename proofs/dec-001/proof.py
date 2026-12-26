@@ -33,6 +33,7 @@ import http.client
 import itertools
 import json
 import os
+import platform
 import secrets
 import shutil
 import socket
@@ -1127,9 +1128,10 @@ def cmd_coldstart(args: argparse.Namespace) -> None:
     def series(rows: list[dict[str, Any]], key: str, path: str | None = None) -> dict[str, Any]:
         return distribution([float(r[key]) for r in rows if path is None or r.get("path") == path])
 
+    on_this_host = "run natively" if platform.machine().lower() in {"x86_64", "amd64"} else "emulated"
     summary: dict[str, Any] = {
         "container_linux_amd64": {
-            "note": "packaged bundle, Vercel runtime shim, x86_64 emulated on this host",
+            "note": f"packaged bundle, Vercel runtime shim, x86_64 {on_this_host} on this host",
             "runtime_init_duration_ms": series(container, "runtime_init_duration_ms", "/api/v1/health"),
             "runtime_user_init_duration_ms": series(container, "runtime_user_init_duration_ms", "/api/v1/health"),
             "spawn_to_first_response_ms": series(container, "spawn_to_first_response_ms", "/api/v1/health"),

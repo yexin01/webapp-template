@@ -103,7 +103,7 @@ Each is true by design or by documentation and has not been observed. What would
 - **A page opened in a browser with the placeholder Clerk pair:** no page of the web app was seen in a browser without a Clerk instance (command-line checks show the handshake redirect).
 
 <!-- template-only:start -->
-**Template maintenance.** The local DEC-001 proof (`proofs/dec-001/run.sh`) last passed at `966d3b3`, before the cycle 1 changes to the database login, the root `vercel.json` and the Services layout. It failed in its four runs of 2026-12-21, three of them at step 6, where it starts a job again within the 60 seconds that the job guard asks for since 2026-10-31 ([record](../dev-docs/evidence/2026-12-19-composable-integrations.md#the-dec-001-proof)); it was neither repaired nor run since (NOT RUN). It needs Docker Desktop and about ten minutes. `pnpm test:vercel-build` and `pnpm test:supabase` cover the packaging and the database login, not the proof's runtime and pooler steps.
+**Template maintenance.** The local DEC-001 proof (`proofs/dec-001/run.sh`) last passed on 2026-12-26, at `47058af3` ([record](../dev-docs/evidence/dec-001-vercel-python.md#run-again-2026-12-26)). It needs Docker and about ten minutes, and no CI job runs it: run it after a change to the database login, the root `vercel.json`, the Services layout, the jobs or the pinned Vercel CLI. `pnpm test:vercel-build` and `pnpm test:supabase` cover the packaging and the database login, not the proof's runtime and pooler steps.
 <!-- template-only:end -->
 
 ## Deferred review findings
