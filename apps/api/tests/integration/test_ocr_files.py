@@ -23,6 +23,7 @@ from app.kernel.errors import (
     DomainError,
     InvalidRequestError,
     ProviderRejectedError,
+    RateLimitedError,
 )
 from app.kernel.tenancy import Role
 from app.modules.files.adapters.extraction import extract
@@ -467,6 +468,18 @@ def test_a_used_up_plan_is_waited_out_without_counting_an_attempt(scans: Callabl
     assert pages_used(h, alice) == 0
     drain_later(h)
     assert status_of(h, alice, file["id"]) == ("ready", None)
+
+
+def test_a_recognizer_with_no_room_is_not_asked_again_within_half_a_minute(scans: Callable[..., Harness]) -> None:
+    """However soon it says to come back: a worker that asks again at once finds no room again."""
+    recognizer = Scripted(RateLimitedError(retry_after_seconds=1), ("read now",))
+    h = scans(recognizer)
+    alice = h.login("user_alice")
+    file = put_file(h, alice, name="photo.png", media_type="image/png", content=png())
+    drain_later(h, seconds=29)
+    assert (len(recognizer.calls), status_of(h, alice, file["id"])) == (1, ("processing", None))
+    drain_later(h, seconds=2)
+    assert (len(recognizer.calls), status_of(h, alice, file["id"])) == (2, ("ready", None))
 
 
 def test_a_file_deleted_while_it_is_recognized_leaves_nothing(scans: Callable[..., Harness]) -> None:
