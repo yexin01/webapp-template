@@ -144,3 +144,5 @@ desktop.ini
 # MCP client configuration: client tools write these, and provider examples put keys in them.
 /.mcp.json
 /.cursor/mcp.json
+# What gstack's browser keeps beside a project: a token of its own, and a log of what it was told and asked for.
+.gstack/
