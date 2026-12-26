@@ -14,9 +14,9 @@ from typing import Annotated, Any
 import pytest
 from fastapi import APIRouter, Depends
 
-from app.kernel.access_keys import AccessKeyOutlet, NoAccessKeys
+from app.kernel.access_keys import AccessKeyOutlet, NoAccessKeys, VerifiedKey
 from app.kernel.authorization import ALL_ROLES, Access, Permission, authorize, is_allowed
-from app.kernel.errors import AuthenticationError, ForbiddenError, RateLimitedError
+from app.kernel.errors import AuthenticationError, ForbiddenError
 from app.kernel.http.auth import requires
 from app.kernel.tenancy import ContextKind, KeyGrant, Role, TenantContext, VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership
@@ -48,16 +48,14 @@ class StandInKeys:
     def recognizes(self, token: str) -> bool:
         return token.startswith(PREFIX)
 
-    def verify(self, token: str) -> VerifiedIdentity:
+    def verify(self, token: str) -> VerifiedKey:
         self.asked.append(token)
         if token not in self.known:
             raise AuthenticationError()
-        return self.known[token]
-
-    def count(self, key: KeyGrant) -> None:
-        self.counted.append(key.key_id)
-        if self.limited:
-            raise RateLimitedError(retry_after_seconds=7)
+        identity = self.known[token]
+        assert identity.key is not None
+        self.counted.append(identity.key.key_id)
+        return VerifiedKey(identity, retry_after_seconds=7 if self.limited else None)
 
 
 @pytest.fixture

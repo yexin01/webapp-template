@@ -97,7 +97,7 @@ The `api_keys` module issues the keys a program sends in place of a session toke
 Dotted arrows are contracts that the composition root passes in. No module imports another module for them:
 
 - **`AuthDeps`** (kernel contract, implemented by identity): FastAPI dependencies that authenticate the caller and resolve the personal or organization context.
-- **`AccessKeys`** (kernel contract in `app/kernel/access_keys.py`): a key a program sends as its bearer token. Identity asks it before the session verifier; nothing is a key until a module that issues keys connects, so identity imports no module. A verified key is held to the route's declaration before any context is resolved ([API conventions](#api-conventions)).
+- **`AccessKeys`** (kernel contract in `app/kernel/access_keys.py`): a key a program sends as its bearer token. Identity asks it before the session verifier; nothing is a key until a module that issues keys connects, so identity imports no module. `verify` counts the request against the key, in the one worker transaction of its lookup. A verified key is held to the route's declaration before any context is resolved ([API conventions](#api-conventions)).
 - **`IntegrationProbe`** (kernel contract): each module that owns an integration contributes a probe, and diagnostics receives the list.
 - **Operator policy:** `DiagnosticsService.may_use`, handed to the `llm` routes as a function. `POST /api/v1/llm/check` answers 404 to every caller it refuses, so the route and the Integrations page apply one policy. <!-- pack:llm -->
 - **Events:** modules publish to the outbox and subscribe to the event types they care about.

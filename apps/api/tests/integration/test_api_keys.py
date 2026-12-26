@@ -463,6 +463,84 @@ def test_requests_per_key_per_minute_are_bounded(make_harness: Make) -> None:
     assert status(harness, "GET", PROJECTS, bearer(key)) == 200
 
 
+def test_two_requests_at_once_at_the_edge_of_a_keys_limit_pass_once(
+    make_harness: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KEY-07: both have looked the key up, in a transaction still open, before either is counted."""
+    harness = make_harness({"api_key_requests_per_minute": 2})
+    alice, _ = world(harness)
+    key, _item = make(harness, alice, READ)
+    assert status(harness, "GET", PROJECTS, bearer(key)) == 200  # one request of the minute's two is left
+    looked = threading.Barrier(2)
+    lookup = PgApiKeyRepository.lookup
+
+    def both_look_first(repo: PgApiKeyRepository, digest: bytes) -> Any:
+        found = lookup(repo, digest)
+        looked.wait(GIVE_UP_SECONDS)
+        return found
+
+    monkeypatch.setattr(PgApiKeyRepository, "lookup", both_look_first)
+    answers: list[int] = []
+    senders = [
+        threading.Thread(target=lambda: answers.append(status(harness, "GET", PROJECTS, bearer(key)))) for _ in range(2)
+    ]
+    for sender in senders:
+        sender.start()
+    for sender in senders:
+        sender.join(2 * GIVE_UP_SECONDS)
+    assert sorted(answers) == [200, 429]
+
+
+def counted_and_used(harness: Harness) -> tuple[int, int]:
+    """The requests counted against keys, and the keys whose use is noted."""
+    [(counted,)] = superuser_query(
+        harness.database_url,
+        "SELECT coalesce(sum(hits), 0)::int FROM app.rate_limit_counters WHERE bucket_key LIKE 'api-key:%%'",
+    )
+    [(used,)] = superuser_query(
+        harness.database_url, "SELECT count(*) FROM app.api_keys WHERE last_used_at IS NOT NULL"
+    )
+    return counted, used
+
+
+@pytest.mark.parametrize("dead", ["unknown", "expired", "another digest"])
+def test_a_key_that_is_not_good_counts_and_notes_nothing(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, dead: str
+) -> None:
+    alice, _ = world(harness)
+    key, item = make(harness, alice, READ, days=1)
+    if dead == "unknown":
+        assert status(harness, "DELETE", f"{PERSONAL}/{item['id']}", alice) == 204
+        key, _item = make(harness, alice, READ, days=1)
+        superuser_query(harness.database_url, "UPDATE app.api_keys SET key_digest = sha256('x')")
+    elif dead == "expired":
+        harness.clock.advance(days=1)
+    else:  # a query that answered another key's row: the comparison in the application refuses it
+        lookup = PgApiKeyRepository.lookup
+
+        def another(repo: PgApiKeyRepository, digest: bytes) -> Any:
+            found = lookup(repo, digest)
+            assert found is not None
+            return replace(found, digest=hashlib.sha256(b"another").digest())
+
+        monkeypatch.setattr(PgApiKeyRepository, "lookup", another)
+
+    assert status(harness, "GET", PROJECTS, bearer(key)) == 401
+    assert counted_and_used(harness) == (0, 0)
+
+
+def test_a_request_is_counted_whatever_its_route_answers(make_harness: Make) -> None:
+    """A route that refuses the key says so whatever the count; only one that takes it answers 429."""
+    harness = make_harness({"api_key_requests_per_minute": 2})
+    alice, _ = world(harness)
+    key, _item = make(harness, alice, READ)
+    refused = {"json": {"name": "a"}}  # the key does not name project:create
+    assert [status(harness, "POST", PROJECTS, bearer(key), **refused) for _ in range(2)] == [403, 403]
+    assert counted_and_used(harness) == (2, 1)
+    assert status(harness, "GET", PROJECTS, bearer(key)) == 429
+    assert status(harness, "POST", PROJECTS, bearer(key), **refused) == 403
+
+
 def test_a_keys_writes_count_as_its_users(make_harness: Make) -> None:
     harness = make_harness({"writes_per_user_per_minute": 3})
     alice, bob = world(harness)

@@ -66,19 +66,17 @@ def build_auth(
         if token is None:
             raise AuthenticationError()
         if keys.recognizes(token):
-            identity = keys.verify(token)
+            verified = keys.verify(token)  # it has counted the request
+            identity = verified.identity
             if (key := identity.key) is None:  # a contract broken: never admitted as a session would be
                 raise AuthenticationError()
             # The key's ID ties the request ID, and with it any audit entry, to the key that was used.
             logger.info("key_request", extra={"key_id": str(key.key_id)})
-            try:
-                keys.count(key)
-            except RateLimitedError:
-                # Counted whatever the route says; a route that refuses the key says so whatever the count, so only
-                # an operation that takes keys can answer a key with 429.
-                admit_key(request, key)
-                raise
+            # A route that refuses the key says so whatever the count, so only an operation that takes keys can answer
+            # a key with 429.
             admit_key(request, key)
+            if verified.retry_after_seconds is not None:
+                raise RateLimitedError(retry_after_seconds=verified.retry_after_seconds)
             return identity
         identity = verifier.verify(token)
         if identity.actor_external_id is not None:

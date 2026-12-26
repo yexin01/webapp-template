@@ -1,8 +1,9 @@
 """API keys: making, listing and revoking them, and answering for one at a request (``AccessKeys``).
 
-A key is checked in two steps. ``verify`` finds it by its digest, before any context, and says whom it stands for, in
-which context and with which scopes. The kernel then holds it to the route (``admit_key``) and identity reads the
-user's membership as for a session (TEN-07), so this service never decides what a member may do.
+A key is checked in two steps. ``verify`` finds it by its digest, before any context, counts the request against it,
+and says whom it stands for, in which context and with which scopes. The kernel then holds it to the route
+(``admit_key``) and identity reads the user's membership as for a session (TEN-07), so this service never decides what
+a member may do.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID
 
+from app.kernel.access_keys import VerifiedKey
 from app.kernel.application.outbox import prune_in_batches
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Permission, is_allowed
@@ -92,9 +94,11 @@ class ApiKeyService:
     def recognizes(self, token: str) -> bool:
         return token.startswith(PREFIX)
 
-    def verify(self, token: str) -> VerifiedIdentity:
-        """Whom the key stands for. Every refusal is the same ``AuthenticationError``, so that a caller cannot tell an
-        unknown key from an expired or revoked one; the log says which."""
+    def verify(self, token: str) -> VerifiedKey:
+        """Whom the key stands for, with this request counted against it. Every refusal is the same
+        ``AuthenticationError``, so that a caller cannot tell an unknown key from an expired or revoked one; the log
+        says which. One worker transaction holds the lookup, the count and, when due, ``last_used_at``, so that a key
+        costs a request few round trips (ARCH-08, PERF-07)."""
         if not self.enabled:
             raise self._refused("turned_off")
         if not well_formed(token):
@@ -102,22 +106,19 @@ class ApiKeyService:
         digest = key_digest(token)
         with self._tx.as_system() as t:
             found = t.repo.lookup(digest)
-        # The lookup is by digest already; comparing again here, in constant time, is what holds whatever the query
-        # answers.
-        if found is None or not hmac.compare_digest(found.digest, digest):
-            raise self._refused("unknown")
-        now = self._clock.now()
-        if found.expires_at <= now:
-            raise self._refused("expired", found.id)
-        due = now - USE_WRITTEN_EVERY
-        if found.last_used_at is None or found.last_used_at <= due:
-            with self._tx.as_system() as t:
+            # The lookup is by digest already; comparing again here, in constant time, is what holds whatever the query
+            # answers. Nothing is written for a key that either check refuses.
+            if found is None or not hmac.compare_digest(found.digest, digest):
+                raise self._refused("unknown")
+            now = self._clock.now()
+            if found.expires_at <= now:
+                raise self._refused("expired", found.id)
+            wait = self._limiter.count(t, f"api-key:{found.id}", self._requests_per_minute, 60)
+            due = now - USE_WRITTEN_EVERY
+            if found.last_used_at is None or found.last_used_at <= due:
                 t.repo.note_use(found.id, now, due)
         grant = KeyGrant(found.id, found.external_org_id, frozenset(found.scopes))
-        return VerifiedIdentity(found.external_user_id, key=grant)
-
-    def count(self, key: KeyGrant) -> None:
-        self._limiter.hit(f"api-key:{key.key_id}", self._requests_per_minute, 60)
+        return VerifiedKey(VerifiedIdentity(found.external_user_id, key=grant), wait)
 
     def _refused(self, cause: str, key_id: UUID | None = None) -> AuthenticationError:
         extra = {"cause": cause} if key_id is None else {"cause": cause, "key_id": str(key_id)}

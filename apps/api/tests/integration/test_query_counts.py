@@ -116,6 +116,31 @@ def test_an_organization_routes_query_count_is_independent_of_membership_count(h
     assert 0 < small <= MAX_ROUND_TRIPS_PER_REQUEST
 
 
+# pack:api-keys:start
+# What a key adds to the same request made with a session: one worker transaction of its own (BEGIN, setup, the lookup,
+# the count, COMMIT), in which the first use in five minutes writes ``last_used_at`` too.
+KEY_ROUND_TRIPS = 5
+
+
+@pytest.mark.parametrize("base", ["/api/v1", "/api/v1/orgs/org_q"], ids=["personal", "organization"])
+def test_a_key_costs_a_request_one_worker_transaction(make_harness: Callable[..., Harness], base: str) -> None:
+    h = make_harness()
+    h.directory.set("user_a", [ExternalMembership("org_q", Role.ADMIN)])
+    session = h.login("user_a")
+    body = {"name": "counted", "scopes": ["project:read"], "expires_in_days": 1}
+    made = h.client.post(f"{base}/api-keys", json=body, headers=session)  # it opens the worker's connection too
+    key = {"Authorization": f"Bearer {made.json()['key']}"}
+    path = f"{base}/projects"
+    with_session = round_trips_for(h, lambda: h.client.get(path, headers=session))
+    first = round_trips_for(h, lambda: h.client.get(path, headers=key))
+    later = round_trips_for(h, lambda: h.client.get(path, headers=key))
+    assert (first, later) == (with_session + KEY_ROUND_TRIPS + 1, with_session + KEY_ROUND_TRIPS)
+    assert later <= MAX_ROUND_TRIPS_PER_REQUEST + KEY_ROUND_TRIPS
+
+
+# pack:api-keys:end
+
+
 def test_membership_refresh_query_count_is_independent_of_membership_count(harness: Harness) -> None:
     """The refresh runs on the request path whenever a mirror is stale, holding a worker connection and the
     user's row lock throughout, so it takes a fixed number of round trips (ARCH-08, PERF-07)."""

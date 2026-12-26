@@ -156,6 +156,19 @@ def lock_my_membership(conn: psycopg.Connection, org_id: UUID) -> Role | None:
     return Role(row[0]) if row and row[0] else None
 
 
+def increment_rate_counter(conn: psycopg.Connection, bucket_key: str, window_start: datetime) -> int:
+    """Add one to a window's counter in the connection's transaction, and return the count. The worker's alone."""
+    row = conn.execute(
+        """
+        INSERT INTO app.rate_limit_counters (bucket_key, window_start, hits) VALUES (%s, %s, 1)
+        ON CONFLICT (bucket_key, window_start) DO UPDATE SET hits = app.rate_limit_counters.hits + 1
+        RETURNING hits
+        """,
+        (bucket_key, window_start),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
 class PgKernelStore:
     def __init__(self, conn: psycopg.Connection) -> None:
         self._conn = conn
@@ -230,15 +243,7 @@ class PgKernelStore:
     # -- Rate limits ------------------------------------------------------------
 
     def increment_counter(self, bucket_key: str, window_start: datetime) -> int:
-        row = self._one(
-            """
-            INSERT INTO app.rate_limit_counters (bucket_key, window_start, hits) VALUES (%s, %s, 1)
-            ON CONFLICT (bucket_key, window_start) DO UPDATE SET hits = app.rate_limit_counters.hits + 1
-            RETURNING hits
-            """,
-            (bucket_key, window_start),
-        )
-        return int(row["hits"]) if row else 0
+        return increment_rate_counter(self._conn, bucket_key, window_start)
 
     def prune_counters(self, older_than: datetime, limit: int) -> int:
         with self._conn.cursor() as cur:
