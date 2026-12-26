@@ -66,12 +66,15 @@ export const PLACEHOLDERS = [
  * the home page's sections and the two legal pages. Every placeholder in them starts with the same words. Not options
  * of init-template (PLACEHOLDERS above): no flag can write an app's legal pages.
  */
+export const SITE_PLACEHOLDER_MARK = "[Placeholder:";
 export const SITE_PLACEHOLDERS = [
   "apps/web/src/features/site/product.ts",
   "apps/web/src/features/site/landing-sections.tsx",
   "apps/web/src/app/terms/page.tsx",
   "apps/web/src/app/privacy/page.tsx",
-].map((file) => ({ file, token: "[Placeholder:" }));
+].map((file) => ({ file, token: SITE_PLACEHOLDER_MARK }));
+/** The pages of the web app, each of which is read for the mark too, the ones added later included. */
+export const SITE_PAGES = "apps/web/src/app";
 // pack:site:end
 
 const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
