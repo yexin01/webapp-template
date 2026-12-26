@@ -574,9 +574,9 @@ console.log(
   JSON.stringify({ dryRun, updated: [...changes].sort(), removed: [...new Set(removals)].sort(), envCreated, packs }, null, 2),
 );
 for (const line of addedLines(added)) console.log(line);
-// What follows speaks of a run that happened.
+// What follows speaks of a run that happened. The report can be longer than a pipe holds: leave once it was taken.
 if (dryRun) {
-  console.log("Dry run: nothing was written.");
+  await new Promise((taken) => process.stdout.write("Dry run: nothing was written.\n", taken));
   process.exit(0);
 }
 if (!envCreated && dbPort && changes.has(".env.example")) {

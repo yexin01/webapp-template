@@ -122,6 +122,21 @@ test("a dry run says that nothing was written, and names no next step", () => {
   assert.match(after, /^\s*Dry run: nothing was written\.\s*$/);
 });
 
+// pack:template:start
+// A pipe takes a long report in parts, and process.exit drops what it has not taken: an agent that asked what the core
+// alone leaves out read a report cut after 64 KiB.
+test("the report of a dry run is whole when it is read through a pipe", () => {
+  const options = [...documentedOptions(DOCUMENTS[0]), "--with", "clerk", "--dry-run"];
+  const result = spawnSync(process.execPath, [path.join(repo, "scripts/init-template.mjs"), ...options], {
+    env: { PATH: process.env.PATH },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.length > 65_536, `${result.stdout.length} characters: cut, or too short to show it`);
+  assert.equal(report(result.stdout).dryRun, true);
+});
+// pack:template:end
+
 // Whoever runs the command as it is printed has example contacts in SECURITY.md: the placeholder check knows them.
 for (const file of DOCUMENTS) {
   test(`the contacts and owners of the command of ${file} are the examples that check:placeholders refuses`, () => {
