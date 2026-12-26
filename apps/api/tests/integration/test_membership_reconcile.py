@@ -106,12 +106,7 @@ def scratch_database(db: str) -> Iterator[str]:
     name = f"app_scratch_{uuid.uuid4().hex[:10]}"
     superuser_query(db, f'CREATE DATABASE "{name}"')
     yield urlunparse(urlparse(db)._replace(path=f"/{name}"))
-    superuser_query(
-        db,
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-        (name,),
-    )
-    superuser_query(db, f'DROP DATABASE IF EXISTS "{name}"')
+    superuser_query(db, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 def migrate_before(url: str, version: str, directory: Path) -> None:

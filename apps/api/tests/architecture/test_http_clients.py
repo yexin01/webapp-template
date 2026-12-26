@@ -28,6 +28,7 @@ SOURCE_FOLDERS = ("app",)
 # A file that builds a client, by its path from ROOT, and the fixed host it talks to. One line each.
 CLIENTS: dict[str, str] = {
     "app/kernel/infrastructure/public_http.py": "any public address, each one checked: the only client that takes one",
+    "app/modules/connectors/adapters/client.py": "the servers of CONNECTORS_SERVERS, never one from a request",  # pack:connectors
     "app/modules/email/adapters.py": "api.resend.com, written in the code",  # pack:resend
     "app/modules/files/adapters/s3.py": "the store of FILES_S3_ENDPOINT, never an address from a request",  # pack:files
     "app/modules/identity/adapters/clerk.py": "the Clerk addresses of the configuration, never one from a request",

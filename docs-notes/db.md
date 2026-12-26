@@ -30,9 +30,9 @@ Supabase's Postgres image) or `mocked`. Nothing here is `sandbox` or `live`: no 
   `db:seed`, `db:reset`, `db:api-login`. Empty: `DATABASE_URL`. The running API never reads it. It is in
   `check-bundle-secrets`' server-only list.
 - `pnpm test:supabase` = `node scripts/test-supabase-image.mjs [pytest args]`. Env: `SUPABASE_POSTGRES_IMAGE`
-  (default `public.ecr.aws/supabase/postgres:17.6.1.106`), `SUPABASE_TEST_CONTAINER`, `SUPABASE_TEST_PORT`.
+  (default `ghcr.io/supabase/postgres:17.6.1.106` by digest, else the same from `public.ecr.aws`), `SUPABASE_TEST_CONTAINER`, `SUPABASE_TEST_PORT`.
 - `pnpm api:lint` now also runs squawk.
-- Python dev dependency `squawk-cli==2.70.0`.
+- Python dev dependency `squawk-cli==2.75.0`.
 
 ## How the login role works (for docs/architecture.md, docs/operations.md, ADR-0001 note)
 

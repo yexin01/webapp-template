@@ -20,7 +20,6 @@ from datetime import datetime
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from posthog import Posthog
 from pydantic import AliasChoices, BaseModel, Field
 
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, Outcome, Verdict
@@ -176,6 +175,10 @@ class PostHogAnalytics:
         clock: Callable[[], float] = time.monotonic,
         events: AnalyticsEvents | None = None,
     ) -> None:
+        # Imported here, not at the top: only an app that sends analytics pays for the SDK at its start, as this is
+        # built then (tests/unit/test_startup_imports.py).
+        from posthog import Posthog
+
         self._events = events or AnalyticsEvents()
         self._flush_timeout = flush_timeout_seconds
         self._confirm_timeout = confirm_timeout_seconds

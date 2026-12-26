@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -60,6 +60,24 @@ function verifyCommands(text) {
   assert.ok(block, 'no "Verify before claiming anything works" section with a bash block');
   return block[1].split("\n").map((line) => line.replace(/\s+#.*$/, "").trim()).filter(Boolean);
 }
+
+/** The paragraph before the first section that speaks to an agent that wants to reuse a feature. */
+function reusePointer(text) {
+  const paragraph = text.split(/^## /m)[0].split("\n\n").find((block) => /\breuse a feature\b/i.test(block));
+  assert.ok(paragraph, "no paragraph before the first section says where to reuse a feature from");
+  return { paragraph, targets: [...paragraph.matchAll(/\]\(([^)#]+)\)/g)].map(([, target]) => target) };
+}
+
+test("both files open by sending an agent that wants to reuse a feature to a file their tree has", () => {
+  for (const [name, text] of Object.entries(FILES)) {
+    const { targets } = reusePointer(text);
+    assert.equal(targets.length, 1, `${name}: one link`);
+    assert.ok(existsSync(path.join(repo, targets[0])), `${name}: ${targets[0]} is missing`);
+  }
+  // The template's index of the whole toolkit does not go into an app, which names its own features instead.
+  assert.deepEqual(reusePointer(adopter).targets, ["docs/features/README.md"]);
+  assert.ok(!adopter.includes("llms.txt"), "an app has no llms.txt"); // pack:template
+});
 
 test("both files name the four evidence labels, in the rule and in the line that closes the section", () => {
   for (const [name, text] of Object.entries(FILES)) {

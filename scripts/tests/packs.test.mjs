@@ -37,7 +37,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "import-export", "api-keys", "ocr"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags", "first-steps", "import-export", "api-keys", "ocr", "backoffice", "docker"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -83,7 +83,10 @@ test("the manifest holds the public packs in order, then the internal template p
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
+      ["connectors", ["mcp-client", "remote-tools"], "Tools of other systems for the assistant", "None: the servers you name"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
+      ["audit", ["audit-log", "activity"], "Administrators read their organization's audit log and export it", "None: the app's own database"],
+      ["site", ["marketing", "landing", "legal"], "Sections for the home page, terms and privacy pages to write, a footer", "None: static pages"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["rerank", ["reranker", "ranking"], "Put passages in the order of their relevance to a question", "Cohere, Voyage, Jina, or a server of your own"],
       ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
@@ -95,6 +98,8 @@ test("the manifest holds the public packs in order, then the internal template p
       ["import-export", ["csv", "import", "export"], "Export a module's rows as a CSV file, and import one through the module's own create", "None: the app's own database"],
       ["api-keys", ["api-tokens", "personal-access-tokens"], "Keys that let a program read the app's API", "None: the app's own database"],
       ["ocr", ["text-recognition", "scans"], "Read scanned PDFs and pictures as text", "Mistral OCR"],
+      ["backoffice", ["ops", "operations", "admin"], "An operators' console: the outbox, the jobs and the migrations", "None: the app's own database"],
+      ["docker", ["self-host", "container"], "Run the app in containers, without Vercel", "None: Docker on your own host"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -112,6 +117,9 @@ test("the manifest holds the public packs in order, then the internal template p
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
+      "CONNECTORS_TOKENS",
+      "None",
+      "None",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "RERANK_PROVIDER, RERANK_API_KEY",
@@ -124,6 +132,8 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "None",
       "OCR_API_KEY",
+      "None",
+      "None",
       "",
     ],
   );
@@ -148,6 +158,37 @@ test("the template pack owns the template's own tooling, design notes and plans,
   const owner = PACKS.find((p) => p.name === "template");
   for (const entry of ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs", "dev-docs/00-brainstorming/", "dev-docs/01-plans/"]) {
     assert.ok(owner.owns.includes(entry), `the template pack does not own ${entry}`);
+  }
+});
+
+test("site's identifiers match its names, paths and requirements, and never what the scrape and seo packs say of a site", () => {
+  const site = PACKS.find((p) => p.name === "site").identifiers;
+  for (const hit of [
+    'import { SiteFooter } from "@/features/site";',
+    '<Link href="/terms">',
+    'for (const path of ["/privacy"])',
+    "apps/web/src/app/terms/page.tsx",
+    "apps/web/src/app/manifest.ts",
+    'await request.get("/manifest.webmanifest")',
+    "SITE-04",
+    "the `site` pack",
+  ]) {
+    assert.match(hit, site, hit);
+  }
+  for (const miss of [
+    "the site's robots.txt and /sitemap.xml",
+    "apps/web/src/app/sitemap.ts",
+    "publicEnv.siteOrigin",
+    "<footer>Sample footer</footer>",
+    "const host = site.hostname;",
+    "the rules of ``site`` (scheme and host)",
+    "apps/api/app/modules/scrape/adapters/sitemaps.py",
+    "watchCspViolations(page, appOrigin)",
+    "https://posthog.com/privacy",
+    "the SiteHeader of ui/site-header",
+    "terms of the licence",
+  ]) {
+    assert.doesNotMatch(miss, site, miss);
   }
 });
 
@@ -279,10 +320,21 @@ test("llm's identifiers match its module, settings, names and providers, and nev
     "language_model: LanguageModelService,",
     "CONTEXT_TOO_LONG: (error) => ({",
     "raise ContextTooLongError()",
+    // The provider under any name of its own, however close to the agent's folder and tool below.
+    "apps/api/app/modules/llm/adapters/gemini.py",
+    "settings.gemini_api_key",
+    "the .gemini_key file",
+    "vendor/gemini/client.py",
+    "Gemini client",
   ]) {
     assert.match(hit, llm, hit);
   }
   for (const miss of [
+    // A coding agent that reads this repository, and its settings folder: not the language models an app calls.
+    ".gemini/settings.json",
+    "`.gemini/settings.json` names AGENTS.md",
+    "Gemini CLI reads it",
+    "gemini-cli",
     "if not re.fullmatch(r\"[A-Za-z]{3}\", value):",
     "_NAME.fullmatch(self.name)",
     "afterEach(() => vi.restoreAllMocks());",
@@ -497,6 +549,71 @@ test("notifications' identifiers match its module, routes, tables and names, and
     "Chromium reports this benign layout notification as an uncaught error.",
   ]) {
     assert.doesNotMatch(miss, notifications, miss);
+  }
+});
+
+test("audit's identifiers match its module, routes, permissions and names, and never the log that every app keeps", () => {
+  const audit = PACKS.find((p) => p.name === "audit").identifiers;
+  for (const hit of [
+    "from app.modules.audit.module import AuditModule, build_audit",
+    'import { AuditLogPanel } from "@/features/audit-log";',
+    '{ href: "/audit-log", label: "Audit log" },',
+    'sweep("GET", f"{api}/audit-log", 200)',
+    "const page = await api.listAuditLog(null, {});",
+    "await client.exportOrgAuditLog(orgId, body);",
+    'Schemas["AuditLogExportRequest"]',
+    "AUDIT_EXPORT,",
+    'Permission("audit_log:read", personal=True)',
+    "CREATE POLICY audit_api_select ON app.audit_log",
+    "uv run pytest tests/integration/test_audit_log_rls.py",
+    "tests/unit/test_audit_domain.py",
+    "--selection no-audit",
+    "[the guide](docs/features/audit.md), the `audit` pack",
+  ]) {
+    assert.match(hit, audit, hit);
+  }
+  for (const miss of [
+    "INSERT INTO app.audit_log (actor_user_id, org_id, action)",
+    "CREATE POLICY audit_api_insert ON app.audit_log FOR INSERT TO app_api",
+    "CREATE INDEX audit_log_org_idx ON app.audit_log (org_id, occurred_at DESC);",
+    "t.audit(AuditEntry(ctx.user_id, ctx.org_id, permission.name, target_type, target_id, outcome, request_id))",
+    "``as_tenant`` with ``audit``",
+    "guarded_write audits the outcome, in the audit log",
+    "def test_the_audit_trail_and_the_outbox_grant_exactly_what_the_design_needs",
+    "npm install --global --no-audit --no-fund ./pnpm.tgz",
+  ]) {
+    assert.doesNotMatch(miss, audit, miss);
+  }
+});
+
+test("backoffice's identifiers match its module, routes, tables, role, log lines and names, and never its aliases", () => {
+  const backoffice = PACKS.find((p) => p.name === "backoffice").identifiers;
+  for (const hit of [
+    "from app.modules.backoffice.module import BackofficeModule, build_backoffice",
+    'import { BackofficePanel } from "@/features/backoffice";',
+    '<NavLink href="/backoffice">Operations</NavLink>',
+    "await api.backofficeDeadEvents(null);",
+    'Schemas["BackofficeOutbox"]',
+    'sweep("GET", f"{api}/backoffice/outbox", 200)',
+    "CREATE TABLE app.job_outcomes (",
+    "CREATE ROLE app_ledger_reader NOLOGIN",
+    "SELECT * FROM app.applied_migrations()",
+    "CREATE INDEX outbox_status_age_idx ON app.outbox",
+    'logger.info("outbox_event_retried")',
+    "uv run pytest tests/integration/test_backoffice_plans.py",
+    "--selection no-backoffice",
+    "the `backoffice` pack",
+  ]) {
+    assert.match(hit, backoffice, hit);
+  }
+  for (const miss of [
+    "the diagnostics operator policy (DEC-014)",
+    "Administrative operations require an explicit role check",
+    "an operator's ops runbook",
+    "def applied_migrations(conn):",
+    "back office work",
+  ]) {
+    assert.doesNotMatch(miss, backoffice, miss);
   }
 });
 

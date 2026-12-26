@@ -34,11 +34,11 @@ test("a uv.lock that pyproject.toml has moved past fails api:sync, which --froze
   t.after(() => rmSync(project, { recursive: true, force: true }));
   for (const file of ["pyproject.toml", "uv.lock", ".python-version"]) copyFileSync(path.join(repo, "apps/api", file), path.join(project, file));
   const pyproject = path.join(project, "pyproject.toml");
-  const pin = '"httpx>=0.28,<0.29"';
+  const pin = '"httpx>=0.29,<0.30"';
   const original = readFileSync(pyproject, "utf8");
   assert.ok(original.includes(pin), "the scratch constraint to change is gone: pick another dependency");
   // The copy's lock still satisfies the widened range, but no longer says what pyproject.toml says.
-  writeFileSync(pyproject, original.replace(pin, '"httpx>=0.28,<0.30"'));
+  writeFileSync(pyproject, original.replace(pin, '"httpx>=0.29,<0.31"'));
 
   // A dry run plans the install and changes nothing, in a scratch environment. The caller's UV_* settings stay out:
   // UV_FROZEN would make uv refuse --locked altogether.

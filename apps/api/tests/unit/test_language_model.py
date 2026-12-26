@@ -268,6 +268,18 @@ class TestTheMockModel:
         assert MockChatModel().complete(asking("hello", SEARCH, READ, PROJECTS)).tool_calls == ()
         assert MockChatModel().complete(asking("read that page", READ)).tool_calls == ()
 
+    def test_it_calls_a_tool_whose_schema_says_true_where_a_schema_may_stand(self) -> None:
+        """A schema written elsewhere (a tool of another system) may say ``true`` for "any value"."""
+        properties = {
+            "note": True,
+            "many": {"type": "array", "minItems": 1, "items": True},
+            "one": {"anyOf": [True, {"type": "string"}]},
+        }
+        schema = {"type": "object", "properties": properties, "required": list(properties)}
+        result = MockChatModel().complete(asking("search the web", ToolSpec("search_web", "Search.", schema)))
+        [called] = result.tool_calls
+        assert set(called.arguments) == set(properties)
+
     def test_it_obeys_the_tool_choice(self) -> None:
         none = MockChatModel().complete(asking("search the web", SEARCH, choice=ToolChoice.NONE))
         required = MockChatModel().complete(asking("hello", SEARCH, choice=ToolChoice.REQUIRED))
@@ -279,6 +291,13 @@ class TestTheMockModel:
         answered = Message(Role.USER, (ToolResult("1", "search_web", "three otters", is_error),))
         result = MockChatModel().complete(ChatRequest((Message.user("search"), answered), tools=(SEARCH,)))
         assert result.text == f"The tool search_web {word}: three otters"
+
+    def test_it_leaves_out_the_marks_a_prompt_puts_around_what_someone_else_wrote(self) -> None:
+        """A line that is one tag is for a model to read; the person who tries the chat would only wonder at it."""
+        marked = "<tool-data boundary=1f>\nif a < b and c > d:\n    <b>three</b> otters\n</tool-data boundary=1f>"
+        answered = Message(Role.USER, (ToolResult("1", "search_web", marked),))
+        result = MockChatModel().complete(ChatRequest((Message.user("search"), answered), tools=(SEARCH,)))
+        assert result.text == "The tool search_web returned: if a < b and c > d:\n    <b>three</b> otters"
 
     def test_it_fills_in_an_output_schema(self) -> None:
         city = LanguageModelService(MockChatModel()).generate_object(CALLER, asking("a city"), City)

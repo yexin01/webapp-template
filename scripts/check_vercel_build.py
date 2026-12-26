@@ -112,6 +112,7 @@ def registered_jobs(api_dir: Path) -> dict[str, str]:
         websearch_mode="mock",  # pack:websearch
         email_mode="mock",  # pack:resend
         scrape_mode="mock",  # pack:scrape
+        connectors_mode="mock",  # pack:connectors
         files_mode="mock",  # pack:files
         outgoing_webhooks_mode="mock",  # pack:outgoing-webhooks
         rerank_mode="mock",  # pack:rerank

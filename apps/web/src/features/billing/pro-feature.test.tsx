@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { track } from "@/lib/analytics";
 import type { ReadOptions } from "@/lib/api/client";
@@ -113,6 +114,14 @@ describe("Pro feature", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(title);
     expect(screen.queryByRole("heading", { name: "Upgrade to Pro" })).toBeNull();
     expect(track).not.toHaveBeenCalled();
+  });
+
+  it("reads again on Try again, and keeps the keyboard at the page's heading", async () => {
+    api.proInsight.mockRejectedValueOnce(ApiError.network()).mockResolvedValue(insight("Your insight."));
+    render(<ProFeature />);
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Your insight.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pro insight" })).toHaveFocus();
   });
 
   it("shows nothing of the previous organization's insight after a switch", async () => {

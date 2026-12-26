@@ -231,9 +231,11 @@ a:has(> .new-tab-words) {
   margin-top: 0;
   font-size: 1.15rem;
 }
+/* pack:stripe:start */
 .card-warning {
   border-color: var(--warning-text);
 }
+/* pack:stripe:end */
 
 .button {
   display: inline-flex;
@@ -301,6 +303,8 @@ a:has(> .new-tab-words) {
 }
 .inline-form input {
   flex: 1 1 14rem;
+  /* Without this an input keeps the width its browser gives it, and stands out of a narrow card. */
+  min-width: 0;
   min-height: 2.5rem;
   padding: 0.4rem 0.7rem;
   border-radius: 8px;
@@ -315,6 +319,8 @@ a:has(> .new-tab-words) {
 .field-error {
   color: var(--danger-text);
   margin: 0.4rem 0 0;
+  /* It can quote what was typed. */
+  overflow-wrap: anywhere;
 }
 
 .list {

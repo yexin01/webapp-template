@@ -87,6 +87,7 @@ export default defineConfig({
             WEBSEARCH_MODE: "mock", // pack:websearch
             SCRAPE_MODE: "mock", // pack:scrape
             SCHOLAR_MODE: "mock", // pack:scholar
+            CONNECTORS_MODE: "mock", // pack:connectors
             EMAIL_MODE: "mock", // pack:resend
             FILES_MODE: "mock", // pack:files
             OUTGOING_WEBHOOKS_MODE: "mock", // pack:outgoing-webhooks

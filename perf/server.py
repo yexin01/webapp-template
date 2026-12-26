@@ -106,11 +106,7 @@ class TokenTable:
 def recreate_database() -> str:
     migrations.require_local_database(ADMIN_URL, "run performance tests")
     with psycopg.connect(ADMIN_URL, autocommit=True, connect_timeout=3) as conn:
-        conn.execute(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-            (PERF_DB,),
-        )
-        conn.execute(f'DROP DATABASE IF EXISTS "{PERF_DB}"')
+        conn.execute(f'DROP DATABASE IF EXISTS "{PERF_DB}" WITH (FORCE)')
         conn.execute(f'CREATE DATABASE "{PERF_DB}"')
     url = urlunparse(urlparse(ADMIN_URL)._replace(path=f"/{PERF_DB}"))
     migrations.migrate(url)
@@ -369,6 +365,7 @@ def build_app(
         rerank_mode="mock",  # pack:rerank
         ocr_mode="mock",  # pack:ocr
         scholar_mode="mock",  # pack:scholar
+        connectors_mode="mock",  # pack:connectors
         # Generous, so the write class measures latency, not the rate limiter.
         writes_per_user_per_minute=600,
         log_level="WARNING",

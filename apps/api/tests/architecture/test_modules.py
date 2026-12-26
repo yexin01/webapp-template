@@ -75,6 +75,35 @@ def test_every_module_has_the_required_shape(module: str) -> None:
     assert builders, f"{module}/module.py must define a build_<module>() function"
 
 
+# What makes a router or puts an endpoint on one. The application serves a module's routers and nothing else of it.
+ENDPOINT_CALLS = frozenset({"APIRouter", "add_api_route", "add_api_websocket_route"})
+
+
+def _endpoint_lines(source: str) -> list[int]:
+    calls = (node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call))
+    return [c.lineno for c in calls if getattr(c.func, "attr", getattr(c.func, "id", None)) in ENDPOINT_CALLS]
+
+
+def test_endpoints_are_made_only_in_routes() -> None:
+    """``routes.py`` is optional: a module with no endpoints has none. One that has endpoints keeps them there."""
+    elsewhere, in_routes = [], 0
+    for path in sorted(MODULES_DIR.glob("*/**/*.py")):
+        lines = _endpoint_lines(path.read_text())
+        if path.relative_to(MODULES_DIR).parts[1] in ("routes", "routes.py"):
+            in_routes += len(lines)
+        else:
+            elsewhere += [f"{path.relative_to(MODULES_DIR)}:{line}" for line in lines]
+    assert elsewhere == [], "make the router and its endpoints in the module's routes.py"
+    assert in_routes, "the check found no router at all, so it looks for the wrong calls"
+
+
+@pytest.mark.parametrize(
+    "source", ["router = APIRouter()", "router = fastapi.APIRouter(prefix='/x')", "app.add_api_route('/x', f)"]
+)
+def test_the_endpoint_check_flags_each_way_to_make_one(source: str) -> None:
+    assert _endpoint_lines(source) == [1]
+
+
 def _domain_members() -> list[tuple[str, object]]:
     members = []
     for module in MODULES:

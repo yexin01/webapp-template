@@ -11,6 +11,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | Rate limits, daily budgets, creates that can be repeated safely | core | | `kernel.rate_limiter.hit(...)`, `kernel.limit_writes(auth)`, `kernel.idempotent_creates` | [API conventions](../architecture.md#api-conventions) |
 | Requests to an address that a user, a model or a document named, kept off your own network | core | | `PublicHttp(user_agent).get(url, ...)` | [Requesting an address somebody else named](../architecture.md#requesting-an-address-somebody-else-named) |
 | A page that shows every integration's state and tests it live | core | `/integrations` | an `IntegrationProbe` in the module's `Contribution` | [Checking an integration](../integrations.md#checking-an-integration) |
+| What is stuck: the outbox's dead events, each job's last run and the migrations, for operators | pack `backoffice` | `/backoffice`, `GET /api/v1/backoffice/outbox` | `python -m app.cli outbox dead` and `outbox retry` | [Operators' console](backoffice.md) | <!-- pack:backoffice -->
 | Subscriptions, a customer portal and a paywall, with Stripe | pack `stripe` | `/billing`, `/pro` | `BillingService.require_feature(ctx, feature)` (`app.modules.billing.api`), `<Paywall>` | [Stripe](../integrations.md#stripe) | <!-- pack:stripe -->
 | Error monitoring, with Sentry | pack `sentry` | | the `ErrorReporter` port, `reportError()` | [Sentry](../integrations.md#sentry) | <!-- pack:sentry -->
 | Product analytics, with PostHog | pack `posthog` | | the `Analytics` port, `track()` | [PostHog](../integrations.md#posthog) | <!-- pack:posthog -->
@@ -22,7 +23,10 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | File uploads to an S3-compatible store, and each file's text | pack `files` | `/files`, `POST /api/v1/files` | `FileService.get(ctx, file_id)` for a caller's file; `read_text(file_id)` checks no rights, so compare the owner it returns; the events `FileReady`, `FileFailed` and `FileDeleted` | [Files](files.md) | <!-- pack:files -->
 | Read-only access for AI agents outside the app, over MCP: tools, resources and prompts | pack `mcp` | `POST /api/v1/mcp` | an `AgentTool`, `AgentResource` or `AgentPrompt` in the module's `Contribution` | [MCP clients](../integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
 | A chat that answers from what the user may read, with read-only tools, as the answer is written | pack `assistant` | `/assistant`, `/api/v1/assistant/conversations` | `RunService.prepare` and `events`; a `ModelTool` in the module's `Contribution` | [Assistant](assistant.md) | <!-- pack:assistant -->
+| Read-only tools of other systems, for the assistant: the servers an operator names, over the Model Context Protocol | pack `connectors` | the assistant's runs (no route of its own) | a `ModelToolSource` in the module's `Contribution` | [Tools of other systems](connectors.md) | <!-- pack:connectors -->
 | Notifications inside the app: a bell, a list, read and unread, preferences | pack `notifications` | the header bell, `/notifications` | `kernel.notifier.notify(Notice(...))` from a handler or a job | [Notifications](notifications.md) | <!-- pack:notifications -->
+| The audit log, read by an organization's administrators and exported | pack `audit` | `/audit-log` | your `t.audit(...)` and `guarded_write` entries show in it | [Audit log](audit.md) | <!-- pack:audit -->
+| Sections on the home page and legal pages for you to write, a footer on every page and a web manifest | pack `site` | `/`, `/terms`, `/privacy` | - | [Public site](site.md) | <!-- pack:site -->
 | Your app's events sent to your customers' servers, signed as Standard Webhooks describes | pack `outgoing-webhooks` | `/webhooks` | `Contribution.public_events` | [Outgoing webhooks](outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
 | Passages in the order of how well each answers a question, with Cohere, Voyage, Jina or a server of your own | pack `rerank` | `/rerank`, `POST /api/v1/rerank` | `RerankService.rerank(ctx, query, documents)` | [Reranking](rerank.md) | <!-- pack:rerank -->
 | Scholarly works, with OpenAlex, Crossref or Semantic Scholar: a search, a lookup by DOI, and citations as BibTeX, RIS, CSL-JSON or APA | pack `scholar` | `/scholar`, `POST /api/v1/scholar/search` | `ScholarService.search(ctx, WorkSearch(query=...))`, `citations(works, style)` | [Scholarly works](scholar.md) | <!-- pack:scholar -->
@@ -34,6 +38,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | A list's rows as a CSV file, and a CSV file imported through the module's own create: checked first, every row or none, no text taken for a formula | pack `import-export` | **Export CSV** and **Import CSV** on the projects list, `/import-export`, `GET /api/v1/exports/{kind}` | a `RowFormat` in the module's `Contribution` | [Import and export of rows](import-export.md) | <!-- pack:import-export -->
 | Keys that let a user's program read the app's API with their rights, in one context, changing nothing | pack `api-keys` | `/api-keys`, `POST /api/v1/api-keys` | `requires(PERMISSION, accepts_api_key=True)` on a route | [API keys](api-keys.md) | <!-- pack:api-keys -->
 | A scanned PDF or a picture read as text, page by page, through Mistral OCR, when it is uploaded | pack `ocr` | `/files`, `GET /api/v1/ocr` | `OcrService.recognize(ctx, data, page_count=...)` (`app.modules.ocr.api`) | [Reading scans](ocr.md) | <!-- pack:ocr -->
+| Running the whole app in containers, without Vercel: two images, the database, the migrations and the scheduled jobs | pack `docker` | | `docker compose -f docker/compose.yaml up --build --wait` | [Containers](docker.md) | <!-- pack:docker -->
 
 A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
 
@@ -41,6 +46,8 @@ A **core** feature is in every app. A **pack** can be left out, and its lines in
 ## Combine features
 
 Asked for a product that needs more than one of them, such as a chat with your documents? [The recipes](recipes.md) say which to keep, what already works together, what is left to write and how to test it; [one worked example](worked-example.md) has all its code.
+
+This table as data, with each feature's settings, pages, API paths and commands: [`catalog.json`](../../catalog.json) at the repository's root, readable without a clone. As tools of a coding agent, `search_features` and `get_feature`, which reads a guide one part at a time: [the toolkit's MCP server](../../README.md#choose-your-integrations).
 <!-- pack:template:end -->
 
 <!-- pack:template:start -->
@@ -51,7 +58,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 1. **A new app.** Keep the features you want when you create it; what they need comes with them:
 
    ```bash
-   git clone <this repository> your-product && cd your-product &&
+   git clone https://github.com/yexin01/webapp-template.git your-product && cd your-product &&
    pnpm init-template --name "Your Product" --slug your-product --with <names>
    ```
 
@@ -59,7 +66,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
 2. **An app that was made from this template.** The app has the template's code as it was then, and a newer feature may need what the core has gained since: copied file by file, it may not even import. Instead, apply to the app what the template did since the app was made, and commit that as your own work.
 
-   Work in the app's folder, on the branch you deploy, with everything committed. `../template` is an up-to-date clone of this repository with its whole history (`git clone <repository-url> ../template`). Step b makes two more, `../base` and `../update`: neither may exist yet (where one does, use another name throughout), and you delete both at the end. You need what the [quick start](../../README.md#quick-start) needs. Run `pnpm verify` before you start and keep its table: what fails then is not the update's doing. If you paste the blocks into a terminal's zsh, run `setopt interactivecomments` first: they hold comments.
+   Work in the app's folder, on the branch you deploy, with everything committed. `../template` is an up-to-date clone of this repository with its whole history (`git clone https://github.com/yexin01/webapp-template.git ../template`). Step b makes two more, `../base` and `../update`: neither may exist yet (where one does, use another name throughout), and you delete both at the end. You need what the [quick start](../../README.md#quick-start) needs. Run `pnpm verify` before you start and keep its table: what fails then is not the update's doing. If you paste the blocks into a terminal's zsh, run `setopt interactivecomments` first: they hold comments.
 
    **a. What the app is.** `AGENTS.md`, "Integrations in this app", names the features the app has (the line `<!-- packs: ... -->`) and `<commit>`, the template's commit it was made from.
 
@@ -210,7 +217,15 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm format`, `(cd apps/api && uv run ruff check --fix app tests)` (merged imports may not be in order), `pnpm contracts` and `pnpm verify`.
 
-3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. These commands copy a block's files from a clone of this repository:
+3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import.
+
+   From a clone of this repository, one command takes them, with what each block needs:
+
+   ```bash
+   pnpm pack:take <name ...> --to <folder> --dry-run   # what it would copy; then without --dry-run
+   ```
+
+   API files go to `<folder>/api/` and web files to `<folder>/web/` (`--api-dir` and `--web-dir` name other folders inside `<folder>`). A file that is already there is left and named; nothing is written outside `<folder>`, or inside this repository. It ends with the packages to install and what the guides say is left to write (`--json` for data, run as `pnpm --silent pack:take`, so that pnpm adds no lines of its own). A relative `<folder>` is meant from where you run the command. Without Node, these commands copy one guide's block:
 
    ```bash
    take() {  # take <api|web> <your folder>
@@ -233,7 +248,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    Two things come with the copy:
 
    - **The licence.** The code is under the Apache License 2.0 ([LICENSE](../../LICENSE)). Keep that text with your copy, keep the notices in the files, and say in a file you changed that you changed it.
-   - **The package's name.** Every file imports `app.…`. Your project may have an `app` of its own: a package with a `kernel` or a `modules`, or a module `app.py`. Then give `take` an empty folder, rename there, and move the result into your project:
+   - **The package's name.** Every file imports `app.…`. Your project may have an `app` of its own: a package with a `kernel` or a `modules`, or a module `app.py`. Then give `take` an empty folder, rename there, and move the result into your project. After `pnpm pack:take`, the folder that holds `app` is `<folder>/api`, so go there instead:
 
      ```bash
      cd "<the empty folder>" && mv app toolkit &&
@@ -246,7 +261,7 @@ Whichever way you take, keep what makes the feature safe: its limits, its row-le
 
 ## Write a guide
 
-A new feature's guide is `docs/features/<pack>.md`, written for a coding agent that has never seen this repository, with these sections: **What it does**; **Use it** (settings, HTTP, from another module, in the UI); **Take it elsewhere**; **How it works**; **Edge cases handled**, each with its test; **Extend it**; **Limits and cost**; **What it does not do**; **Evidence**. The pack owns the file, and adds its row to the table above. **Take it elsewhere** has one block marked `take`, with the headings `needs`, `files`, `tests`, `packages`, `web files`, `web tests` and `web packages`; `apps/api/tests/unit/test_feature_guides.py` says what it holds them to. How to make the pack: [Keeping the packs honest](../architecture.md#keeping-the-packs-honest).
+A new feature's guide is `docs/features/<pack>.md`, written for a coding agent that has never seen this repository, with these sections: **What it does**; **Use it** (settings, HTTP, from another module, in the UI); **Take it elsewhere**; **How it works**; **Edge cases handled**, each with its test; **Extend it**; **Limits and cost**; **What it does not do**; **Evidence**. The pack owns the file, and adds its row to the table above. **Take it elsewhere** has one block marked `take`, with the headings `needs`, `files`, `tests`, `packages`, `web files`, `web tests` and `web packages`; `apps/api/tests/unit/test_feature_guides.py` says what it holds them to. After a change to a guide or a pack, `pnpm catalog` writes [`catalog.json`](../../catalog.json) again; a test fails when it is stale. How to make the pack: [Keeping the packs honest](../architecture.md#keeping-the-packs-honest).
 <!-- pack:template:end -->
 
 ## What the template does around every feature
@@ -265,6 +280,7 @@ A feature's files rely on a few things that sit around them. An app made from th
 | No secret of the server is in the browser's bundle | Only `NEXT_PUBLIC_*` variables are built into it; `scripts/check-bundle-secrets.mjs` searches the bundle for the values of the secrets it names, so add a new one there, and for the shapes of providers' keys | Give no secret a name that starts with `NEXT_PUBLIC_`, and read it in server code only |
 | A user's writes are bounded per minute | `kernel.limit_writes(auth)` on a router (`WRITES_PER_USER_PER_MINUTE`) | Limit `POST`, `PUT`, `PATCH` and `DELETE` per user |
 | The rate limiter's old counters are deleted | The `prune-expired` job, daily at 05:00 UTC (`app/bootstrap.py`, `vercel.json`), which calls `RateLimiter.prune` (`kernel/application/rate_limit.py`) | Delete them on a schedule. Each window a limit was used in is a row, nothing else removes one, and the table only grows |
+| A user and an organization are UUIDs, and each transaction says who it is for | `TenantContext` (`kernel/tenancy.py`); `PgDatabase` (`kernel/infrastructure/db.py`) starts each transaction as `app_api` or `app_worker` with the settings `app.user_id` and `app.org_id`, which the policies read through `app.ctx_*()` ([core_schema.sql](../../supabase/migrations/20261014000001_core_schema.sql), [Data access](../architecture.md#data-access)) | A copied table's `user_id` and `org_id` are `uuid`: an app whose IDs are numbers keeps a UUID beside each. Create the two roles and those functions, and set the role and both settings, local to the transaction, at the start of every one: with none set, a read finds no row, with no error, and a write is refused |
 | Every query made for a user names its owner, and the database enforces that too | A `TenantContext` in every such call; row-level security, forced, on every table of a user or an organization | Keep both the owner in the `WHERE` and the policy: the policy is what holds when a query forgets |
 
 The two handlers, for an app that has none:

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { AppSearchDialog } from "@/features/app-search"; // pack:app-search
 import { NotificationBell } from "@/features/notifications"; // pack:notifications
 import { rootMetadata } from "@/features/seo"; // pack:seo
+import { SiteFooter } from "@/features/site"; // pack:site
 import { AnalyticsProvider } from "@/lib/analytics-provider"; // pack:posthog
 import { clerkRedirectOrigins } from "@/lib/clerk-redirects";
 import { DiagnosticsAccessProvider } from "@/lib/diagnostics-access";
@@ -47,6 +48,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <main id="main" className="container" tabIndex={-1}>
               <PageGate>{children}</PageGate>
             </main>
+            {/* pack:site:start */}
+            <SiteFooter />
+            {/* pack:site:end */}
             {/* pack:app-search:start */}
             <AppSearchDialog />
             {/* pack:app-search:end */}

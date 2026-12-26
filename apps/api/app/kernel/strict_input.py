@@ -37,7 +37,9 @@ class StrictInput(BaseModel):
     @classmethod
     def _few_unknown_keys(cls, data: Any) -> Any:
         # Each unknown key would be an error of its own, costing many times the body's size to build:
-        # past what a response lists, the body is one error.
+        # past what a response lists, the body is one error. A model that takes any name has no unknown key.
+        if cls.model_config.get("extra") == "allow":
+            return data
         if isinstance(data, dict) and len(data) > len(cls.model_fields) + MAX_VALIDATION_ERRORS:
             raise ValueError("Too many unknown fields.")
         return data

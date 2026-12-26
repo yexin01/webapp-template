@@ -22,7 +22,6 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt import PyJWKSet
-from svix.webhooks import Webhook, WebhookVerificationError
 
 from app.kernel.errors import (
     AuthenticationError,
@@ -716,7 +715,7 @@ class ClerkWebhookVerifier:
     """Verifies Svix-signed Clerk webhooks on the raw body (SEC-13)."""
 
     def __init__(self, signing_secret: str) -> None:
-        self._webhook = Webhook(signing_secret)
+        self._signing_secret = signing_secret
 
     def verify(self, payload: bytes, headers: Mapping[str, str]) -> IdentityWebhookEvent:
         lowered = {k.lower(): v for k, v in headers.items()}
@@ -725,8 +724,13 @@ class ClerkWebhookVerifier:
         }
         if len(svix_headers) != 3:
             raise WebhookSignatureError()
+        # Imported here, not at the top: ``import svix`` loads the package's whole API client (about 300 modules), a
+        # sixth of a cold start, for the one route that verifies a delivery (tests/unit/test_startup_imports.py).
+        from svix.webhooks import Webhook, WebhookVerificationError
+
+        webhook = Webhook(self._signing_secret)
         try:
-            self._webhook.verify(payload, svix_headers)
+            webhook.verify(payload, svix_headers)
         except (WebhookVerificationError, ValueError) as exc:
             # Malformed signature headers and non-UTF-8 bodies raise ValueError
             # (UnicodeDecodeError is one); unauthenticated input is never a 500.

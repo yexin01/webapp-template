@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from app.kernel.http.auth import AuthDeps
-from app.kernel.model_tools import ModelTool
+from app.kernel.model_tools import ModelTool, ModelToolSource
 from app.kernel.wiring import Contribution, Kernel
 from app.modules.assistant.adapters import PgConversationRepository
 from app.modules.assistant.routes import Runs, build_router
@@ -29,8 +29,10 @@ def build_assistant(
     auth: AuthDeps,
     language_model: LanguageModelService,
     tools: Callable[[], Sequence[ModelTool]],
+    tool_sources: Callable[[], Sequence[ModelToolSource]] = tuple,
 ) -> AssistantModule:
-    """``tools`` are the other modules' tools; the assistant adds its own."""
+    """``tools`` are the other modules' tools; the assistant adds its own. ``tool_sources`` give those that are
+    known only when a run starts."""
     own = build_model_tools(kernel.clock)
     tx = kernel.transactions(PgConversationRepository)
     conversations = ConversationService(tx, kernel.clock, settings.assistant_run_seconds)
@@ -47,6 +49,7 @@ def build_assistant(
             max_concurrent=settings.assistant_max_concurrent_runs,
             instructions=settings.assistant_instructions,
         ),
+        tool_sources,
     )
     under_way = Runs()
     routers = build_router(

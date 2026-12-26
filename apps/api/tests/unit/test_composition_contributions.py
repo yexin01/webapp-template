@@ -93,6 +93,7 @@ HANDLERS = {
     "rag.passages_stored": ["rag.embed"],  # pack:rag
 }
 HANDLERS["files.file_failed"].append("rag.file_failed")  # pack:rag
+# A module of your own is built here: what it adds to a type that others handle too goes under this line.
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
 HANDLERS["files.file_deleted"].append("outgoing_webhooks.fan_out")  # pack:files
@@ -406,6 +407,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "identity",
             "feature_flags",  # pack:feature-flags
             "notifications",  # pack:notifications
+            "audit",  # pack:audit
             "billing",  # pack:stripe
             "email",  # pack:resend
             "files",  # pack:files
@@ -420,6 +422,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "nlp",  # pack:nlp
             "first_steps",  # pack:first-steps
             "import_export",  # pack:import-export
+            "connectors",  # pack:connectors
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.
@@ -673,6 +676,7 @@ BUILDERS = [
     "build_identity",
     "build_feature_flags",  # pack:feature-flags
     "build_notifications",  # pack:notifications
+    "build_audit",  # pack:audit
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend
     "build_ocr",  # pack:ocr

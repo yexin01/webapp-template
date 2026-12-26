@@ -9,6 +9,7 @@ are unique, snake_case, and start with a verb.
 
 from __future__ import annotations
 
+import itertools
 import re
 import tomllib
 from collections.abc import Callable
@@ -38,6 +39,7 @@ OPEN_OPERATIONS = {
 # The verbs an operation ID starts with. A new kind of operation may need a new one: add it here.
 VERBS = ("get", "list", "create", "delete", "start", "open", "sync", "run", "receive", "mark", "set")
 VERBS += ("complete",)  # pack:files
+VERBS += ("export",)  # pack:audit
 OPERATION_ID = re.compile(rf"(?:{'|'.join(VERBS)})(?:_[a-z0-9]+)+")
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 
@@ -174,6 +176,11 @@ def test_the_document_states_its_version_license_and_conventions(harness: Harnes
     for term in (f"`{BEARER_AUTH}`", "`ErrorCode`", "`WWW-Authenticate: Bearer`", "`Retry-After`", "`X-Request-ID`"):
         assert term in info["description"], term
     assert "ErrorCode" in document["components"]["schemas"]
+    # A rule named in bold opens a paragraph of its own: one line below the one before, it runs into that paragraph,
+    # on the API reference page and in every other reading of the Markdown.
+    lines = info["description"].splitlines()
+    run_on = [line[:40] for before, line in itertools.pairwise(lines) if line.startswith("**") and before]
+    assert run_on == []
 
 
 def test_without_a_token_an_operation_answers_401_unless_it_cannot_read_the_body(

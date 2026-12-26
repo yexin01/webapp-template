@@ -142,7 +142,7 @@ tests:
   apps/api/tests/unit/test_ocr_service.py
   apps/api/tests/unit/test_provider_http.py
 packages:
-  httpx>=0.28,<0.29
+  httpx>=0.29,<0.30
   pytest>=9.1,<10
 ```
 

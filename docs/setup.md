@@ -46,6 +46,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S18 | Optional: create a reranking provider key (Cohere, Voyage or Jina) with a spending limit, or name a server of your own | `RERANK_API_KEY`, `RERANK_PROVIDER`, `RERANK_MODE=sandbox` | [Reranking](#reranking) | <!-- pack:rerank -->
 | S19 | Optional: to search a real scholarly index, set `SCHOLAR_MODE=sandbox` (no account); for an allowance of your own, create a key at OpenAlex or Semantic Scholar, or give Crossref a contact address | `SCHOLAR_MODE`, `SCHOLAR_PROVIDER`, `SCHOLAR_API_KEY`, `SCHOLAR_CONTACT_EMAIL` | [Scholarly works](#scholarly-works) | <!-- pack:scholar -->
 | S20 | Optional: to read real scans, create a Mistral key with a spending limit | `OCR_API_KEY`, `OCR_MODE=sandbox` | [Reading scans](#reading-scans) | <!-- pack:ocr -->
+| S21 | Optional: for tools of other systems, name each server and the tools the assistant may use of it, and make a token at each that can do no more than those tools need | `CONNECTORS_SERVERS`, `CONNECTORS_TOKENS`, `CONNECTORS_MODE=sandbox` | [Tools of other systems](#tools-of-other-systems) | <!-- pack:connectors -->
 
 ### Needed to deploy
 
@@ -77,6 +78,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D24 | If the app reranks, create a production key with a spending limit; else set `RERANK_MODE=disabled` | [Reranking production](deployment.md#reranking-production) | <!-- pack:rerank -->
 | D25 | If the app searches scholarly works, set the production mode and what the chosen index asks for (a key at OpenAlex or Semantic Scholar, a contact address at Crossref); else set `SCHOLAR_MODE=disabled` | [Scholarly works production](deployment.md#scholarly-works-production) | <!-- pack:scholar -->
 | D26 | If the app reads scans, create a production key with a spending limit and tell your users where their files go; else set `OCR_MODE=disabled` | [Reading scans production](deployment.md#reading-scans-production) | <!-- pack:ocr -->
+| D27 | If the assistant uses tools of other systems, set the production servers, tokens and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled` | [Tools of other systems in production](deployment.md#tools-of-other-systems-in-production) | <!-- pack:connectors -->
 
 ### Authorizations only the owner can give
 
@@ -118,14 +120,14 @@ You get: dependencies installed, a migrated local database, a passing test suite
 | Tool | Version | Where it is pinned | Check |
 |---|---|---|---|
 | Node.js | 24 LTS recommended; 22.12 or newer works | `.nvmrc` (`24`), `engines.node` in `package.json` (`>=22.12`) | `node --version` |
-| pnpm | 10.34.9 | `packageManager` in `package.json`; `.npmrc` makes pnpm 9.7 or later run it | `pnpm --version` in the repository |
+| pnpm | 10.34.10 | `packageManager` in `package.json`; `.npmrc` makes pnpm 9.7 or later run it | `pnpm --version` in the repository |
 | [uv](https://docs.astral.sh/uv/) | 0.11 or newer (CI uses 0.11.1) | `.github/workflows/ci.yml` | `uv --version` |
 | Python | 3.12 (`>=3.12,<3.13`); `pnpm api:sync` installs 3.12.13, the release CI runs (uv downloads it when missing) | `requires-python` in `apps/api/pyproject.toml`, `apps/api/.python-version`; the release in `api:sync` (`package.json`), each workflow's `setup-uv` step, and `CI_PYTHON` (`scripts/lib/verify.mjs`) | After `pnpm bootstrap`: `cd apps/api && uv run python --version` |
 | Docker | Recent; runs the local PostgreSQL 17 container | `docker-compose.yml` | `docker compose version` |
 | git | Any recent version | | `git --version` |
 
 - `.python-version` says only `3.12`: the deployment platform reads it too, documents major.minor there, and runs its own 3.12 release. Developers and CI share one patch release because the standard library's answers can differ between releases; `pnpm verify` names the interpreter it ran on. To move to another release, change the four places above together (tests name them). Where uv cannot download it, `cd apps/api && uv sync --locked` uses an installed 3.12.
-- Any pnpm from 9.7 on works: `.npmrc` makes it download the pinned release (10.34.9) once, into pnpm's home folder, and hand every command in the repository to it. `pnpm --version` in the repository prints `10.34.9`; your global pnpm does not change. Without pnpm: on Node 24 and earlier, `corepack enable` (Corepack reads `packageManager`). Node 25 and later no longer distribute Corepack ([Node.js 25.0.0 release notes](https://nodejs.org/en/blog/release/v25.0.0)): run `npm install -g pnpm@10.34.9`, or `npm install -g corepack` first.
+- Any pnpm from 9.7 on works: `.npmrc` makes it download the pinned release (10.34.10) once, into pnpm's home folder, and hand every command in the repository to it. `pnpm --version` in the repository prints `10.34.10`; your global pnpm does not change. Without pnpm: on Node 24 and earlier, `corepack enable` (Corepack reads `packageManager`). Node 25 and later no longer distribute Corepack ([Node.js 25.0.0 release notes](https://nodejs.org/en/blog/release/v25.0.0)): run `npm install -g pnpm@10.34.10`, or `npm install -g corepack` first.
 - pnpm installs no dependency version younger than 15 days (`minimumReleaseAge` in `pnpm-workspace.yaml`, SEC-04; decided by the owner on 2026-12-16), and runs no dependency's install script unless `pnpm.onlyBuiltDependencies` in `package.json` allows it (it allows none).
 - Optional, installed when you reach the step that needs them: Playwright's Chromium for the end-to-end tests (`pnpm --filter web exec playwright install chromium`), and `gitleaks` for the pre-commit hook (the hook falls back to a pinned container image when Docker is running).
   With billing, the Stripe CLI (S7) too. <!-- pack:stripe -->
@@ -139,6 +141,7 @@ You get: dependencies installed, a migrated local database, a passing test suite
    git clone <repository-url> your-product && cd your-product
    ```
 
+   The template's `<repository-url>` is `https://github.com/yexin01/webapp-template.git`. <!-- pack:template -->
    Success: the folder holds `package.json`, `apps/`, `docs/`.
 
 2. **Rename the template.** Run this once, before your own changes:
@@ -157,10 +160,12 @@ You get: dependencies installed, a migrated local database, a passing test suite
    `--code-owners` names who must review changes to the migrations, the workflows and the scripts CI runs, the dependency manifests and lockfiles, and the security configuration (`.github/CODEOWNERS` lists the paths): one or more owners separated by single spaces, each a GitHub user (`@name`; an Enterprise Managed User's login ends in an underscore and the enterprise's short code, as in `@mona-cat_octo`), a team (`@org/team-slug`) or an email address. `pnpm init-template` checks only the form of each owner. Whether GitHub accepts an owner, an Enterprise Managed User's login included, is GitHub's verdict, and nothing in the template asks GitHub for it. Once the file is on GitHub, open `.github/CODEOWNERS` there: GitHub highlights the errors it finds, and skips a line whose syntax is invalid. The REST API lists the errors GitHub detects in the file: `GET /repos/{owner}/{repo}/codeowners/errors`, for the default branch unless `ref` names another branch, tag or commit ([GitHub: about code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners), [list CODEOWNERS errors](https://docs.github.com/en/rest/repos/repos#list-codeowners-errors)). A code owner needs write access to the repository, and a team must be visible and have write access. An Enterprise Managed User cannot be named by an email address. The review is required only once a branch ruleset asks for it ([D9](#owner-steps-that-change-github-settings)).
 
    Success: it prints a JSON report with `"envCreated": true`. It renamed the product, filled in `SECURITY.md`, `CODE_OF_CONDUCT.md` and `.github/CODEOWNERS`, named the Docker Compose project after the slug, created `.env` from `.env.example` (no credential is copied), and removed the template's own records (`proofs/`, `docs-notes/`, the template's evidence files) and the factory's code (`tools/factory/`, and `tools/` when nothing else is left in it). The specification and the ADRs stay as inherited reference. Pass `--keep-template-material` to keep the removed records.
+   The words that describe the template are yours to replace: the first lines of `README.md`, the headline and the sentence under it in `apps/web/src/app/page.tsx`, and the description in `apps/web/src/app/layout.tsx`.
+   With the public site, its text is yours to write too: `pnpm check:placeholders`, a step of `pnpm verify`, names the files and fails until you have ([Public site](features/site.md#write-your-text)). <!-- pack:site -->
 
    The rename adds one file, `dev-docs/evidence/README.md`, and stages it (`git add`), because `pnpm verify` stops, naming the file, at any file git does not track yet: its generator check works on a copy of the files git tracks. Commit when you like.
 
-   Otherwise: the error names the option and its rule (a name of up to 60 characters; a lowercase slug; both contacts and the code owners while the placeholders remain). Re-running with the same values changes nothing; re-running with different values is refused. To try the template without renaming it, run `cp .env.example .env` instead of this step.
+   Otherwise: the error names the option and its rule (a name of up to 60 characters; a lowercase slug; both contacts and the code owners while the placeholders remain). Re-running with the same values changes nothing; re-running with different values is refused. To try the template without renaming it, run `cp .env.example .env` instead of this step, and so too in a new clone of an app that was already made with it: the app is named, and a clone has no `.env`.
 
 3. **Install dependencies.**
 
@@ -227,6 +232,27 @@ You get: dependencies installed, a migrated local database, a passing test suite
 
 `pnpm check:setup` exits 0 and `pnpm verify:quick` ends without a failed step. For the checks of CI's api, web and secrets jobs (add the account-free end-to-end tests in a browser, the production build, the audits and the secret scan), install Chromium once, run `git add -A` (step 2), and run `pnpm verify`; it takes several minutes, and a step that cannot run (gitleaks not installed, or no scanner for the secret scan's self-test) is reported as skipped. CI's other jobs have their own commands: `pnpm test:vercel-build` (the deployment configuration) and `pnpm test:supabase` (Supabase's PostgreSQL image, needs Docker); the CodeQL scan runs only on GitHub. `pnpm verify --help` lists its options.
 In the template itself, CI's web job also runs `pnpm test:recipe`, which `pnpm verify` does not. <!-- pack:template -->
+
+### An agent on a new machine or in a sandbox
+
+The rules are in `AGENTS.md`. `.gemini/settings.json` (read by Gemini CLI, in a folder you trust) and `.aider.conf.yml` (read by Aider, started at the repository's root) only point to it; an agent that reads `AGENTS.md` needs no file of its own.
+
+**With the dev container** (`.devcontainer/`, for an editor or a hosted workspace that opens dev containers): Node, pnpm, uv, gitleaks and a Docker daemon of its own are there. When it is created it runs `pnpm bootstrap`, with which uv downloads Python 3.12.13, and at every start it runs `pnpm db:up`. On a folder where you had installed already, the first run replaces `node_modules` and `apps/api/.venv` with the container's: run `pnpm bootstrap` again on your own machine afterwards. Then, where you have no `.env` (no clone has one), make it with `cp .env.example .env`, and run `pnpm db:migrate`, and `pnpm hooks:install` once. It runs privileged, for its Docker daemon, and it runs those commands of the repository when you open it: open only code you trust. Where the app is served at another address than `http://localhost:3000`, set `APP_BASE_URL` to the address the browser shows, or sign-in loops (`.env.example`).
+
+**Without it**, in this order:
+
+1. A Docker daemon: `docker info` fails where none runs. Start Docker; on a Linux machine with no service manager, `sudo dockerd >/tmp/dockerd.log 2>&1 &`. Behind a proxy, the daemon needs the proxy's variables too.
+2. `pnpm bootstrap`, with the tools of [Prerequisites](#prerequisites).
+3. Where you have no `.env` (no clone has one), make it: `cp .env.example .env`, which copies no credential. Then `pnpm db:up`, and `pnpm db:migrate`.
+4. Fetch the scanner the commit hook runs, so that it can scan, and `pnpm verify` can test it (it never fetches one):
+
+   ```bash
+   docker pull "$(sed -n 's/^GITLEAKS_IMAGE="\(.*\)"$/\1/p' scripts/git-hooks/pre-commit)"
+   ```
+
+5. `pnpm hooks:install`.
+
+Then run one gate at a time: `pnpm verify`, `pnpm test:init-template` and the like are heavy, and two runs in one checkout share its build folders. On a small machine, `PYTEST_XDIST_AUTO_NUM_WORKERS=2` lowers the number of the API tests' workers. None of this needs an account or a key; [the checklist](#manual-steps-checklist) has what does.
 
 ### Optional: connect a coding agent to the dev server
 
@@ -378,6 +404,15 @@ Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, s
 Optional. With `LLM_MODE=mock`, the default, they need no account: run the app, sign in and open `/text-tools`. Each tab answers in the mock's own words, and Redact asks no model at all. With a provider (S11), each text goes to it with its labels and its fields ([features/nlp.md](features/nlp.md)).
 
 <!-- pack:nlp:end -->
+<!-- pack:connectors:start -->
+### Tools of other systems
+
+Optional. With `CONNECTORS_MODE=mock`, the default, the assistant has two made-up tools of a built-in server ("What are the office hours?" calls one). For servers of your own:
+
+1. **[YOU S21]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only. Name only tools whose every answer any user of any organization may read: the server gets the same token for all of them and is not told who asks.
+2. Check: `pnpm check:setup` asks each server for its tools and says which listed ones are offered. It calls none. Then ask the assistant something one of them answers.
+
+<!-- pack:connectors:end -->
 <!-- pack:files:start -->
 ### File store
 
@@ -515,6 +550,8 @@ The first deployment needs `APP_BASE_URL`, and the webhook endpoints (Clerk's, a
 
 You are done with Part 3 when checks 1 to 8 under [Verify the first preview](deployment.md#verify-the-first-preview) pass and you have recorded the results as `sandbox` evidence. Production is a separate sequence ([deployment.md](deployment.md#production)).
 
+Without Vercel, the app runs in containers on a host of your own: [features/docker.md](features/docker.md). <!-- pack:docker -->
+
 ---
 
 ## Troubleshooting
@@ -535,8 +572,8 @@ You are done with Part 3 when checks 1 to 8 under [Verify the first preview](dep
 | "Integrations page: diagnostics are not available" | Add your Clerk user ID to `DIAGNOSTICS_OPERATOR_IDS`, or use `APP_ENV=local`. In production also set `DIAGNOSTICS_ENABLED=true` |
 | A check is "Skipped" | That integration is in `mock` or `disabled` mode: set it to `sandbox` in `.env` |
 | `pnpm verify:sandbox` or `E2E_SANDBOX=1 pnpm test:e2e` stops "pending ... choose-organization" | Membership required: set **Membership optional** (S2) |
-| `corepack: command not found` | Node 25 and later: `npm install -g pnpm@10.34.9`, or `npm install -g corepack` |
-| `pnpm --version` in the repository prints 9.x or older | Your pnpm is older than 9.7, or `.npmrc` is missing: install pnpm 10.34.9 ([Prerequisites](#prerequisites)) |
+| `corepack: command not found` | Node 25 and later: `npm install -g pnpm@10.34.10`, or `npm install -g corepack` |
+| `pnpm --version` in the repository prints 9.x or older | Your pnpm is older than 9.7, or `.npmrc` is missing: install pnpm 10.34.10 ([Prerequisites](#prerequisites)) |
 | `ERR_PNPM_NO_MATURE_MATCHING_VERSION` ... does not meet the minimumReleaseAge constraint | The version asked for is younger than 15 days (`minimumReleaseAge` in `pnpm-workspace.yaml`, SEC-04). Ask for an older one, or wait. A security fix that cannot wait goes into `minimumReleaseAgeExclude` as `name@version`, with its reason, recorded as a decision |
 | `pnpm install` warns `Ignored build scripts: <name>@<version>` | A dependency has an install script nobody decided about (pnpm 10 runs none by default). Decide: add it to `pnpm.ignoredBuiltDependencies`, or, if it must run, to `pnpm.onlyBuiltDependencies`, with its reason in `scripts/tests/install-scripts.test.mjs` |
 | `401` on every request after a user was deleted in Clerk; the API logs `identity_refused` with cause `user_deleted` | The user was deleted: their remaining tokens are refused (AUTH-07). Sign in as a user that exists |

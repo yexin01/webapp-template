@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 
 import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
@@ -17,10 +17,11 @@ export function ProFeature() {
   // The key names the tenant: a switch, or leaving the page, aborts the read it no longer wants.
   const readInsight = (signal: AbortSignal) => api.proInsight(orgId, { signal });
   const { data, error, reload } = useResource(readInsight, `pro:${orgId ?? "personal"}`);
+  const heading = useRef<HTMLHeadingElement>(null);
 
   if (error instanceof ApiError && error.code === "ENTITLEMENT_REQUIRED") {
     return (
-      <ProPage>
+      <ProPage heading={heading}>
         <Paywall feature="pro_insight" inOrganization={orgId !== null} />
       </ProPage>
     );
@@ -28,20 +29,20 @@ export function ProFeature() {
   // Checked before isLoaded: until Clerk loads, the only error is that it never did.
   if (error) {
     return (
-      <ProPage>
-        <ErrorState error={error} onRetry={reload} />
+      <ProPage heading={heading}>
+        <ErrorState error={error} onRetry={reload} retryFocus={heading} />
       </ProPage>
     );
   }
   if (!isLoaded || !data) {
     return (
-      <ProPage>
+      <ProPage heading={heading}>
         <LoadingState />
       </ProPage>
     );
   }
   return (
-    <ProPage>
+    <ProPage heading={heading}>
       <div className="card">
         <p>{data.message}</p>
         <p className="muted">Generated {new Date(data.generated_at).toLocaleString()}</p>
@@ -51,11 +52,19 @@ export function ProFeature() {
 }
 
 /** The page's frame in every state: its one h1 (FE-01), then the state itself. The paywall's heading is an h2. */
-function ProPage({ children }: { children: ReactNode }) {
+function ProPage({
+  heading,
+  children,
+}: {
+  heading: RefObject<HTMLHeadingElement | null>;
+  children: ReactNode;
+}) {
   return (
     <div className="stack">
       <div className="page-heading">
-        <h1>Pro insight</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          Pro insight
+        </h1>
       </div>
       {children}
     </div>

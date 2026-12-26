@@ -162,6 +162,7 @@ def cmd_env(args: argparse.Namespace) -> None:
         "WEBSEARCH_MODE": "mock",  # pack:websearch
         "EMAIL_MODE": "mock",  # pack:resend
         "SCRAPE_MODE": "mock",  # pack:scrape
+        "CONNECTORS_MODE": "mock",  # pack:connectors
         "FILES_MODE": "mock",  # pack:files
         "OUTGOING_WEBHOOKS_MODE": "mock",  # pack:outgoing-webhooks
         "RERANK_MODE": "mock",  # pack:rerank
@@ -190,11 +191,7 @@ def cmd_db(args: argparse.Namespace) -> None:
 
     migrations.require_local_database(args.admin_url, "create or drop the proof database")
     with psycopg.connect(args.admin_url, autocommit=True) as conn:
-        conn.execute(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-            (args.name,),
-        )
-        conn.execute(f'DROP DATABASE IF EXISTS "{args.name}"')
+        conn.execute(f'DROP DATABASE IF EXISTS "{args.name}" WITH (FORCE)')
         if args.drop:
             if args.login_role:
                 conn.execute(f'DROP ROLE IF EXISTS "{args.login_role}"')
@@ -335,6 +332,7 @@ def registered_jobs() -> dict[str, str]:
         rerank_mode="mock",  # pack:rerank
         ocr_mode="mock",  # pack:ocr
         scholar_mode="mock",  # pack:scholar
+        connectors_mode="mock",  # pack:connectors
     )
     container = build_container(
         settings,

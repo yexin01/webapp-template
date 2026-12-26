@@ -98,7 +98,7 @@ A delivery:
 |---|---|---|
 | `400` | `INVALID_REQUEST` | The address is not `https` on port 443, is private or local, or has a user name in it; no event, or one that is not offered |
 | `401` | | Not signed in |
-| `403` | `FORBIDDEN` | A member who is not an administrator, or an impersonated session |
+| `403` | `FORBIDDEN` | A member who is not an administrator, or an impersonated session unless `CLERK_ALLOW_IMPERSONATION=true` ([limitations](../limitations.md)) |
 | `404` | `NOT_FOUND` | No such endpoint or delivery of yours, or you are not a member of the organization |
 | `409` | `CONFLICT` | 10 endpoints already; the secret was rotated since you looked; or the address or the events were changed since the `revision` you gave |
 | `422` | `VALIDATION_FAILED` | A field is missing, too long or not of its type |
@@ -310,7 +310,7 @@ tests:
 packages:
   cryptography
   httpcore>=1.0.9,<2
-  httpx>=0.28,<0.29
+  httpx>=0.29,<0.30
   idna>=3.20,<4
   psycopg[binary]>=3.3,<3.4
   pydantic>=2.14,<3

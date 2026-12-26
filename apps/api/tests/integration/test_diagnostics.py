@@ -20,6 +20,7 @@ from app.kernel.ports import ConnectionDescription
 from app.kernel.tenancy import Role
 from app.modules.billing.domain import PortalConfiguration  # pack:stripe
 from app.modules.billing.ports import PriceDescription  # pack:stripe
+from app.modules.connectors.adapters import BuiltInServer  # pack:connectors
 from app.modules.files.adapters.local import LocalFileStore  # pack:files
 from app.modules.identity.domain import ExternalMembership
 from app.modules.ocr.adapters import MockRecognizer  # pack:ocr
@@ -52,6 +53,7 @@ SECRETS = {
     "scholar_api_key": "scholar-" + "k" * 30,  # pack:scholar
     "scholar_contact_email": "canary.operator@example.com",  # pack:scholar
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
+    "connectors_tokens": '{"tickets": "tools-' + "k" * 30 + '"}',  # pack:connectors
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
     "rerank_api_key": "rerank-" + "k" * 30,  # pack:rerank
     "ocr_api_key": "ocr-" + "k" * 30,  # pack:ocr
@@ -72,6 +74,8 @@ SANDBOX = {
     "websearch_mode": "sandbox",  # pack:websearch
     "scrape_mode": "sandbox",  # pack:scrape
     "scholar_mode": "sandbox",  # pack:scholar
+    "connectors_mode": "sandbox",  # pack:connectors
+    "connectors_servers": '[{"name": "tickets", "url": "https://tools.invalid/", "tools": ["office_hours"]}]',  # pack:connectors
     "analytics_mode": "sandbox",  # pack:posthog
     "posthog_project_api_key": "phc_test_only",  # pack:posthog
     "error_reporting_mode": "sandbox",  # pack:sentry
@@ -149,6 +153,7 @@ def sandbox_fixture(make_harness: Callable[..., Harness]) -> Callable[..., Harne
         overrides.setdefault("email_sender", FakeEmailSender())  # pack:resend
         overrides.setdefault("file_store", file_store())  # pack:files
         overrides.setdefault("text_recognizer", MockRecognizer())  # pack:ocr
+        overrides.setdefault("tool_servers", [BuiltInServer()])  # pack:connectors
         h = make_harness({**SANDBOX, **(settings or {})}, **overrides)
         for configure in CONFIGURED:
             configure(h)
@@ -191,6 +196,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "web_search": "sandbox",  # pack:websearch
         "scrape": "sandbox",  # pack:scrape
         "scholar": "sandbox",  # pack:scholar
+        "connectors": "sandbox",  # pack:connectors
         "analytics": "sandbox",  # pack:posthog
         "error_reporting": "sandbox",  # pack:sentry
         "rerank": "sandbox",  # pack:rerank
@@ -226,6 +232,7 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
     skipped.append("web_search")  # pack:websearch
     skipped.append("scrape")  # pack:scrape
     skipped.append("scholar")  # pack:scholar
+    skipped.append("connectors")  # pack:connectors
     skipped.append("analytics")  # pack:posthog
     skipped.append("error_reporting")  # pack:sentry
     skipped.append("rerank")  # pack:rerank

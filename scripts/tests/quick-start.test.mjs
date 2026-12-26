@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PLACEHOLDERS } from "../lib/template.mjs";
+import { stripPacks } from "../lib/packs.mjs";
+import { PLACEHOLDERS, TEMPLATE_ONLY_BLOCK } from "../lib/template.mjs";
 
 /**
  * The quick start of README.md and step 2 of docs/setup.md tell a new adopter to run `pnpm init-template` with a set
@@ -15,7 +16,11 @@ import { PLACEHOLDERS } from "../lib/template.mjs";
  * ships them, so a missing, misspelled or invalid option fails here. A dry run writes nothing.
  */
 const repo = path.resolve(import.meta.dirname, "../..");
-const DOCUMENTS = ["README.md", "docs/setup.md"];
+// An app is named already: its README runs no init-template, so only the template reads it here.
+const DOCUMENTS = [
+  "README.md", // pack:template
+  "docs/setup.md",
+];
 
 /**
  * The words of a shell command, as a POSIX shell splits them: double and single quotes group, a backslash before a
@@ -109,15 +114,75 @@ for (const file of DOCUMENTS) {
   });
 }
 
+// Whoever runs the command as it is printed has example contacts in SECURITY.md: the placeholder check knows them.
+for (const file of DOCUMENTS) {
+  test(`the contacts and owners of the command of ${file} are the examples that check:placeholders refuses`, () => {
+    const options = documentedOptions(file);
+    const root = placeholderRoot();
+    try {
+      for (const { file: target, option, example } of PLACEHOLDERS) {
+        assert.equal(options[options.indexOf(`--${option}`) + 1], example, `--${option}`);
+        writeFileSync(path.join(root, target), `Write to ${example}.\n`);
+      }
+      writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "acme-cloud" }));
+      const env = { PATH: process.env.PATH, TEMPLATE_ROOT: root };
+      const result = spawnSync(process.execPath, [path.join(repo, "scripts/check-placeholders.mjs")], { env, encoding: "utf8" });
+      assert.equal(result.status, 1, result.stdout);
+      for (const { file: target, example, option } of PLACEHOLDERS) assert.ok(result.stderr.includes(`- ${target}: ${example} (--${option})`), result.stderr);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 // The control: the check sees a command that lacks an option the script requires, and one it does not know.
 test("a documented command without --code-owners, or with an unknown option, fails the check", () => {
-  const options = documentedOptions("README.md");
+  const options = documentedOptions(DOCUMENTS[0]);
   const at = options.indexOf("--code-owners");
-  assert.ok(at >= 0, "README.md's command has no --code-owners");
+  assert.ok(at >= 0, `${DOCUMENTS[0]}'s command has no --code-owners`);
   const without = dryRun([...options.slice(0, at), ...options.slice(at + 2)]);
   assert.equal(without.status, 2);
   assert.match(without.stderr, /--code-owners is required: \.github\/CODEOWNERS still contains \{\{CODE_OWNERS\}\}/);
   assert.notEqual(dryRun([...options, "--code-owner", "@a"]).status, 0);
+});
+
+// An app made from the template keeps README.md without its template lines. Its next developer clones an app that is
+// named already, and has no .env: init-template is refused there, so the quick start must not tell them to run it.
+test("in an app, README.md's quick start runs no init-template and makes the .env a clone lacks", () => {
+  const readme = readFileSync(path.join(repo, "README.md"), "utf8");
+  const app = stripPacks(readme, "README.md", new Set(["template"])).replace(TEMPLATE_ONLY_BLOCK, "");
+  const from = app.indexOf("\n## Quick start\n");
+  assert.ok(from >= 0, "README.md has no Quick start section");
+  const quickStart = app.slice(from, app.indexOf("\n## ", from + 1));
+  assert.doesNotMatch(quickStart, /^\s*pnpm init-template\b/m);
+  assert.match(quickStart, /^test -f \.env \|\| cp \.env\.example \.env\b/m);
+});
+
+// pack:template:start
+// What the template says of itself is not true of an app made from it, whatever the app is and wherever it runs.
+test("in an app, README.md does not open by calling it an open-source starter to deploy on Vercel", () => {
+  const readme = readFileSync(path.join(repo, "README.md"), "utf8");
+  const app = stripPacks(readme, "README.md", new Set(["template"])).replace(TEMPLATE_ONLY_BLOCK, "");
+  const opening = app.slice(0, app.indexOf("\n|"));
+  assert.match(opening, /web app and a \*\*Python \(FastAPI\)\*\* API/);
+  assert.doesNotMatch(opening, /starter|open-source|Vercel/i);
+});
+// pack:template:end
+
+// The first command of a new adopter: asking it what it takes is no mistake of theirs.
+test("init-template --help prints its usage and exits 0, changing nothing", () => {
+  const root = placeholderRoot();
+  try {
+    const before = contents(root);
+    const env = { PATH: process.env.PATH, TEMPLATE_ROOT: root };
+    const result = spawnSync(process.execPath, [path.join(repo, "scripts/init-template.mjs"), "--help"], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^Usage: pnpm init-template --name /);
+    assert.match(result.stdout, /pnpm init-template --list/);
+    assert.equal(JSON.stringify(contents(root)), JSON.stringify(before));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("shellWords reads the documented form: quotes, continued lines, and a comment after the command", () => {

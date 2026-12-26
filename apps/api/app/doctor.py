@@ -48,6 +48,7 @@ from app.kernel.infrastructure.sentry import describe_error_reporting, init_erro
 from app.kernel.infrastructure.store import OutboxInsertNotGrantedError, refused_outbox_event_types
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.billing.module import describe as describe_billing  # pack:stripe
+from app.modules.connectors.module import describe as describe_connectors  # pack:connectors
 from app.modules.diagnostics.service import run_probe
 from app.modules.email.module import describe as describe_email  # pack:resend
 from app.modules.files.module import describe as describe_files  # pack:files
@@ -141,6 +142,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_websearch(settings),  # pack:websearch
         describe_scrape(settings),  # pack:scrape
         describe_scholar(settings),  # pack:scholar
+        describe_connectors(settings),  # pack:connectors
         describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),  # pack:sentry
         describe_rerank(settings),  # pack:rerank
@@ -397,6 +399,13 @@ def manual_steps(
         # What production will refuse to start without, said while there is time.
         steps += [f"Scholarly works, before production: {need}." for need in scholar_production_needs(settings)]
     # pack:scholar:end
+    # pack:connectors:start
+    if mode(IntegrationKey.CONNECTORS) is IntegrationMode.MOCK:
+        steps.append(
+            "Tools of other systems (optional): name a server and the tools the assistant may use of it in "
+            "CONNECTORS_SERVERS, then set CONNECTORS_MODE=sandbox in .env (docs/features/connectors.md)."
+        )
+    # pack:connectors:end
     # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:

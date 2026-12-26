@@ -27,6 +27,19 @@ SURFACE = Counter(
 # pack:notifications:start
 SURFACE += Counter(operations=5, secured=5, declares_401=5, pairs=33, declares_422=4, served=5)
 # pack:notifications:end
+# pack:audit:start
+SURFACE += Counter(
+    operations=4,
+    secured=4,
+    declares_401=4,
+    pairs=28,
+    declares_422=4,
+    permissions=2,
+    served=4,
+    organization_routes=2,
+    personal_routes=2,
+)
+# pack:audit:end
 # pack:stripe:start
 SURFACE += Counter(
     operations=9,
@@ -69,6 +82,9 @@ SURFACE += Counter(
 # pack:llm:start
 SURFACE += Counter(operations=2, secured=2, declares_401=2, pairs=10, permissions=1, served=2, personal_routes=2)
 # pack:llm:end
+# pack:backoffice:start
+SURFACE += Counter(operations=4, secured=4, declares_401=4, pairs=22, declares_422=1, served=4, personal_routes=4)
+# pack:backoffice:end
 # pack:scrape:start
 SURFACE += Counter(
     operations=4,

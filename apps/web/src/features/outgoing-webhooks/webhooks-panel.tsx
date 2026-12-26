@@ -123,7 +123,9 @@ function Endpoints({
         {announcement}
       </p>
       {list.loading && <LoadingState label="Loading webhooks…" />}
-      {list.error !== undefined && <ErrorState error={list.error} onRetry={list.reload} />}
+      {list.error !== undefined && (
+        <ErrorState error={list.error} onRetry={list.reload} retryFocus={heading} />
+      )}
       {data && items.length === 0 && (
         <EmptyState title="No endpoints yet">
           <p>Add one above to receive events.</p>

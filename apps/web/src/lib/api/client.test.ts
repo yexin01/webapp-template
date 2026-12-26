@@ -261,6 +261,24 @@ describe("api client", () => {
   });
   // pack:rag:end
   // pack:scrape:end
+  // pack:backoffice:start
+  it("reads the operators' console at its paths", async () => {
+    mockFetch(200, {});
+    const api = createApiClient(async () => "t");
+    await api.backofficeOutbox();
+    await api.backofficeDeadEvents("c u");
+    await api.backofficeDeadEvents(null);
+    await api.backofficeJobs();
+    await api.backofficeMigrations();
+    expect(requestedUrls).toEqual([
+      "/api/v1/backoffice/outbox",
+      "/api/v1/backoffice/outbox/dead-events?limit=20&cursor=c%20u",
+      "/api/v1/backoffice/outbox/dead-events?limit=20",
+      "/api/v1/backoffice/job-runs",
+      "/api/v1/backoffice/migrations",
+    ]);
+  });
+  // pack:backoffice:end
   // pack:notifications:start
   it("asks for the notifications, marks them read, and changes a preference at their paths", async () => {
     const fetchMock = mockFetch(200, {});
@@ -283,6 +301,28 @@ describe("api client", () => {
     expect(await sentRequest(fetchMock, 4).text()).toBe(JSON.stringify({ enabled: false }));
   });
   // pack:notifications:end
+
+  // pack:audit:start
+  it.each([
+    ["personal", null, "/api/v1/audit-log"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/audit-log"],
+  ])("reads and exports the %s audit log at its paths", async (_context, orgId, base) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    await client.listAuditLog(orgId);
+    await client.listAuditLog(orgId, { limit: 20, cursor: "c u", outcome: "denied", actor: "a/1" });
+    await client.exportAuditLog(orgId, { format: "csv", action: "project:delete" });
+    expect(requestedUrls).toEqual([
+      base,
+      `${base}?limit=20&cursor=c%20u&outcome=denied&actor=a%2F1`,
+      `${base}/export`,
+    ]);
+    expect(sentRequest(fetchMock, 2).method).toBe("POST");
+    expect(await sentRequest(fetchMock, 2).text()).toBe(
+      JSON.stringify({ format: "csv", action: "project:delete" }),
+    );
+  });
+  // pack:audit:end
 
   // pack:outgoing-webhooks:start
   it.each([
@@ -1259,6 +1299,12 @@ describe("api client", () => {
       ["llmUsage", (api, readOptions) => api.llmUsage(readOptions)], // pack:llm
       ["diagnosticsAccess", (api, readOptions) => api.diagnosticsAccess(readOptions)],
       ["integrations", (api, readOptions) => api.integrations(readOptions)],
+      // pack:backoffice:start
+      ["backofficeOutbox", (api, readOptions) => api.backofficeOutbox(readOptions)],
+      ["backofficeDeadEvents", (api, readOptions) => api.backofficeDeadEvents(null, readOptions)],
+      ["backofficeJobs", (api, readOptions) => api.backofficeJobs(readOptions)],
+      ["backofficeMigrations", (api, readOptions) => api.backofficeMigrations(readOptions)],
+      // pack:backoffice:end
       // pack:notifications:start
       ["listNotifications", (api, readOptions) => api.listNotifications(null, readOptions)],
       ["unreadNotifications", (api, readOptions) => api.unreadNotifications(readOptions)],
@@ -1280,6 +1326,7 @@ describe("api client", () => {
       ["getOcr", (api, readOptions) => api.getOcr(null, readOptions)],
       ["getOcr of an organization", (api, readOptions) => api.getOcr("org_1", readOptions)],
       // pack:ocr:end
+      ["listAuditLog", (api, readOptions) => api.listAuditLog(null, {}, readOptions)], // pack:audit
     ];
     const api = () => createApiClient(async () => "t", { timeoutMs: 5_000 });
     /**
@@ -1624,8 +1671,18 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"createApiKey">>().toEqualTypeOf<Schemas["ApiKeyCreated"]>();
     expectTypeOf<Result<"revokeApiKey">>().toEqualTypeOf<void>();
     // pack:api-keys:end
+    // pack:audit:start
+    expectTypeOf<Result<"listAuditLog">>().toEqualTypeOf<Schemas["AuditLogPage"]>();
+    expectTypeOf<Result<"exportAuditLog">>().toEqualTypeOf<Schemas["AuditLogExport"]>();
+    // pack:audit:end
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
+    // pack:backoffice:start
+    expectTypeOf<Result<"backofficeOutbox">>().toEqualTypeOf<Schemas["BackofficeOutbox"]>();
+    expectTypeOf<Result<"backofficeDeadEvents">>().toEqualTypeOf<Schemas["BackofficeDeadEventPage"]>();
+    expectTypeOf<Result<"backofficeJobs">>().toEqualTypeOf<Schemas["BackofficeJobs"]>();
+    expectTypeOf<Result<"backofficeMigrations">>().toEqualTypeOf<Schemas["BackofficeMigrations"]>();
+    // pack:backoffice:end
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();
   });
 
@@ -1654,6 +1711,14 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     // pack:assistant:end
     expectTypeOf<Args<"diagnosticsAccess">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"integrations">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    // pack:backoffice:start
+    expectTypeOf<Args<"backofficeOutbox">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"backofficeDeadEvents">>().toEqualTypeOf<
+      [cursor?: string | null, readOptions?: ReadOptions]
+    >();
+    expectTypeOf<Args<"backofficeJobs">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"backofficeMigrations">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    // pack:backoffice:end
     // pack:notifications:start
     expectTypeOf<Args<"listNotifications">>().toEqualTypeOf<
       [cursor?: string | null, readOptions?: ReadOptions]

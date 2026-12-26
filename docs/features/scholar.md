@@ -245,7 +245,7 @@ tests:
   apps/api/tests/unit/test_web_address.py
 packages:
   anyio
-  httpx>=0.28,<0.29
+  httpx>=0.29,<0.30
   idna>=3.20,<4
   pydantic>=2.14,<3
   pytest>=9.1,<10

@@ -166,6 +166,15 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/notifications/read-all", 404, json={"up_to": UNKNOWN}, headers=a)
     sweep("PUT", f"{api}/notifications/preferences/tests.nobody", 404, json={"enabled": True}, headers=a)
     # pack:notifications:end
+    # pack:audit:start
+    backwards = {"format": "csv", "since": "2026-02-01T00:00:00Z", "until": "2026-01-01T00:00:00Z"}
+    for log in (f"{api}/audit-log", f"{api}/orgs/{ORG}/audit-log"):
+        sweep("GET", f"{log}?limit=1", 200, headers=a)
+        sweep("POST", f"{log}/export", 200, json={"format": "jsonl"}, headers=a)
+        sweep("POST", f"{log}/export", 400, json=backwards, headers=a)
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/audit-log", 404, headers=a)
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/audit-log/export", 404, json={"format": "csv"}, headers=a)
+    # pack:audit:end
     # pack:outgoing-webhooks:start
     # The default mode is mock: a delivery is recorded and nothing is sent.
     subscription = {"url": "https://example.com/hooks", "events": ["project.created"]}
@@ -188,6 +197,10 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
+    # pack:backoffice:start
+    for path in ("outbox", "outbox/dead-events", "job-runs", "migrations"):
+        sweep("GET", f"{api}/backoffice/{path}", 200, headers=a)
+    # pack:backoffice:end
 
     # pack:files:start
     for base in (api, f"{api}/orgs/{ORG}"):
@@ -373,6 +386,12 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:api-keys:end
     sweep("GET", f"{api}/diagnostics/integrations", 404, headers=b)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 404, headers=b)
+    # pack:backoffice:start
+    for path in ("outbox", "outbox/dead-events", "job-runs", "migrations"):
+        sweep("GET", f"{api}/backoffice/{path}", 404, headers=b)
+    sweep("GET", f"{api}/backoffice/outbox/dead-events?cursor=!!!", 400, headers=a)
+    sweep("GET", f"{api}/backoffice/outbox/dead-events?limit=0", 422, headers=a)
+    # pack:backoffice:end
     sweep("GET", f"{api}/projects?cursor=!!!", 400, headers=a)
     sweep("POST", f"{api}/projects", 422, json={}, headers=a)
     sweep("GET", f"{api}/projects?limit=0", 422, headers=a)

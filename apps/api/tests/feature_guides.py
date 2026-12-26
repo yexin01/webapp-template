@@ -36,6 +36,8 @@ WEB_IMPORTS = (
     re.compile(r"""^\s*import\s*["']([^"']+)["']""", re.M),
     re.compile(r"""\b(?:import|require|vi\.mock|vi\.doMock|vi\.importActual)\s*\(\s*["']([^"']+)["']"""),
 )
+# A test that says which DOM it runs in cannot run without that package, and imports it nowhere.
+WEB_ENVIRONMENT = re.compile(r"^\s*(?://|\*|/\*\*?)\s*@vitest-environment\s+(jsdom|happy-dom)\b", re.M)
 CSS_IMPORTS = re.compile(r"""(?:@import\s+(?:url\()?|\bfrom\s+)["']([^"']+)["']""")
 WEB_ENDINGS = ("", ".ts", ".tsx", ".d.ts", ".js", ".mjs", ".json", "/index.ts", "/index.tsx", "/index.js")
 
@@ -423,6 +425,10 @@ def web_problems(root: Path, own: Entries, brought: Entries, listed: set[str]) -
             used.add(name)
             if name not in packages:
                 found.add(f"{path} imports {name}: the list names no package for it")
+        for environment in WEB_ENVIRONMENT.findall((root / path).read_text(encoding="utf-8")):
+            used.add(environment)
+            if environment not in packages:
+                found.add(f"{path} runs in {environment}: the list names no package for it")
         problems += sorted(found)
         if path in own["web tests"] and (names := missing_globals(source)):
             spoken = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"

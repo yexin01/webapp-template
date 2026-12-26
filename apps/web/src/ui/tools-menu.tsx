@@ -32,6 +32,7 @@ export const TOOLS: readonly Tool[] = [
   { href: "/first-steps", label: "First steps" }, // pack:first-steps
   { href: "/import-export", label: "Import and export" }, // pack:import-export
   { href: "/api-keys", label: "API keys" }, // pack:api-keys
+  { href: "/audit-log", label: "Audit log" }, // pack:audit
 ];
 
 /**

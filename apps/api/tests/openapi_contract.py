@@ -157,9 +157,8 @@ def validate(schema: dict[str, Any], value: Any, document: dict[str, Any], path:
             errors.append(f"{path}: longer than {schema['maxLength']}")
         if "format" in schema and (problem := _format_problem(schema["format"], value)):
             errors.append(f"{path}: {problem}")
-    elif isinstance(value, int | float) and not isinstance(value, bool):
-        if value < schema.get("minimum", value):
-            errors.append(f"{path}: less than {schema['minimum']}")
+    elif isinstance(value, int | float) and not isinstance(value, bool) and value < schema.get("minimum", value):
+        errors.append(f"{path}: less than {schema['minimum']}")
     return errors
 
 

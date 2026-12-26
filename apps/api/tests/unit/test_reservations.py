@@ -47,6 +47,7 @@ DEFAULT_RESERVATIONS = {
     "RERANK_MAX_CONCURRENT_CALLS": 0,  # pack:rerank
     "OCR_MAX_CONCURRENT_CALLS": 0,  # pack:ocr
     "IMPORT_EXPORT_MAX_CONCURRENT_RUNS": 0,  # pack:import-export
+    "CONNECTORS_MAX_CONCURRENT_CALLS": 0,  # pack:connectors
 }
 
 

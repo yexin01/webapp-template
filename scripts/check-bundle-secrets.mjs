@@ -48,6 +48,7 @@ const SERVER_ONLY_NAMES = [
   "SCRAPE_API_KEY", // pack:scrape
   "SCHOLAR_API_KEY", // pack:scholar
   "SCHOLAR_CONTACT_EMAIL", // pack:scholar
+  "CONNECTORS_TOKENS", // pack:connectors
   "RESEND_API_KEY", // pack:resend
   "OUTGOING_WEBHOOKS_SIGNING_KEY", // pack:outgoing-webhooks
   "RERANK_API_KEY", // pack:rerank

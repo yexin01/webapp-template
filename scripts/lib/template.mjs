@@ -51,13 +51,35 @@ const OWNERS = {
 /**
  * Community contacts are adopter-owned (DEC-012, ADR-0002): the template
  * ships placeholders that init-template replaces. So are the code owners of
- * .github/CODEOWNERS (SEC-12).
+ * .github/CODEOWNERS (SEC-12). `example` is what the quick start's command gives: run as it is printed, it leaves a
+ * contact that reaches nobody, which check:placeholders reports like the placeholder itself.
  */
 export const PLACEHOLDERS = [
-  { file: "SECURITY.md", token: "{{SECURITY_CONTACT}}", option: "security-contact", ...CONTACT },
-  { file: "CODE_OF_CONDUCT.md", token: "{{CONDUCT_CONTACT}}", option: "conduct-contact", ...CONTACT },
-  { file: ".github/CODEOWNERS", token: "{{CODE_OWNERS}}", option: "code-owners", ...OWNERS },
+  { file: "SECURITY.md", token: "{{SECURITY_CONTACT}}", example: "security@your-product.example", option: "security-contact", ...CONTACT },
+  { file: "CODE_OF_CONDUCT.md", token: "{{CONDUCT_CONTACT}}", example: "conduct@your-product.example", option: "conduct-contact", ...CONTACT },
+  { file: ".github/CODEOWNERS", token: "{{CODE_OWNERS}}", example: "@your-org/your-team", option: "code-owners", ...OWNERS },
 ];
+// pack:site:start
+
+/**
+ * The text of the public site (the `site` pack) that a renamed project has to write itself: the home page's
+ * sections and the two legal pages, whose placeholders all start with the same words, and the home page's headline. Not options of init-template (PLACEHOLDERS above): no flag can write an app's legal pages.
+ */
+export const SITE_PLACEHOLDER_MARK = "[Placeholder:";
+export const SITE_PLACEHOLDERS = [
+  { file: "apps/web/src/features/site/landing-sections.tsx", token: SITE_PLACEHOLDER_MARK },
+  { file: "apps/web/src/app/terms/page.tsx", token: SITE_PLACEHOLDER_MARK },
+  { file: "apps/web/src/app/privacy/page.tsx", token: SITE_PLACEHOLDER_MARK },
+  // The home page's own words are the core's, and no placeholder: they describe the template.
+  {
+    file: "apps/web/src/app/page.tsx",
+    token: "Ship your SaaS on a secure foundation",
+    note: "the headline, and the sentence under it, describe the template",
+  },
+];
+/** The pages of the web app, each of which is read for the mark too, the ones added later included. */
+export const SITE_PAGES = "apps/web/src/app";
+// pack:site:end
 
 const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
 const HTTPS_URL = /^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d{1,5})?(\/[A-Za-z0-9._~%/#?=&+-]*)?$/;

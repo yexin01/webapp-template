@@ -20,7 +20,7 @@ from app.kernel.http.body_limit import BodySizeLimitMiddleware
 from app.kernel.http.feature_flags import OneReadPerRequest  # pack:feature-flags
 from app.kernel.http.middleware import RequestContextMiddleware, UnhandledExceptionMiddleware
 from app.kernel.http.problem import VALIDATION_FAILED, error_codes, install_error_handlers, payload_too_large_response
-from app.kernel.http.schemas import MAX_VALIDATION_ERRORS, ValidationProblem
+from app.kernel.http.schemas import MAX_VALIDATION_ERRORS, PROBLEM_REF, Problem, ValidationProblem
 from app.kernel.infrastructure.config import AppEnv, CoreSettings
 from app.kernel.pagination import MAX_PAGE_SIZE
 from app.kernel.strict_input import MAX_INPUT_ITEMS
@@ -74,12 +74,13 @@ version. Operations, optional inputs, and response fields may be added within `/
 class _Application(FastAPI):
     """Documents the 422 body the API returns (``ValidationProblem``, see ``problem.py``)
     in place of FastAPI's default ``HTTPValidationError``, for every route that can fail validation,
-    every problem response under the content type the API sends it with (``application/problem+json``),
-    the codes a problem can carry (``ErrorCode``), and who may call each operation (``bearerAuth``)."""
+    every problem response under the content type the API sends it with (``application/problem+json``)
+    with its schema (``Problem``), the codes a problem can carry (``ErrorCode``), and who may call each
+    operation (``bearerAuth``)."""
 
     def openapi(self) -> dict[str, Any]:
         if not self.openapi_schema:
-            document = _document_validation_problems(super().openapi())
+            document = _document_problem_schema(_document_validation_problems(super().openapi()))
             document = _document_error_codes(_document_problem_media_types(_document_event_streams(document)))
             self.openapi_schema = _document_security(document, self.routes)
             document_api_keys(self.openapi_schema, self.routes)  # pack:api-keys
@@ -163,6 +164,22 @@ def _document_error_codes(document: dict[str, Any]) -> dict[str, Any]:
     if "ValidationProblem" in schemas:
         schemas["ValidationProblem"]["properties"]["code"] = {"type": "string", "const": VALIDATION_FAILED}
     document["components"]["schemas"] = dict(sorted(schemas.items()))
+    return document
+
+
+def _document_problem_schema(document: dict[str, Any]) -> dict[str, Any]:
+    """Adds ``Problem`` where a response names it: ``errors`` gives no response model, so FastAPI adds no schema."""
+    referenced = any(
+        media.get("schema", {}).get("$ref") == PROBLEM_REF
+        for path_item in document.get("paths", {}).values()
+        for operation in path_item.values()
+        for response in operation.get("responses", {}).values()
+        for media in response.get("content", {}).values()
+    )
+    if referenced:
+        schemas = document.setdefault("components", {}).setdefault("schemas", {})
+        definition = Problem.model_json_schema(ref_template=f"{_SCHEMAS}{{model}}", mode="serialization")
+        schemas.update(definition.pop("$defs", {}), Problem=definition)
     return document
 
 

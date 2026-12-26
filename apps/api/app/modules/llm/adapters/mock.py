@@ -48,6 +48,8 @@ _COMMON = frozenset({"a", "an", "and", "current", "find", "get", "list", "my", "
 _QUOTE = 300  # characters of the user's text an answer repeats
 _BLANK_LINES = re.compile(r"\n\s*\n")  # what ends a paragraph
 _REPORT = 600  # characters of a tool's result an answer repeats
+# A line that is one tag and nothing else: what a prompt puts around text for a model to know it by.
+_MARK = re.compile(r"^</?[a-z][^<>\n]*>(?:\n|$)", re.M)
 _CHUNK = 24  # characters of a streamed answer per event
 
 
@@ -131,7 +133,8 @@ def _tokens(text: str) -> int:
 
 
 def _report(result: ToolResult) -> str:
-    shown = result.content if len(result.content) <= _REPORT else result.content[:_REPORT] + "…"
+    content = _MARK.sub("", result.content).strip("\n")
+    shown = content if len(content) <= _REPORT else content[:_REPORT] + "…"
     return f"The tool {result.name} {'failed' if result.is_error else 'returned'}: {shown}"
 
 
@@ -179,7 +182,10 @@ def _arguments(asked: str, schema: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def _resolved(rule: Mapping[str, Any], root: Mapping[str, Any]) -> Mapping[str, Any]:
-    """``rule`` with its ``$ref`` followed, and the first choice that is not null of an ``anyOf``."""
+    """``rule`` with its ``$ref`` followed, and the first choice that is not null of an ``anyOf``. A rule that is
+    ``true``, which a schema written elsewhere may say for "any value", reads as one that says nothing."""
+    if not isinstance(rule, Mapping):
+        return {}
     if "$ref" in rule:
         node: Any = root
         for key in str(rule["$ref"]).removeprefix("#/").split("/"):
@@ -187,13 +193,19 @@ def _resolved(rule: Mapping[str, Any], root: Mapping[str, Any]) -> Mapping[str, 
         return _resolved(node, root)
     for choices in (rule.get("anyOf"), rule.get("oneOf")):
         if choices:
-            return _resolved(next((c for c in choices if c.get("type") != "null"), choices[0]), root)
+            return _resolved(next((c for c in choices if _kind(c) != "null"), choices[0]), root)
     return rule
+
+
+def _kind(rule: Mapping[str, Any]) -> Any:
+    return rule.get("type") if isinstance(rule, Mapping) else None
 
 
 def _example(rule: Mapping[str, Any], root: Mapping[str, Any]) -> Any:
     """The simplest value a JSON schema accepts: null where it may be, so a schema that contains itself ends."""
-    if any(choice.get("type") == "null" for choice in [*rule.get("anyOf", []), *rule.get("oneOf", [])]):
+    if not isinstance(rule, Mapping):
+        rule = {}
+    if any(_kind(choice) == "null" for choice in [*rule.get("anyOf", []), *rule.get("oneOf", [])]):
         return None
     rule = _resolved(rule, root)
     if "const" in rule:

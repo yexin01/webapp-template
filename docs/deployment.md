@@ -142,6 +142,17 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 An operation is one request that stays open while the model answers, for up to `NLP_RUN_SECONDS` (80 s as shipped): keep that under the API function's maximum duration (the root `vercel.json` sets none, so the platform's default, 300 s) and under the 90 s the browser waits.
 
 <!-- pack:nlp:end -->
+<!-- pack:connectors:start -->
+**Tools of other systems**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `CONNECTORS_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `CONNECTORS_SERVERS` | api | config | With `sandbox` | With `live` |
+| `CONNECTORS_TOKENS` | api | secret | Where a server wants a token | Where a server wants a token |
+| `CONNECTORS_TIMEOUT_SECONDS`, `CONNECTORS_LISTING_TIMEOUT_SECONDS`, `CONNECTORS_CALLS_PER_USER_PER_MINUTE`, `CONNECTORS_CALLS_PER_USER_PER_DAY`, `CONNECTORS_MAX_CONCURRENT_CALLS` | api | config | Optional | Optional |
+
+<!-- pack:connectors:end -->
 <!-- pack:websearch:start -->
 **Web search**
 
@@ -339,7 +350,7 @@ If you trust the URL of step 1, you can create the endpoints first, set every va
 - **`APP_BASE_URL`** is one value for the Preview scope. Set it to the stable URL of the branch you test on. The API's CORS origin uses it.
   So do Stripe's redirect URLs, so test billing on the deployment at that URL. <!-- pack:stripe -->
   The canonical addresses of a preview name it too; a preview is never indexed ([features/seo.md](features/seo.md)). <!-- pack:seo -->
-- **Clerk keys.** Previews on `*.vercel.app` use the Clerk development instance, and live keys are refused outside production. Clerk's Vercel guide says "You will also need a domain that you own, as you cannot use a `*.vercel.app` domain for production" ([Clerk: deploy to Vercel](https://clerk.com/docs/guides/development/deployment/vercel)). The installed Clerk SDK (`@clerk/shared` 4.53.1, `proxy.mjs`; `@clerk/nextjs` 7.12.4) also contains an automatic proxy for production keys on a `*.vercel.app` production URL, which Clerk's pages do not describe and this template neither uses nor tests. Production needs your own domain (D13).
+- **Clerk keys.** Previews on `*.vercel.app` use the Clerk development instance, and live keys are refused outside production. Clerk's Vercel guide says "You will also need a domain that you own, as you cannot use a `*.vercel.app` domain for production" ([Clerk: deploy to Vercel](https://clerk.com/docs/guides/development/deployment/vercel)). The installed Clerk SDK (`@clerk/shared` 4.53.1, `proxy.mjs`; `@clerk/nextjs` 7.13.0) also contains an automatic proxy for production keys on a `*.vercel.app` production URL, which Clerk's pages do not describe and this template neither uses nor tests. Production needs your own domain (D13).
 - **[YOU D12]** Create the webhook endpoints of each deployed environment, starting with Preview: a Clerk endpoint (five events), pointing at that environment's own URL, with its own signing secret in `CLERK_WEBHOOK_SIGNING_SECRET` of that scope; then redeploy.
   With billing, a Stripe event destination too (payload **Snapshot**, 14 events), with its own signing secret in `STRIPE_WEBHOOK_SECRET`. <!-- pack:stripe -->
   Production's endpoints are created in [Production](#production). The events and settings: [integrations.md](integrations.md).
@@ -370,7 +381,7 @@ Run these on the first preview deployment you authorize (A2), with sandbox crede
    curl -sI https://<preview-host>/dashboard
    ```
 
-   - `307`: the Next.js proxy ran inside the Services web service. `curl -sI` sends a HEAD request, and the proxy answers it with `location: /sign-in?redirect_url=...`, to which Clerk's middleware adds the header `x-clerk-auth-status: signed-out`. On a Clerk development instance (a preview uses one), a GET that asks for `text/html` and carries no `__clerk_db_jwt` cookie, as a browser navigation does, is sent to Clerk's handshake first (`location: https://<clerk-frontend-api>/v1/client/handshake?...`, `x-clerk-auth-status: handshake`); `curl -s -o /dev/null -D - -H 'Accept: text/html' https://<preview-host>/dashboard` shows it. Either redirect came from the proxy. Seen on a local production build (`next start`, the placeholder Clerk pair, `local`) and read in `@clerk/backend` 3.23.2, in 3.28.0 and again in 3.37.0, the version installed now (`isRequestEligibleForHandshake`); the account-free browser tests check the `307` and its `location` on every run (`apps/web/e2e/http.spec.ts`). That the platform answers the same way is NOT VERIFIED until this check runs.
+   - `307`: the Next.js proxy ran inside the Services web service. `curl -sI` sends a HEAD request, and the proxy answers it with `location: /sign-in?redirect_url=...`, to which Clerk's middleware adds the header `x-clerk-auth-status: signed-out`. On a Clerk development instance (a preview uses one), a GET that asks for `text/html` and carries no `__clerk_db_jwt` cookie, as a browser navigation does, is sent to Clerk's handshake first (`location: https://<clerk-frontend-api>/v1/client/handshake?...`, `x-clerk-auth-status: handshake`); `curl -s -o /dev/null -D - -H 'Accept: text/html' https://<preview-host>/dashboard` shows it. Either redirect came from the proxy. Seen on a local production build (`next start`, the placeholder Clerk pair, `local`) and read in `@clerk/backend` 3.23.2, in 3.28.0, in 3.37.0 and again in 3.38.0, the version installed now (`isRequestEligibleForHandshake`); the account-free browser tests check the `307` and its `location` on every run (`apps/web/e2e/http.spec.ts`). That the platform answers the same way is NOT VERIFIED until this check runs.
    - `200`: the proxy did not run; only the page gate in the browser protects pages (it redirects once the page loads). The API authorizes every operation either way, so this affects redirects only. Vercel documents that middleware is not supported inside a service; a local build shows the proxy emitted as a Node.js function, and which holds on the platform is NOT VERIFIED until now.
    - `401` or an HTML page from Vercel: Deployment Protection answered. Add `-H "x-vercel-protection-bypass: <the tools secret>"` ([Deployment Protection](#preview-details)).
 2. **Sign in** on the preview URL (in a browser that is signed in to Vercel, if the preview is protected) and open `/dashboard`. Staying there means `VERCEL_URL` reached the web build and the derived origins match. The page "This address is not set up for sign-in." means they do not: add the URL to `CLERK_AUTHORIZED_PARTIES` and redeploy. Then read the Projects panel: it must show "No projects yet" and the create form, not "Something went wrong". Every panel loads its data from `/api/v1`, and a protected preview answers those requests with `401` unless the browser sends Vercel's cookie. Staying on `/dashboard` proves the sign-in only; the empty project list is the first proof that the cookie travels with the API calls. A working sign-in also shows that the web service reads the variables it needs (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `APP_BASE_URL`, `VERCEL_URL`).
@@ -459,6 +470,12 @@ A knowledge base also needs an embedding model, or it can neither add nor search
 **[YOU D22]** If the app searches the web, create a key for Production at the provider, with a spending limit where it has one, and set `WEBSEARCH_MODE=live`, `WEBSEARCH_PROVIDER` and `WEBSEARCH_API_KEY` in the Production scope ([settings](features/websearch.md#settings)). Else set `WEBSEARCH_MODE=disabled`.
 
 <!-- pack:websearch:end -->
+<!-- pack:connectors:start -->
+### Tools of other systems in production
+
+**[YOU D27]** If the assistant uses tools of other systems, set `CONNECTORS_SERVERS` to the production servers (each `url` is `https`), `CONNECTORS_TOKENS` to tokens made for this deployment that can do no more than the listed tools need and read nothing that some user may not (every user of every organization calls with them), and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled`. Then run the check of "Tools of other systems" on `/integrations`.
+
+<!-- pack:connectors:end -->
 <!-- pack:scrape:start -->
 ### Web page reading production
 
@@ -502,6 +519,37 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 - the Reading scans check on `/integrations`, with reading on: one page, which your plan counts <!-- pack:ocr -->
 - the membership-removal procedure ([integrations.md](integrations.md#checking-an-integration))
 
+<!-- pack:docker:start -->
+## Containers
+
+The app also runs without Vercel, in containers on one host: `docker/compose.yaml` with the images of `docker/api/` and `docker/web/` ([how to use it](features/docker.md)). Vercel stays the deployment this guide describes; nothing about its build changes.
+
+**Verified:** `local` only, on one machine with Docker: `pnpm test:docker` builds the images, starts the stack and checks it, and CI's `docker` job runs the same. **NOT VERIFIED:** any hosting platform, a TLS proxy in front, a real Clerk instance, a host reboot, and building on arm64.
+
+**The rules of a deployment hold without Vercel's variables.** A container is a deployment: `APP_ENV` is `preview` or `production` (the API image refuses `local` and `test`, and the web image is not built for them), every `*_MODE` is named, `production` needs an `https` `APP_BASE_URL` and refuses the modes `mock` and `sandbox`, and `preview` refuses `live`. `VERCEL_ENV` is not set, so nothing is compared with it, and no deployment URL is added to the authorized origins: list every origin that serves the app in `CLERK_AUTHORIZED_PARTIES` when there is more than `APP_BASE_URL`'s.
+
+**TLS and the proxy in front.** The web app is published on `127.0.0.1` (`WEB_BIND`, `WEB_PORT`) and speaks plain HTTP. Put a TLS proxy on the same host in front of it, forward every path to it, and set `APP_BASE_URL` to the public `https` address. The API reads no forwarded header for a decision. Provider webhooks go to `https://<your-host>/api/v1/webhooks/<provider>`.
+
+**Variables** (`docker/.env`; the root `.env.example` says what each one of an integration is for):
+
+| Variable | Used by | Note |
+|---|---|---|
+| `APP_ENV`, `APP_BASE_URL` | every service; fixed into the web image | Required |
+| `WEB_BIND`, `WEB_PORT` | compose | `127.0.0.1`, `3000` |
+| `POSTGRES_PASSWORD` | the database, the migrations | Required; `openssl rand -hex 32`. Never given to the API |
+| `API_DB_PASSWORD` | the migrations (sets the `app_login` password), the API | Required, at least 16 characters |
+| `CRON_SECRET` | the API, the jobs | Required, at least 32 characters |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | web and API | Required. `CLERK_SECRET_KEY` reaches the web app when it runs, never the image |
+| `CLERK_AUTHORIZED_PARTIES`, `CLERK_JWT_KEY` | web (fixed into the image), API | Optional |
+| `STRIPE_CUSTOM_DOMAIN` | web (fixed into the image), API | Optional, live mode only | <!-- pack:stripe -->
+| `FILES_MODE`, `NEXT_PUBLIC_FILES_ORIGIN` | web (fixed into the image), API | `sandbox` or `live` needs an S3-compatible store; `mock` is a development mode | <!-- pack:files -->
+| `ANALYTICS_MODE`, `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` | web (fixed into the image), API | | <!-- pack:posthog -->
+| `ERROR_REPORTING_MODE`, `NEXT_PUBLIC_SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` | web (fixed into the image), API | The build uploads no source maps | <!-- pack:sentry -->
+| `DOCKER_BUILD_CA_FILE`, `DOCKER_BUILD_NETWORK`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | the build | Only behind a proxy or a certificate authority of your own ([features/docker.md](features/docker.md#use-it)); set them in the shell, not in `docker/.env` |
+
+`DATABASE_URL`, `MIGRATION_DATABASE_URL` and `UVICORN_HOST` are set by the compose file, and `API_ORIGIN` stays unset: the web app reaches the API on the loopback address of the network they share. A change to a value fixed into the web image needs `docker compose -f docker/compose.yaml up --build`.
+
+<!-- pack:docker:end -->
 ## Rollback
 
 - **Code and crons.** Use Vercel's Instant Rollback to the previous deployment ([Vercel: Instant Rollback](https://vercel.com/docs/instant-rollback)). It restores the cron definitions of that deployment and keeps the project's "Disable Cron Jobs" setting. Under Services the web service, the API and the crons are one deployment and revert together (NOT VERIFIED on the platform). Because migrations are backward compatible, the previous release runs against the current schema.
@@ -531,6 +579,7 @@ Only the owner can give these; an agent never does them on its own initiative.
 The template leaves these decisions to each adopter ([ADR-0002](../dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). **[YOU D17]** Make and record them.
 
 1. Security and conduct contacts, and the code owners: `pnpm init-template` asks for them, and CI fails while placeholders remain.
+   The public site's words too: the home page's headline and sections, and both legal pages ([Public site](features/site.md#write-your-text)). <!-- pack:site -->
 2. Data retention, deletion, export, and analytics consent: [data-inventory.md](data-inventory.md#adopter-decision-checklist). This includes account deletion: whether users may delete their own account in Clerk (S12 in [setup.md](setup.md#clerk)), and what you do about a deleted user's data. The template refuses the user's remaining tokens and keeps their data ([operations.md](operations.md#a-user-deleted-in-clerk)).
    With billing, it also expires the user's open Checkout Sessions and ends the user's subscription at the period's end. <!-- pack:stripe -->
 3. Backup objectives, plus a timed hosted restore test: [operations.md](operations.md#backup-and-restore).

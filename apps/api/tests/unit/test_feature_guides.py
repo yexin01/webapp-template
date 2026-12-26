@@ -96,6 +96,9 @@ TEMPLATE_ONLY = (
     "check:packs",
     "test:compose",
     "test:recipe",
+    "pack:take",
+    "catalog.json",
+    "toolkit-mcp",
     "init-template --with",
     "README.md#take-a-feature",
     "scripts/lib/packs.mjs",
@@ -146,6 +149,16 @@ def test_a_guide_says_that_the_routes_one_writes_answer_the_refusals(guide: str)
     rows = [line for line in (GUIDES / guide).read_text(encoding="utf-8").splitlines() if line.startswith("|")]
     pointer = "README.md#what-the-template-does-around-every-feature"
     assert [row for row in rows if "DomainError" in row and pointer in row]
+
+
+def test_the_index_says_how_a_transaction_names_its_user_to_the_copied_policies() -> None:
+    """The migrations a guide says to copy read the user and the organization from settings that the template's
+    transactions set. An app that copies them and sets none reads nothing, and no error says so."""
+    index = (GUIDES / "README.md").read_text(encoding="utf-8")
+    section = index.split("## What the template does around every feature", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("|") and "app.ctx_" in line]
+
+    assert [row for row in rows if "app.user_id" in row and "app.org_id" in row and "UUID" in row]
 
 
 def test_the_body_limit_and_its_test_are_taken_alone(tmp_path: Path) -> None:
@@ -503,6 +516,17 @@ def test_a_web_test_brings_the_globals_it_uses(tmp_path: Path) -> None:
 
     assert check(tree(tmp_path, block, {"apps/web/src/a.test.ts": source}), "pack.md", {}) == [
         "apps/web/src/a.test.ts uses describe and expect without importing them from vitest"
+    ]
+
+
+def test_a_web_test_that_runs_in_a_dom_brings_the_dom(tmp_path: Path) -> None:
+    """``// @vitest-environment jsdom`` is a package the test cannot run without, and no import names it."""
+    block = listed("files", "apps/api/app/__init__.py") + listed("web tests", "apps/web/src/a.test.ts")
+    block += listed("web packages", "vitest@5.0.5")
+    source = '// @vitest-environment jsdom\nimport { expect, it } from "vitest";\nit("b", () => expect(1).toBe(1));\n'
+
+    assert check(tree(tmp_path, block, {"apps/web/src/a.test.ts": source}), "pack.md", {}) == [
+        "apps/web/src/a.test.ts runs in jsdom: the list names no package for it"
     ]
 
 

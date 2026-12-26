@@ -68,6 +68,18 @@ def test_a_tools_result_is_data_unless_it_says_otherwise_and_it_opens_nothing() 
     assert (tool().untrusted, tool().opens) == (True, None)
 
 
+def test_a_tool_tells_the_model_its_inputs_schema_unless_it_says_its_parameters() -> None:
+    """A tool of another system says what arguments it takes, and its input only bounds them."""
+    assert tool().schema() == ReadPage.model_json_schema()
+    said = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
+    assert tool(parameters=said).schema() == said
+    assert model_tool_problems([tool(parameters=said)]) == []
+
+
+def test_a_tools_result_teaches_addresses_unless_it_says_it_cannot_promise_to_repeat_no_argument() -> None:
+    assert (tool().teaches_addresses, tool().parameters) == (True, None)
+
+
 def test_a_tool_names_no_document_unless_it_says_which() -> None:
     assert tool().documents is None
     assert model_tool_problems([tool(documents=lambda value: [value])]) == []
@@ -87,6 +99,9 @@ def test_a_tool_names_no_document_unless_it_says_which() -> None:
         ({"requirement": Access.OPERATOR}, "operator operations are not offered"),
         ({"requirement": "widget:read"}, "not a Permission or an Access kind"),
         ({"documents": "title"}, "documents is a function of the result"),
+        ({"parameters": {"type": "string"}}, "parameters is the JSON schema of an object"),
+        ({"parameters": {}}, "parameters is the JSON schema of an object"),
+        ({"parameters": {"type": "object"}, "opens": "url"}, "which parameters replaces"),
     ],
 )
 def test_startup_refuses_a_tool_that_breaks_a_rule(overrides: dict[str, Any], problem: str) -> None:

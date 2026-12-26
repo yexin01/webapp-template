@@ -43,6 +43,7 @@ PREVIEW: dict[str, Any] = {
     "files_mode": "mock",  # pack:files
     "llm_mode": "mock",  # pack:llm
     "websearch_mode": "mock",  # pack:websearch
+    "connectors_mode": "mock",  # pack:connectors
     "scrape_mode": "mock",  # pack:scrape
     "scholar_mode": "mock",  # pack:scholar
     "analytics_mode": "disabled",  # pack:posthog
@@ -87,6 +88,10 @@ PRODUCTION: dict[str, Any] = {
     "websearch_mode": "live",
     "websearch_api_key": "search-" + "k" * 30,
     # pack:websearch:end
+    # pack:connectors:start
+    "connectors_mode": "live",
+    "connectors_servers": '[{"name": "tickets", "url": "https://tools.example.com/", "tools": ["search"]}]',
+    # pack:connectors:end
     "scrape_mode": "live",  # pack:scrape
     # pack:scholar:start
     "scholar_mode": "live",
@@ -295,6 +300,7 @@ MODES.append("email_mode")  # pack:resend
 MODES.append("files_mode")  # pack:files
 MODES.append("llm_mode")  # pack:llm
 MODES.append("websearch_mode")  # pack:websearch
+MODES.append("connectors_mode")  # pack:connectors
 MODES.append("scrape_mode")  # pack:scrape
 MODES.append("scholar_mode")  # pack:scholar
 MODES.append("analytics_mode")  # pack:posthog
@@ -326,6 +332,7 @@ def test_local_development_falls_back_to_default_modes() -> None:
         files_mode=...,  # pack:files
         llm_mode=...,  # pack:llm
         websearch_mode=...,  # pack:websearch
+        connectors_mode=...,  # pack:connectors
         scrape_mode=...,  # pack:scrape
         scholar_mode=...,  # pack:scholar
         analytics_mode=...,  # pack:posthog

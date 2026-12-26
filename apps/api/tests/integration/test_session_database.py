@@ -199,7 +199,7 @@ def test_a_session_whose_migration_fails_drops_the_database_it_created(tmp_path:
         assert left == [(0,)], f"the probe left its database {name} on the server"
     finally:
         with psycopg.connect(_admin_url(), autocommit=True) as conn:  # nothing is left behind, even when this fails
-            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
+            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
 @pytest.mark.usefixtures("database_url")

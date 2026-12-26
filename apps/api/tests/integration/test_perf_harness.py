@@ -421,12 +421,7 @@ def test_dec001_probe_counts_database_clients_but_not_its_own_sampler(dec001_pro
                 time.sleep(0.02)
         assert peaks["postgres_backends"] == 2
     finally:
-        superuser_query(
-            db,
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-            (name,),
-        )
-        superuser_query(db, f'DROP DATABASE IF EXISTS "{name}"')
+        superuser_query(db, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 def test_dec001_env_writes_the_public_key_a_preview_can_use(dec001_proof: ModuleType, tmp_path: Path) -> None:

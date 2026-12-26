@@ -139,8 +139,6 @@ export const PACKS = [
     edits: [
       { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["ERROR_REPORTING_MODE"] },
       { file: "packages/contracts/config-cases.json", op: "deleteWhere", at: ["cases"], match: { pack: "sentry" } },
-      // The floor for a dependency of Sentry's bundler plugin, which nothing else installs.
-      { file: "package.json", op: "deleteKeys", at: ["pnpm", "overrides"], keys: ["@sentry/bundler-plugins>glob"] },
     ],
     // Sentry by name (`sentry_sdk`, `@sentry/nextjs`, `SENTRY_*`, `withSentryConfig`), its mode and the error-reporting
     // integration of /integrations (`ERROR_REPORTING_MODE`, `errorReporting`, `IntegrationKey.ERROR_REPORTING`, the probe),
@@ -257,7 +255,8 @@ export const PACKS = [
     // (`fullmatch`, `restoreAllMocks`), the providers by name, and what other modules use of it: the services and ports
     // for a chat, an embedding or a language model, and the error for a text that is too long for one.
     identifiers:
-      /(?<![a-z0-9])llm|anthropic|openai|gemini|mistral|(?:chat|embedding|language)[ _]?model|\bEmbeddingService\b|Context_?Too_?Long/i,
+      // Not the folder `.gemini/` nor "Gemini CLI": an agent that reads this repository, not a provider the app calls.
+      /(?<![a-z0-9])llm|anthropic|openai|(?!(?<=\.)gemini\/|gemini[ -]cli\b)gemini|mistral|(?:chat|embedding|language)[ _]?model|\bEmbeddingService\b|Context_?Too_?Long/i,
   }),
   pack({
     name: "scrape",
@@ -453,6 +452,25 @@ export const PACKS = [
       /(?<!\b(?:Role|Message)\.|\bdef (?=assistant\()|\ban (?=assistant message)|["'`](?=assistant["'`]))assistant(?! = "assistant")|model[ _-]?tools?\b/i,
   }),
   pack({
+    name: "connectors",
+    aliases: ["mcp-client", "remote-tools"],
+    job: "Tools of other systems for the assistant",
+    provider: "None: the servers you name",
+    keys: "CONNECTORS_TOKENS",
+    requires: ["assistant"],
+    // The module (a client of the Model Context Protocol, its settings and probe), its tests and their server, and the
+    // guide. It has no table, route or page.
+    owns: [
+      "apps/api/app/modules/connectors/",
+      "apps/api/tests/*/test_connectors_*.py",
+      "apps/api/tests/connectors_server.py",
+      "docs/features/connectors.md",
+    ],
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["CONNECTORS_MODE"] }],
+    // The module, its settings, its permission and its tools' names. The word "connector" is used for nothing else.
+    identifiers: /connector|remote[ _-]tools?\b/i,
+  }),
+  pack({
     name: "notifications",
     aliases: ["inbox"],
     job: "Notifications inside the app: a bell, a list, preferences",
@@ -481,6 +499,53 @@ export const PACKS = [
     // `notice_kinds`), nor the word alone: MCP, Stripe and browsers have notifications of their own.
     identifiers:
       /modules[./]notifications\b|features\/notifications\b|(?<![\w.-])\/notifications\b|\bapp\.notification(?:s|_preferences)\b|\btest_notifications|\bprune[-_]notifications\b|\bbuild_notifications\b|\bNotifications(?:Module|Panel)\b|\bNotification(?:Bell|Page|Service|Preferences?|Repository)\b|\b(?:list|unread)Notifications\b|\bmark(?:All)?Notifications?Read\b|\b(?:set)?[nN]otificationPreferences?\b|\bno-notifications\b|`notifications`/i,
+  }),
+  pack({
+    name: "audit",
+    aliases: ["audit-log", "activity"],
+    job: "Administrators read their organization's audit log and export it",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module, the migration that lets the request role read the log (and only as the policy says), their tests, the
+    // page /audit-log and its guide. The log itself, its table and what writes it stay in every app.
+    owns: [
+      "apps/api/app/modules/audit/",
+      "apps/api/tests/integration/test_audit_log.py",
+      "apps/api/tests/integration/test_audit_log_rls.py",
+      "apps/api/tests/unit/test_audit_domain.py",
+      "supabase/migrations/20261226000200_audit_log_reading.sql",
+      "apps/web/src/features/audit-log/",
+      "apps/web/src/app/audit-log/",
+      "docs/features/audit.md",
+    ],
+    // The module, the page's and the API's paths, the permissions, the names the web app calls, the migration, its
+    // tests and the pack by name. Never the log that every app keeps (`app.audit_log`, `AuditEntry`, `audit`).
+    identifiers:
+      /modules[./]audit\b|features\/audit-log\b|(?<![\w.-])\/audit-log\b|\btest_audit_(?:log|domain)|\bbuild_audit\b|\bAudit(?:Module|Service|Outcome|ExportFormat)\b|\bAuditLog(?:Entry|Page|Export(?:Request)?|Panel)\b|\bAUDIT_(?:READ|EXPORT)\b|\baudit_log:(?:read|export)\b|\b(?:list|export)(?:Org)?AuditLog\b|\baudit_api_select\b|\baudit_log_reading\b|(?<!-)\bno-audit\b|`audit`(?= pack)/i,
+  }),
+  pack({
+    name: "site",
+    aliases: ["marketing", "landing", "legal"],
+    job: "Sections for the home page, terms and privacy pages to write, a footer",
+    provider: "None: static pages",
+    keys: "None",
+    // The web feature (the sections, the footer, the legal page, the web manifest), the legal pages, their tests and
+    // the guide. What search engines read is the seo pack's.
+    owns: [
+      "apps/web/src/features/site/",
+      "apps/web/src/app/terms/",
+      "apps/web/src/app/privacy/",
+      "apps/web/src/app/manifest.ts",
+      "apps/web/src/app/public-pages.test.tsx",
+      "scripts/tests/site-placeholders.test.mjs",
+      "apps/web/e2e/site.spec.ts",
+      "docs/features/site.md",
+    ],
+    // The feature and its names, the legal pages' and the web manifest's paths, the placeholders of its text, its
+    // requirements and the pack by name. Never "site" alone, which is prose and what the scrape and seo packs speak of,
+    // nor a bare footer.
+    identifiers:
+      /features\/site\b|app\/(?:terms|privacy)\b|["'`]\/(?:terms|privacy)(?=["'`?#/])|app\/manifest\.ts\b|manifest\.webmanifest|\b(?:SiteFooter|LandingSections|LegalPage|LegalSection|siteManifest|SITE_PLACEHOLDERS)\b|\bSITE-\d\d\b|`site` pack\b/i,
   }),
   pack({
     name: "outgoing-webhooks",
@@ -775,6 +840,52 @@ export const PACKS = [
       /(?<=[/"'`=-])ocr\b|(?<=\bmodules\.)ocr\b|\bocr(?=["'`]|\.[a-z_]|[:=[(])|(?<![A-Za-z0-9_])ocr_|(?<=\.)_ocr\b|IntegrationKey\.OCR\b|\b(?:build|describe)_ocr\b|\bOCR-0\d\b|\bocr(?:service|settings|module|probe|status|usage|providername)\b|\bgetOcr\b|scannote|\bscan_limit\b|textrecognizer|mistralrecognizer|mockrecognizer|mistral-ocr/i,
   }),
   pack({
+    name: "backoffice",
+    aliases: ["ops", "operations", "admin"],
+    job: "An operators' console: the outbox, the jobs and the migrations",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (its routes and the record of each job's runs), its migration and tests, the web feature, its page
+    // and its guide. The port that hears of each job run (app.kernel.jobs) stays in every app.
+    owns: [
+      "apps/api/app/modules/backoffice/",
+      "apps/api/tests/integration/test_backoffice.py",
+      "apps/api/tests/integration/test_backoffice_cli.py",
+      "apps/api/tests/integration/test_backoffice_plans.py",
+      "apps/api/tests/unit/test_backoffice_domain.py",
+      "apps/api/tests/unit/test_backoffice_release.py",
+      "supabase/migrations/20261226000400_backoffice.sql",
+      "apps/web/src/features/backoffice/",
+      "apps/web/src/app/backoffice/",
+      "docs/features/backoffice.md",
+    ],
+    // Never the words of the aliases, which the core uses for itself (operators, administrative operations).
+    identifiers:
+      /modules[./]backoffice\b|features\/backoffice\b|(?<![\w.-])\/backoffice\b|\bbuild_backoffice\b|\b[Bb]ackoffice(?:[A-Z]\w*|_\w+)|\bBackoffice\b|\btest_backoffice|\bno-backoffice\b|`backoffice`|\bjob_outcomes\b|\bapp_ledger_reader\b|\bapp\.applied_migrations\b|\boutbox_status_age_idx\b|\b(?:outbox_event_retried|outbox_dead_events_listed|job_record_failed)\b/i,
+  }),
+  pack({
+    name: "docker",
+    aliases: ["self-host", "container"],
+    job: "Run the app in containers, without Vercel",
+    provider: "None: Docker on your own host",
+    keys: "None",
+    // The stack (images, compose file, settings, the job scheduler), the command that builds and checks it, its tests
+    // and its guide. The dependency group `container` of apps/api/pyproject.toml (the server Vercel brings itself) is
+    // a marked region there, as is the CI job.
+    owns: [
+      "docker/",
+      "scripts/test-docker.mjs",
+      "scripts/lib/docker-stack.mjs",
+      "scripts/tests/docker-stack.test.mjs",
+      "apps/api/tests/unit/test_docker_scheduler.py",
+      "apps/api/tests/unit/test_docker_stack.py",
+      "docs/features/docker.md",
+    ],
+    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["test:docker"] }],
+    // The pack's own names and paths. Never "Docker" alone: every app runs its development database in it.
+    identifiers: /test[:-]docker\b|\bdocker-stack\b|\bdocker\/(?:api|web|compose\.yaml|\.env)|\btest_docker_|\bHOST-\d\d\b|features\/docker\b(?!-in-docker)|`docker` pack|\bno-docker\b|\bself-host\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",
@@ -784,21 +895,49 @@ export const PACKS = [
       "scripts/tests/check-packs.test.mjs",
       "scripts/show-pack.mjs",
       "scripts/tests/show-pack.test.mjs",
+      // For an agent that has not seen the repository: the catalogue and what writes it, the copy of a feature into
+      // another codebase, and the toolkit's MCP server (REPO-15 to REPO-17).
+      "catalog.json",
+      "catalog.schema.json",
+      "scripts/catalog.mjs",
+      "scripts/lib/catalog.mjs",
+      "scripts/tests/catalog.test.mjs",
+      "scripts/lib/take.mjs",
+      "scripts/pack-take.mjs",
+      "scripts/tests/pack-take.test.mjs",
+      "scripts/toolkit-mcp.mjs",
+      "scripts/lib/toolkit-mcp.mjs",
+      "scripts/tests/toolkit-mcp.test.mjs",
+      // The commit an archive of the template records (init-template reads it where there is no .git).
+      "scripts/templates/.gitattributes",
+      "scripts/templates/source-commit.txt",
+      "scripts/tests/tarball.test.mjs",
       "scripts/test-compose.mjs",
       "scripts/tests/compose.test.mjs",
       "scripts/test-recipe.mjs",
       "scripts/tests/recipe.test.mjs",
+      "scripts/tests/site-template.test.mjs",
       // What a feature guide says to copy, and the code it shows, are checked where the guides are written, not in an app.
       "apps/api/tests/feature_guides.py",
       "apps/api/tests/unit/test_feature_guides.py",
       "apps/api/tests/unit/test_feature_guide_code.py",
       "llms.txt",
+      // The skills that need the template (REPO-19), in both folders, and the check of what only the template offers a
+      // coding agent. An app keeps add-module and the entry files (scripts/tests/agent-files.test.mjs).
+      ".agents/skills/new-app/",
+      ".agents/skills/take-feature/",
+      ".claude/skills/new-app/",
+      ".claude/skills/take-feature/",
+      "scripts/tests/agent-entry.test.mjs",
       "docs/features/recipes.md",
       "docs/features/worked-example.md",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],
-    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose", "test:recipe"] }],
+    edits: [
+      { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose", "test:recipe"] },
+      { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["catalog", "pack:take"] },
+    ],
     identifiers: null,
   }),
 ];
@@ -879,6 +1018,9 @@ export const ALLOW = [
   { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "packages/contracts/openapi.json", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/web/src/lib/api/schema.d.ts", packs: "*", reason: "generated; regenerated after a removal" },
+  { path: "apps/api/app/modules/connectors/", packs: ["mcp"], reason: "the connectors pack is a client of the protocol and says its name, headers among it, in an app without the mcp pack's server too" },
+  { path: "apps/api/tests/*/test_connectors_*.py", packs: ["mcp"], reason: "the tests of the connectors pack's client of the protocol" },
+  { path: "apps/api/tests/connectors_server.py", packs: ["mcp"], reason: "the server the connectors pack's tests speak the protocol with" },
   { path: "apps/web/eslint.config.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
   { path: "apps/web/eslint.boundaries.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
   { path: "apps/web/eslint.guards.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
@@ -906,6 +1048,12 @@ export const SHARED_WORDS = [
     // The provider's name alone and reading's own things: MistralProvider, mistral-embed and MISTRAL_API_KEY stay llm's.
     words: /mistral-ocr|MistralRecognizer|_mistral_|\bmistral(?![a-z0-9_-])/gi,
     reason: "reading scans asks Mistral OCR, whether or not the app keeps the language-model pack",
+  },
+  {
+    pack: "connectors",
+    of: "mcp",
+    words: /\bmcp-client\b/gi,
+    reason: "an alias of the connectors pack, which its guide names: a client of the protocol, whether or not the app keeps the mcp pack's server",
   },
 ];
 

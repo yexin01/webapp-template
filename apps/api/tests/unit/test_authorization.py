@@ -23,6 +23,7 @@ from app.kernel.authorization import (
 )
 from app.kernel.errors import ForbiddenError, NotFoundError
 from app.kernel.tenancy import ContextKind, Role, TenantContext
+from app.modules.audit.domain import AUDIT_EXPORT, AUDIT_READ  # pack:audit
 from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE  # pack:stripe
 from app.modules.first_steps.domain import FIRST_STEPS_USE  # pack:first-steps
 from app.modules.identity.domain import is_valid_external_org_id, role_from_external
@@ -53,6 +54,8 @@ ALL = (
     OCR_RUN,  # pack:ocr
     NLP_RUN,  # pack:nlp
     FIRST_STEPS_USE,  # pack:first-steps
+    AUDIT_READ,  # pack:audit
+    AUDIT_EXPORT,  # pack:audit
 )
 
 

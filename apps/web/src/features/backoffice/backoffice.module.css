@@ -1,0 +1,42 @@
+/* The operators' console. Colors are the design system's tokens (app/globals.css). */
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.table th,
+.table td {
+  padding: 0.4rem 0.75rem 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+/* A table too wide for the window scrolls inside this, so that it does not widen the page (WCAG 1.4.10) and no
+   word is broken to make it fit: "Sche-dul-e" and "No-ne" were what that gave. */
+.scroll {
+  overflow-x: auto;
+}
+/* A schedule is read as one. */
+.table code {
+  white-space: nowrap;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+/* A term and its value, grouped in the markup, laid out by the grid around them. */
+.fact {
+  display: contents;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.command {
+  overflow-wrap: anywhere;
+}

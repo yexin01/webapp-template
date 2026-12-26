@@ -7,6 +7,7 @@ A chat inside the app: a language model answers from what the signed-in user may
 ## What it does
 
 - A page, `/assistant`, in the Tools menu: the person's conversations (new, open, delete), the thread, a box to write in (Enter sends, Shift+Enter starts a new line), Stop while an answer is written, and each tool as a line that opens to its arguments and the addresses it returned. Under a line whose result came from documents their titles stand, without opening it: three, then how many more; the opened line lists them all (AST-10). On a narrow screen the conversation stands below the list, which scrolls on its own, and choosing one brings it into view.
+- Where a conversation starts, the page says in plain text that the answers come from an AI model and can be wrong: the transparency a deployer owes its users (`FROM_A_MODEL` in `apps/web/src/features/assistant/thread.tsx`). Keep it, or say it your own way, wherever else your app shows an answer.
 - The API, in personal and organization contexts: conversations, their messages, and the answer to a message as a stream of server-sent events.
 - `RunService` and `ConversationService` for your own code, without the page.
 - Tools: `current_time` (its own), `list_projects` (the projects module), and whatever a module offers as a `ModelTool`. The page names no tool: it shows the label, the addresses and the documents each event carries.
@@ -178,7 +179,7 @@ tests:
   apps/api/tests/unit/test_text.py
   apps/api/tests/unit/test_web_address.py
 packages:
-  httpx>=0.28,<0.29
+  httpx>=0.29,<0.30
   idna>=3.20,<4
   pydantic>=2.14,<3
   pytest>=9.1,<10
@@ -247,7 +248,7 @@ A message shows on the thread as soon as it is sent. If sending it fails and the
 
 ### Which addresses a tool may open
 
-A tool that declares `opens` gets an address only if the user wrote it in the conversation, or an earlier result of the conversation contained it, and only when the model could not have put it there: an address, a host, a path or a parameter value the model wrote itself is not learned from a result that repeats it. It is passed to the tool in one form (`kernel/web_address.py`) without the fragment. So text from outside cannot make the model send what it has read away in an address of its own making. A user writes `example.com/pricing` and it counts; a result needs the `http(s)://`.
+A tool that declares `opens` gets an address only if the user wrote it in the conversation, or an earlier result of the conversation contained it (a result of a tool that says `teaches_addresses=False` counts for nothing), and only when the model could not have put it there: an address, a host, a path or a parameter value the model wrote itself is not learned from a result that repeats it. It is passed to the tool in one form (`kernel/web_address.py`) without the fragment. So text from outside cannot make the model send what it has read away in an address of its own making. A user writes `example.com/pricing` and it counts; a result needs the `http(s)://`.
 
 A search result's `url` or any other value that is nothing but an address, the destination of a Markdown link and `<…>` are read to their last character, so `…/Washington,_D.C.` opens as it is. In running text an address ends at a space and at a bracket that closes around it, so a link's `)` ends it whatever follows. There a final `.` or `!` may be the sentence's, and a script written without spaces goes on at once, after `。` or a closing quotation mark or with the next word. Such a text reads two ways: both may be opened and the shorter is shown; no other reading is made of it. Latin letters that follow a bare address at once are part of it.
 
@@ -323,6 +324,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 ## Extend it
 
 - **Another tool:** in your module's `tools.py`, a function that returns `ModelTool`s, as `apps/api/app/modules/projects/tools.py` does, and `model_tools=build_model_tools(service)` in the module's `Contribution`. `pnpm new:module` writes both. The rules, and `opens` for a tool that requests an address: [Adding a tool for the assistant](../architecture.md#adding-a-tool-for-the-assistant). A tool only reads, never repeats an argument in its result (test it with `assert_never_repeats_arguments`, `tests/model_tool_rules.py`), and leaves `untrusted` true (the default) unless nothing in its result is anyone's writing. One whose result comes from documents names them with `documents=`, a function of what `run` returned that gives their titles, best first (`documents=lambda found: [passage.title for passage in found.passages]`), and the chat shows them with the answer.
+- **Tools another system describes:** a `ModelToolSource` in the module's `Contribution`, asked at the start of each run ([Adding a tool for the assistant](../architecture.md#adding-a-tool-for-the-assistant)).
 - **Change what the model is told:** `ASSISTANT_INSTRUCTIONS` adds to the built-in rules; those are `_INSTRUCTIONS` in `service/prompt.py`. Keep the sentences about tools and their data: they are part of the defence against text that carries instructions.
 - **Another limit:** a setting in `settings.py` with its line in `.env.example`, a field of `RunLimits` that `module.py` fills from it, and the check in `RunService.prepare` before the message is stored.
 - **A tool that changes something** needs the user's confirmation first, which the assistant does not have: build that before adding such a tool.

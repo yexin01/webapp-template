@@ -11,7 +11,13 @@ import path from "node:path";
  * deliberate second step next to PUBLIC_PAGES, so a page cannot become public by
  * a one-line slip or by being created in the wrong place.
  */
-export const EXPECTED_PUBLIC_ROUTES = ["/", "/sign-in", "/sign-up"];
+export const EXPECTED_PUBLIC_ROUTES = [
+  "/",
+  "/privacy", // pack:site
+  "/sign-in",
+  "/sign-up",
+  "/terms", // pack:site
+];
 
 export const appDir = path.resolve(import.meta.dirname, "../app");
 const ROUTE_FILE = /^(?:page|route)\.(?:[cm]?[jt]sx?)$/;

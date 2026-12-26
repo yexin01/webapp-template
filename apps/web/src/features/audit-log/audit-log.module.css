@@ -1,0 +1,50 @@
+/* The audit log page. Colors are the design system's tokens (app/globals.css). */
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.filters input,
+.select {
+  width: 100%;
+  min-width: 0;
+}
+.select {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.actions {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.entries {
+  margin-top: 1rem;
+}
+.entry {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+  /* An action or an ID has no space to break at: without this, a long one widens a narrow page. */
+  overflow-wrap: anywhere;
+}
+.entry p {
+  margin: 0.15rem 0;
+}
+.what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.id {
+  font-family: ui-monospace, monospace;
+}
+.refused {
+  color: var(--danger-text);
+}

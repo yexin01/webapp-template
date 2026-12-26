@@ -36,6 +36,7 @@ import { parseArgs } from "node:util";
 import { copyEnv, copyRepo, gitEnv, ownTests, runIn } from "./lib/copy-run.mjs";
 import { SELECTIONS, SelectionError, bumpApiVersion, contractBreaks, resolveSelection } from "./lib/packs.mjs";
 import { FAIL, NOT_RUN, PASS, SKIPPED, formatDuration, renderTable, summarizeOutput } from "./lib/steps.mjs";
+import { SITE_PLACEHOLDERS } from "./lib/template.mjs";
 import { requireGitRepository, untrackedFilesProblem } from "./lib/tracked-copy.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
@@ -178,6 +179,33 @@ export const footprintArguments = (template, dir, removed) => [
 ];
 
 /**
+ * The placeholders gate. init-template fills what its options name, and the public site's text (the `site` pack) is its
+ * owner's to write: a copy that kept the pack must first be refused, naming each of those files, and pass once they are
+ * written. The files are put back, so that the gates after this one see the app as init delivered it. A copy without
+ * the pack has no such check, although one of the files listed, the home page, is the core's and stays.
+ */
+function placeholdersFilled(dir, failures, site) {
+  const script = "scripts/check-placeholders.mjs";
+  const listed = site ? SITE_PLACEHOLDERS : [];
+  const originals = listed.filter(({ file }) => existsSync(path.join(dir, file))).map((entry) => ({
+    ...entry,
+    text: readFileSync(path.join(dir, entry.file), "utf8"),
+  }));
+  try {
+    if (originals.length) {
+      const refused = spawnSync(process.execPath, [script], { cwd: dir, env: copyEnv(dir), encoding: "utf8" });
+      if (refused.status !== 1 || originals.some(({ file }) => !refused.stderr.includes(file))) {
+        failures.push(`check-placeholders: expected it to refuse the public site's placeholders by file, got exit ${refused.status}:\n${refused.stderr}`);
+      }
+      for (const { file, token, text } of originals) writeFileSync(path.join(dir, file), text.replaceAll(token, "[Written:"));
+    }
+    runIn(dir, ".", process.execPath, [script], "check-placeholders", failures);
+  } finally {
+    for (const { file, text } of originals) writeFileSync(path.join(dir, file), text);
+  }
+}
+
+/**
  * The gates of one trimmed copy, in order: `{ id, label, skip?, needs?, run(failures) }`, where `run` adds a message to
  * `failures` for each problem and returns the detail for the table, and `needs` names a gate that must have passed
  * first (else this one is NOT RUN). `template` is this repository, `module` the
@@ -261,7 +289,7 @@ export function gates({ dir, template, module, removed, e2e, chromium }) {
       label: "API contracts: no breaking change without a version bump, against the template's",
       run: (f) => summary("contract-compat", node(["scripts/check-contract-compat.mjs", "--base-file", path.join(template, OPENAPI)], "check-contract-compat", f)),
     },
-    { id: "placeholders", label: "Adopter placeholders filled", run: (f) => void node(["scripts/check-placeholders.mjs"], "check-placeholders", f) },
+    { id: "placeholders", label: "Adopter placeholders filled", run: (f) => placeholdersFilled(dir, f, !removed.includes("site")) },
     { id: "init-template", label: "init-template re-runs in the initialized copy", run: (f) => void node(["scripts/test-init-template.mjs"], "test-init-template", f) },
     // After every gate above has seen the app as init delivered it: a module, as an adopter's first `pnpm new:module`
     // makes it, with the contract and the web types that name its operations (the API tests check each response

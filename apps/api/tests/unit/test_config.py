@@ -63,6 +63,7 @@ def test_production_rejects_mock_and_sandbox_modes() -> None:
     refused.append("FILES_MODE")  # pack:files
     refused.append("LLM_MODE")  # pack:llm
     refused.append("WEBSEARCH_MODE")  # pack:websearch
+    refused.append("CONNECTORS_MODE")  # pack:connectors
     refused.append("SCRAPE_MODE")  # pack:scrape
     refused.append("SCHOLAR_MODE")  # pack:scholar
     refused.append("OUTGOING_WEBHOOKS_MODE")  # pack:outgoing-webhooks

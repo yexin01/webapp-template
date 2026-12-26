@@ -172,7 +172,8 @@ export function applyRecipe(dir, guide) {
   const listed = test("unit/test_composition_contributions.py");
   p(listed, "JOBS = [\n", 'JOBS = [\n    ("check-watched-pages", "0 6 * * *"),\n');
   p(listed, '    "projects.created": ["projects.analytics"],\n', '    "page_watches.news": ["page_watches.tell"],\n    "projects.created": ["projects.analytics"],\n');
-  p(listed, '["billing.end_deleted_users_subscription"]', '["billing.end_deleted_users_subscription", "page_watches.forget_user"]');
+  const ownPlace = "# A module of your own is built here: what it adds to a type that others handle too goes under this line.\n";
+  p(listed, ownPlace, `${ownPlace}HANDLERS.setdefault("identity.user_deleted", []).append("page_watches.forget_user")\n`);
   p(test("integration/test_outbox_jobs.py"), "names == {\n", 'names == {\n        "check-watched-pages",\n');
   p(test("unit/test_doctor.py"), '== {\n        "identity",\n', '== {\n        "identity",\n        "page_watches",\n');
   b("WORKER_REACHES |= ", test("integration/test_rls.py"), after("WORKER_REACHES: dict[str, set[str]] = {}\n"));

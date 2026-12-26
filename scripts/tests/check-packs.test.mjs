@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { footprint, footprintReport, main } from "../check-packs.mjs";
-import { ALLOW, PACKS, applyRemoval, linePacks, parseMarkers, planRemoval } from "../lib/packs.mjs";
+import { ALLOW, PACKS, SELECTIONS, applyRemoval, linePacks, parseMarkers, planRemoval, resolveSelection } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const script = path.join(repoRoot, "scripts/check-packs.mjs");
@@ -467,6 +467,18 @@ test("a SHARED_WORDS entry that names no two packs, has no global expression or 
   ]) {
     assert.throws(() => run(dir, packs, { shared: [entry] }), message);
   }
+});
+
+test("an ALLOW entry for files an absent pack owns is no problem: the removal deleted them", (t) => {
+  const owner = posthog({ owns: ["app/posthog/", "tests/*/test_posthog_*.py", "docs/posthog.md"] });
+  const allow = [allowing("app/posthog/", ["stripe"]), allowing("tests/*/test_posthog_*.py", ["stripe"]), allowing("docs/posthog.md", ["stripe"]), allowing("notes.md")];
+  // A tree the pack was removed from, with the footprint check kept: the entry for a file that no pack owns still has to match.
+  const dir = repo(t, { ...SELF, "src/app.ts": "const a = 1;\n" });
+  const problems = run(dir, [stripe(), owner], { allow, absent: ["posthog"] });
+  assert.deepEqual(where(problems), [[MANIFEST, 1, null]]);
+  assert.match(problems[0].message, /^ALLOW entry "notes\.md" matches no tracked file/);
+  // While the pack is there, its entries have to match like any other.
+  assert.equal(run(dir, [stripe(), owner], { allow }).filter(({ message }) => message.startsWith("ALLOW entry")).length, 4);
 });
 
 // ---------------------------------------------------------------------------------------------------- the template pack
@@ -1160,4 +1172,40 @@ test("llms.txt has a line for every pack of the catalogue, which goes with the p
   const marked = linePacks(readFileSync(path.join(repoRoot, rel), "utf8"), rel);
   const named = new Set(marked.flatMap((packs) => [...packs]));
   assert.deepEqual(PACKS.filter((p) => p.name !== "template" && !named.has(p.name)).map((p) => p.name), []);
+});
+
+/** The names a TypeScript or JavaScript file imports and never names again. Comments and quoted strings do not count. */
+function importedAndUnused(source) {
+  const statement = /^import\s+(?:type\s+)?([^;"']*?)\s+from\s+["'][^"']+["'];?/gm;
+  const body = source.replace(statement, "").replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?<![:\\])\/\/[^\n]*|\/\*[\s\S]*?\*\//g, " ");
+  const names = [...source.matchAll(statement)].flatMap(([, clause]) =>
+    clause.replace(/[{}]/g, ",").split(",").map((part) => part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()));
+  return names.filter((name) => /^[A-Za-z_]\w*$/.test(name) && !new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(body));
+}
+
+// ESLint takes no warning (`--max-warnings=0`), so one such name fails `pnpm verify` and CI in every app that was made
+// without what used it. The template's own lint sees the whole file and says nothing.
+test("what init-template takes out of a file leaves no import without its use", () => {
+  const left = new Set();
+  for (const spec of [undefined, ...Object.values(SELECTIONS)]) {
+    const { rewrites } = planRemoval(repoRoot, [...resolveSelection(spec).remove, "template"]);
+    for (const [rel, stripped] of rewrites) {
+      if (!/\.(ts|tsx|mjs)$/.test(rel)) continue;
+      const before = new Set(importedAndUnused(readFileSync(path.join(repoRoot, rel), "utf8")));
+      for (const name of importedAndUnused(stripped)) if (!before.has(name)) left.add(`${rel}: ${name}`);
+    }
+  }
+  assert.deepEqual([...left], []);
+});
+
+// What no identifier can see: a rule or a sentence that only a pack gives a reason for.
+test("the global stylesheet of an app without billing has no rule that only the billing panel used", () => {
+  const css = "apps/web/src/app/globals.css";
+  assert.match(readFileSync(path.join(repoRoot, css), "utf8"), /^\.card-warning \{/m);
+  assert.doesNotMatch(planRemoval(repoRoot, ["stripe"]).rewrites.get(css), /card-warning/);
+});
+
+test("an app without billing is not told to start a checkout to see that work after a response is done", () => {
+  const { rewrites } = planRemoval(repoRoot, ["stripe"]);
+  assert.doesNotMatch(rewrites.get("docs/limitations.md"), /a checkout start/);
 });

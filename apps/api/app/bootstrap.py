@@ -61,7 +61,7 @@ from app.kernel.infrastructure.sentry import (  # pack:sentry
 )  # pack:sentry
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
-from app.kernel.model_tools import ModelTool, validate_model_tools  # pack:assistant
+from app.kernel.model_tools import ModelTool, ModelToolSource, validate_model_tools  # pack:assistant
 from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
@@ -69,7 +69,10 @@ from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.api_keys.module import ApiKeysModule, build_api_keys  # pack:api-keys
 from app.modules.app_search.module import AppSearchModule, build_app_search  # pack:app-search
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
+from app.modules.audit.module import AuditModule, build_audit  # pack:audit
+from app.modules.backoffice.module import BackofficeModule, build_backoffice  # pack:backoffice
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
+from app.modules.connectors.module import ConnectorsModule, build_connectors  # pack:connectors
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.feature_flags.module import FeatureFlagsModule, build_feature_flags  # pack:feature-flags
@@ -115,11 +118,13 @@ class Container:
     identity: IdentityModule
     feature_flags: FeatureFlagsModule  # pack:feature-flags
     notifications: NotificationsModule  # pack:notifications
+    audit: AuditModule  # pack:audit
     billing: BillingModule  # pack:stripe
     email: EmailModule  # pack:resend
     files: FilesModule  # pack:files
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
+    backoffice: BackofficeModule  # pack:backoffice
     rag: RagModule  # pack:rag
     nlp: NlpModule  # pack:nlp
     websearch: WebSearchModule  # pack:websearch
@@ -127,6 +132,7 @@ class Container:
     rerank: RerankModule  # pack:rerank
     ocr: OcrModule  # pack:ocr
     scholar: ScholarModule  # pack:scholar
+    connectors: ConnectorsModule  # pack:connectors
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     app_search: AppSearchModule  # pack:app-search
@@ -208,12 +214,22 @@ class Container:
         offer, besides its own. It is no field, so its own contribution is not among theirs; ``contributions()``
         adds it."""
         return build_assistant(
-            self.settings, self.kernel, self.identity.auth, self.llm.language_model, self.model_tools
+            self.settings,
+            self.kernel,
+            self.identity.auth,
+            self.llm.language_model,
+            self.model_tools,
+            self.model_tool_sources,
         )
 
     def model_tools(self) -> list[ModelTool]:
         """The tools the modules offer to the assistant, in the order of their contributions."""
         return [tool for contribution in self.module_contributions() for tool in contribution.model_tools]
+
+    def model_tool_sources(self) -> list[ModelToolSource]:
+        """The sources of the modules' tools that are known only when a run starts, in the order of their
+        contributions."""
+        return [source for contribution in self.module_contributions() for source in contribution.model_tool_sources]
 
     # pack:assistant:end
     def contributions(self) -> list[Contribution]:
@@ -424,10 +440,13 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     feature_flags = built.add(build_feature_flags(kernel, identity.auth, flag_declarations))
     flags.connect(feature_flags.service)
     # pack:feature-flags:end
+    # Bound below. What asks it for the operator policy does so only once requests arrive.
+    container: Container
     # pack:notifications:start
     notifications = built.add(build_notifications(kernel, identity.auth))
     notices.connect(notifications.service)
     # pack:notifications:end
+    audit = built.add(build_audit(kernel, identity.auth))  # pack:audit
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend
     ocr = built.add(build_ocr(settings, kernel, identity.auth, overrides))  # pack:ocr
@@ -448,9 +467,9 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     rerank = built.add(build_rerank(settings, kernel, identity.auth, overrides))  # pack:rerank
     scholar = built.add(build_scholar(settings, kernel, identity.auth, overrides))  # pack:scholar
+    connectors = built.add(build_connectors(settings, kernel, overrides))  # pack:connectors
     # new:module:build
     # pack:llm:start
-    container: Container  # bound below; the checks run only once requests arrive
     llm = built.add(
         build_llm(
             settings,
@@ -462,6 +481,18 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         )
     )
     # pack:llm:end
+    # pack:backoffice:start
+    backoffice = built.add(
+        build_backoffice(
+            kernel,
+            identity.auth,
+            overrides,
+            # The diagnostics operator policy (DEC-014), asked of a module that is built on first use.
+            may_use_operator_tools=lambda ctx: container.diagnostics.service.may_use(ctx),
+        )
+    )
+    jobs.connect(backoffice.service)  # it records how each run of every job ends
+    # pack:backoffice:end
     # pack:rag:start
     rag = built.add(
         build_rag(
@@ -519,11 +550,13 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         identity=identity,
         feature_flags=feature_flags,  # pack:feature-flags
         notifications=notifications,  # pack:notifications
+        audit=audit,  # pack:audit
         billing=billing,  # pack:stripe
         email=email,  # pack:resend
         files=files,  # pack:files
         projects=projects,
         llm=llm,  # pack:llm
+        backoffice=backoffice,  # pack:backoffice
         rag=rag,  # pack:rag
         nlp=nlp,  # pack:nlp
         websearch=websearch,  # pack:websearch
@@ -531,6 +564,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         rerank=rerank,  # pack:rerank
         ocr=ocr,  # pack:ocr
         scholar=scholar,  # pack:scholar
+        connectors=connectors,  # pack:connectors
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         app_search=app_search,  # pack:app-search

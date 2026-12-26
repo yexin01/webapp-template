@@ -123,12 +123,7 @@ def wire_database(database_url: str) -> Iterator[str]:
     url = urlunparse(urlparse(database_url)._replace(path=f"/{name}"))
     migrations.migrate(url)
     yield url
-    superuser_query(
-        database_url,
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-        (name,),
-    )
-    superuser_query(database_url, f'DROP DATABASE IF EXISTS "{name}"')
+    superuser_query(database_url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 def clerk_answer(request: Recorded) -> tuple[int, Any]:

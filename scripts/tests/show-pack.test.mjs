@@ -468,7 +468,7 @@ test("every pack of this repository: what it takes from the core is a package of
     for (const dependency of core.npm) assert.ok(dependency.version, `${name}: ${dependency.name} has no version`);
   }
   const websearch = renderSummary(describePack(repoRoot, "websearch"));
-  assert.match(websearch, /^ {2}from the core: httpx>=0\.28,<0\.29$/m);
+  assert.match(websearch, /^ {2}from the core: httpx>=0\.29,<0\.30$/m);
 });
 
 test("every pack of this repository: the printed manifest entry is the entry, and the summary can be read in one go", () => {

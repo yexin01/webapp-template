@@ -37,12 +37,7 @@ def empty_url(db: str) -> Iterator[str]:
     name = f"app_unmigrated_{uuid.uuid4().hex[:10]}"
     superuser_query(db, f'CREATE DATABASE "{name}"')
     yield urlunparse(urlparse(db)._replace(path=f"/{name}"))
-    superuser_query(
-        db,
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-        (name,),
-    )
-    superuser_query(db, f'DROP DATABASE IF EXISTS "{name}"')
+    superuser_query(db, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 def describe_as(url: str, role: str) -> ConnectionDescription:

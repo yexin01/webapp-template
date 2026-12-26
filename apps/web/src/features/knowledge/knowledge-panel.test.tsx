@@ -612,7 +612,23 @@ describe("adding a file", () => {
       .mockResolvedValue(filePage([file("f1", "report.pdf")]));
     await chooseFiles();
     await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByLabelText("File")).toBeInTheDocument();
+    // Try again went with its message: the form has the focus, says what it is, and Tab goes on to its list (FE-09).
+    expect(screen.getByRole("form", { name: "Add a file" })).toHaveFocus();
+    const list = await screen.findByLabelText("File");
+    await userEvent.tab();
+    expect(list).toHaveFocus();
+  });
+
+  it("keeps the keyboard at More files when a failed page of them is asked for again", async () => {
+    api.listFiles
+      .mockResolvedValueOnce(filePage([file("f1", "report.pdf")], "c1"))
+      .mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null))
+      .mockResolvedValue(filePage([file("f2", "old.txt")], "c2"));
+    await chooseFiles();
+    await userEvent.click(await screen.findByRole("button", { name: "More files" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("option", { name: "old.txt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More files" })).toHaveFocus();
   });
 });
 

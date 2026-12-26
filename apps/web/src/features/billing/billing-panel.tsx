@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { track } from "@/lib/analytics";
 import { isAllowedRedirect, type Schemas } from "@/lib/api/client";
@@ -81,11 +81,21 @@ export function BillingPanel() {
 }
 
 /** The page's frame in every state: its one h1 (FE-01), the plan once it is known, then the state itself. */
-function BillingPage({ plan, children }: { plan?: Status["plan"]; children: ReactNode }) {
+function BillingPage({
+  plan,
+  heading,
+  children,
+}: {
+  plan?: Status["plan"];
+  heading?: RefObject<HTMLHeadingElement | null>;
+  children: ReactNode;
+}) {
   return (
     <div className="stack">
       <div className="page-heading">
-        <h1>Billing</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          Billing
+        </h1>
         {plan && <PlanBadge plan={plan} />}
       </div>
       {children}
@@ -102,6 +112,7 @@ function Billing() {
   // The message under the plans that says why an action failed: where focus goes after Checkout's refusal (409), whose
   // re-read takes the button away (FE-09).
   const message = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   // After Checkout's refusal: "stale" until the re-read starts, "reading" until the current plan is shown.
   const refocus = useRef<"stale" | "reading" | null>(null);
 
@@ -198,14 +209,14 @@ function Billing() {
 
   if (error) {
     return (
-      <BillingPage>
-        <ErrorState error={error} onRetry={reload} />
+      <BillingPage heading={heading}>
+        <ErrorState error={error} onRetry={reload} retryFocus={heading} />
       </BillingPage>
     );
   }
   if (!status) {
     return (
-      <BillingPage>
+      <BillingPage heading={heading}>
         <LoadingState label="Loading billing…" />
       </BillingPage>
     );
@@ -222,7 +233,7 @@ function Billing() {
     (status.checkout_blocked !== null && status.checkout_blocked !== "payment_pending");
 
   return (
-    <BillingPage plan={status.plan}>
+    <BillingPage plan={status.plan} heading={heading}>
       {params.get("checkout") === "canceled" && (
         <p className="notice" role="status">
           Checkout was canceled. You have not been charged.

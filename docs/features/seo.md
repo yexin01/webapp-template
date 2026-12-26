@@ -13,6 +13,7 @@ A search engine is shown the public pages of the web app and asked to leave the 
 - `Organization` and `WebSite` structured data (JSON-LD) on the home page.
 
 In the template the public pages are `/`, `/sign-in` and `/sign-up`. The home page is in the sitemap and may be indexed. The sign-in and sign-up forms have a title, a description and a card, but are neither listed nor indexed.
+With the public site's pack, `/privacy` and `/terms` are public too, and are listed and may be indexed as the home page is. <!-- pack:site -->
 
 It adds no API route, no table and no setting, collects nothing, and adds nothing to the Content Security Policy.
 

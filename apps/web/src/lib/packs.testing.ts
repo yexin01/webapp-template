@@ -13,10 +13,13 @@ export const PACKS: readonly string[] = [
   "files", // pack:files
   "websearch", // pack:websearch
   "scrape", // pack:scrape
+  "connectors", // pack:connectors
   "rag", // pack:rag
   "mcp", // pack:mcp
   "assistant", // pack:assistant
   "notifications", // pack:notifications
+  "audit", // pack:audit
+  "site", // pack:site
   "outgoing-webhooks", // pack:outgoing-webhooks
   "rerank", // pack:rerank
   "scholar", // pack:scholar
@@ -27,4 +30,5 @@ export const PACKS: readonly string[] = [
   "import-export", // pack:import-export
   "api-keys", // pack:api-keys
   "ocr", // pack:ocr
+  "backoffice", // pack:backoffice
 ];

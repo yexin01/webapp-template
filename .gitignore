@@ -138,6 +138,9 @@ desktop.ini
 .remember/
 .claude/settings.local.json
 .claude/worktrees/
+# The chat history and caches of the agent that .aider.conf.yml configures; the history can hold what was pasted.
+.aider*
+!.aider.conf.yml
 # MCP client configuration: client tools write these, and provider examples put keys in them.
 /.mcp.json
 /.cursor/mcp.json

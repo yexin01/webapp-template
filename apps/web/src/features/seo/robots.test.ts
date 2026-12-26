@@ -130,7 +130,8 @@ describe("robots.txt", () => {
     const file = await robotsTxt("production");
     const allowed = [...file.matchAll(/^Allow: (.*)$/gm)].map((match) => match[1] ?? "");
     for (const pattern of allowed) {
-      const path = pattern.replace(/[$?]$/, "");
+      // A page's card is served below the page (docs/features/seo.md).
+      const path = pattern.replace(/[$?]$/, "").replace(/\/opengraph-image$/, "");
       const named =
         NEEDED.some((prefix) => path.startsWith(prefix)) || isPublicPage(path.replace(/\/$/, "") || "/");
       expect(named, pattern).toBe(true);
