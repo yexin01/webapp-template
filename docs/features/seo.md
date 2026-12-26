@@ -34,6 +34,9 @@ The card is drawn with the font that `next/og` ships. For a character the font l
 
 ### A project that is not launched yet
 
+Write the home page's headline and the sentence under it first (`LEAD` in `apps/web/src/app/page.tsx`): the sentence is also the page's description, which search results and the cards of its links show. Both describe the template until you change them, and no check reads the sentence.
+`pnpm check:placeholders` names the headline while it is the template's. <!-- pack:site -->
+
 A Vercel Production deployment is a production build: its home page may be indexed as soon as it answers. `APP_ENV=preview` on the Production scope stops that, and changes much more with it. Its integrations run `sandbox` or `mock` ([modes](../integrations.md#modes)): `live` is refused, and so is a live Clerk key, so people sign in on a development instance. `APP_BASE_URL` and `API_ORIGIN` may be `http`. The API serves its OpenAPI document at `/api/v1/openapi.json`, the `/integrations` checks are on by default for the operators that `DIAGNOSTICS_OPERATOR_IDS` names, a sign-in refused for its address says which origin to add, and what the app reports about itself is tagged `preview`. Set it for a staging project only ([environments](../deployment.md#environments)).
 
 To keep a Production deployment out of search and change nothing else, write `apps/web/src/app/robots.ts` like this until the launch:
@@ -152,13 +155,15 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `lib/env.ts` | The template's public settings. The file imports nothing, so it can be copied as it is where you have none of that name | `publicEnv` with `appEnv` (`production` in the production build alone), `siteOrigin` (your site's origin) and `siteName`. Where you have a settings module, add the three to it |
-| `lib/page-access.ts` | The one list of public pages, which the template's proxy and page gate read | `PUBLIC_PAGES` (`/x/*` is a section) and `isPublicPage`. Let your own sign-in gate read the same list. The copied files name the template's sign-in paths: where yours differ, key `UNLISTED_PUBLIC_PAGES` (`indexing.ts`) by yours, and change `/sign-in/*` and `/sign-up/*` in `indexing.test.ts` and `sitemap.test.ts` |
+| `lib/page-access.ts` | The one list of public pages, which the template's proxy and page gate read | `PUBLIC_PAGES` (`/x/*` is a section) and `isPublicPage`. The copied list is the template's: leave only the pages you have, since the sitemap names each of them. Let your own sign-in gate read the same list. The copied files name the template's sign-in paths: where yours differ, key `UNLISTED_PUBLIC_PAGES` (`indexing.ts`) by yours, and change `/sign-in/*` and `/sign-up/*` in `indexing.test.ts` and `sitemap.test.ts` |
 | `app/not-found.tsx` | Its `metadata` merges `rootMetadata` | Do the same, and write the page if you have none: a 404 page whose metadata names no card gets the one of `app/opengraph-image.tsx`, on a Vercel preview at the preview's own address |
 | `next.config.ts` | `loadServerEnv`, which validates `APP_BASE_URL` | In its `env` block, `NEXT_PUBLIC_APP_ENV`, `NEXT_PUBLIC_SITE_ORIGIN` (an origin: no path) and `NEXT_PUBLIC_SITE_NAME`, which `siteNameFromLayout` of `seo.build.ts` reads from your root layout |
 | `app/layout.tsx` | `title: { default, template }` in `metadata` | Merge what `rootMetadata` returns into your `metadata`, with `Object.assign`. Its `title` needs that form: `{ default: "Your app", template: "%s · Your app" }` |
 | Each public page | | `export const metadata` from `pageMetadata`, with the page's title, description and path. On the home page, `StructuredData` with `siteStructuredData` |
 | What guards your pages (`proxy.ts` or middleware) | Clerk's middleware | Let `/robots.txt`, `/sitemap.xml` and `/opengraph-image/card.png` through without a sign-in, or a crawler is sent to sign in |
 | Routes of your own that fill a public page | Nothing: the pack has no API module | A refusal raised as `DomainError` needs the handlers of [What the template does around every feature](README.md#what-the-template-does-around-every-feature) |
+
+The copied `PUBLIC_PAGES` names the template's legal pages: take `/privacy` and `/terms` out unless you have them. <!-- pack:site -->
 
 Tests that stay behind, and what to test in their place:
 
@@ -206,7 +211,7 @@ Tests are under `apps/web/src/`.
 | A client-side navigation | No block is created in the browser | `features/seo/structured-data.test.tsx`: "is not created by the browser" |
 | A crawler that is signed out | `robots.txt`, the sitemap and the card are not sent to sign in | `app/seo-card.test.tsx`: "is named card.png" |
 | A name the card's font cannot draw | The test fails: `next/og` would fetch a font | `app/seo-card.test.tsx`: "drawn from the app's own name" |
-| The app renamed (`pnpm init-template`) | The name is read from the layout; there is no second copy | `seo.build.test.ts` |
+| The app renamed (`pnpm init-template`) | The name is read from the layout when the web app is built: these pages keep no copy of it | `seo.build.test.ts` |
 | A root layout without a `title.default` written out as a string | The build stops and says what to write | `seo.build.test.ts`: "is asked for in %j with what to write" |
 | `APP_BASE_URL` with capitals, a default port or a final slash | Written in its one form, the origin | `lib/env.server.test.ts`: "is the origin of %j" |
 

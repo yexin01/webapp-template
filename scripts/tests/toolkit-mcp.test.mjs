@@ -282,6 +282,13 @@ test("a call that cannot be answered says why as the tool's result, and repeats 
 
 // ------------------------------------------------------------------------------------------------ resources
 
+test("each section of a feature's guide is a part that get_feature serves", () => {
+  for (const { guide } of catalog.packs.filter((pack) => pack.guide)) {
+    const others = [...sectionsOf(read(guide))].filter(([part]) => !PARTS.includes(part)).map(([, { title }]) => title);
+    assert.deepEqual(others, [], `${guide}: make each a "###" under one of the nine headings that every guide has`);
+  }
+});
+
 test("the guides are resources: every page of docs/features, read whole, and nothing else", async (t) => {
   const { ask, request } = client(t);
   const { resources } = await ask("resources/list");

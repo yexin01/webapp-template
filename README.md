@@ -185,13 +185,15 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm perf:server` / `pnpm perf:run` | Local performance server and k6 scenarios ([perf/README.md](perf/README.md)) |
 | `cd apps/api && uv run python -m app.cli job [name]` | List or run the scheduled jobs (`drain-outbox`, `prune-expired`, `reconcile-memberships`, and those of the integrations) |
 | `cd apps/api && uv run python -m app.cli flags list` | List the feature flags and their rules; `flags set` and `flags clear` change them ([guide](docs/features/feature-flags.md)) | <!-- pack:feature-flags -->
+| `cd apps/api && uv run python -m app.cli outbox dead` | List the events whose handlers failed for good; `outbox retry <id>` hands them over again ([guide](docs/features/backoffice.md)) | <!-- pack:backoffice -->
+| `cd apps/api && uv run python -m app.cli api-keys revoke --user <id>` | End every API key of one user ([guide](docs/features/api-keys.md#end-every-key-of-a-user)) | <!-- pack:api-keys -->
 
 **Check**
 
 | Command | Purpose |
 |---|---|
 | `pnpm check:setup [--send-test-events]` | Validate the configuration and run the checks of the Integrations page without signing in |
-| `pnpm verify` | The checks of CI's api, web and secrets jobs, in CI's order, ending with a PASS/FAIL table; a step that cannot run is SKIPPED, and a run in which nothing passed ends NOTHING RAN (`--help` lists the options). It stops first at a file git does not track yet (`git add -A`: the generator step copies tracked files). CI's other jobs are `pnpm test:vercel-build` and `pnpm test:supabase` |
+| `pnpm verify` | The checks of CI's api, web and secrets jobs, in CI's order, ending with a PASS/FAIL table; a step that cannot run is SKIPPED, and a run in which nothing passed ends NOTHING RAN (`--help` lists the options). It stops first at a file git does not track yet (`git add -A`: the generator step copies tracked files). Two more of CI's jobs are `pnpm test:vercel-build` and `pnpm test:supabase` |
 | `pnpm verify:quick` | Lint, format, types, and the API and web tests |
 | `pnpm verify:quick`, in the template | Also the footprint check of the integration packs (`pnpm check:packs`) | <!-- pack:template -->
 | `pnpm test:recipe`, in the template | The one check of CI's web job that `pnpm verify` leaves out: the worked example of the recipes, applied to a copy (needs PostgreSQL) | <!-- pack:template -->

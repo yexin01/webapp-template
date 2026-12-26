@@ -582,6 +582,7 @@ The template leaves these decisions to each adopter ([ADR-0002](../dev-docs/adr/
 
 1. Security and conduct contacts, and the code owners: `pnpm init-template` asks for them, and CI fails while placeholders remain.
    The public site's words too: the home page's headline and sections, and both legal pages ([Public site](features/site.md#write-your-text)). <!-- pack:site -->
+   The home page's headline and the sentence under it, which search results show, are the template's until you write them, and no check reads the sentence ([before the launch](features/seo.md#a-project-that-is-not-launched-yet)). <!-- pack:seo -->
 2. Data retention, deletion, export, and analytics consent: [data-inventory.md](data-inventory.md#adopter-decision-checklist). This includes account deletion: whether users may delete their own account in Clerk (S12 in [setup.md](setup.md#clerk)), and what you do about a deleted user's data. The template refuses the user's remaining tokens and keeps their data ([operations.md](operations.md#a-user-deleted-in-clerk)).
    With billing, it also expires the user's open Checkout Sessions and ends the user's subscription at the period's end. <!-- pack:stripe -->
 3. Backup objectives, plus a timed hosted restore test: [operations.md](operations.md#backup-and-restore).

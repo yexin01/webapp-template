@@ -20,7 +20,7 @@ If you were asked to build a feature with this repository as the reference, read
 - [The feature catalogue](catalog.json): the same as data, for a program
 - [Recipes](docs/features/recipes.md): features combined, such as a chat with your documents
 - [Worked example](docs/features/worked-example.md): all the code of one feature of your own, with a job, outbox handlers and a notice
-- [The integrations and their settings](docs/integrations.md): Clerk, Stripe, Supabase, PostHog, Sentry, language models, Resend, file storage, web search, MCP
+- [The integrations and their settings](docs/integrations.md): Clerk, Stripe, Supabase, PostHog, Sentry, Resend, language models, web search, web pages, file storage, reading scans, reranking, scholarly works, outgoing webhooks, tools of other systems, MCP
 - [Assistant](docs/features/assistant.md): a chat whose model uses tools that only read, the answer shown as it is written <!-- pack:assistant -->
 - [Tools of other systems](docs/features/connectors.md): the assistant uses read-only tools of the servers you name, over the Model Context Protocol <!-- pack:connectors -->
 - [A knowledge base](docs/features/rag.md): documents in, passages and cited answers out, on PostgreSQL with pgvector <!-- pack:rag -->

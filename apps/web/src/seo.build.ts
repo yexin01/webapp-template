@@ -3,7 +3,7 @@ import path from "node:path";
 
 /**
  * The app's name for the pages a search engine reads: the root layout's `title.default`, which `pnpm init-template`
- * writes when it renames the app. next.config.ts reads it when it builds, so there is no second copy of the name.
+ * writes when it renames the app. next.config.ts reads it when it builds, so that they keep no copy of the name.
  */
 export function siteNameFromLayout(webDir: string): string {
   const layout = path.join(webDir, "src", "app", "layout.tsx");

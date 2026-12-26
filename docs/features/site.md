@@ -34,6 +34,7 @@ Once you have a headline of your own, nothing checks the sentence under it.
 ### Add a public page
 
 A page needs sign-in by existing. To open one to anyone, add its path to `PUBLIC_PAGES` (`apps/web/src/lib/page-access.ts`) and its route to `EXPECTED_PUBLIC_ROUTES` (`apps/web/src/lib/app-routes.testing.ts`), and give it a title and a description.
+Give it both with `pageMetadata`, or no search engine may show it: [Make a page public and found](seo.md#make-a-page-public-and-found). <!-- pack:seo -->
 
 ## Take it elsewhere
 

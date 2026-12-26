@@ -233,14 +233,6 @@ With the flag above declared, and on for the caller:
 
 `/feature-flags`, in the Tools menu, lists the caller's public flags with their values and names the command that changes one. `FeatureFlagsPanel` from `@/features/feature-flags` is the whole page.
 
-## What a flag is not
-
-- **Not a permission.** What someone may do is decided by `requires(...)` and `authorize(...)`. A flag that is on grants nothing.
-- **Not a plan's entitlement.** What a paying customer gets is decided by `BillingService.require_feature` and `<Paywall>`. <!-- pack:stripe -->
-- **Not an experiment.** It is on or off, with no variants, and nothing counts who saw what.
-- **Not a secret.** A public flag's key and value are answered to every signed-in user, and a key your web app names is in the files it serves.
-- **Not a guard in the browser.** Hiding a part of a page protects nothing: close the route, or ask in the service.
-
 ## Take it elsewhere
 
 In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show feature-flags --summary` lists every file and every line of the shared ones. <!-- pack:template -->
@@ -373,6 +365,14 @@ A request that asks for a flag makes one more `SELECT`, of everyone's rules and 
 ## What it does not do
 
 It has no page that changes a rule, no variants, no share of organizations, no rule by role, plan or attribute, no schedule, no count of who saw a feature, and it pushes nothing to a page that is open: the page shows a change after it is loaded again, or after the organization changes. It keeps no history of its own; the audit log has each change.
+
+### What a flag is not
+
+- **Not a permission.** What someone may do is decided by `requires(...)` and `authorize(...)`. A flag that is on grants nothing.
+- **Not a plan's entitlement.** What a paying customer gets is decided by `BillingService.require_feature` and `<Paywall>`. <!-- pack:stripe -->
+- **Not an experiment.** It is on or off, with no variants, and nothing counts who saw what.
+- **Not a secret.** A public flag's key and value are answered to every signed-in user, and a key your web app names is in the files it serves.
+- **Not a guard in the browser.** Hiding a part of a page protects nothing: close the route, or ask in the service.
 
 ## Evidence
 

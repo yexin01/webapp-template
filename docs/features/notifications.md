@@ -1,6 +1,6 @@
 # Notifications
 
-Tell a user inside the app that something happened: a bell in the header, a page with the list, read and unread, and a switch for each kind. The pack is `notifications` (alias `inbox`). It has no provider, no key and no mode: it works whenever the app keeps it, and its data is in the app's own database.
+Tell a user inside the app that something happened: a bell in the header, a page with the list, read and unread, and a switch for each kind that does not guard the account. The pack is `notifications` (alias `inbox`). It has no provider, no key and no mode: it works whenever the app keeps it, and its data is in the app's own database.
 
 Requirements: NTF-01 to NTF-06 ([specification §10.8](../../dev-docs/engineering-implementation-plan.md)).
 
