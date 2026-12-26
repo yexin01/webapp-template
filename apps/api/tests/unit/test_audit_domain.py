@@ -22,6 +22,7 @@ from app.modules.audit.domain import (
     encode_position,
     render,
 )
+from tests.cpu_budget import within
 
 
 @pytest.mark.parametrize(
@@ -129,3 +130,15 @@ def test_a_position_is_read_back_as_it_was_written() -> None:
 def test_text_that_is_no_position_is_refused(cursor: str) -> None:
     with pytest.raises(InvalidRequestError):
         decode_position(cursor)
+
+
+def test_an_export_of_very_long_values_takes_work_that_grows_with_their_length_only() -> None:
+    """What a row holds is a writer's, with no bound in the database. Cleaning it and guarding it against formulas go
+    over it once: a guard that went over a run of spaces and quotes again for each place in it would take minutes."""
+    value = ";" + ' "' * 200_000  # no sign at the end: every place in the run is one the guard could start from
+
+    def work() -> str:
+        hostile = entry(1, action=value, target_type=value, target_id=value, request_id=value)
+        return render(AuditExportFormat.CSV, [domain.shown(hostile)])[0]
+
+    assert within(1.0, work).count("\r\n") == 2

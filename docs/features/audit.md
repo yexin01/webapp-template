@@ -97,6 +97,7 @@ files:
   apps/api/app/modules/audit/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_audit_domain.py
 packages:
