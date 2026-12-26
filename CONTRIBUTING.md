@@ -42,7 +42,7 @@ The API tests run in parallel (pytest-xdist, at most 4 workers, a database each)
 
 ## Checks
 
-Your pull request must pass the CI jobs. `pnpm verify` runs the first three on your machine; the other two have their own commands. The CodeQL workflow (`.github/workflows/codeql.yml`) runs on GitHub only.
+Your pull request must pass the CI jobs. `pnpm verify` runs the first three on your machine; each of the others has a command of its own. The CodeQL workflow (`.github/workflows/codeql.yml`) runs on GitHub only.
 In the template itself, the web job also runs `pnpm test:recipe`, the worked example of the recipes, which `pnpm verify` does not run. <!-- pack:template -->
 
 - **API:** lint and format, import boundaries, migration lint, strict type checking, the tests with a database, and the dependency audit.
@@ -50,6 +50,8 @@ In the template itself, the web job also runs `pnpm test:recipe`, the worked exa
 - **Secret scan:** the scanner's self-test, then gitleaks over the history.
 - **Deployment configuration:** `vercel build` of the root `vercel.json` with no deployment (`pnpm test:vercel-build`).
 - **Supabase image:** the migrations and database tests on Supabase's Postgres image (`pnpm test:supabase`, needs Docker).
+- **Containers:** both images built, and the stack run from them (`pnpm test:docker`, needs Docker and the network). <!-- pack:docker -->
+- **Selections:** every gate on a copy of the template trimmed to a selection of packs, one selection a job (`pnpm test:compose --selection <preset>`). <!-- pack:template -->
 
 ## Commit messages
 
