@@ -272,7 +272,7 @@ def _least(node: object) -> int:
     model or the mock of one, builds all of it."""
     if not isinstance(node, dict):
         return 1
-    size = 1 + node.get("minLength", 0)
+    size: int = 1 + node.get("minLength", 0)
     size += sum(_least(each) for each in node.get("properties", {}).values())
     size += node.get("minItems", 0) * _least(node.get("items", True))
     choices = (each for key in ("anyOf", "oneOf", "allOf") for each in node.get(key, []))
