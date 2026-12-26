@@ -476,7 +476,7 @@ The scheduler of the container stack (the `jobs` service) is not the API and wri
 | `analytics_flush_failed` | WARNING | `kernel.infrastructure.posthog` | none | A PostHog flush raised. | <!-- pack:posthog -->
 | `analytics_flush_unconfirmed` | WARNING | `kernel.infrastructure.posthog` | `flush_timeout_seconds` | A PostHog flush ended with events still queued. | <!-- pack:posthog -->
 | `analytics_shutdown_failed` | WARNING | `kernel.infrastructure.posthog` | none | Shutting the PostHog client down raised. | <!-- pack:posthog -->
-| `database_admission_timeout` | WARNING | `kernel.http.request_scope` | `limit` | A request found no free database place, or no turn for its key's lookup, within the connect timeout; it gets `503`. |
+| `database_admission_timeout` | WARNING | `kernel.http.request_scope` | `limit` | A request waited longer than the connect timeout for a database place, or for its turn at one; it gets `503`. |
 | `database_waiters_exhausted` | WARNING | `kernel.infrastructure.db` | `role`, `limit` | Too many request threads already wait for a connection of that role; the call fails at once (`503`). |
 | `database_not_migrated` | WARNING | `kernel.infrastructure.store` | `missing_tables` | Readiness (or the integrations check) found kernel tables missing: migrations not applied. |
 | `unsafe_database_login_role` | ERROR | `kernel.infrastructure.db` | `problems` | Once per process, on the first transaction, when the login role could skip row-level security; every transaction then fails (`503`). |

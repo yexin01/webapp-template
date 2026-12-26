@@ -1125,3 +1125,10 @@ test("an app without billing is not told to start a checkout to see that work af
   const { rewrites } = planRemoval(repoRoot, ["stripe"]);
   assert.doesNotMatch(rewrites.get("docs/limitations.md"), /a checkout start/);
 });
+
+test("an app without API keys is not told of a key's lookup in the log events", () => {
+  const { rewrites } = planRemoval(repoRoot, ["api-keys"]);
+  const operations = rewrites.get("docs/operations.md");
+  assert.match(operations, /^\| `database_admission_timeout` \|/m);
+  assert.doesNotMatch(operations, /key's lookup|request with a key|a key is looked up/i);
+});
