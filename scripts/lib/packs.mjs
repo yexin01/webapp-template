@@ -592,8 +592,9 @@ export const PACKS = [
     job: "Programs call the API in a user's name, with a key the user made",
     provider: "None",
     keys: "API_KEYS_ENABLED (no account)",
-    // The module, its table and the lookup's role, the page /api-keys and their tests. The kernel's contract for a key
-    // (app.kernel.access_keys, `requires`) stays in every app: without this pack nothing issues one.
+    // The module, its table and the lookup's role, the page /api-keys, the API's reference below it and their tests. The
+    // kernel's contract for a key (app.kernel.access_keys, `requires`) stays in every app: without this pack nothing
+    // issues one.
     owns: [
       "apps/api/app/modules/api_keys/",
       "apps/api/tests/integration/test_api_keys.py",
@@ -605,6 +606,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_api_keys_in_this_repository.py",
       "supabase/migrations/20261226000100_api_keys.sql",
       "apps/web/src/features/api-keys/",
+      "apps/web/src/features/api-reference/",
       "apps/web/src/app/api-keys/",
       "docs/features/api-keys.md",
     ],
@@ -614,7 +616,7 @@ export const PACKS = [
     // "API key": a provider's (`LLM_API_KEY`, `RESEND_API_KEY`) is the pack's that calls it, and `apiKeyAuth`, the
     // document's way of saying that an operation takes a key, is the kernel's.
     identifiers:
-      /modules[./]api_keys\b|features\/api-keys\b|(?<![\w.-])\/api-keys\b|\/api\/v1\/(?:orgs\/[^/\s"'`]+\/)?api-keys\b|\bapi_keys\b|`api-keys`|\bbuild_api_keys\b|\bApiKey(?:s|sModule|sPanel|Settings|Service|Repository|Created|Abilities|Page|View|Create)\b|API_KEY(?:S_ENABLED|_REQUESTS)|\bapi_key_requests|\bprune[-_]api[-_]keys\b|\b(?:app_api_key_lookup|find_api_key)\b|uak_|\bapi_key:(?:create|manage_all|delete)\b|\bAPI_KEY_(?:CREATE|MANAGE_ALL|CREATED)\b|\bno-api-keys\b|\btest_api_keys|\btemplate-user-api-key\b/i,
+      /modules[./]api_keys\b|features\/api-keys\b|features\/api-reference\b|(?<![\w.-])\/api-keys\b|\/api\/v1\/(?:orgs\/[^/\s"'`]+\/)?api-keys\b|\bapi_keys\b|`api-keys`|\bbuild_api_keys\b|\bApiKey(?:s|sModule|sPanel|Settings|Service|Repository|Created|Abilities|Page|View|Create)\b|API_KEY(?:S_ENABLED|_REQUESTS)|\bapi_key_requests|\bprune[-_]api[-_]keys\b|\b(?:app_api_key_lookup|find_api_key)\b|uak_|\bapi_key:(?:create|manage_all|delete)\b|\bAPI_KEY_(?:CREATE|MANAGE_ALL|CREATED)\b|\bno-api-keys\b|\btest_api_keys|\btemplate-user-api-key\b/i,
   }),
   pack({
     name: "flags",

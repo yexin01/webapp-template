@@ -97,6 +97,14 @@ describe("API keys panel", () => {
     expect(screen.queryByText("Expired")).not.toBeInTheDocument();
   });
 
+  it("links the reference of what a key can call", async () => {
+    await renderPanel();
+    expect(screen.getByRole("link", { name: "API reference" })).toHaveAttribute(
+      "href",
+      "/api-keys/reference",
+    );
+  });
+
   it("says whose key it is in an organization, and marks an expired one", async () => {
     clerk.organization = { id: "org_1", name: "Acme" };
     api.listApiKeys.mockResolvedValue(

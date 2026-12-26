@@ -1,6 +1,6 @@
 # API keys
 
-A signed-in user makes a key, and a program calls the API with it, in that user's name: within the permissions chosen for it, in one context (the user's own, or one organization), and until a date. Pack `api-keys` (aliases `keys`, `personal-access-tokens`), requirements KEY-01 to KEY-12 (§10.10 of the [specification](../../dev-docs/engineering-implementation-plan.md)). It needs no provider and no account.
+A signed-in user makes a key, and a program calls the API with it, in that user's name: within the permissions chosen for it, in one context (the user's own, or one organization), and until a date. Pack `api-keys` (aliases `keys`, `personal-access-tokens`), requirements KEY-01 to KEY-13 (§10.10 of the [specification](../../dev-docs/engineering-implementation-plan.md)). It needs no provider and no account.
 
 A key is a password that does not wait for its user: whoever holds it can do what it names, from anywhere, without signing in.
 
@@ -10,6 +10,7 @@ A key is a password that does not wait for its user: whoever holds it can do wha
 - The same over the API, at `/api/v1/api-keys` and, for an organization, at `/api/v1/orgs/{org_id}/api-keys`. A member sees and revokes their own keys of an organization, an administrator every member's, never the key itself.
 - Every route that declares a permission takes a key that names it. Nothing has to be written for a new route.
 - `GET /api/v1/api-keys/current` tells a key what it is.
+- A page for whoever writes such a program, `/api-keys/reference` ("API reference", linked from `/api-keys`): [the API's reference](#the-apis-reference).
 - A notice in the app when a key is made in the user's name, where the notifications pack is kept. <!-- pack:notifications -->
 - A job, `prune-api-keys`, deletes a key 30 days after it expired.
 - An operator's command that [deletes every key of one user](#stop-a-users-keys-at-once).
@@ -114,6 +115,14 @@ A key made at `/api/v1/api-keys` works on the paths without `{org_id}`. A key ma
 
 `packages/contracts/openapi.json` says which operations take a key: each lists `apiKeyAuth`, with the scope it needs, beside `bearerAuth`.
 
+### The API's reference
+
+`/api-keys/reference` says how to call the API (the address, the header, the form of an error, the limits and `Retry-After`, pages by cursor, the idempotency key) and lists every operation that takes a key. Each group (a tag of the document) has a page of its own, `/api-keys/reference/<tag>`, where every operation has its method and path, the scope a key needs and the context it must be made in, its parameters, the fields of its body and of its answers, the statuses it refuses with, and a `curl` example that reads the key from `$API_KEY`.
+
+It is for signed-in users, as `/api-keys`, and is not indexed. It shows what the app answers, so nothing about an operation is written for it: a new route with a permission is on it at the next build, with the words of its `summary`, its handler's docstring and its models. So write those for the person who calls the route.
+
+A route of your own never stops the build for the sake of this page. What the reference has no words for it shows as the document writes it, under "As the document writes it" or "Also in the document".
+
 ### From another module
 
 Declare a permission on the route, as every route that decides by role already does, and it takes a key:
@@ -138,7 +147,7 @@ def list_widgets(ctx: Personal) -> WidgetPage: ...
 
 ### In the UI
 
-`features/api-keys/` renders the page, and needs nothing from another feature. The form offers the scopes the list answers, so a new permission appears there without an edit.
+`features/api-keys/` renders the page, and needs nothing from another feature. The form offers the scopes the list answers, so a new permission appears there without an edit. `features/api-reference/` renders the reference, and reads the committed document alone.
 
 ## Take it elsewhere
 
@@ -210,6 +219,10 @@ The web part is under `apps/web/src/`, and every file of it uses the template's 
 | `app/api-keys/page.tsx` | The Next.js App Router | A route that renders the panel |
 | The three key calls in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | Your own calls to your routes |
 | The `API keys` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
+| `features/api-reference/` | React, the Next.js App Router, the `server-only` marker Next.js resolves, and an OpenAPI 3.1 document whose key operations name `apiKeyAuth` | Your document's path in `contract.ts`, and your words in `index-page.tsx`. `model.ts`, `schema.ts` and `curl.ts` use no framework |
+| `app/api-keys/reference/page.tsx`, `app/api-keys/reference/[tag]/page.tsx` | The Next.js App Router | Two routes, the second prerendered for each tag |
+| The `server-only` line in `apps/web/vitest.config.ts` | Vitest does not know the marker Next.js resolves | The same alias, or a test runner that takes it |
+| The line that copies `packages/contracts/openapi.json` in `docker/web/Dockerfile` and its `.dockerignore` | A web image built from this repository's layout | Whatever puts your document where the build of your web app reads it | <!-- pack:docker -->
 
 Tests that stay behind, and what to test in their place:
 
@@ -222,6 +235,10 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_api_keys_rls.py` | The database and the template's migration | The request role reads no digest, and the lookup role reaches one key by its digest and nothing else |
 | `tests/integration/test_api_keys_document.py` | The template's OpenAPI document | Your document says which operations take a key, as your app decides it |
 | `features/api-keys/api-keys-panel.test.tsx` | The template's web kit | The key leaves the page when it is closed; revoking asks first |
+| `features/api-reference/model.test.ts` | Reads this repository's committed document | Each operation that takes a key is in the model once, and a keyword the model does not know is kept as it is written |
+| `features/api-reference/written.test.tsx` | Renders your pages for a made-up document that stands in for yours | What your pages have no words for is on them all the same |
+| `features/api-reference/sources.test.ts` | Reads this repository's sources, stylesheet and container files | Only a server-only module imports your document |
+| `app/api-keys/reference/pages.test.tsx` | Renders your pages and compares them with this repository's document | The same against your document |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature).
 
@@ -232,6 +249,20 @@ Around the files, do what the index lists under [What the template does around e
 3. `admit_key` holds the key to the route before any context is resolved and before the handler: the route's `requires(...)` must be a permission among the key's scopes, and the path's organization the key's. It is in one place, inside `AuthDeps.authenticate`, so no route can forget it.
 4. The user's membership and role are read as for a session (at most `MEMBERSHIP_MAX_STALENESS_SECONDS` old, TEN-07), and `is_allowed` keeps only what the key names. A removed member's key is dead, a downgraded one's narrower, without anything being done to the key.
 5. A key over its limit is answered `429`, by a route that takes it; a write is counted against the key's user too.
+
+The reference is made when the web app is built:
+
+1. `features/api-reference/contract.ts` imports `packages/contracts/openapi.json` (the file `pnpm contracts` writes and CI compares with the code). It is marked `server-only`: a client component that imported it fails the build, so the document never reaches the browser's bundle.
+2. `model.ts` reads it into the operations that list `apiKeyAuth`, `schema.ts` their shapes and `curl.ts` their examples. `oneOf` (with or without a discriminator), `anyOf` and `allOf` are opened part by part. Nothing is left out or guessed, and nothing stops the build short of a file that is no OpenAPI document:
+   - a schema with a keyword the page does not know (`prefixItems`, `patternProperties`) is printed as its JSON where its shape would stand, its `$ref`s as names;
+   - every media type is named, with its schema if it has one, and a parameter in a cookie is listed as one;
+   - an operation with several tags stands under its first, and one without a tag in a group of its own, "other operations", at the end;
+   - anything else (callbacks, links, a requirement written another way) stands beside its operation, or on the first page, as JSON;
+   - where an example cannot be filled in, the line of its body says so.
+   The template's own API needs none of this, and `features/api-reference/model.test.ts` holds that and names the place when it stops being true. <!-- pack:template -->
+3. The pages are server components, prerendered: one for the start and one for each tag (`generateStaticParams`, `dynamicParams = false`). The only client code of theirs writes the browser's address into the example's `APP_URL` and scrolls to the operation a link names, which the page's sign-in gate renders after the browser looked for it.
+
+So a change of the API shows on the pages after `pnpm contracts` and a new build of the web app. The pages describe the committed document, not the API that happens to run: deploy the two from one commit.
 
 A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_lookup`, a role nothing logs in as, which sees the key whose digest it was given, that key's user and its organization, and no other row. The digest column is granted to neither role that serves requests or jobs.
 
@@ -257,6 +288,12 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 | A key used on every request | `last_used_at` is written at most once in five minutes | `tests/integration/test_api_keys.py::test_a_use_is_noted_at_most_once_in_five_minutes` |
 | A key in a log line, a bundle or a commit | Redacted in the logs; refused by the bundle scan and by the secret scan | `tests/unit/test_api_keys_in_this_repository.py::test_the_shape_is_no_provider_key_of_this_repository_and_the_logs_redact_it` (the logs); `node scripts/check-bundle-secrets.mjs --self-test` and `node scripts/check-secret-scan.mjs --self-test` (the two scans) |
 | The database role that serves requests reads a digest, or calls the lookup | Refused by the database | `tests/integration/test_api_keys_rls.py::test_no_request_reads_a_digest_changes_a_key_or_looks_one_up` |
+| The reference misses an operation that takes a key, or lists one that takes none | It cannot: each is on its tag's page exactly once, with the document's scopes | `features/api-reference/model.test.ts`, `app/api-keys/reference/pages.test.tsx` |
+| A route of yours holds what the reference has no words for: a tuple, a map with constrained keys, an upload, a CSV answer, a cookie, two tags or none | It is shown as the document writes it and the build goes on; an example that cannot be filled in says so | `features/api-reference/model.test.ts`, `features/api-reference/written.test.tsx` |
+| `packages/contracts/openapi.json` is no OpenAPI document | The build fails and says so | `features/api-reference/model.test.ts` |
+| A client component imports the document | The build fails (`server-only`); the import has one place | `features/api-reference/sources.test.ts` |
+| A long path, name or example on a narrow screen | Breaks and wraps; no box scrolls on its own | `features/api-reference/sources.test.ts` (the rules; jsdom lays nothing out) |
+| A link to one operation, behind the sign-in gate | The page scrolls to it once it is rendered | `app/api-keys/reference/pages.test.tsx` |
 
 ## Extend it
 
@@ -272,6 +309,7 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 - Each request with a good key costs, beyond what a session's does, one short transaction of the worker role: the lookup, a write to the key's counter of the minute and, at most every five minutes, a write of `last_used_at`. That is 5 round trips to the database, 6 with the last (`tests/integration/test_query_counts.py`). A mistyped key costs none of them.
 - Requests with keys that do not exist are not limited: a mistyped key costs no query, a made-up one with a right checksum costs one. Put a limit per address in front of the app ([limitations](../limitations.md)).
 - No provider, no charge.
+- The reference costs a build step and no request to the API. With every pack it had 84 operations on 11 pages of groups and one to start on; on 2026-12-26 a local `next build` made the first of them 66.5 kB of HTML (9.8 kB gzip) and the others 24.3 to 200.4 kB (5.0 to 12.1 kB gzip). Their scripts are the app's shared ones, and under 1 kB of their own. <!-- pack:template -->
 
 ## What it does not do
 
@@ -285,6 +323,9 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 - No key for an application of its own (a "service account"): a key is always a user's.
 - No scopes finer than the app's permissions, and no key for two organizations.
 - No list of where a key was used from.
+- The reference sends no requests (no console), is no client library, and is not offered as a download: `pnpm contracts` writes the document to `packages/contracts/openapi.json`, and a team that wants to publish it decides that.
+- The reference names the statuses of each operation, not the error codes each status can carry: the document does not say which. The codes are listed once, with the form of an error.
+- The reference is no secret: the sign-in gate keeps it off the screen and the web proxy redirects a signed-out visitor, but the text is in the prerendered files ([limitations](../limitations.md)). Write nothing in a `summary` or a docstring that only some users may read.
 
 ## Evidence
 

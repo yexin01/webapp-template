@@ -5,6 +5,7 @@ import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { ApiKeysPanel } from "@/features/api-keys"; // pack:api-keys
+import { ReferenceIndex, ReferenceTag, referenceTags } from "@/features/api-reference"; // pack:api-keys
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { AuditLogPanel } from "@/features/audit-log"; // pack:audit
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
@@ -2099,6 +2100,16 @@ describe("API keys panel", () => {
   ]);
 });
 
+// The pages of the reference hold no state: each is one, the whole of it (KEY-13).
+describe("API reference", () => {
+  scanned([
+    ["the first page", async () => render(<ReferenceIndex />).container],
+    ...referenceTags().map(({ slug }): State => [
+      `the ${slug} operations`,
+      async () => render(<ReferenceTag slug={slug} />).container,
+    ]),
+  ]);
+});
 // pack:api-keys:end
 // pack:flags:start
 describe("feature flags", () => {

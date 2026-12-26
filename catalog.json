@@ -564,7 +564,9 @@
       ],
       "guide": "docs/features/api-keys.md",
       "pages": [
-        "/api-keys"
+        "/api-keys",
+        "/api-keys/reference",
+        "/api-keys/reference/[tag]"
       ],
       "api": [
         {
