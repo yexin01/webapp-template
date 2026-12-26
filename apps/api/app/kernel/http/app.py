@@ -48,8 +48,9 @@ _API_KEY_SCHEME = {
 }
 _KEY_DESCRIPTION = """\
 **API keys.** An operation that also lists `apiKeyAuth` takes a key of the application as \
-`Authorization: Bearer <key>`, within the key's scopes and the context it was made for: its requirement names the scope \
-(none: any key). Every other operation refuses a key with 403. A key that asks too often gets 429 with `Retry-After`.
+`Authorization: Bearer <key>`, within the key's scopes and the context it was made for: its requirement names the \
+scope (none: any key). Every other operation refuses a key with 403. A key that asks too often gets 429 with \
+`Retry-After`.
 """
 # The repository's license (LICENSE, pyproject.toml); test_document_metadata.py keeps them the same.
 _LICENSE = {"name": "Apache-2.0", "identifier": "Apache-2.0"}

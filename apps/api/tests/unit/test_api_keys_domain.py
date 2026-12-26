@@ -100,7 +100,8 @@ def test_the_shape_is_no_provider_key_of_this_repository_and_the_logs_redact_it(
     """The prefix shares no start with a provider's, so no rule takes one for the other, and a key in a log line is
     taken out (KEY-02)."""
     for other in ("sk_", "pk_", "rk_", "sk-", "whsec_", "sbp_", "sb_secret_", "re_", "phx_", "phs_", "AIza", "tvly-"):
-        assert not PREFIX.startswith(other) and not other.startswith(PREFIX)
+        assert not PREFIX.startswith(other)
+        assert not other.startswith(PREFIX)
     key = a_key(9)
     for text in (key, f"Authorization: {key}", f"x={key};", f"({key})", f"prefix {key} suffix"):
         assert key not in redact_text(text)
@@ -209,7 +210,9 @@ def test_the_notice_says_which_key_and_until_when_and_is_one_per_key() -> None:
     notice = created_notice(event)
     assert (notice.user_id, notice.org_id, notice.link) == (event.user_id, event.org_id, "/api-keys")
     assert notice.title == "An API key was made in your name"
-    assert "“ci”" in notice.body and "2027-03-01" in notice.body and "revoke it" in notice.body
+    assert "“ci”" in notice.body
+    assert "2027-03-01" in notice.body
+    assert "revoke it" in notice.body
     assert notice.key == f"api_keys.created:{event.key_id}"
 
 
