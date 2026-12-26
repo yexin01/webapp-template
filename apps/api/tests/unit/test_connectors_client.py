@@ -508,6 +508,29 @@ def test_a_host_with_several_addresses_that_do_not_answer_keeps_to_the_one_deadl
     assert waited == [4, 2, 2]  # half of what is left while there is another address to try
 
 
+def test_a_name_whose_lookup_hangs_is_left_at_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONN-05: ``getaddrinfo`` takes no time limit, and a message to the assistant waits for the list of tools."""
+    places = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(public_http, "_LOOKUPS", places)  # its own: the lookup left behind touches no other test
+    released, looked_up = threading.Event(), threading.Event()
+
+    def hangs(*_args: object, **_kwargs: object) -> list[tuple[Any, ...]]:
+        released.wait(AMPLE_SECONDS)
+        looked_up.set()
+        return []
+
+    monkeypatch.setattr(socket, "getaddrinfo", hangs)
+    server = HttpToolServer("tickets", "http://tickets.test/mcp", ("search",))
+    try:
+        with pytest.raises(ServerError) as raised, server.session(deadline(0.3)) as session:
+            session.list_tools()
+        assert raised.value.failure is Failure.TIMEOUT
+        assert not looked_up.is_set()  # the call did not wait for the lookup to come back
+    finally:
+        released.set()
+    assert places.acquire(timeout=AMPLE_SECONDS)
+
+
 def test_a_deadline_already_passed_opens_no_connection() -> None:
     speaks = Speaks()
     with (
