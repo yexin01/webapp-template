@@ -1120,3 +1120,8 @@ test("the global stylesheet of an app without billing has no rule that only the 
   assert.match(readFileSync(path.join(repoRoot, css), "utf8"), /^\.card-warning \{/m);
   assert.doesNotMatch(planRemoval(repoRoot, ["stripe"]).rewrites.get(css), /card-warning/);
 });
+
+test("an app without billing is not told to start a checkout to see that work after a response is done", () => {
+  const { rewrites } = planRemoval(repoRoot, ["stripe"]);
+  assert.doesNotMatch(rewrites.get("docs/limitations.md"), /a checkout start/);
+});
