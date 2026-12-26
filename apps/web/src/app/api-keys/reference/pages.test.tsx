@@ -170,6 +170,16 @@ describe("the first page", () => {
     expect(links.map((link) => link.href)).toContain("/api-keys");
   });
 
+  it("types no comment after a command: zsh would take its words for words of that command", () => {
+    const { container } = render(<ApiReferencePage />);
+
+    const commands = [...container.querySelectorAll("pre code")].flatMap((block) =>
+      block.textContent.split("\n"),
+    );
+    expect(commands).toContain("read -rs API_KEY");
+    expect(commands.filter((line) => /\s#/.test(line))).toEqual([]);
+  });
+
   it("says once how to call the API: the address, the header, errors, limits, pages and idempotency", () => {
     const { container } = render(<ApiReferencePage />);
     const text = container.textContent ?? "";
@@ -180,6 +190,8 @@ describe("the first page", () => {
     expect(text).toContain("Idempotency-Key");
     expect(screen.getByRole("heading", { name: "Errors" })).toBeInTheDocument();
     expect(text).toContain("request_id");
+    // An operation's entry names one scope; a use case may ask for a second.
+    expect(text).toContain("One that also needs a second scope is refused with a 403 that names it.");
     // The example of asking what a key is comes from that operation.
     expect(text).toContain('curl "$APP_URL/api/v1/api-keys/current"');
   });

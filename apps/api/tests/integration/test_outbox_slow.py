@@ -1126,13 +1126,20 @@ def test_the_spared_connection_is_counted_per_thread_and_in_work_run_unattribute
     ones. A transaction inside another takes no second place, so a thread never waits for itself. A thread past a limit
     waits and then fails, with a line of its own, also for work run for nobody in particular. An unmarked thread is not
     counted at all."""
-    monkeypatch.setattr(db_module, "PASS_CONNECTION_WAIT_SECONDS", 0.5)
     database, store = harness.container.kernel.database, harness.container.kernel.store
     holding, release = threading.Semaphore(0), threading.Event()
 
     def open_one() -> None:
         with store.as_system() as t:
             t.repo.ping()
+
+    def refused(run: Callable[[], None]) -> None:
+        # Only the waits that must end in a refusal are short. The wait also bounds how long a connection may take to
+        # open, which on a busy machine has been longer than this (CI, 2026-12-26).
+        with monkeypatch.context() as short:
+            short.setattr(db_module, "PASS_CONNECTION_WAIT_SECONDS", 0.5)
+            with pytest.raises(DependencyUnavailableError):
+                run()
 
     def hold(slow: bool) -> None:
         with database.keeping_a_worker_connection_free(slow=slow), store.as_system():
@@ -1149,16 +1156,14 @@ def test_the_spared_connection_is_counted_per_thread_and_in_work_run_unattribute
             assert holding.acquire(timeout=WAIT_SECONDS)
             open_one()  # not after-response work
             with database.keeping_a_worker_connection_free(slow=True):
-                with pytest.raises(DependencyUnavailableError):
-                    open_one()
-                with pytest.raises(DependencyUnavailableError):
-                    run_unattributed(open_one)
+                refused(open_one)
+                refused(lambda: run_unattributed(open_one))
             with database.keeping_a_worker_connection_free():
                 open_one()  # the second place is not the slow threads'
             holders[1].start()
             assert holding.acquire(timeout=WAIT_SECONDS)
-            with database.keeping_a_worker_connection_free(), pytest.raises(DependencyUnavailableError):
-                open_one()
+            with database.keeping_a_worker_connection_free():
+                refused(open_one)
     finally:
         release.set()
         for holder in holders:

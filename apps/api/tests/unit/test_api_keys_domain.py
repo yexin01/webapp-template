@@ -134,14 +134,13 @@ def test_a_scope_not_held_is_refused(asked: list[str]) -> None:
 # -- What the user is told -------------------------------------------------------------------------------------------
 
 
-def test_the_notice_says_which_key_and_until_when_and_is_one_per_key() -> None:
+def test_the_notice_says_until_when_and_is_one_per_key() -> None:
     event = ApiKeyCreated(
-        key_id=uuid4(), user_id=uuid4(), org_id=uuid4(), name="ci", expires_at=datetime(2027, 3, 1, 12, tzinfo=UTC)
+        key_id=uuid4(), user_id=uuid4(), org_id=uuid4(), expires_at=datetime(2027, 3, 1, 12, tzinfo=UTC)
     )
     notice = created_notice(event)
     assert (notice.user_id, notice.org_id, notice.link) == (event.user_id, event.org_id, "/api-keys")
     assert notice.title == "An API key was made in your name"
-    assert "“ci”" in notice.body
     assert "2027-03-01" in notice.body
     assert "revoke it" in notice.body
     assert notice.key == f"api_keys.created:{event.key_id}"

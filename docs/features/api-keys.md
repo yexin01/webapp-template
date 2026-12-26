@@ -21,7 +21,7 @@ A key is a password that does not wait for its user: whoever holds it can do wha
 
 | Variable | Default | What it is |
 |---|---|---|
-| `API_KEYS_ENABLED` | `true` | `false` refuses every key at once, and no new one is made. Keys that exist are still listed and can be revoked, and the page says they are turned off. Set it back and the keys that have not expired work again |
+| `API_KEYS_ENABLED` | `true` | `false` refuses every key, from the next start of the API, and no new one is made. Keys that exist are still listed and can be revoked, and the page says they are turned off. Set it back and the keys that have not expired work again |
 | `API_KEY_REQUESTS_PER_MINUTE` | `120` | Requests one key may make in a minute, 1 to 100000 |
 
 There is no mode: nothing is called outside the application.
@@ -309,7 +309,7 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 - Each request with a good key costs, beyond what a session's does, one short transaction of the worker role: the lookup, a write to the key's counter of the minute and, at most every five minutes, a write of `last_used_at`. That is 5 round trips to the database, 6 with the last (`tests/integration/test_query_counts.py`). A mistyped key costs none of them.
 - Requests with keys that do not exist are not limited: a mistyped key costs no query, a made-up one with a right checksum costs one. Put a limit per address in front of the app ([limitations](../limitations.md)).
 - No provider, no charge.
-- The reference costs a build step and no request to the API. With every pack it had 84 operations on 11 pages of groups and one to start on; on 2026-12-26 a local `next build` made the first of them 66.5 kB of HTML (9.8 kB gzip) and the others 24.3 to 200.4 kB (5.0 to 12.1 kB gzip). Their scripts are the app's shared ones, and under 1 kB of their own. <!-- pack:template -->
+- The reference costs a build step and no request to the API. With every pack it has 83 operations on 10 pages of groups and one to start on; on 2026-12-26 a local `next build` made the first of them about 67 kB of HTML (10 kB gzip) and the others 26 to 214 kB (5 to 13 kB gzip). Their scripts are the app's shared ones, and under 1 kB of their own. <!-- pack:template -->
 
 ## What it does not do
 
@@ -327,6 +327,7 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 - No scopes finer than the app's permissions, and no key for two organizations.
 - No list of where a key was used from.
 - The reference sends no requests (no console), is no client library, and is not offered as a download: `pnpm contracts` writes the document to `packages/contracts/openapi.json`, and a team that wants to publish it decides that.
+- The reference names one scope for each operation, as the document does. Where a use case asks for a second ([what a route gets](#from-another-module)), the page says only that the refusal names it.
 - The reference names the statuses of each operation, not the error codes each status can carry: the document does not say which. The codes are listed once, with the form of an error.
 - The reference is no secret: the sign-in gate keeps it off the screen and the web proxy redirects a signed-out visitor, but the text is in the prerendered files ([limitations](../limitations.md)). Write nothing in a `summary` or a docstring that only some users may read.
 

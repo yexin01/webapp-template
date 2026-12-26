@@ -39,7 +39,7 @@ Rules for reading this record:
 
 Keys that programs send in place of a session token (the `api-keys` pack, KEY-01 to KEY-13). This adds a way to authenticate beside a session; AUTH-01 to AUTH-07 are unchanged for sessions. The guide is [features/api-keys.md](../../docs/features/api-keys.md); threats T-35 and T-36.
 
-1. **The pack is on once kept** (`API_KEYS_ENABLED=true`): a key exists only once a user makes one, and the setting turns every key off at once. Alternative: off until set. Reversal: one default in `settings.py` and `.env.example`.
+1. **The pack is on once kept** (`API_KEYS_ENABLED=true`): a key exists only once a user makes one, and the setting turns every key off, from the next start of the API. Alternative: off until set. Reversal: one default in `settings.py` and `.env.example`.
 2. **A key is a user's, for one context** (personal, or one organization), with no role of its own: it acts as its user, narrowed by its scopes. No service accounts, and no key for two organizations. Alternative: keys the organization owns, which outlive their maker. Reversal: a new table and policies, and an authorization model for an actor that is no user.
 3. **Format and storage:** `uak_`, 32 random bytes and a CRC-32 in base62; only the SHA-256 is stored (256 random bits need no slow hash). Reversal: the prefix is written in `domain.py`, the two redactions, the bundle scan and `.gitleaks.toml`; changing it makes every existing key unrecognized.
 4. **Every route that declares a permission takes a key that names it**, with nothing to write per route: 83 of the 116 operations of the template with every pack when this was written, among them `billing:manage` (a checkout or portal address) and `webhook:manage`. Alternative: each route opts in. Reversal: a flag on `requires` and an edit of each route.
@@ -55,18 +55,18 @@ Keys that programs send in place of a session token (the `api-keys` pack, KEY-01
 14. **The secret-scan rule and its samples are in every app**, not in the pack's marked lines: `.gitleaks.toml` and `scripts/check-secret-scan.mjs` are files the trimming never rewrites, and a rule for a shape no app makes costs nothing. Alternative: let the trimming edit them.
 15. **A run of the assistant that a key starts** is offered only the tools that name a permission the key holds; a tool that names an access kind is withheld.
 16. **An operator revokes one user's keys with a command** (`app.cli api-keys revoke`), every context's at once, naming the user by the identity provider's ID. No user's route reaches another's personal keys. Audited with no actor, so no user's audit page shows it. Alternative: an action in the operators' console. Reversal: remove the command.
-16. **The API's reference is made from the committed document when the web app is built** (KEY-13), by a server-only module of a feature of its own (`features/api-reference`). A page describes the commit it was built from. Alternatives: read the running API's document (it publishes none in production, and the page would be dynamic); a generator that writes a file to commit. Reversal: `contract.ts`.
-17. **One page to start on and one for each tag**, since one page with every operation is too long to use. Alternatives: one page; a page for each operation. Reversal: the two route files.
-18. **Nothing in the document stops the build, and nothing of it is left out or guessed.** What the reference has no words for it shows as written: a schema as its JSON where the shape would stand, anything else as JSON beside its operation, and an example that cannot be filled in says so. Only a file that is no OpenAPI document fails. The template's own document needs none of this, which a test of the template holds. Alternative, and how it was first built: fail the build at the first construct the reference does not know, which would stop an app's whole build over a page of documentation. Reversal: `schema.ts` and `model.ts`.
-19. **It says what the document says:** each operation lists its statuses, not the error codes each status can carry, which the document does not name (the codes are listed once). An example is a shape filled with placeholders, for the reader to replace, and its address is `$APP_URL`, which the first page sets to the browser's: a prerendered page does not know the address it is served at.
-20. **Signed-in is presentation here, as for every page:** the prerendered HTML holds the reference, and the sign-in gate and the web proxy keep it from a signed-out visitor. It says nothing that the repository's document does not. Alternatives: a page rendered for each request behind a check on the server (against the static rendering of ADR-0004 §6), or one that fetches the document in the browser (which hands out all of it).
+17. **The API's reference is made from the committed document when the web app is built** (KEY-13), by a server-only module of a feature of its own (`features/api-reference`). A page describes the commit it was built from. Alternatives: read the running API's document (it publishes none in production, and the page would be dynamic); a generator that writes a file to commit. Reversal: `contract.ts`.
+18. **One page to start on and one for each tag**, since one page with every operation is too long to use. Alternatives: one page; a page for each operation. Reversal: the two route files.
+19. **Nothing in the document stops the build, and nothing of it is left out or guessed.** What the reference has no words for it shows as written: a schema as its JSON where the shape would stand, anything else as JSON beside its operation, and an example that cannot be filled in says so. Only a file that is no OpenAPI document fails. The template's own document needs none of this, which a test of the template holds. Alternative, and how it was first built: fail the build at the first construct the reference does not know, which would stop an app's whole build over a page of documentation. Reversal: `schema.ts` and `model.ts`.
+20. **It says what the document says:** each operation lists its statuses, not the error codes each status can carry, which the document does not name (the codes are listed once). An example is a shape filled with placeholders, for the reader to replace, and its address is `$APP_URL`, which the first page sets to the browser's: a prerendered page does not know the address it is served at.
+21. **Signed-in is presentation here, as for every page:** the prerendered HTML holds the reference, and the sign-in gate and the web proxy keep it from a signed-out visitor. It says nothing that the repository's document does not. Alternatives: a page rendered for each request behind a check on the server (against the static rendering of ADR-0004 §6), or one that fetches the document in the browser (which hands out all of it).
 
 **Questions for the owner:**
 
 - Should some permissions never be a scope (billing, webhooks), or should routes opt in (item 4)?
 - A user whom the identity provider locks or bans keeps their keys until an operator [revokes them from the command line](../../docs/features/api-keys.md#stop-a-users-keys-at-once). Should a ban revoke them by itself? It would take subscribing to Clerk's `user.updated` event, which carries names and addresses the application does not receive today (not built).
 - A member who is removed and later added again finds their keys working: should removal delete them?
-- Should the API's reference be public, for someone who has no account yet (item 20)?
+- Should the API's reference be public, for someone who has no account yet (item 21)?
 
 ## G3 — Reading the audit log
 
@@ -209,6 +209,8 @@ Residual: that each agent loads these files is its own behavior, read from its d
 
 The dependencies were brought up to date within SEC-04: every release taken had been published for 15 days (the cutoff was 2026-12-11). Nothing else changed. The versions before and after are in [the evidence record](../evidence/2026-12-26-integrations-round.md#the-dependency-refresh). Each item is one commit and can be reversed alone; the lockfile is then made again with `pnpm install` or `pnpm api:lock`.
 
+The owner made a refresh of the same packages on the same day, and it reached `main` first ([its record](../evidence/2026-12-26-dependency-updates.md)). The two were merged by one rule: of every package, the higher of the two versions. So Playwright 1.65.2, viem 2.58.10, ws 8.23.1 and the GitHub Actions are the owner's, and the versions below are this round's where the owner's record names a lower one. The overrides for `@clerk/backend` and `@clerk/shared` are gone, as the owner decided: the lockfile holds the same versions without them.
+
 1. **The web's test and lint tools:** Vitest 5.1.2, Prettier 3.10.2, axe 4.14.1 and the type packages.
 2. **Next.js 16.5.1.**
 3. **The Clerk packages**, the pinned `clerk-js` release that browsers load among them (6.50.2). `@clerk/backend` 3.38.0 reads a `CLERK_JWT_KEY` of any RSA size, which 3.28.0 did not. Both apps still accept only a 2048-bit key: the rule is unchanged, and the comments and documents that gave the old reader as its reason now say so.
@@ -222,14 +224,13 @@ The dependencies were brought up to date within SEC-04: every release taken had 
 
 **Left, and why** (nothing here is a decision that these stay):
 
-- **Playwright 1.64.1:** 1.66.0 is old enough, but its browser build could not be downloaded where this ran, so the browser tests could not prove it.
 - **TypeScript 7 and ESLint 10:** the specification has them wait for the lint toolchain (§23).
-- **stripe 16.0.1:** 16.1.0 changes the Stripe API version the SDK pins, which the specification leaves to the owner (§23); 17 is a major.
+- **stripe 16.0.1:** the releases after it change the Stripe API version the SDK pins, so the owner has them wait for a run of `pnpm test:stripe-sandbox` (§23, next step 11).
 - **`sentry-sdk` 3 and `posthog` 8 (Python):** majors that change what is sent. The redaction and the data inventory would have to be proven again.
 - **`jsdom` 31 and `jest-dom` 8:** majors of test tools, not tried.
 - **`@types/node` 26:** the runtime is Node 24. **pnpm 11 and 12:** majors.
 - **The Vercel CLI 66 and later:** majors. They ship the CLI as one native program with no dependencies, which would remove most of the 70 advisories left in development-only packages; the DEC-001 proof uses `vercel dev` and would have to be run again. 65.17.0 removes none of them.
-- **GitHub Actions, the container images, uv 0.11.1 in CI and Python 3.12.13:** the Actions run only on GitHub; no newer pin of the others was proven here.
+- **The container images, uv 0.11.1 in CI and Python 3.12.13:** no newer pin of them was proven here.
 
 ## G12 — Optimizations that a measurement justified
 

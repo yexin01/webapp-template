@@ -183,7 +183,6 @@ class ApiKeyCreated(DomainEvent):
     key_id: UUID
     user_id: UUID
     org_id: UUID | None
-    name: str
     expires_at: datetime
 
 
@@ -191,13 +190,14 @@ API_KEY_CREATED_NOTICE = NoticeKind("api_keys.created", "An API key was made in 
 
 
 def created_notice(event: ApiKeyCreated) -> Notice:
-    """What a user is told when a key is made in their name (KEY-10), once for each key."""
+    """What a user is told when a key is made in their name (KEY-10), once for each key. It does not name the key: the
+    name is free text, which an event's payload never carries, and the page it links to shows it."""
     return Notice(
         user_id=event.user_id,
         org_id=event.org_id,
         kind=API_KEY_CREATED_NOTICE.name,
         title=API_KEY_CREATED_NOTICE.label,
-        body=(f"“{event.name}” can act for you until {event.expires_at:%Y-%m-%d}. If you did not make it, revoke it."),
+        body=f"A new key can act for you until {event.expires_at:%Y-%m-%d}. If you did not make it, revoke it.",
         link="/api-keys",
         key=f"{API_KEY_CREATED_NOTICE.name}:{event.key_id}",
     )

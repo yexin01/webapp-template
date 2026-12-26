@@ -188,11 +188,7 @@ class ApiKeyService:
                 expires_at=now + timedelta(days=expires_in_days),
             )
             key = t.repo.add(ctx, new)
-            t.record(
-                ApiKeyCreated(
-                    key_id=key.id, user_id=ctx.user_id, org_id=ctx.org_id, name=key.name, expires_at=key.expires_at
-                )
-            )
+            t.record(ApiKeyCreated(key_id=key.id, user_id=ctx.user_id, org_id=ctx.org_id, expires_at=key.expires_at))
             return key.id, key
 
         return token, self._audited(ctx, API_KEY_CREATE.name, None, request_id, add, needs=API_KEY_CREATE)

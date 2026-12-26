@@ -7,7 +7,7 @@
 | Method | Nineteen areas, each read by an agent that had not written it, on a branch of its own, with the brief to prove it wrong, and to show a fault in behaviour by a failing test before repairing it, or a blind test by a mutation of the product that the repaired test catches. A second look then read the merged result from four sides (below). The integrator reviewed every branch before merging it. The final runs below were made on `b0d0099a`; two repairs came after them, each run on its own ("After the final runs") |
 | Environment | macOS 26.6 (Apple M5, 10 CPUs, 16 GB, shared with other work: loads of 4 to 130), Node 25.8.2, pnpm 10.34.9, uv 0.11.1, Python 3.12.13, Docker 29.8.0. PostgreSQL 17.12 with pgvector 0.8.7 from `pnpm db:up` at `127.0.0.1:54329`, with `max_connections` raised to 400 for the parallel work. No `.env` in the working tree |
 | Integration mode | `mocked` (loopback stubs and test doubles) and `local` (commands on this machine, against local services). **Nothing is `sandbox` or `live`: no provider was called** |
-| Remote actions | None. Nothing was pushed, deployed or published, and `main` was not moved. Reads only: package registries and their advisory services, and providers' public documentation |
+| Remote actions | None while the review ran: nothing was pushed, deployed or published, and `main` was not moved. `main` was pushed afterwards, on the owner's word ("After the merge"). Reads only: package registries and their advisory services, and providers' public documentation |
 
 ## Labels
 
@@ -79,7 +79,7 @@ Made by the integrator on `0fb9df2a` with one-off scripts that are not committed
 
 GitHub's run on `61400d59` failed 18 of 20 jobs; the API job failed 2 of 9,749 tests. The logs need a sign-in and were not read. CI ran Ubuntu's Python 3.12.3 while developers run 3.12.13: on 3.12.3, locally on Linux arm64, 10 tests failed (the address test of `3fff::1`, one 3 s processor-time limit, and 8 guide tests that failed only because the container had no `.git`). The module-generator job and the 15 selection jobs run the whole API suite, so the same tests fail them (read from the scripts, not reproduced). The Supabase image job's cause was NOT established. Which second test failed on GitHub is not known.
 
-Changed: the address rules carry their own lists from IANA's registries, so they no longer depend on the patch release (`d792e6d0`); CI pins Python 3.12.13 and `pnpm verify` names the version it ran (`05c197bd`); a failed run names the failed tests on its page (`dd31de89`); processor-time limits stretch on a slow machine, and tests that a slow machine could fail no longer read its clock (below). No workflow has run since: CI on GitHub is NOT RUN.
+Changed: the address rules carry their own lists from IANA's registries, so they no longer depend on the patch release (`d792e6d0`); CI pins Python 3.12.13 and `pnpm verify` names the version it ran (`05c197bd`); a failed run names the failed tests on its page (`dd31de89`); processor-time limits stretch on a slow machine, and tests that a slow machine could fail no longer read its clock (below). CI on GitHub passes again since the merge ("After the merge").
 
 ## Tests that measured the machine
 
@@ -107,6 +107,17 @@ On `b0d0099a`, unless a row says otherwise. The first full runs were on `0fb9df2
 |---|---|---|
 | `75622f74`: a failed step in a copy of the repository says why, even under `pnpm -s`; a killed or silent program says how it ended | Found when the script tests were run with `-s` (below) | `pnpm test:scripts`: 683 passed. `pnpm test:new-module`: passed (typical, one-letter and longest module names; each module's own tests all ran) |
 | `80787edf`: pypdf 7.3.1, the floor of the constraint | The lock still held 7.3.0, which cuts a font's whole character map before it counts it: a 24 KB PDF took about 800 MB and 24 s, stopped on Linux by the reader's memory limit and elsewhere only by its time limit. 7.3.1 (17 days old, no advisory) refuses it with 55 MB in 0.2 s. It had been old enough to install since 2026-12-23 ([the measurements then](2026-12-23-toolkit-pypdf.md)); 7.4.x is younger than 15 days | The reader's tests on Linux: 195 passed, the memory limit's included; with that limit removed, 3 of them fail. The new test of the map fails on 7.3.0. CI's api job in the container, Python 3.12.13 (its first run failed the guide test, the files guide still naming the old floor): 7 steps passed (10,785 passed, 9 skipped; `pip-audit`: no known vulnerability). The selection without files, static gates (`compose-quick`): passed, pypdf gone with the pack |
+
+## After the merge
+
+On 2026-12-25 the owner authorized it: `main` moved from `61400d59` to `b707dea9` by a fast-forward of `adv`, and was pushed.
+
+| Check on `b707dea9`, on GitHub's runners (Ubuntu 24.04, x86-64), providers `mocked` | Result |
+|---|---|
+| [CI](https://github.com/yexin01/webapp-template/actions/runs/51857340121), first attempt, 17 minutes | 20 of 20 jobs passed: API, Web with the browser tests, the Supabase image, the deployment configuration, the secret scan, and the 15 selections |
+| [CodeQL](https://github.com/yexin01/webapp-template/actions/runs/51857340056) | Passed. Its alerts need a sign-in and were not read |
+
+The job logs were not read, so what failed the Supabase image job on `61400d59` is still NOT established. It passes on `b707dea9`.
 
 ## Each supported selection
 
@@ -167,7 +178,7 @@ The questions about the toolkit features are in [ADR-0009, "Open for the owner"]
 ## Not run, and not verified
 
 - **No provider was called**: no language model, web search, page reader, file store, Clerk, Stripe, Resend, Sentry or PostHog. `pnpm verify:sandbox`, `E2E_SANDBOX=1 pnpm test:e2e`, `pnpm test:stripe-sandbox`, `pnpm setup:stripe` and `pnpm check:setup` in any `sandbox` mode: NOT RUN.
-- CI on GitHub and anything on x86-64: NOT RUN, because nothing was pushed. The Linux runs were on arm64.
+- On x86-64, only what CI runs on GitHub ("After the merge"). This record's own Linux runs were on arm64.
 - A deployment: NOT RUN. So whether a running app lost events to the old claim, and the repaired claim on a hosted database or behind a pooler: NOT VERIFIED.
 - The signed-in pages in a real browser, Safari, Firefox, a phone and a screen reader: NOT RUN.
 - A load test: NOT RUN.

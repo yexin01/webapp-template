@@ -3,7 +3,7 @@ import { Fragment } from "react";
 
 import type { Answer, Operation, Parameter } from "./model";
 import { IDEMPOTENCY_KEY } from "./model";
-import { Prose } from "./prose";
+import { Inline, Prose } from "./prose";
 import styles from "./reference.module.css";
 import { AsWritten, Details, Folded, Line } from "./shape-view";
 
@@ -58,7 +58,8 @@ function AnswerEntry({ answer }: { answer: Answer }) {
   return (
     <li>
       <p>
-        <strong>{status === "default" ? "default (any other status)" : status}</strong> {description}
+        <strong>{status === "default" ? "default (any other status)" : status}</strong>{" "}
+        <Inline text={description} />
         {code && (
           <>
             {" "}
@@ -84,7 +85,11 @@ function AnswerEntry({ answer }: { answer: Answer }) {
                 (<Line shape={header.shape} />)
               </>
             )}
-            {header.description && `: ${header.description}`}
+            {header.description && (
+              <>
+                : <Inline text={header.description} />
+              </>
+            )}
           </p>
           {header.shape?.written && <Details shape={header.shape} />}
           {header.other && <AsWritten label={ALSO} value={header.other} />}
