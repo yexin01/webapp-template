@@ -24,7 +24,9 @@ from app.kernel.errors import (
     InvalidRequestError,
     ProviderRejectedError,
 )
+from app.kernel.tenancy import Role
 from app.modules.files.adapters.extraction import extract
+from app.modules.identity.domain import ExternalMembership
 from app.modules.ocr.domain import (
     DocumentTooLargeError,
     Recognition,
@@ -35,7 +37,9 @@ from app.modules.ocr.domain import (
 from tests.conftest import Harness, superuser_query
 from tests.files_documents import pdf
 from tests.integration.test_files_api import (  # noqa: F401 - the fixtures of the files API
+    ACME,
     FILES,
+    ORG_FILES,
     TEXT,
     declare,
     events,
@@ -452,6 +456,36 @@ def test_a_used_up_plan_is_waited_out_without_counting_an_attempt(scans: Callabl
     assert pages_used(h, alice) == 0
     drain_later(h)
     assert status_of(h, alice, file["id"]) == ("ready", None)
+
+
+@pytest.mark.parametrize(
+    ("base", "table", "marked"),
+    [
+        (FILES, "users", "clerk_user_id = 'user_alice'"),
+        (ORG_FILES, "organizations", f"clerk_org_id = '{ACME}'"),
+    ],
+    ids=["a person", "an organization"],
+)
+def test_a_scan_that_waits_is_not_sent_once_its_owner_is_deleted(
+    scans: Callable[..., Harness], base: str, table: str, marked: str
+) -> None:
+    """A used-up plan holds a scan back for hours. A provider is sent nothing of an account that is deleted meanwhile."""
+    recognizer = Scripted(BudgetExceededError(3_600), ("read now",))
+    h = scans(recognizer)
+    h.directory.set("user_alice", [ExternalMembership(ACME, Role.MEMBER)])
+    alice = h.login("user_alice")
+    file = put_file(h, alice, base=base, name="photo.png", media_type="image/png", content=png())
+    assert len(recognizer.calls) == 1
+    superuser_query(h.database_url, f"UPDATE app.{table} SET deleted_at = now() WHERE {marked}")
+
+    drain_later(h)
+
+    assert len(recognizer.calls) == 1
+    # As without a recognizer: it is said of the file, and nothing waits any more.
+    state = "SELECT status, code FROM app.files WHERE id = %s"
+    assert superuser_query(h.database_url, state, (file["id"],)) == [("unsupported", "unsupported_type")]
+    assert outbox_of(h, "files.uploaded") == [{"status": "processed", "attempts": 1}]
+    assert pages_counted(h) == 0
 
 
 def test_a_file_deleted_while_it_is_recognized_leaves_nothing(scans: Callable[..., Harness]) -> None:

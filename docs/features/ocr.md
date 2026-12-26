@@ -234,6 +234,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `integration/test
 | Everyone's pages of today | One count for all; a user refused for it keeps their own pages | `test_everyones_pages_of_the_day_are_one_count`; `unit/test_ocr_service.py`: `test_a_used_up_day_of_everyone_gives_the_user_their_pages_back_and_is_said_once` |
 | Two files at the last page of the day | One is read | `unit/test_ocr_service.py`: `test_two_readings_at_the_last_page_of_the_day_read_one`; `integration/test_ocr_pages.py`: `test_two_readings_at_the_last_page_take_it_once` |
 | A file deleted while it is recognized | Nothing of it is kept | `test_a_file_deleted_while_it_is_recognized_leaves_nothing` |
+| An account or an organization deleted while its scan waits | The provider is not sent it; the file ends as it would with reading off | `test_a_scan_that_waits_is_not_sent_once_its_owner_is_deleted` |
 | The key, the file or its words in a log or an error | Never | `test_neither_the_key_nor_the_file_nor_its_words_are_written_down`; `unit/test_ocr_adapters.py`: `test_neither_the_key_nor_the_file_is_written_down` |
 | No provider at all | The mock answers a sentence a page that says nothing was read | `unit/test_ocr_adapters.py`: `test_the_mock_answers_one_sentence_for_each_page_and_says_that_nothing_was_read` |
 | A scan in the knowledge base | Its passages name the page of the scan | `integration/test_rag_ocr.py`: `test_a_scanned_pdf_is_found_in_the_knowledge_base_with_its_page` | <!-- pack:rag -->

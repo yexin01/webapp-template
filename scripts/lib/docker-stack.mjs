@@ -4,7 +4,7 @@
  * not be in them.
  */
 import { execFile, spawn } from "node:child_process";
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync, sign as signBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -30,9 +30,31 @@ export const interpolatedVariables = (compose) => [...new Set([...compose.matchA
 
 /** A Clerk test key pair that names no instance: valid in form, so that a deployment's checks accept it. */
 export function fakeClerkKeys(random) {
+  const host = "clerk.docker-test.invalid";
   return {
-    publishable: `pk_test_${Buffer.from("clerk.docker-test.invalid$").toString("base64")}`,
+    publishable: `pk_test_${Buffer.from(`${host}$`).toString("base64")}`,
     secret: `sk_test_${random}`,
+    issuer: `https://${host}`,
+  };
+}
+
+/**
+ * A signing key of the test's own, and the session tokens it signs. The stack is handed the public half as
+ * CLERK_JWT_KEY (on one line, as an environment file holds it), so the API takes a signed token as it takes Clerk's,
+ * without asking any server. The header names Clerk's session category, without which a token is not a session.
+ */
+export function sessionKey() {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return {
+    jwtKey: publicKey.export({ type: "spki", format: "pem" }).trim().replaceAll("\n", "\\n"),
+    sign({ issuer, origin, user }) {
+      const now = Math.floor(Date.now() / 1000);
+      const head = part({ alg: "RS256", typ: "JWT", cat: "cl_B7d4PD111AAA", kid: "docker-test" });
+      const claims = part({ sub: user, sid: "sess_dockerTest", iss: issuer, azp: origin, iat: now - 5, nbf: now - 5, exp: now + 3600 });
+      const signed = `${head}.${claims}`;
+      return `${signed}.${signBytes("RSA-SHA256", Buffer.from(signed), privateKey).toString("base64url")}`;
+    },
   };
 }
 

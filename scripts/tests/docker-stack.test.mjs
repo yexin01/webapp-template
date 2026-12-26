@@ -2,6 +2,7 @@
 // never PASS, without it.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { verify } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,6 +20,7 @@ import {
   proxyNeedles,
   requiredVariables,
   scanSavedImage,
+  sessionKey,
 } from "../lib/docker-stack.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -38,10 +40,25 @@ test("the variables a compose file reads and requires", () => {
 });
 
 test("the Clerk keys of the test are valid in form and name no instance", () => {
-  const { publishable, secret } = fakeClerkKeys("abc");
+  const { publishable, secret, issuer } = fakeClerkKeys("abc");
   assert.match(publishable, /^pk_test_/);
   assert.equal(Buffer.from(publishable.slice(8), "base64").toString(), "clerk.docker-test.invalid$");
   assert.equal(secret, "sk_test_abc");
+  assert.equal(issuer, "https://clerk.docker-test.invalid");
+});
+
+test("the test signs a session of its own, which the public key it hands the stack verifies", () => {
+  const { jwtKey, sign } = sessionKey();
+  assert.doesNotMatch(jwtKey, /\n/, "one line of an environment file");
+  assert.match(jwtKey, /^-----BEGIN PUBLIC KEY-----\\n.+\\n-----END PUBLIC KEY-----$/);
+  const [head, claims, signature] = sign({ issuer: "https://issuer.invalid", origin: "http://localhost:1", user: "user_a" }).split(".");
+  const read = (part) => JSON.parse(Buffer.from(part, "base64url").toString());
+  assert.deepEqual(read(head), { alg: "RS256", typ: "JWT", cat: "cl_B7d4PD111AAA", kid: "docker-test" });
+  const { iss, azp, sub, sid, iat, exp } = read(claims);
+  assert.deepEqual([iss, azp, sub], ["https://issuer.invalid", "http://localhost:1", "user_a"]);
+  assert.ok(sid && exp > iat && exp > Date.now() / 1000);
+  const publicKey = jwtKey.replaceAll("\\n", "\n");
+  assert.ok(verify("RSA-SHA256", Buffer.from(`${head}.${claims}`), publicKey, Buffer.from(signature, "base64url")));
 });
 
 test("a proxy's host and port are what an image must not hold, without its user or password", () => {
