@@ -129,6 +129,20 @@ describe("useFlag", () => {
     expect(shown("a.one")).toBe("a.one false");
   });
 
+  it("keeps what it knew while it asks again, and when asking again fails", async () => {
+    const { rerender } = render(<Shows flag="a.one" />);
+    await waitFor(() => expect(shown("a.one")).toBe("a.one true"));
+    let fail: (reason: Error) => void = () => {};
+    api.flags.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    act(() => refreshFlags());
+    // Another render while the answer is out, as any change of the page gives.
+    rerender(<Shows flag="a.one" />);
+    expect(shown("a.one")).toBe("a.one true");
+    await act(async () => fail(new Error("down")));
+    rerender(<Shows flag="a.one" />);
+    expect(shown("a.one")).toBe("a.one true");
+  });
+
   it("drops an answer that a later ask replaced", async () => {
     let first: (value: { flags: Record<string, boolean> }) => void = () => {};
     api.flags.mockReturnValueOnce(new Promise((resolve) => (first = resolve)));

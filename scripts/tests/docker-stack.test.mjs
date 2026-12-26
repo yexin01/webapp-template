@@ -27,6 +27,8 @@ test("the settings file sets a key where it is, and adds the ones it lacks", () 
   const made = envFile("# A=1\nA=\nB=keep\n", { A: "$&x", C: "new" });
   assert.equal(made, "# A=1\nA=$&x\nB=keep\nC=new\n");
   assert.throws(() => envFile("A=\n", { A: "one\ntwo" }), /one line/);
+  assert.throws(() => envFile("A=\n", { A: "one\rtwo" }), /one line/);
+  assert.equal(envFile("A=1", { C: "new" }), "A=1\nC=new\n", "a file that ends in no line break");
 });
 
 test("the variables a compose file reads and requires", () => {
@@ -112,12 +114,15 @@ test("the search of an image finds an environment file and a secret in any layer
 test("an image that lists no layers is not reported as clean", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "docker-stack-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(path.join(dir, "manifest.json"), "[]");
-  await assert.rejects(scanSavedImage(dir, []), /no layers/);
+  for (const manifest of ["[]", '[{"Layers":[]}]']) {
+    writeFileSync(path.join(dir, "manifest.json"), manifest);
+    await assert.rejects(scanSavedImage(dir, []), /no layers/, manifest);
+  }
 });
 
 test("the crons of vercel.json as the scheduler lists them", () => {
-  assert.deepEqual(cronList({ crons: [{ path: "/a", schedule: "1 * * * *", extra: 1 }] }), [{ path: "/a", schedule: "1 * * * *" }]);
+  const two = [{ path: "/a", schedule: "1 * * * *", extra: 1 }, { path: "/b", schedule: "2 * * * *" }];
+  assert.deepEqual(cronList({ crons: two }), [{ path: "/a", schedule: "1 * * * *" }, { path: "/b", schedule: "2 * * * *" }]);
   assert.deepEqual(cronList({}), []);
 });
 

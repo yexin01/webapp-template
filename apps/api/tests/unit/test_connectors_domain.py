@@ -123,6 +123,19 @@ def test_a_description_that_is_not_text_keeps_the_tool_from_being_offered(descri
     assert reasons(["search"], declaration("search", description=description)) == {"search": domain.NO_DESCRIPTION_TEXT}
 
 
+# -- The bounds ------------------------------------------------------------------------------
+
+
+def test_the_bounds_are_those_the_guide_states() -> None:
+    """CONN-02 to CONN-04, docs/features/connectors.md. The tests below write each bound by its name, so that a bound
+    changed would take its test along with it."""
+    assert domain.MAX_DESCRIPTION_CHARS == 1_000
+    assert (domain.MAX_SCHEMA_CHARS, domain.MAX_SCHEMA_DEPTH, domain.MAX_SCHEMA_VALUES) == (8_000, 10, 1_000)
+    assert domain.MAX_SCHEMA_MINIMUM == 1_000
+    assert (domain.MAX_ARGUMENT_BYTES, domain.MAX_ARGUMENT_DEPTH) == (8_000, 10)
+    assert domain.MAX_RESULT_CHARACTERS == 18_000
+
+
 # -- Schemas ---------------------------------------------------------------------------------
 
 
@@ -168,6 +181,14 @@ SELF["properties"]["again"] = {"$ref": "#"}
         (with_schema(a={"minLength": 10**9}), domain.MALFORMED),
         (with_schema(a={"minItems": -1}), domain.MALFORMED),
         (with_schema(a={"minLength": "1"}), domain.MALFORMED),
+        (with_schema(a={"minLength": True}), domain.MALFORMED),
+        (with_schema(a={"dependencies": {"b": [1]}}), domain.MALFORMED),
+        (with_schema(a={"anyOf": []}), domain.MALFORMED),
+        # Whoever builds the argument may take either choice, so the larger one counts.
+        (
+            with_schema(a={"type": "array", "minItems": 10, "items": {"anyOf": [{"minLength": 1000}, {}]}}),
+            domain.TOO_LARGE,
+        ),
         (with_schema(a={"enum": []}), domain.MALFORMED),
         (with_schema(a={"anyOf": {}}), domain.MALFORMED),
         (with_schema(a={"items": [{}]}), domain.MALFORMED),
@@ -342,6 +363,7 @@ def test_an_argument_that_is_absent_or_no_header_value_has_no_header(arguments: 
         with_schema(a=header("Line\nbreak")),
         with_schema(a={"type": "string", "x-mcp-header": 5}),
         with_schema(a=header("A"), b=header("a")),
+        with_schema(a=header("a"), b=header("A")),
         with_schema(a=header("A", "number")),
         with_schema(a=header("A", "object")),
         with_schema(a={"x-mcp-header": "A"}),
@@ -390,9 +412,11 @@ def deep(depth: int) -> dict[str, Any]:
         ({}, None),
         ({"a": "x" * 7_000}, None),
         ({"a": "x" * domain.MAX_ARGUMENT_BYTES}, "too long"),
+        ({"a": "x" * (domain.MAX_ARGUMENT_BYTES - len('{"a": ""}'))}, None),  # to the byte
         ({"a": "é" * 4_100}, "too long"),  # bytes, not characters
         (deep(domain.MAX_ARGUMENT_DEPTH), None),
         (deep(domain.MAX_ARGUMENT_DEPTH + 1), "nested"),
+        ({"a": [[[[[[[[[[1]]]]]]]]]]}, "nested"),  # lists nest as objects do: eleven deep, the arguments among them
         ({"a": float("nan")}, "number"),
         ({"a": [float("-inf")]}, "number"),
     ],
@@ -438,6 +462,10 @@ def test_a_result_with_no_content_reads_its_structured_content() -> None:
     assert result_text({"structuredContent": {"open": 3}}) == ('{"open": 3}', False)
     assert result_text({"content": []}) == ("The tool returned nothing.", False)
     assert result_text({"content": "text"}) == ("The tool returned nothing.", False)
+
+
+def test_a_result_as_long_as_the_bound_is_not_cut() -> None:
+    assert result_text(said("y" * domain.MAX_RESULT_CHARACTERS)) == ("y" * domain.MAX_RESULT_CHARACTERS, False)
 
 
 def test_a_result_that_says_it_failed_is_told_apart() -> None:

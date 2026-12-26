@@ -358,6 +358,11 @@ test("an operation no route function answers stops the catalogue, and names the 
   assert.throws(() => buildCatalog(fixture(t, lost), MANIFEST), (error) => error instanceof CatalogError && /GET \/api\/v1\/gone: no route function named gone/.test(error.message));
 });
 
+test("an operation two route functions could answer stops the catalogue, rather than be given to one of them", (t) => {
+  const twice = { ...FILES, "apps/api/app/modules/zeta/routes.py": join(["router = APIRouter()", "", '@router.get("/again")', "def list_things():", "    pass", ""]) };
+  assert.throws(() => buildCatalog(fixture(t, twice), MANIFEST), /GET \/api\/v1\/things: 2 route functions named list_things/);
+});
+
 test("the web's paths follow the App Router: groups and slots leave none, private folders are not served", () => {
   assert.equal(webPath("apps/web/src/app/page.tsx"), "/");
   assert.equal(webPath("apps/web/src/app/(marketing)/pricing/page.tsx"), "/pricing");
