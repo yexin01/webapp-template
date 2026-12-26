@@ -105,6 +105,7 @@ HANDLERS.setdefault("identity.user_deleted", []).append("outgoing_webhooks.forge
 HANDLERS["outgoing_webhooks.delivery_due"] = ["outgoing_webhooks.deliver"]
 # pack:outgoing-webhooks:end
 HANDLERS.setdefault("identity.user_deleted", []).append("api_keys.forget_user")  # pack:api-keys
+HANDLERS["api_keys.key_created"] = ["api_keys.tell_created"]  # pack:api-keys
 SLOW_TYPES = [
     # The types with a slow handler, whose events run apart from the others (ARCH-15): a module that subscribes one as
     # slow adds its type here. (The comment also keeps the list's shape when every pack's line is removed.)
