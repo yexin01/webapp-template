@@ -12,7 +12,7 @@ For your app to read from other systems, take [Tools of other systems](connector
 
 - A page, `/api-keys` ("API keys" in the Tools menu): make a key (a name, what it may read, how long it lasts), see it once, copy it, list your keys and revoke them.
 - A page, `/api-keys/reference`, linked from the first: how to call the API with a key, and every operation that takes one ([the reference](#the-reference-page)).
-- A notice in the app when a key is made in your name ([the notice](#the-notice-of-a-new-key)).
+- A notice in the app when a key is made in your name ([the notice](#the-notice-of-a-new-key)). <!-- pack:notifications -->
 - The same over the API, at `/api/v1/api-keys` and, for an organization, at `/api/v1/orgs/{org_id}/api-keys`, with a session only: a key makes, lists and revokes no key.
 - Two routes take a key: `GET /api/v1/projects` and `GET /api/v1/orgs/{org_id}/projects`. Every other route answers a key with `401`, as it answers an unknown token. [Let a route take a key](#let-a-route-take-a-key) says how to add one.
 
