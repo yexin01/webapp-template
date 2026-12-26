@@ -6,7 +6,6 @@ The servers are settings, never a table: nothing a user types adds one.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 from dataclasses import dataclass, field
@@ -15,7 +14,15 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, SecretStr
 
-from app.kernel.infrastructure.config import AppEnv, CoreSettings, Mode, mode_problems, secret
+from app.kernel.infrastructure.config import (
+    AppEnv,
+    CoreSettings,
+    Mode,
+    may_be_sent,
+    mode_problems,
+    scheme_and_host,
+    secret,
+)
 from app.kernel.infrastructure.reservations import Reservation
 
 MAX_SERVERS = 5
@@ -64,7 +71,7 @@ def connectors_problems(s: ConnectorsSettings, core: CoreSettings) -> list[str]:
     if s.connectors_mode in (Mode.SANDBOX, Mode.LIVE) and not (s.connectors_servers or "").strip():
         problems.append("CONNECTORS_SERVERS is required when CONNECTORS_MODE is sandbox or live")
     local = core.app_env in (AppEnv.LOCAL, AppEnv.TEST)
-    if any(_is_plain(server.url) and not (local and _is_loopback(server.url)) for server in servers):
+    if not all(may_be_sent(server.url, plain_http=local) for server in servers):
         problems.append(
             "CONNECTORS_SERVERS: a url is https; http is only for a server on this machine (localhost, 127.0.0.1) "
             "when APP_ENV is local or test"
@@ -152,34 +159,12 @@ def _json(written: str) -> Any:
 
 
 def _is_url(url: str) -> bool:
-    if not url.isascii() or not url.isprintable() or any(c in url for c in " ?#@\\%"):
+    """A whole ``http`` or ``https`` address, read as every provider's address is (``scheme_and_host``), and stricter:
+    no ``%`` or backslash, no port 0, and a name of the characters a host has."""
+    found = scheme_and_host(url)
+    if found is None or any(c in url for c in "\\%"):
         return False
-    try:
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
+    scheme, host = found
+    if scheme not in ("http", "https") or urlsplit(url).port == 0:
         return False
-    host = parts.hostname or ""
-    if parts.scheme not in ("http", "https") or port == 0:
-        return False
-    if ":" in host:
-        try:
-            ipaddress.IPv6Address(host)
-        except ValueError:
-            return False
-        return True
-    return bool(_HOST.fullmatch(host))
-
-
-def _is_plain(url: str) -> bool:
-    return urlsplit(url).scheme == "http"
-
-
-def _is_loopback(url: str) -> bool:
-    host = urlsplit(url).hostname or ""
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    return ":" in host or bool(_HOST.fullmatch(host))

@@ -10,6 +10,7 @@ Requirements: AUD-01 to AUD-08 ([specification §10.20](../../dev-docs/engineeri
 - Filters them by action, user, target type, outcome and a range of time.
 - Exports what the filters match as CSV or JSON Lines, at most 31 days and 10,000 entries a time, 10 times an hour. The export is itself an entry of the log.
 - Shows the entries of every module as they are: it knows no action by name. An entry that any other feature writes is listed like the rest.
+- Lists an operator's command that names an organization in that organization's log, with no user: ending a member's API keys, or a rule of a feature flag for the organization. Such an entry names the flag's key, a flag that is not public included.
 
 It stores nothing that was not stored, and deletes nothing: how long entries are kept is your decision ([limitations.md](../limitations.md)).
 
@@ -157,7 +158,7 @@ A `GET` is not recorded, refused or not, as no other read of the app is.
 | An administrator demoted or removed | Reads and exports nothing, also with a token that still says otherwise | `test_an_administrator_who_lost_the_role_exports_and_reads_nothing`, `test_an_administrator_reads_nothing_of_the_organization_once_no_longer_one` |
 | The request role tries to change the log | Refused by its grants | `test_reading_the_log_lets_no_request_change_it` |
 | Someone acted for the user | The entry says so; who, is not read | `test_an_entry_shows_that_someone_acted_for_the_user_and_not_who` |
-| The user of an entry was deleted | No ID, "a removed user" on the page | `test_an_entry_whose_user_is_gone_and_one_with_no_target_say_so`, "shows what each entry holds, and who" |
+| No signed-in user wrote the entry (an operator's command), or the user's row is gone | No ID, "an operator's command or a removed user" on the page | `test_an_entry_whose_user_is_gone_and_one_with_no_target_say_so`, "shows what each entry holds, and who" |
 | A value holds newlines, control or bidirectional characters | Shown without them | `test_the_strings_of_a_row_are_shown_without_what_hides_or_reorders_text`, `test_an_export_holds_what_hides_or_reorders_text_in_no_cell` |
 | A value a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, their full-width forms, a tab or a return first, also after a `;`, and past any space or double quote there, so that a file split at `;` runs nothing either) | A quote `'` stands before it in the CSV | `test_no_cell_of_an_exported_file_starts_a_formula`, `test_a_quote_stands_before_what_a_spreadsheet_would_run`, `test_no_cell_of_the_file_starts_a_formula_wherever_a_spreadsheet_splits_its_lines` |
 | Entries written while someone pages | None repeated, none missed | `test_pages_neither_repeat_nor_miss_an_entry_while_others_are_written` |

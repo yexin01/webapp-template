@@ -390,6 +390,23 @@ def test_a_compressed_answer_is_not_unpacked(encoding: str) -> None:
         assert failure(site) is Failure.UNREADABLE
 
 
+def test_a_content_encoding_sent_twice_is_read_as_both() -> None:
+    """The second line does not take the first's place: the body may be compressed, so it is not read."""
+    body = b'{"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}'
+    twice = [("Content-Encoding", "gzip"), ("Content-Encoding", "identity")]
+    with web_server(_with(body, headers=twice)) as site:
+        assert failure(site) is Failure.UNREADABLE
+
+
+@pytest.mark.parametrize(
+    "url", ["http://tools.example.com/mcp", "http://[::ffff:127.0.0.1]/mcp", "https://user@tools.example.com/mcp"]
+)
+def test_no_server_is_built_for_an_address_a_token_may_not_be_sent_to(url: str) -> None:
+    """CONN-05: the settings refuse it too. An application that has settings of its own is held to it here."""
+    with pytest.raises(ValueError, match="https"):
+        HttpToolServer("tickets", url, ("search",), TOKEN)
+
+
 def test_the_bounds_of_an_answer_are_those_the_guide_states() -> None:
     """CONN-05: the tests above write each by its name, so that a bound changed would take its test along."""
     assert (client.MAX_ANSWER_BYTES, client.MAX_PAGES, client.MAX_DECLARED) == (1_000_000, 10, 500)
@@ -499,7 +516,7 @@ def test_a_host_with_several_addresses_that_do_not_answer_keeps_to_the_one_deadl
 
     monkeypatch.setattr(socket, "getaddrinfo", three_addresses)
     monkeypatch.setattr(socket.socket, "connect", never)
-    server = HttpToolServer("tickets", "http://tickets.test/mcp", ("search",))
+    server = HttpToolServer("tickets", "https://tickets.test/mcp", ("search",))
 
     with pytest.raises(ServerError) as raised, server.session(clock.monotonic() + 8) as session:
         session.list_tools()
@@ -520,7 +537,7 @@ def test_a_name_whose_lookup_hangs_is_left_at_the_deadline(monkeypatch: pytest.M
         return []
 
     monkeypatch.setattr(socket, "getaddrinfo", hangs)
-    server = HttpToolServer("tickets", "http://tickets.test/mcp", ("search",))
+    server = HttpToolServer("tickets", "https://tickets.test/mcp", ("search",))
     try:
         with pytest.raises(ServerError) as raised, server.session(deadline(0.3)) as session:
             session.list_tools()

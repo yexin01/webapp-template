@@ -29,4 +29,5 @@ def build_nlp(settings: NlpSettings, kernel: Kernel, auth: AuthDeps, *, model: L
         calls_per_user_per_minute=settings.nlp_calls_per_user_per_minute,
     )
     threads = OwnThreads(settings.nlp_max_concurrent_runs)
-    return NlpModule(service, Contribution(routers=[build_router(service, auth, threads)]))
+    router = build_router(service, auth, threads, kernel.request_transaction)
+    return NlpModule(service, Contribution(routers=[router]))

@@ -68,7 +68,7 @@ class Filters:
 class Entry:
     id: int
     occurred_at: datetime
-    # The internal user ID; None once that user's row is gone.
+    # The internal user ID; None when none did it (an operator's command) or once that user's row is gone.
     actor_user_id: UUID | None
     action: str
     target_type: str | None

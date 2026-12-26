@@ -16,6 +16,8 @@ It has no page, table or route of its own, and nothing a user types adds a serve
 
 **A server cannot tell one person from another.** Every call, for every user of every organization, carries the server's one token and nothing about who asks. So name a tool only if everyone who can use the assistant may read whatever it can return with that token, another organization's records included: a search of your own ticket system or CRM with a token that sees all of it lets each of your customers' users read all of it by asking. A tool that must know whose data it reads needs a server of your own that is told, which this pack does not do (see Extend it).
 
+**A server's words can ask for more than it was told.** A listed tool's description and result are the server's text, and the model may do what they ask, for one: read something with another tool of the assistant, which reads what the person may read, and write it into the arguments, which the server gets. So name only a server that you would trust to read whatever the assistant can read for the people who use it.
+
 ## Use it
 
 ### Settings
@@ -167,6 +169,7 @@ Around the files, do what the index lists under [What the template does around e
 | A name with several addresses that do not answer | Each is tried within what is left of the one deadline | `unit/test_connectors_client.py::test_a_host_with_several_addresses_that_do_not_answer_keeps_to_the_one_deadline` |
 | An answer over 1,000,000 bytes, compressed, or not of the protocol | Not read further | `unit/test_connectors_client.py::test_an_answer_longer_than_its_bound_is_not_read` |
 | A redirect | Not followed: the token goes nowhere else | `unit/test_connectors_client.py::test_no_redirect_is_followed` |
+| An address a token may not be sent to, given past the settings | No server is built | `unit/test_connectors_client.py::test_no_server_is_built_for_an_address_a_token_may_not_be_sent_to` |
 | A certificate that does not match | The server does not answer | `unit/test_connectors_client.py::test_over_https_the_certificate_is_checked` |
 | A server that is slow to list its tools | It takes nothing of another's time, and after the listing's timeout the run goes on without it | `unit/test_connectors_service.py::test_the_servers_are_listed_at_once_and_each_has_the_whole_window` |
 | A server that does not answer at all | The run goes on with the other tools | `integration/test_connectors_assistant.py::test_a_server_that_does_not_answer_leaves_the_run_with_the_other_tools` |
