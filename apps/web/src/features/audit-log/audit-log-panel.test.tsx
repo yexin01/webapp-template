@@ -74,7 +74,10 @@ beforeEach(() => {
     downloads.push({ name: this.download, blob: blobs.get(this.getAttribute("href") ?? "") as Blob });
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 const rows = () => within(screen.getByRole("list")).getAllByRole("listitem");
 
@@ -164,14 +167,16 @@ describe("the audit log", () => {
   });
 
   it("filters by what is typed, a day at a time, once applied, and clears", async () => {
+    // A zone whose midnight is not UTC's: in UTC a day would start where it should whatever the page did.
+    vi.stubEnv("TZ", "Asia/Tokyo");
     const user = userEvent.setup();
     render(<AuditLogPanel />);
     await screen.findByText("project:delete");
 
     await user.type(screen.getByLabelText("Action"), " file:create ");
-    await user.type(screen.getByLabelText("Target type"), "file");
+    await user.type(screen.getByLabelText("Target type"), " file ");
     await user.selectOptions(screen.getByLabelText("Outcome"), "failed");
-    await user.type(screen.getByLabelText("User ID"), ACTOR);
+    await user.type(screen.getByLabelText("User ID"), ` ${ACTOR} `);
     await user.type(screen.getByLabelText("From"), "2026-11-30");
     await user.type(screen.getByLabelText("To"), "2026-12-01");
     expect(api.listAuditLog).toHaveBeenCalledTimes(1);
@@ -206,6 +211,30 @@ describe("the audit log", () => {
     expect(screen.getByLabelText("Action")).toHaveValue("");
   });
 
+  it("takes one day as a range, and a user ID in capitals", async () => {
+    const id = "ABCDEF00-0000-4000-8000-000000000001";
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await screen.findByText("project:delete");
+
+    await user.type(screen.getByLabelText("User ID"), id);
+    await user.type(screen.getByLabelText("From"), "2026-11-30");
+    await user.type(screen.getByLabelText("To"), "2026-11-30");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    await waitFor(() => expect(api.listAuditLog).toHaveBeenCalledTimes(2));
+    expect(api.listAuditLog).toHaveBeenLastCalledWith(
+      null,
+      {
+        actor: id,
+        since: new Date(2026, 10, 30).toISOString(),
+        until: new Date(2026, 11, 1).toISOString(),
+        limit: 20,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
   it("takes a user ID pasted with a space before it", async () => {
     const user = userEvent.setup();
     render(<AuditLogPanel />);
@@ -223,6 +252,38 @@ describe("the audit log", () => {
         { signal: expect.any(AbortSignal) },
       ),
     );
+  });
+
+  it("no longer says what was wrong once it is put right", async () => {
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await screen.findByText("project:delete");
+    await user.type(screen.getByLabelText("User ID"), "someone");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    await user.clear(screen.getByLabelText("User ID"));
+    await user.type(screen.getByLabelText("User ID"), ACTOR);
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByLabelText("User ID")).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("drops the failure of a next page when other filters are applied", async () => {
+    api.listAuditLog
+      .mockResolvedValueOnce(page([entry()], "c2"))
+      .mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Later.", "req1"))
+      .mockResolvedValue(page([]));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Later.");
+
+    await user.type(screen.getByLabelText("Action"), "file:delete");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    expect(await screen.findByText("No entries match these filters")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each([
@@ -262,6 +323,7 @@ describe("an export", () => {
     expect(downloads.map((made) => [made.name, made.blob.type])).toEqual([[`log.${format}`, type]]);
     expect(await downloads[0]?.blob.text()).toBe("the content");
     await waitFor(() => expect(revoked).toHaveLength(1));
+    expect(document.querySelector("a[download]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Download the next part" })).toBeNull();
   });
 
@@ -271,6 +333,9 @@ describe("an export", () => {
       .mockResolvedValueOnce(answer({ entries: 3 }));
     const user = userEvent.setup();
     render(<AuditLogPanel />);
+    await screen.findByText("project:delete");
+    await user.type(screen.getByLabelText("Action"), "file:create");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
     await user.click(await screen.findByRole("button", { name: "Export CSV" }));
     expect(await screen.findByText(/The range holds more/)).toHaveTextContent("10000 entries");
 
@@ -279,6 +344,7 @@ describe("an export", () => {
     await waitFor(() => expect(downloads).toHaveLength(2));
     expect(api.exportAuditLog).toHaveBeenLastCalledWith(null, {
       format: "csv",
+      action: "file:create",
       since: "2026-11-01T12:00:00Z",
       until: "2026-12-02T12:00:00Z",
       cursor: "after-10000",
