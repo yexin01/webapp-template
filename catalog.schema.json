@@ -11,9 +11,10 @@
     "about": { "type": "string", "minLength": 1 },
     "commands": {
       "type": "object",
-      "required": ["newApp", "takeIntoAnotherCodebase", "show", "verify", "mcpServer"],
+      "required": ["download", "newApp", "takeIntoAnotherCodebase", "show", "verify", "mcpServer"],
       "additionalProperties": false,
       "properties": {
+        "download": { "description": "Gets the files into a new folder without git; <owner>/<repository> is where this file is from.", "type": "string" },
         "newApp": { "description": "In this order, in a clone or an unpacked archive; <names> are the features to keep.", "$ref": "#/$defs/strings" },
         "takeIntoAnotherCodebase": { "type": "string" },
         "show": { "type": "string" },

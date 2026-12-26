@@ -106,6 +106,11 @@ test("a repository made in the unpacked archive does not change what is recorded
   assert.ok(!agents.includes("git.invalid"));
 });
 
+test("the catalogue gives the same first command to a program that has not cloned the repository", () => {
+  const [download] = commands();
+  assert.equal(JSON.parse(read(repoRoot, "catalog.json")).commands.download, download.replaceAll("your-product", "<product-slug>"));
+});
+
 test("in a checkout the file holds its placeholder, which git archive is told to fill", () => {
   const held = read(repoRoot, PLACEHOLDER);
   if (held !== UNFILLED) {

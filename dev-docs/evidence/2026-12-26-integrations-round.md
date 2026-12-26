@@ -60,7 +60,7 @@ REPO-15 to REPO-17 and a start from an archive without git ([ADR-0010](../adr/00
 | `node --test scripts/tests/pack-take.test.mjs` | 17 passed (`local`) |
 | `node --test scripts/tests/catalog.test.mjs` | 15 passed (`local`) |
 | `node --test scripts/tests/toolkit-mcp.test.mjs` | 20 passed (`local`) |
-| `node --test scripts/tests/tarball.test.mjs` | 3 passed; with `init-template.mjs` as it was, 2 failed: the record named no commit, and in a repository made in the unpacked folder it named that repository's commit and remote (`local`) |
+| `node --test scripts/tests/tarball.test.mjs` | 4 passed; with `init-template.mjs` as it was, 2 failed: the record named no commit, and in a repository made in the unpacked folder it named that repository's commit and remote (`local`) |
 | Every guide's `take` list copied by `pnpm pack:take` into one empty folder, then `pytest -q tests/unit` there | 3,854 passed in 167.07s (`local`) |
 | The protocol's Python client library (package `mcp` 2.4.1, installed into a throwaway folder) against `node scripts/toolkit-mcp.mjs` over stdio: tools, a search, a part, an unknown name, the resources, both prompts, a missing resource | Every call answered as meant, opening with `server/discover` (2026-07-28), with `initialize` (2025-11-25) and pinned to 2026-07-28 (`local`, one run, no test in the repository) |
 | Safety checks removed one at a time: the refusal of a target in the repository, of a link that leads out, the two that keep a file from being written over, the refusal of a link among the guides and on the way to any file the server reads | A test failed for each (`local`). A larger page passed at first, because the test took its bound from the server: the bound is now a number in the test |
