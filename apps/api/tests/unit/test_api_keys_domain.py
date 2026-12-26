@@ -28,6 +28,7 @@ from app.modules.api_keys.domain import (
     offered_scopes,
     well_formed,
 )
+from app.modules.api_keys.settings import ApiKeySettings
 from tests.cpu_budget import within
 
 
@@ -151,3 +152,8 @@ def test_the_permissions_of_keys_are_those_the_app_registers() -> None:
     assert (API_KEY_MANAGE_ALL.personal, API_KEY_MANAGE_ALL.org_roles) == (False, ADMIN_ONLY)
     assert domain.MAX_KEYS_PER_CONTEXT == 10
     assert domain.MAX_LIFETIME_DAYS == 366
+
+
+def test_keys_are_on_with_120_requests_a_minute_until_set_otherwise() -> None:
+    settings = ApiKeySettings()
+    assert (settings.api_keys_enabled, settings.api_key_requests_per_minute) == (True, 120)
