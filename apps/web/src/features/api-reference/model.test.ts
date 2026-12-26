@@ -2,7 +2,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { buildReference, type Content, type Operation, type Reference, type Shape } from "./model";
+import { buildReference, type Operation, type Reference } from "./model";
+// pack:template:start
+// What only the test of this repository's own document walks.
+import type { Content, Shape } from "./model";
+// pack:template:end
 
 /**
  * KEY-13: what the reference page is built from. The committed document is read as it is, so an app that left packs out
