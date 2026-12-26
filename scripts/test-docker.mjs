@@ -14,9 +14,9 @@
  *   pnpm test:docker
  *   DOCKER_TEST_PORT=<port> pnpm test:docker       the published port (default: a free one from 4700 to 4799)
  *
- * Behind a company proxy or with its own certificate authority, set the usual HTTP_PROXY, HTTPS_PROXY and NO_PROXY,
- * DOCKER_BUILD_CA_FILE=<bundle.pem>, and DOCKER_BUILD_NETWORK=host when the proxy listens on this machine's loopback
- * (docs/features/docker.md). Needs Docker with Compose, git, tar and Node, and downloads images and packages.
+ * Behind a company proxy or with its own certificate authority, set the usual HTTP_PROXY, HTTPS_PROXY and NO_PROXY, and
+ * DOCKER_BUILD_CA_FILE=<bundle.pem> (docs/features/docker.md, which also says how a build reaches a proxy on this
+ * machine's loopback). Needs Docker with Compose, git, tar and Node, and downloads images and packages.
  * Exit status: 0 on PASS, 1 on FAIL, 2 when Docker is missing (SKIPPED).
  */
 import { spawn } from "node:child_process";

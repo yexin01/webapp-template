@@ -53,11 +53,13 @@ A restart and an update let what runs end: the API has 90 seconds (`stop_grace_p
 
 **Two copies on one host** (a staging stack beside production, say): the stack's name comes from `name:` in `docker/compose.yaml`, not from the folder, so a second copy started as above takes over the first one's containers **and database**. Give it a name of its own before its first start, `COMPOSE_PROJECT_NAME=<name>` in its `docker/.env` (or `-p <name>` on every command), and its own `WEB_PORT`.
 
-Behind a company proxy, or with a certificate authority of your own, the build takes the usual `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables, and the bundle named by `DOCKER_BUILD_CA_FILE`; set `DOCKER_BUILD_NETWORK=host` when the proxy listens on this machine's loopback. The bundle is a build secret: no layer of an image holds it. Keep it in the project's folder, where git ignores every `*.pem` and no build copies one: Buildx 0.38 and later refuse a secret from outside it (`additional privileges requested`).
+Behind a company proxy, or with a certificate authority of your own, the build takes the usual `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables, and the bundle named by `DOCKER_BUILD_CA_FILE`. The bundle is a build secret: no layer of an image holds it. Keep it in the project's folder, where git ignores every `*.pem` and no build copies one: Buildx 0.38 and later refuse a secret from outside it (`additional privileges requested`).
 
 ```bash
 DOCKER_BUILD_CA_FILE="$PWD/company-ca.pem" docker compose -f docker/compose.yaml up --build --wait
 ```
+
+To a build, `127.0.0.1` is the build's own. A proxy on this machine's loopback is `host.docker.internal` with Docker Desktop. On Linux let it listen on an address that containers reach; with Buildx before 0.38, `DOCKER_BUILD_NETWORK=host` reaches the loopback too, and later versions refuse that.
 
 ### Over HTTP
 

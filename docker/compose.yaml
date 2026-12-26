@@ -15,7 +15,7 @@ name: saas-template-stack
 # What a build behind a company proxy or with its own certificate authority needs, off unless the environment sets it:
 # the proxy variables are Docker's own build arguments, which it keeps out of an image's history, and
 # DOCKER_BUILD_CA_FILE names a certificate bundle that the build reads as a secret, never copied into a layer.
-# DOCKER_BUILD_NETWORK=host lets a build reach a proxy that listens on this machine's loopback.
+# DOCKER_BUILD_NETWORK=host lets a build on Linux reach a proxy on the loopback, with Buildx before 0.38 (the guide).
 x-proxy-args: &proxy-args
   HTTP_PROXY:
   HTTPS_PROXY:
