@@ -516,31 +516,27 @@ export const PACKS = [
   }),
   pack({
     name: "site",
-    aliases: ["marketing", "landing", "seo"],
-    job: "The public side: landing sections, legal pages, search engines and link previews",
+    aliases: ["marketing", "landing", "legal"],
+    job: "Sections for the home page, terms and privacy pages to write, a footer",
     provider: "None: static pages",
-    keys: "None (built from APP_BASE_URL)",
-    // The web feature (the sections, the footer, the legal page, what search engines read), the legal pages, Next.js's
-    // metadata files (robots, sitemap, web manifest, preview image), their browser tests and the guide.
+    keys: "None",
+    // The web feature (the sections, the footer, the legal page, the web manifest), the legal pages, their tests and
+    // the guide. What search engines read is the seo pack's.
     owns: [
       "apps/web/src/features/site/",
       "apps/web/src/app/terms/",
       "apps/web/src/app/privacy/",
-      "apps/web/src/app/robots.ts",
-      "apps/web/src/app/sitemap.ts",
       "apps/web/src/app/manifest.ts",
-      "apps/web/src/app/opengraph-image.png",
-      "apps/web/src/app/opengraph-image.alt.txt",
       "apps/web/src/app/public-pages.test.tsx",
       "scripts/tests/site-placeholders.test.mjs",
       "apps/web/e2e/site.spec.ts",
       "docs/features/site.md",
     ],
-    // The feature and its names, the legal pages' and metadata files' paths, the origin the web build derives, the
-    // placeholders of its text, its requirements and the pack by name. Never "site" alone, which is prose and what the
-    // scrape pack reads, nor a bare sitemap, robots.txt or footer, which it reads too.
+    // The feature and its names, the legal pages' and the web manifest's paths, the placeholders of its text, its
+    // requirements and the pack by name. Never "site" alone, which is prose and what the scrape and seo packs speak of,
+    // nor a bare footer.
     identifiers:
-      /features\/site\b|app\/(?:terms|privacy)\b|["'`]\/(?:terms|privacy)(?=["'`?#/])|app\/(?:robots|sitemap|manifest)\.ts\b|opengraph-image|\b(?:SiteFooter|LandingSections|LegalPage|LegalSection|siteMetadata|indexedPage|SITE_PLACEHOLDERS)\b|\bsiteOrigin\b|\bNEXT_PUBLIC_SITE_ORIGIN\b|\bSITE-\d\d\b|`site` pack\b/i,
+      /features\/site\b|app\/(?:terms|privacy)\b|["'`]\/(?:terms|privacy)(?=["'`?#/])|app\/manifest\.ts\b|manifest\.webmanifest|\b(?:SiteFooter|LandingSections|LegalPage|LegalSection|siteManifest|SITE_PLACEHOLDERS)\b|\bSITE-\d\d\b|`site` pack\b/i,
   }),
   pack({
     name: "outgoing-webhooks",
@@ -583,63 +579,6 @@ export const PACKS = [
     // Stripe's, and so is the Stripe CLI's `--webhook-endpoint` flag.
     identifiers:
       /outgoing[_ -]?webhook|webhook_?(?:endpoint|deliver(?:y|ies))|\/webhook-endpoints\b|webhook:manage|\bWEBHOOK_MANAGE\b|public_?events?\b|\bWebhooksPanel\b/i,
-  }),
-  pack({
-    name: "api-keys",
-    aliases: ["keys", "personal-access-tokens"],
-    job: "Programs call the API in a user's name, with a key the user made",
-    provider: "None",
-    keys: "API_KEYS_ENABLED (no account)",
-    // The module, its table and the lookup's role, the page /api-keys, the API's reference below it and their tests. The
-    // kernel's contract for a key (app.kernel.access_keys, `requires`) stays in every app: without this pack nothing
-    // issues one.
-    owns: [
-      "apps/api/app/modules/api_keys/",
-      "apps/api/tests/integration/test_api_keys.py",
-      "apps/api/tests/integration/test_api_keys_cli.py",
-      "apps/api/tests/integration/test_api_keys_document.py",
-      "apps/api/tests/integration/test_api_keys_rls.py",
-      "apps/api/tests/integration/test_api_keys_sweep.py",
-      "apps/api/tests/unit/test_api_keys_domain.py",
-      "apps/api/tests/unit/test_api_keys_in_this_repository.py",
-      "supabase/migrations/20261226000100_api_keys.sql",
-      "apps/web/src/features/api-keys/",
-      "apps/web/src/features/api-reference/",
-      "apps/web/src/app/api-keys/",
-      "docs/features/api-keys.md",
-    ],
-    // The job that deletes long-expired keys is one of the root vercel.json's crons, which list the registered jobs.
-    edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-api-keys" } }],
-    // The module, the page, the table, the role, the settings, the permissions and the shape of a key. Never a bare
-    // "API key": a provider's (`LLM_API_KEY`, `RESEND_API_KEY`) is the pack's that calls it, and `apiKeyAuth`, the
-    // document's way of saying that an operation takes a key, is the kernel's.
-    identifiers:
-      /modules[./]api_keys\b|features\/api-keys\b|features\/api-reference\b|(?<![\w.-])\/api-keys\b|\/api\/v1\/(?:orgs\/[^/\s"'`]+\/)?api-keys\b|\bapi_keys\b|`api-keys`|\bbuild_api_keys\b|\bApiKey(?:s|sModule|sPanel|Settings|Service|Repository|Created|Abilities|Page|View|Create)\b|API_KEY(?:S_ENABLED|_REQUESTS)|\bapi_key_requests|\bprune[-_]api[-_]keys\b|\b(?:app_api_key_lookup|find_api_key)\b|uak_|\bapi_key:(?:create|manage_all|delete)\b|\bAPI_KEY_(?:CREATE|MANAGE_ALL|CREATED)\b|\bno-api-keys\b|\btest_api_keys|\btemplate-user-api-key\b/i,
-  }),
-  pack({
-    name: "flags",
-    aliases: ["feature-flags", "toggles"],
-    job: "Feature flags: on or off, a percentage, or chosen users",
-    provider: "None: the app's own database",
-    keys: "None",
-    // The module (its table, the operators' routes, the handler that forgets a deleted user, and the adapter of the
-    // kernel's Flags port), its migration and tests, the operators' page and the guide. The port itself
-    // (app/kernel/flags.py), the adapter that answers each default, the routes that answer a user's own values and
-    // useFlag stay in every app.
-    owns: [
-      "apps/api/app/modules/flags/",
-      "apps/api/tests/integration/test_flags_api.py",
-      "apps/api/tests/unit/test_flag_rules.py",
-      "supabase/migrations/20261226000300_flags.sql",
-      "apps/web/src/features/flags/",
-      "apps/web/src/app/flags/",
-      "docs/features/flags.md",
-    ],
-    // The module, the feature and its guide, the page's link and the operator routes' paths, the table, the names the
-    // web app calls, and the pack by name. Never what every app keeps: `Flag`, `kernel.flags`, `useFlag`, the path
-    // /flags of a user's own values, nor the word alone.
-    identifiers:
-      /modules[./]flags\b|features\/flags\b|href[=:]\s*"\/flags"|\/flags\/overrides\b|\bapp\.flag_overrides\b|\bflag_overrides\b|\btest_flags_api\b|\btest_flag_rules\b|\bbuild_flags\b|\b(?:Pg)?Flag(?:sModule|Service|sPanel|Repository)\b|\bflags\.(?:preview|forget_user)\b|\b(?:list|set|delete)FlagOverrides?\b|\bno-flags\b|`flags` pack|\bflags pack\b/i,
   }),
   pack({
     name: "backoffice",
@@ -813,7 +752,7 @@ export const ALLOW = [
   { path: "tools/factory/", packs: ["mcp", "stripe"], reason: "the template's own factory, which init-template removes from an app: billing is one of its classes of risky change, whatever the app holds, and its prose and examples name an agent's fence and features of apps it builds" },
   { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
-  { path: "scripts/check-secret-scan.mjs", packs: ["api-keys", "resend", "posthog", "stripe"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
+  { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog", "stripe"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
   { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend", "posthog", "stripe"], reason: "the test of the secret rules' self-test, which every app keeps" },
   { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry", "stripe"], reason: "it tests eslint.guards.mjs, whose posthog-js guard, stripe and @stripe/* ban, and src/sentry.*.ts server files every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },

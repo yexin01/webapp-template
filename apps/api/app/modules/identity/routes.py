@@ -5,8 +5,6 @@ the Clerk webhook."""
 # dependency aliases defined inside the router factories at definition time.
 
 import logging
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -14,17 +12,15 @@ from fastapi import APIRouter, Depends, Path, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from app.kernel.access_keys import AccessKeys, VerifiedKey
 from app.kernel.authorization import Access
 from app.kernel.errors import (
     AuthenticationError,
     ForbiddenError,
     NotFoundError,  # pack:mcp
-    RateLimitedError,
 )
 from app.kernel.http.agent_tools import AgentAuth, AgentIdentity, AgentTokenVerifier  # pack:mcp
 from app.kernel.http.app import bearer_token
-from app.kernel.http.auth import AuthDeps, admit_key, recording_request, requires
+from app.kernel.http.auth import AuthDeps, recording_request, requires
 from app.kernel.http.schemas import WebhookAck, errors
 from app.kernel.request_context import bind_tenant
 from app.kernel.tenancy import TenantContext, VerifiedIdentity
@@ -45,31 +41,10 @@ def _bound(ctx: TenantContext) -> TenantContext:
 
 
 def build_auth(
-    verifier: IdentityVerifier,
-    resolver: ContextResolver,
-    keys: AccessKeys,
-    key_turns: Callable[[], AbstractAsyncContextManager[None]],
-    *,
-    allow_actor_sessions: bool = False,
+    verifier: IdentityVerifier, resolver: ContextResolver, *, allow_actor_sessions: bool = False
 ) -> AuthDeps:
-    async def looked_up(request: Request) -> VerifiedKey | None:
-        """What is known of the key a request came with; None for any other token. A key is looked up in the database
-        before anyone is known, so only so many are at once (``key_turns``) and the rest wait without a thread."""
-        token = bearer_token(request.headers.get("authorization", ""))
-        if token is None or not keys.recognizes(token):
-            return None
-        async with key_turns():
-            return await run_in_threadpool(keys.verify, token)
-
-    def authenticate(
-        request: Request,
-        _recording: Annotated[None, Depends(recording_request)],
-        asked: Annotated[VerifiedKey | None, Depends(looked_up)] = None,
-    ) -> VerifiedIdentity:
+    def authenticate(request: Request, _recording: Annotated[None, Depends(recording_request)]) -> VerifiedIdentity:
         """Verify the bearer token. Cookies are deliberately not accepted (API-04).
-
-        A token written as a key is goes to ``keys``, and the route's declaration then says whether it takes one
-        (``admit_key``); every other token is a session token.
 
         A session someone else started (an impersonation) has a valid token, so refusing it is a
         decision about the caller, not about the token: 403, not 401 (the web would send the user
@@ -81,19 +56,6 @@ def build_auth(
         token = bearer_token(request.headers.get("authorization", ""))
         if token is None:
             raise AuthenticationError()
-        if keys.recognizes(token):
-            verified = asked or keys.verify(token)  # it has counted the request
-            identity = verified.identity
-            if (key := identity.key) is None:  # a contract broken: never admitted as a session would be
-                raise AuthenticationError()
-            # The key's ID ties the request ID, and with it any audit entry, to the key that was used.
-            logger.info("key_request", extra={"key_id": str(key.key_id)})
-            # A route that refuses the key says so whatever the count, so only an operation that takes keys can answer
-            # a key with 429.
-            admit_key(request, key)
-            if verified.retry_after_seconds is not None:
-                raise RateLimitedError(retry_after_seconds=verified.retry_after_seconds)
-            return identity
         identity = verifier.verify(token)
         if identity.actor_external_id is not None:
             if not allow_actor_sessions:
@@ -114,15 +76,7 @@ def build_auth(
     ) -> TenantContext:
         return _bound(resolver.organization(identity, org_id))
 
-    def key_context(identity: Identity) -> TenantContext:
-        """The context of the request's key, its membership verified as for a session (TEN-07)."""
-        if identity.key is None:
-            raise ForbiddenError("Only a key can ask about itself. Send the key in place of the session token.")
-        if (org_id := identity.key.external_org_id) is None:
-            return _bound(resolver.personal(identity))
-        return _bound(resolver.organization(identity, org_id))
-
-    return AuthDeps(authenticate=authenticate, personal=personal, organization=organization, key_context=key_context)
+    return AuthDeps(authenticate=authenticate, personal=personal, organization=organization)
 
 
 # pack:mcp:start

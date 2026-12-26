@@ -31,7 +31,6 @@ from app.modules.identity.adapters.fakes import (
     StaticMembershipDirectory,
 )
 from app.modules.identity.adapters.repository import PgIdentityRepository
-from app.modules.identity.api import KnownUsers  # pack:api-keys
 from app.modules.identity.ports import (
     IdentityVerifier,
     IdentityWebhookVerifier,
@@ -45,12 +44,7 @@ from app.modules.identity.routes import (
     build_auth,
     build_webhook_router,
 )
-from app.modules.identity.service import (
-    ContextResolver,
-    IdentitySyncService,
-    MembershipReconciler,
-    UserIds,  # pack:api-keys
-)
+from app.modules.identity.service import ContextResolver, IdentitySyncService, MembershipReconciler
 from app.modules.identity.settings import IdentitySettings, normalize_pem
 
 # The placeholders .env.example ships: the current pair, and the older "replace_me" one.
@@ -64,7 +58,6 @@ class IdentityModule:
     sync: IdentitySyncService
     reconciler: MembershipReconciler
     contribution: Contribution
-    users: KnownUsers  # pack:api-keys
     # pack:mcp:start
     # The MCP endpoint's authentication for the resource it is given, refusing an access token that lives longer than
     # the number of seconds it is given (DEC-016); called only while MCP is enabled.
@@ -101,13 +94,7 @@ def build_identity(
     )
     sync = IdentitySyncService(tx, webhooks, resolver, kernel.clock)
     reconciler = MembershipReconciler(tx, resolver, kernel.clock, staleness, settings.membership_reconcile_batch_size)
-    auth = build_auth(
-        verifier,
-        resolver,
-        kernel.access_keys,
-        kernel.key_turns,
-        allow_actor_sessions=settings.clerk_allow_impersonation,
-    )
+    auth = build_auth(verifier, resolver, allow_actor_sessions=settings.clerk_allow_impersonation)
 
     contribution.jobs.append(
         Job(
@@ -134,7 +121,6 @@ def build_identity(
         sync=sync,
         reconciler=reconciler,
         contribution=contribution,
-        users=UserIds(tx),  # pack:api-keys
         agent_auth=agent_auth,  # pack:mcp
     )
 

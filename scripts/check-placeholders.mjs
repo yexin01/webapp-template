@@ -37,7 +37,7 @@ if (packageName === ORIGINAL_SLUG) {
 }
 // pack:site:start
 
-// So is the text of the public site (SITE-10): an app must not publish placeholder legal pages, or a home page that
+// So is the text of the public site (SITE-06): an app must not publish placeholder legal pages, or a home page that
 // does not say what it is. No option of init-template writes that text.
 const holds = ({ file, token }) => {
   const target = path.join(root, file);

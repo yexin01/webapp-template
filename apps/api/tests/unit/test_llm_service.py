@@ -15,11 +15,12 @@ from typing import Any
 import pytest
 
 from app.kernel.application.rate_limit import RateLimiter
-from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, RateLimitedError
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, ForbiddenError, RateLimitedError
 from app.kernel.ports import AuditEntry
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.llm.domain import NOT_CONFIGURED, LLMCheckResult
 from app.modules.llm.service import LLMService
+from app.modules.llm.service import check as llm_service
 
 OPERATOR = TenantContext(uuid.uuid4(), "user_ops", ContextKind.PERSONAL)
 OK = LLMCheckResult(ok=True, provider="recording", model="model-x", latency_ms=3)
@@ -154,6 +155,24 @@ def test_a_check_that_raises_is_audited_as_failed_and_raises_again() -> None:
     assert raised.value is broke
     assert audited(tx) == [entry("failed")]
     assert tx.open_blocks == 0
+
+
+def test_a_refusal_by_the_permission_writes_nothing_and_raises_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No run, like a refusal by a limit, and not a failed one. The route's context is personal, which LLM_CHECK
+    allows, and the route refuses any other first, so only a permission that changes gets here."""
+    denial = ForbiddenError()
+
+    def deny(ctx: TenantContext, permission: Any) -> None:
+        raise denial
+
+    monkeypatch.setattr(llm_service, "authorize", deny)
+    tx = _Transactions()
+    provider = _Provider(tx)
+    with pytest.raises(ForbiddenError) as raised:
+        service(tx, provider).check_as_operator(OPERATOR, "req-1")
+    assert raised.value is denial
+    assert provider.seen == []
+    assert tx.tx.audits == []
 
 
 def refusal_by_the_callers_limit(tx: _Transactions) -> type[RateLimitedError]:

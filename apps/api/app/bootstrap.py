@@ -28,7 +28,6 @@ from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import EventHandlers
-from app.kernel.flags import FlagRegistry, FlagsOutlet
 from app.kernel.http.app import (
     API_PREFIX,
     API_VERSION,  # pack:mcp
@@ -36,7 +35,6 @@ from app.kernel.http.app import (
 )
 from app.kernel.http.auth import route_requirements
 from app.kernel.http.csp_reports import build_csp_report_router
-from app.kernel.http.flags import build_flags_router
 from app.kernel.http.request_scope import AfterResponseDispatch, request_transaction
 from app.kernel.http.routes import build_health_router, build_jobs_router
 from app.kernel.infrastructure.clock import SystemClock
@@ -65,7 +63,6 @@ from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
-from app.modules.api_keys.module import ApiKeysModule, build_api_keys  # pack:api-keys
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.audit.module import AuditModule, build_audit  # pack:audit
 from app.modules.backoffice.module import BackofficeModule, build_backoffice  # pack:backoffice
@@ -74,7 +71,6 @@ from app.modules.connectors.module import ConnectorsModule, build_connectors  # 
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.files.module import FilesModule, build_files  # pack:files
-from app.modules.flags.module import FlagsModule, build_flags  # pack:flags
 from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
@@ -110,13 +106,11 @@ class Container:
     email: EmailModule  # pack:resend
     files: FilesModule  # pack:files
     projects: ProjectsModule
-    flags: FlagsModule  # pack:flags
     llm: LLMModule  # pack:llm
     backoffice: BackofficeModule  # pack:backoffice
     rag: RagModule  # pack:rag
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
-    api_keys: ApiKeysModule  # pack:api-keys
     connectors: ConnectorsModule  # pack:connectors
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
@@ -157,22 +151,6 @@ class Container:
             AnalyticsProbe(describe_analytics(self.settings), self.kernel.analytics),  # pack:posthog
             ErrorReportingProbe(describe_error_reporting(self.settings), self.kernel.error_reporter),  # pack:sentry
         ]
-
-    @cached_property
-    def flag_values(self) -> Contribution:
-        """The kernel's own routes of the flags: what a signed-in caller's browser may see (FLAG-05). They are in
-        every app, so that a module's interface can ask about a flag whether or not overrides are stored."""
-        return Contribution(
-            routers=[
-                build_flags_router(
-                    self.kernel.flags,
-                    self.kernel.flag_registry,
-                    self.identity.auth,
-                    self.kernel.request_transaction,
-                    self.kernel.database.release_request_transaction,
-                )
-            ]
-        )
 
     @cached_property
     def diagnostics(self) -> DiagnosticsModule:
@@ -223,7 +201,6 @@ class Container:
     def contributions(self) -> list[Contribution]:
         return [
             *self.module_contributions(),
-            self.flag_values,
             self.diagnostics.contribution,
             self.mcp.contribution,  # pack:mcp
             self.assistant.contribution,  # pack:assistant
@@ -371,9 +348,6 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     notice_kinds = NoticeKinds()
     # Tells nobody until a module that stores notices connects to it.
     notices = NotifierOutlet(notice_kinds, database.in_request_transaction)
-    flag_registry = FlagRegistry()
-    # Answers each flag's default until a module that stores overrides connects to it.
-    flag_outlet = FlagsOutlet(flag_registry)
     error_reporter: ErrorReporter = pick(overrides, "error_reporter", lambda: _error_reporter(settings))
     handlers = EventHandlers()
     jobs = JobRegistry()
@@ -393,8 +367,6 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         error_reporter=error_reporter,
         notice_kinds=notice_kinds,
         notifier=pick(overrides, "notifier", lambda: notices),
-        flag_registry=flag_registry,
-        flags=pick(overrides, "flags", lambda: flag_outlet),
         rate_limiter=rate_limiter,
         store=store,
         handlers=handlers,
@@ -434,20 +406,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     email = built.add(build_email(settings, overrides))  # pack:resend
     files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
     projects = built.add(build_projects(kernel, identity.auth))
-    # pack:flags:start
-    flags = built.add(
-        build_flags(
-            kernel,
-            identity.auth,
-            # Diagnostics are built after the modules, since they collect their probes, so the policy is asked late.
-            may_use_operator_tools=lambda ctx: container.diagnostics.service.may_use(ctx),
-        )
-    )
-    flag_outlet.connect(flags.service)
-    # pack:flags:end
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
-    api_keys = built.add(build_api_keys(settings, kernel, identity.auth, registered_permissions))  # pack:api-keys
     connectors = built.add(build_connectors(settings, kernel, overrides))  # pack:connectors
     # new:module:build
     # pack:llm:start
@@ -505,13 +465,11 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         email=email,  # pack:resend
         files=files,  # pack:files
         projects=projects,
-        flags=flags,  # pack:flags
         llm=llm,  # pack:llm
         backoffice=backoffice,  # pack:backoffice
         rag=rag,  # pack:rag
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
-        api_keys=api_keys,  # pack:api-keys
         connectors=connectors,  # pack:connectors
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
@@ -530,7 +488,6 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     for contribution in container.contributions():
         analytics_events.register(contribution.analytics_events)
         notice_kinds.register(contribution.notice_kinds)
-        flag_registry.register(contribution.flags)
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:
@@ -616,7 +573,6 @@ def create_app(container: Container) -> FastAPI:
         inner_middleware=[Middleware(AfterResponseDispatch, dispatcher=kernel.outbox, database=kernel.database)],
         worker_threads=REQUEST_THREADS,
         on_shutdown=container.close,
-        takes_keys=kernel.access_keys.connected,
         flush_telemetry=lambda seconds: flush_telemetry(kernel.analytics, seconds),
         # pack:files:start
         upload_limits={path: n for c in container.contributions() for path, n in c.upload_limits.items()},

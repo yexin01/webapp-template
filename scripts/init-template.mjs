@@ -134,7 +134,7 @@ const IDENTIFIER_FILES = [
   "apps/api/app/bootstrap.py",
   "apps/web/src/app/layout.tsx",
   "apps/web/src/ui/site-header.tsx",
-  "apps/web/src/features/site/product.ts", // pack:site
+  "apps/web/src/features/site/manifest.ts", // pack:site
   "packages/contracts/openapi.json",
   "docker/compose.yaml", // pack:docker
 ];

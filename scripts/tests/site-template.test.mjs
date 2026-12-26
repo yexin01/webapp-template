@@ -1,7 +1,7 @@
-// What holds for the template's own public site, and need not for an app made from it, whose owner writes the text and
-// draws the preview image (SITE-01, SITE-02, SITE-08, SITE-10). Not part of the `site` pack: it goes with the template.
+// What holds for the template's own public site, and need not for an app made from it, whose owner writes the text
+// (SITE-01, SITE-02, SITE-06). Not part of the `site` pack: it goes with the template.
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -30,14 +30,10 @@ test("the home page's three sections and the two legal pages say placeholder wor
 
 // `check:placeholders` looks by file and by text: a placeholder that moved, or was reworded, would pass unnoticed.
 test("every file check:placeholders reads for the public site holds the listed words, at the start of a text", () => {
-  assert.equal(SITE_PLACEHOLDERS.length, 5);
+  assert.equal(SITE_PLACEHOLDERS.length, 4);
   for (const { file, token } of SITE_PLACEHOLDERS) {
     assert.ok([`"${token}`, `<h1>${token}</h1>`].some((text) => read(file).includes(text)), `${file} holds no ${token}`);
   }
-});
-
-test("the preview image the template ships is small", () => {
-  assert.ok(statSync(path.join(repo, "apps/web/src/app/opengraph-image.png")).size < 100_000);
 });
 
 // The footprint check (check:packs) finds a name of the pack that was left behind; a wrapper that only the pack needed

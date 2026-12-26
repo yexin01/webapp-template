@@ -110,7 +110,6 @@ export default defineConfig({
           ? { APP_BASE_URL: webOrigin, CLERK_AUTHORIZED_PARTIES: webOrigin }
           : {
               APP_ENV: "test",
-              APP_BASE_URL: webOrigin, // pack:site
               FILES_MODE: "mock", // pack:files
               ANALYTICS_MODE: "disabled", // pack:posthog
               ERROR_REPORTING_MODE: "disabled", // pack:sentry

@@ -2,7 +2,7 @@
 
 An organization's administrators read what was done in it, and export it. A user reads their own entries of their personal workspace. The pack is `audit` (aliases `audit-log`, `activity`). It has no provider, no key and no mode: it reads the log that every app already writes, in the app's own database.
 
-Requirements: AUD-01 to AUD-08 ([specification §10.11](../../dev-docs/engineering-implementation-plan.md)).
+Requirements: AUD-01 to AUD-08 ([specification §10.20](../../dev-docs/engineering-implementation-plan.md)).
 
 ## What it does
 

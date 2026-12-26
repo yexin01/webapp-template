@@ -1,4 +1,4 @@
-"""The scheduled jobs of the container stack (spec §10.16, HOST-04): what Vercel Cron does on Vercel.
+"""The scheduled jobs of the container stack (spec §10.24, HOST-04): what Vercel Cron does on Vercel.
 
 Reads the crons of vercel.json, the one copy of the schedule, and calls each job's route when its minute comes (UTC),
 with ``Authorization: Bearer <CRON_SECRET>``. The API's job guard then applies as it does to Vercel Cron: a job that

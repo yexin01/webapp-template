@@ -1,7 +1,7 @@
 /**
- * `pnpm check:placeholders` and the public site's text (SITE-10): a renamed project fails while a placeholder is left
- * in its home page's sections, its description or a legal page, or the home page still has the template's headline, and
- * passes once they are written.
+ * `pnpm check:placeholders` and the public site's text (SITE-06): a renamed project fails while a placeholder is left
+ * in its home page's sections or a legal page, or the home page still has the template's headline, and passes once they
+ * are written.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

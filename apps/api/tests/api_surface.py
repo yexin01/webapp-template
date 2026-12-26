@@ -40,9 +40,6 @@ SURFACE += Counter(
     personal_routes=2,
 )
 # pack:audit:end
-# pack:flags:start
-SURFACE += Counter(operations=3, secured=3, declares_401=3, pairs=20, declares_422=2, served=3, personal_routes=3)
-# pack:flags:end
 # pack:stripe:start
 SURFACE += Counter(
     operations=9,
@@ -153,6 +150,3 @@ SURFACE += Counter(
     personal_routes=9,
 )
 # pack:outgoing-webhooks:end
-# pack:api-keys:start
-SURFACE += Counter(operations=7, secured=7, declares_401=7, pairs=50, declares_422=6, served=7, organization_routes=3)
-# pack:api-keys:end

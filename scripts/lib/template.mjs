@@ -62,13 +62,11 @@ export const PLACEHOLDERS = [
 // pack:site:start
 
 /**
- * The text of the public site (the `site` pack) that a renamed project has to write itself: the product's description,
- * the home page's sections and the two legal pages, whose placeholders all start with the same words, and the home
- * page's headline. Not options of init-template (PLACEHOLDERS above): no flag can write an app's legal pages.
+ * The text of the public site (the `site` pack) that a renamed project has to write itself: the home page's
+ * sections and the two legal pages, whose placeholders all start with the same words, and the home page's headline. Not options of init-template (PLACEHOLDERS above): no flag can write an app's legal pages.
  */
 export const SITE_PLACEHOLDER_MARK = "[Placeholder:";
 export const SITE_PLACEHOLDERS = [
-  { file: "apps/web/src/features/site/product.ts", token: SITE_PLACEHOLDER_MARK },
   { file: "apps/web/src/features/site/landing-sections.tsx", token: SITE_PLACEHOLDER_MARK },
   { file: "apps/web/src/app/terms/page.tsx", token: SITE_PLACEHOLDER_MARK },
   { file: "apps/web/src/app/privacy/page.tsx", token: SITE_PLACEHOLDER_MARK },

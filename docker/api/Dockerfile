@@ -1,4 +1,4 @@
-# The API's images (docs/features/docker.md, spec §10.16). The build context is the repository root, and
+# The API's images (docs/features/docker.md, spec §10.24). The build context is the repository root, and
 # Dockerfile.dockerignore beside this file lets in only what the images hold.
 #
 #   api       (the default target) the running API, laid out as a deployed bundle: index.py and app/, no checkout and

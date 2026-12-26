@@ -29,16 +29,14 @@ If you were asked to build a feature with this repository as the reference, read
 - [Files](docs/features/files.md): uploads straight to an S3-compatible store, and each file's text read in the background <!-- pack:files -->
 - [Notifications](docs/features/notifications.md): a bell, a list and each user's switches, inside the app <!-- pack:notifications -->
 - [Audit log](docs/features/audit.md): an organization's administrators read what was done in it, and export it <!-- pack:audit -->
-- [Public site](docs/features/site.md): landing sections, legal pages, and what search engines and link previews read <!-- pack:site -->
+- [Public site](docs/features/site.md): sections for the home page, terms and privacy pages to write, a footer <!-- pack:site -->
 - [Outgoing webhooks](docs/features/outgoing-webhooks.md): your app's events sent to your customers' servers, signed and retried <!-- pack:outgoing-webhooks -->
-- [Feature flags](docs/features/flags.md): flags declared in code, turned on for everyone, a percentage or chosen users by your operators <!-- pack:flags -->
 - [Operators' console](docs/features/backoffice.md): the outbox's dead events, each job's last run and the migrations, for operators <!-- pack:backoffice -->
 - [Containers](docs/features/docker.md): the whole app without Vercel, from two images and a compose file, with the scheduled jobs <!-- pack:docker -->
 - [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->
 - [Stripe](docs/integrations.md#stripe): Free and Pro subscriptions, a customer portal and a paywall <!-- pack:stripe -->
 - [Resend](docs/integrations.md#resend): transactional email <!-- pack:resend -->
 - [MCP clients](docs/integrations.md#mcp-clients-optional): read-only access for AI agents outside the app <!-- pack:mcp -->
-- [API keys](docs/features/api-keys.md): keys a user makes, so that a program can call the API in their name, within chosen permissions <!-- pack:api-keys -->
 - [Sentry](docs/integrations.md#sentry): error monitoring <!-- pack:sentry -->
 - [PostHog](docs/integrations.md#posthog): product analytics <!-- pack:posthog -->
 
@@ -62,4 +60,4 @@ Short instructions in the Agent Skills format, under `.agents/skills/`; `.claude
 
 - [Specification](dev-docs/engineering-implementation-plan.md): every requirement with its ID, threats, and the tests that prove it
 - [What an app keeps](dev-docs/adr/0007-composable-integrations.md): the decisions that make the features selectable
-- [The integrations round](dev-docs/adr/0010-integrations-round.md): its decisions, adopted by delegation and open until the owner confirms them
+- [The integrations round](dev-docs/adr/0011-integrations-round.md): its decisions, adopted by delegation and open until the owner confirms them

@@ -29,12 +29,9 @@ for (const path of [
   "/web-search", // pack:websearch
   "/scrape", // pack:scrape
   "/webhooks", // pack:outgoing-webhooks
-  "/api-keys", // pack:api-keys
-  "/api-keys/reference", // pack:api-keys
   "/integrations",
   "/backoffice", // pack:backoffice
   "/files", // pack:files
-  "/flags", // pack:flags
 ]) {
   test(`protected page ${path} redirects signed-out visitors to sign-in`, async ({ request, baseURL }) => {
     const response = await request.get(path, { maxRedirects: 0, headers: { Accept: "application/json" } });

@@ -49,6 +49,7 @@ from app.modules.files.domain import FILE_CREATE, FILE_DELETE, FILE_READ, FileDe
 from app.modules.files.module import build_files  # pack:files
 from app.modules.identity.domain import UserDeleted  # pack:stripe
 from app.modules.identity.module import build_identity
+from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
 from app.modules.rag.domain import KNOWLEDGE_ADD, KNOWLEDGE_DELETE, KNOWLEDGE_READ  # pack:rag
@@ -64,7 +65,6 @@ if TYPE_CHECKING:
 # builders registered them before they contributed them. A module that adds a job or a handler adds it here.
 JOBS = [
     ("drain-outbox", "15 2 * * *"),
-    ("prune-api-keys", "15 4 * * *"),  # pack:api-keys
     ("prune-expired", "0 5 * * *"),
     ("prune-llm-usage", "45 4 * * *"),  # pack:llm
     ("prune-notifications", "30 4 * * *"),  # pack:notifications
@@ -88,11 +88,6 @@ HANDLERS = {
     "rag.passages_stored": ["rag.embed"],  # pack:rag
 }
 HANDLERS["files.file_failed"].append("rag.file_failed")  # pack:rag
-HANDLERS.setdefault("identity.user_deleted", []).append("flags.forget_user")  # pack:flags
-# pack:api-keys:start
-HANDLERS["api_keys.created"] = ["api_keys.tell_created"]
-HANDLERS.setdefault("identity.user_deleted", []).append("api_keys.forget_user")
-# pack:api-keys:end
 # A module of your own is built here: what it adds to a type that others handle too goes under this line.
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
@@ -403,7 +398,6 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "email",  # pack:resend
             "files",  # pack:files
             "projects",
-            "flags",  # pack:flags
             "llm",  # pack:llm
             "rag",  # pack:rag
             "websearch",  # pack:websearch
@@ -418,7 +412,6 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         # The parts built from these (the diagnostics from their probes, for one) come after, and are not fields.
         assert [id(c) for c in container.contributions()] == [
             *map(id, found),
-            id(container.flag_values),
             id(container.diagnostics.contribution),
             id(container.mcp.contribution),  # pack:mcp
             id(container.assistant.contribution),  # pack:assistant
@@ -667,7 +660,6 @@ BUILDERS = [
     "build_email",  # pack:resend
     "build_files",  # pack:files
     "build_projects",
-    "build_flags",  # pack:flags
     "build_websearch",  # pack:websearch
     "build_scrape",  # pack:scrape
     "build_llm",  # pack:llm
@@ -1204,6 +1196,7 @@ def test_the_refusal_names_each_method_of_a_route_and_only_the_permission_no_mod
     "requirement",
     [
         PROJECT_READ,
+        LLM_CHECK,  # pack:llm
         WEB_SEARCH_RUN,  # pack:websearch
         Access.OWN_ACCOUNT,
         Access.ANY_MEMBER,
@@ -1341,6 +1334,7 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         PROJECT_DELETE,
         BILLING_MANAGE,  # pack:stripe
         PRO_FEATURE_USE,  # pack:stripe
+        LLM_CHECK,  # pack:llm
         # pack:files:start
         FILE_READ,
         FILE_CREATE,

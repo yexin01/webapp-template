@@ -21,7 +21,6 @@ token is still verified once.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -33,10 +32,7 @@ from fastapi.routing import APIRoute
 from starlette.routing import BaseRoute
 
 from app.kernel.authorization import Access, Permission, recording_evaluations
-from app.kernel.errors import ForbiddenError
-from app.kernel.tenancy import KeyGrant, TenantContext, VerifiedIdentity
-
-logger = logging.getLogger(__name__)
+from app.kernel.tenancy import TenantContext, VerifiedIdentity
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,14 +43,11 @@ class AuthDeps:
     - ``personal`` resolves the caller's personal context.
     - ``organization`` resolves the organization named by the ``{org_id}``
       path parameter, after verifying membership.
-    - ``key_context`` resolves the context the request's key was made for, for a
-      route that answers a key about itself (``answers_keys``); a session has none.
     """
 
     authenticate: Callable[..., VerifiedIdentity]
     personal: Callable[..., TenantContext]
     organization: Callable[..., Any]
-    key_context: Callable[..., Any]
 
 
 async def recording_request() -> AsyncIterator[None]:
@@ -78,8 +71,6 @@ class Requires:
     """
 
     requirement: Permission | Access
-    # The route describes the key that asks, whatever its scopes and context (``admit_key``).
-    answers_keys: bool = False
 
     async def __call__(self, request: Request) -> AsyncIterator[None]:
         with recording_evaluations() as record:
@@ -89,7 +80,7 @@ class Requires:
             raise RuntimeError(problem)
 
 
-def requires(requirement: Permission | Access, *, answers_keys: bool = False) -> Any:
+def requires(requirement: Permission | Access) -> Any:
     """Declare what authorizes a route (TEN-02): ``dependencies=[requires(PROJECT_READ)]``.
 
     Every protected route declares exactly one, on the route itself. The use case still
@@ -115,63 +106,10 @@ def requires(requirement: Permission | Access, *, answers_keys: bool = False) ->
     - ``Access.OPERATOR``: the operator policy granted the caller.
     - ``Access.OWN_ACCOUNT``: nothing more than the sign-in.
 
-    The declaration is also what decides whether the route takes a key (``admit_key``): one that declares a
-    ``Permission`` does, within the key's scopes and context, and one that declares an ``Access`` kind does not.
-    ``answers_keys`` is for a route that tells a key what it is: it takes any key, and its use case reads nothing but
-    that key.
-
     A ``Permission`` must be one a module registers, defined in its ``domain.py``: startup refuses
     a route that declares another (``app.bootstrap.registered_permissions``).
     """
-    return Depends(Requires(requirement, answers_keys), scope="function")
-
-
-def admit_key(request: Request, key: KeyGrant) -> None:
-    """Refuse a key for a route that does not take it (``ForbiddenError``): the one place a key is held to a route
-    (TEN-02). ``AuthDeps.authenticate`` calls it as soon as a key is verified, so it runs before any context is
-    resolved, before the handler, and whatever order the route lists its dependencies in. It reads what the matched
-    route declares with ``requires``: a route that declares nothing takes no key.
-    """
-    route = request.scope.get("route")
-    if isinstance(route, APIRoute):
-        # The route as included, so that a declaration added where its router is included is read too.
-        effective = request.scope.get("fastapi", {}).get("effective_route_context")
-        declared = requirements_of((getattr(effective, "dependant", None) or route.dependant).dependencies)
-    else:
-        declared = []
-    refusal = _key_refusal(key, declared, request.path_params.get("org_id"))
-    if refusal is not None:
-        logger.warning("key_refused", extra={"key_id": str(key.key_id), "cause": refusal.cause})
-        raise ForbiddenError(refusal.detail)
-
-
-@dataclass(frozen=True, slots=True)
-class _Refusal:
-    cause: str  # for the log
-    detail: str  # for the caller
-
-
-def _key_refusal(key: KeyGrant, declared: Sequence[Requires], org: str | None) -> _Refusal | None:
-    """Why a route that declares ``declared``, asked on a path whose ``{org_id}`` is ``org``, does not take ``key``."""
-    if len(declared) == 1 and declared[0].answers_keys:
-        return None
-    if len(declared) != 1 or not isinstance(requirement := declared[0].requirement, Permission):
-        return _Refusal("no_keys", "This operation does not accept a key. Sign in with a session.")
-    if requirement.name not in key.scopes:
-        return _Refusal("scope", f"This key does not have the scope {requirement.name}.")
-    if org != key.external_org_id:
-        return _Refusal("context", "This key was made for another context.")
-    return None
-
-
-def requirements_of(dependencies: Iterable[Dependant]) -> list[Requires]:
-    """Each ``requires(...)`` among ``dependencies`` and what they depend on."""
-    found: list[Requires] = []
-    for dependency in dependencies:
-        if isinstance(dependency.call, Requires):
-            found.append(dependency.call)
-        found += requirements_of(dependency.dependencies)
-    return found
+    return Depends(Requires(requirement), scope="function")
 
 
 def route_requirements(
@@ -189,7 +127,7 @@ def route_requirements(
         if isinstance(route, APIRoute):
             # FastAPI runs the includes' dependencies before the route's own.
             inherited = [get_parameterless_sub_dependant(depends=d, path=route.path_format) for d in included_with]
-            declared = [r.requirement for r in requirements_of([*inherited, *route.dependant.dependencies])]
+            declared = _declared([*inherited, *route.dependant.dependencies])
             methods = sorted(route.methods or ())
             found += [(f"{method} {prefix}{route.path_format}", d) for method in methods for d in declared]
         elif (included := getattr(route, "original_router", None)) is not None:
@@ -205,4 +143,13 @@ def route_requirements(
             # A Mount: the routes of the application it mounts, under its path. That application runs them with their
             # own dependencies only.
             found += route_requirements(list(nested), prefix + getattr(route, "path", ""))
+    return found
+
+
+def _declared(dependencies: Iterable[Dependant]) -> list[Permission | Access]:
+    found: list[Permission | Access] = []
+    for dependency in dependencies:
+        if isinstance(dependency.call, Requires):
+            found.append(dependency.call.requirement)
+        found += _declared(dependency.dependencies)
     return found

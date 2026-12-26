@@ -1,4 +1,4 @@
-"""The files of the container stack (spec §10.16): docker/compose.yaml, the two Dockerfiles and docker/.env.example.
+"""The files of the container stack (spec §10.24): docker/compose.yaml, the two Dockerfiles and docker/.env.example.
 
 What they must hold is checked here without Docker; `pnpm test:docker` (and its CI job) builds and runs them.
 """

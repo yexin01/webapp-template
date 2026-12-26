@@ -7,7 +7,6 @@ Used only by each module's ``module.py`` and by ``app.bootstrap``.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, TypeVar
@@ -16,16 +15,13 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter
 
-from app.kernel.access_keys import AccessKeyOutlet
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
-from app.kernel.flags import Flag, FlagRegistry, Flags
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
 from app.kernel.http.idempotency import IdempotentCreates
-from app.kernel.http.request_scope import taking_turns
 from app.kernel.http.write_limit import limit_writes
 from app.kernel.infrastructure.db import Database, PgTransactions
 from app.kernel.infrastructure.observability import AnalyticsEvents
@@ -50,9 +46,6 @@ class Kernel:
     # Telling a user that something happened (NTF-02): the kinds the modules declare, and where their notices go.
     notice_kinds: NoticeKinds
     notifier: Notifier
-    # Feature flags (FLAG-01): the flags the modules declare, and the port they ask through.
-    flag_registry: FlagRegistry
-    flags: Flags
     rate_limiter: RateLimiter
     store: PgTransactions[KernelStore]
     handlers: EventHandlers
@@ -63,8 +56,6 @@ class Kernel:
     request_transaction: Any
     # POST, PUT, PATCH and DELETE requests per user per minute (WRITES_PER_USER_PER_MINUTE).
     writes_per_user_per_minute: int
-    # Signing in with a key (``app.kernel.access_keys``): none is recognized until a module that issues keys connects.
-    access_keys: AccessKeyOutlet = field(default_factory=AccessKeyOutlet)
 
     def limit_writes(self, auth: AuthDeps) -> Any:
         """The router dependency that counts a user's writes (SEC-09): list it after ``auth.authenticate``
@@ -74,12 +65,6 @@ class Kernel:
     def transactions(self, factory: Callable[[psycopg.Connection], R]) -> PgTransactions[R]:
         """Transactions whose blocks build the given module repository."""
         return PgTransactions(self.database, factory, self.on_record, self.clock)
-
-    @cached_property
-    def key_turns(self) -> Callable[[], AbstractAsyncContextManager[None]]:
-        """The turn a key waits for before it is looked up: one worker connection fewer than the pool has, so that
-        one stays free for the rest, however many keys are asked about at once (``taking_turns``)."""
-        return taking_turns(max(1, self.database.worker_pool_size - 1), self.database.connect_timeout)
 
     @cached_property
     def idempotent_creates(self) -> IdempotentCreates:
@@ -125,8 +110,6 @@ class Contribution:
     # The kinds of the notices the module sends through ``Kernel.notifier``, so that a user can turn each off
     # (NTF-03). A kind that two declare stops startup.
     notice_kinds: list[NoticeKind] = field(default_factory=list)
-    # The flags the module asks about through ``Kernel.flags`` (FLAG-01). A key that two declare stops startup.
-    flags: list[Flag] = field(default_factory=list)
     # pack:mcp:start
     # Read-only operations offered to AI agents (DEC-016). The MCP module checks them at startup even while
     # MCP_ENABLED is false, and serves them only while it is true.

@@ -38,10 +38,6 @@
       "schedule": "15 2 * * *"
     },
     {
-      "path": "/api/v1/jobs/prune-api-keys",
-      "schedule": "15 4 * * *"
-    },
-    {
       "path": "/api/v1/jobs/prune-expired",
       "schedule": "0 5 * * *"
     },

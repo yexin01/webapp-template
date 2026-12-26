@@ -1,15 +1,10 @@
 import { SignUpButton } from "@clerk/nextjs";
-import type { Metadata } from "next"; // pack:site
 import Link from "next/link";
 
-import { indexedPage, LandingSections } from "@/features/site"; // pack:site
+import { LandingSections } from "@/features/site"; // pack:site
 import { OperatorOnly } from "@/ui/operator-only";
 import { SignedInOnly, SignedOutOnly } from "@/ui/signed-in-state";
 
-// pack:site:start
-export const metadata: Metadata = indexedPage("/");
-
-// pack:site:end
 /** What the template gives, one clause a line: a pack's clause goes with the pack. */
 const LEAD = [
   "Authentication, organizations,",

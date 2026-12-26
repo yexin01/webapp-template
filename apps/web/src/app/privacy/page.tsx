@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 
-import { indexedPage, LegalPage, type LegalSection } from "@/features/site";
+import { LegalPage, type LegalSection } from "@/features/site";
 
 export const metadata: Metadata = {
   title: "Privacy policy",
   description: "What this service does with information about the people who use it.",
-  ...indexedPage("/privacy"),
 };
 
 // Yours to write, with advice for where you and your customers are. Every line in square brackets is a placeholder.

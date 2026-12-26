@@ -7,7 +7,7 @@ import PrivacyPage from "./privacy/page";
 import TermsPage from "./terms/page";
 
 /**
- * SITE-01, SITE-02 and SITE-09: the structure of the public pages. It holds before the text is written and after: what
+ * SITE-01, SITE-02 and SITE-05: the structure of the public pages. It holds before the text is written and after: what
  * is true of the template's words alone is checked by the template's own tests.
  */
 // How every placeholder of the public site begins (scripts/lib/template.mjs looks for the same text).

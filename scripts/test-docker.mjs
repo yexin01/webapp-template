@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The container stack, built and run (`pnpm test:docker`, spec §10.16; local evidence, no hosting platform).
+ * The container stack, built and run (`pnpm test:docker`, spec §10.24; local evidence, no hosting platform).
  *
  * On a copy of the tracked files it builds the images of docker/compose.yaml, starts the stack with random secrets,
  * and checks: the refusal of a missing secret and of a development APP_ENV, health and readiness through the web app,

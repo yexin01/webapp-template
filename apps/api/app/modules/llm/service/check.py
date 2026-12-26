@@ -5,11 +5,12 @@ from __future__ import annotations
 import threading
 
 from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.authorization import authorize
 from app.kernel.diagnostics import IntegrationKey
 from app.kernel.errors import BudgetExceededError, RateLimitedError
 from app.kernel.ports import Analytics, AuditEntry, KernelStore, Transactions
 from app.kernel.tenancy import TenantContext
-from app.modules.llm.domain import LLM_CHECK_ACTION, NOT_CONFIGURED, LLMCheckResult
+from app.modules.llm.domain import LLM_CHECK, NOT_CONFIGURED, LLMCheckResult
 from app.modules.llm.ports import LLMProvider
 
 _DAY = 86_400
@@ -51,8 +52,10 @@ class LLMService:
         That run goes through the probe, which keeps calling ``check``, and ``DiagnosticsService`` audits it: so
         ``check`` writes nothing, and a run is never audited twice. The entry is written once the check is over,
         in its own short transaction, so none is open while the provider is called. What ``_admit`` raises is no
-        run and writes nothing, as in diagnostics, where the limits come before the audited part: a refusal by a
-        limit, and a limit that cannot be counted. Who may run it is the route's to decide, before it gets here.
+        run and writes nothing, as in diagnostics, where the limits come before the audited part: a refusal, by a
+        limit or by the permission, and a limit that cannot be counted. The route refuses a context without the
+        permission before it gets here (``requires``), and no limit bounds the refusals of one, so an entry for
+        each would let the audit log, which is kept, grow without end.
         """
         provider = self._admit(ctx)
         if provider is None:
@@ -68,8 +71,9 @@ class LLMService:
         return result
 
     def _admit(self, ctx: TenantContext) -> LLMProvider | None:
-        """The limits, before anything is called: the provider to call, or None while the integration is disabled.
-        A provider comes with one of the places in flight, which ``_call`` gives back."""
+        """The permission and the limits, before anything is called: the provider to call, or None while the
+        integration is disabled. A provider comes with one of the places in flight, which ``_call`` gives back."""
+        authorize(ctx, LLM_CHECK)
         if self._provider is None:
             return None
         # The concurrency bound comes first, so a request it refuses uses none of the caller's or the global quota.
@@ -99,6 +103,6 @@ class LLMService:
         with self._tx.as_tenant(ctx) as t:
             t.audit(
                 AuditEntry(
-                    ctx.user_id, None, LLM_CHECK_ACTION, "integration", IntegrationKey.LLM.value, outcome, request_id
+                    ctx.user_id, None, LLM_CHECK.name, "integration", IntegrationKey.LLM.value, outcome, request_id
                 )
             )

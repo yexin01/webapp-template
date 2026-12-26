@@ -150,16 +150,6 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The page was checked with component tests and an accessibility scan, not signed in against Clerk in a browser (NOT RUN).
 
 <!-- pack:audit:end -->
-<!-- pack:flags:start -->
-**Feature flags**
-
-- A rule names users and organizations by the application's internal IDs. A user finds theirs in `GET /api/v1/me`; an organization's is found only in the database (`app.organizations.id`).
-- A job or an outbox handler cannot ask about a flag: an evaluation takes the context of a request.
-- A page already open sees a change at its next load; the server follows at once.
-- There is no cache: each call of `is_on` or `values` reads the store once, on a connection of the worker pool, also while the request holds a connection of its own.
-- The page was checked with component tests and axe, not signed in against Clerk (NOT RUN).
-
-<!-- pack:flags:end -->
 <!-- pack:mcp:start -->
 **Agent access (MCP)**
 
@@ -190,9 +180,9 @@ Nine findings from the architecture review were deferred, with the reason; the l
 
 - No server outside this machine has been called. The client is written from the protocol's specification (revision 2026-07-28, and the handshake of 2025-11-25 and 2025-06-18, read 2026-12-26) and tested against servers that the tests play.
 - That a tool only reads is its server's word and the operator's list: the application cannot see what a tool does on its own server.
-- A server has one token and is told nothing of who asks, so it cannot keep one user's or one organization's data from another: list only tools whose every answer any user may read (T-42).
+- A server has one token and is told nothing of who asks, so it cannot keep one user's or one organization's data from another: list only tools whose every answer any user may read (T-47).
 - Every message to the assistant waits for every server's list of tools, asked at once: one that hangs costs each message `CONNECTORS_LISTING_TIMEOUT_SECONDS` (3 s by default) and holds one of the assistant's places meanwhile. Nothing remembers that it failed.
-- A server's description of a tool is text that the model reads. It is marked as the server's words and cleaned, and can still try to steer the model (T-41).
+- A server's description of a tool is text that the model reads. It is marked as the server's words and cleaned, and can still try to steer the model (T-46).
 - No result of these tools teaches the assistant an address, so it cannot open a page one of them found unless the person writes the address.
 - No proxy of the environment is used. A lookup of a server's name that hangs is given up at the call's deadline, but the system's resolver keeps one of 32 lookup places until it answers.
 - Nothing is kept between operations: a server of the older revisions costs a refused request, a handshake and the end of the session each time.
@@ -338,22 +328,6 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A receiver that does not check the signature can be deceived by anyone who finds its address (T-34).
 
 <!-- pack:outgoing-webhooks:end -->
-<!-- pack:api-keys:start -->
-**API keys**
-
-- A key lives until its date or its revocation. A user the identity provider locks or bans keeps their keys until then, and nobody but that user revokes their personal keys in the app: an operator [revokes all of them from the command line](features/api-keys.md#stop-a-users-keys-at-once). Nothing revokes them by itself when the provider bans the user. A deleted user's keys die when the `user.deleted` event arrives: a session ends by itself, a personal key does not ask the provider, so without that webhook it works until it expires. A member who is removed and later added again finds their old keys working.
-- What a key obtained outlives it. Revoking a key refuses its next request and stops nothing a request already started.
-  A signed download or upload address is one such thing. <!-- pack:files -->
-  A link to a billing provider's page is such a thing. <!-- pack:stripe -->
-  A webhook's signing secret and an endpoint that it registered are such things. <!-- pack:outgoing-webhooks -->
-- Requests with keys that do not exist are not rate-limited by the application. A mistyped one is turned away without a query; one made up with a right checksum costs one lookup on the worker pool, so only the platform's per-IP rule holds back a flood of them.
-- The audit log names the user, not the key: the `key_request` log line with the same request ID names the key.
-- An organization's administrator sees each key's name, scopes and dates, and whether it is theirs, but not which member made it.
-- Creating a key takes no `Idempotency-Key`: the stored answer would hold the key. A create sent again after a lost answer makes a second key; revoke the one nobody has.
-- A scope is a whole permission. No scope is narrower (one project, read of one kind only), and a key works in one context.
-- The API's reference (`/api-keys/reference`) is prerendered: its text is in the pages the server holds, and the web proxy and the browser's sign-in gate keep it from a signed-out visitor. Where the proxy does not run (NOT VERIFIED for a web app that is a Vercel service, DEC-001), whoever asks for the page is sent the text, though the browser shows the sign-in placeholder. It says nothing that the repository's `openapi.json` does not.
-
-<!-- pack:api-keys:end -->
 <!-- pack:docker:start -->
 **Containers**
 
@@ -436,5 +410,5 @@ These choices are reversible, and each is recorded with its alternative: those i
 - **No page of the LLM pack asks a model anything.** It gives other features text, embeddings and budgets ([features/llm.md](features/llm.md)); `LLM_MODE=disabled` is a supported mode. <!-- pack:llm -->
 - **Token budgets are not a bill.** They count tokens, not money; calls under way can pass them by their own size; a count is lost if the process or the database fails between a call and its record; where a provider reports no usage, it is estimated from characters. <!-- pack:llm -->
 - **A text too long to embed may be cut without a word** (Ollama, and perhaps Gemini): keep what you embed under about 8,000 characters. <!-- pack:llm -->
-- **No pricing page, blog, translations or `security.txt`.** The public site has a home page and two legal pages to write ([features/site.md](features/site.md#what-it-does-not-do)). `noindex` on the other pages asks a search engine and stops nobody: access is decided by the proxy, the page gate and the API. <!-- pack:site -->
+- **No pricing page, blog, translations or `security.txt`.** The public site has a home page and two legal pages to write ([features/site.md](features/site.md#what-it-does-not-do)). <!-- pack:site -->
 - **No coverage threshold.** `pnpm test:coverage` prints the coverage of the API and the web app and fails on nothing. A number to hold is your decision (TEST-03): add `--cov-fail-under=<n>` to `test:coverage:api` in `package.json`, and `coverage.thresholds` to `apps/web/vitest.config.ts`. Keep the reports on the terminal: files written to `apps/web/coverage/` are picked up by ESLint and Prettier, whose ignore lists are `eslint.config.mjs` and `.prettierignore`.

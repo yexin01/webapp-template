@@ -1,4 +1,4 @@
-# The whole app in containers (docs/features/docker.md, spec §10.16): the database, the migrations as a step that
+# The whole app in containers (docs/features/docker.md, spec §10.24): the database, the migrations as a step that
 # ends, the API, the web app and the scheduled jobs. Settings: docker/.env (copy docker/.env.example).
 #
 #   docker compose -f docker/compose.yaml up --build --wait

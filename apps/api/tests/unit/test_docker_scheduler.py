@@ -1,4 +1,4 @@
-"""The job scheduler of the container stack, docker/api/scheduler.py (spec §10.16, HOST-04, HOST-05).
+"""The job scheduler of the container stack, docker/api/scheduler.py (spec §10.24, HOST-04, HOST-05).
 
 It runs in the API image as a program of its own, so it is loaded here by path. The schedule it runs is vercel.json's:
 there is no second copy, and test_vercel_cron_config_matches_the_job_registry (test_outbox_jobs.py) holds vercel.json

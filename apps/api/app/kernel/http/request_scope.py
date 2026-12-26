@@ -17,7 +17,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from functools import partial
 from typing import NamedTuple
@@ -158,35 +158,6 @@ def request_transaction(database: Database) -> Callable[[], AsyncIterator[None]]
                     gate.release()
 
     return dependency
-
-
-def taking_turns(places: int, timeout: float) -> Callable[[], AbstractAsyncContextManager[None]]:
-    """For work a request does on the worker pool before anyone is known, such as looking a key up: ``places`` requests
-    do it at once. The others wait asynchronously, holding neither a thread nor a connection, for at most ``timeout``
-    seconds, and then get a 503. So however many ask, they take no more connection waiter's places than that from the
-    requests of signed-in users (``Database``, "The thread budget"). One gate per event loop, as admission has."""
-    gates: RunVar[anyio.Semaphore] = RunVar("turns")
-
-    @asynccontextmanager
-    async def turn() -> AsyncIterator[None]:
-        try:
-            gate = gates.get()
-        except LookupError:
-            gate = anyio.Semaphore(places)
-            gates.set(gate)
-        taken = False
-        with anyio.move_on_after(timeout):
-            await gate.acquire()
-            taken = True
-        if not taken:
-            logger.warning("database_admission_timeout", extra={"limit": places})
-            raise DependencyUnavailableError(DATABASE_UNAVAILABLE)
-        try:
-            yield
-        finally:
-            gate.release()
-
-    return turn
 
 
 class _Taken(NamedTuple):

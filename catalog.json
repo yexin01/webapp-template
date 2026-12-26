@@ -25,7 +25,6 @@
       "agents",
       "ai-agent",
       "analytics",
-      "api-keys",
       "assistant",
       "audit",
       "audit-log",
@@ -38,14 +37,12 @@
       "documents",
       "email",
       "errors",
-      "feature-flags",
       "files",
-      "flags",
       "inbox",
-      "keys",
       "knowledge",
       "knowledge-base",
       "landing",
+      "legal",
       "llm",
       "marketing",
       "mcp",
@@ -54,7 +51,6 @@
       "operations",
       "ops",
       "outgoing-webhooks",
-      "personal-access-tokens",
       "posthog",
       "rag",
       "remote-tools",
@@ -64,10 +60,8 @@
       "search",
       "self-host",
       "sentry",
-      "seo",
       "site",
       "stripe",
-      "toggles",
       "uploads",
       "web-scraping",
       "web-search",
@@ -184,11 +178,6 @@
       },
       {
         "method": "GET",
-        "path": "/api/v1/flags",
-        "contract": true
-      },
-      {
-        "method": "GET",
         "path": "/api/v1/health",
         "contract": true
       },
@@ -200,11 +189,6 @@
       {
         "method": "GET",
         "path": "/api/v1/me",
-        "contract": true
-      },
-      {
-        "method": "GET",
-        "path": "/api/v1/orgs/{org_id}/flags",
         "contract": true
       },
       {
@@ -541,105 +525,6 @@
     ]
   },
   "packs": [
-    {
-      "name": "api-keys",
-      "aliases": [
-        "keys",
-        "personal-access-tokens"
-      ],
-      "job": "Programs call the API in a user's name, with a key the user made",
-      "provider": "None",
-      "keys": "API_KEYS_ENABLED (no account)",
-      "requires": [],
-      "keeps": [],
-      "requiredBy": [],
-      "features": [
-        {
-          "feature": "Keys a user makes, so that a program can call the API in their name: scopes, an expiry, one context each",
-          "inApp": "`/api-keys`, `/api/v1/api-keys`",
-          "reach": "`requires(PERMISSION)` on a route takes a key that names it",
-          "docs": [
-            "docs/features/api-keys.md"
-          ]
-        }
-      ],
-      "guide": "docs/features/api-keys.md",
-      "pages": [
-        "/api-keys",
-        "/api-keys/reference",
-        "/api-keys/reference/[tag]"
-      ],
-      "api": [
-        {
-          "method": "GET",
-          "path": "/api/v1/api-keys",
-          "contract": true
-        },
-        {
-          "method": "POST",
-          "path": "/api/v1/api-keys",
-          "contract": true
-        },
-        {
-          "method": "GET",
-          "path": "/api/v1/api-keys/current",
-          "contract": true
-        },
-        {
-          "method": "DELETE",
-          "path": "/api/v1/api-keys/{key_id}",
-          "contract": true
-        },
-        {
-          "method": "GET",
-          "path": "/api/v1/orgs/{org_id}/api-keys",
-          "contract": true
-        },
-        {
-          "method": "POST",
-          "path": "/api/v1/orgs/{org_id}/api-keys",
-          "contract": true
-        },
-        {
-          "method": "DELETE",
-          "path": "/api/v1/orgs/{org_id}/api-keys/{key_id}",
-          "contract": true
-        }
-      ],
-      "settings": [
-        {
-          "name": "API_KEYS_ENABLED",
-          "kind": "config",
-          "need": "optional",
-          "apps": "api",
-          "default": "true",
-          "commentedOut": false
-        },
-        {
-          "name": "API_KEY_REQUESTS_PER_MINUTE",
-          "kind": "config",
-          "need": "optional",
-          "apps": "api",
-          "default": "120",
-          "commentedOut": false
-        }
-      ],
-      "migrations": [
-        "supabase/migrations/20261226000100_api_keys.sql"
-      ],
-      "dependencies": {
-        "python": [],
-        "npm": []
-      },
-      "take": {
-        "needs": []
-      },
-      "commands": {
-        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with api-keys",
-        "show": "pnpm --silent pack:show api-keys --summary",
-        "take": "pnpm pack:take api-keys --to <folder>"
-      }
-    },
     {
       "name": "assistant",
       "aliases": [
@@ -1319,66 +1204,6 @@
         "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with files",
         "show": "pnpm --silent pack:show files --summary",
         "take": "pnpm pack:take files --to <folder>"
-      }
-    },
-    {
-      "name": "flags",
-      "aliases": [
-        "feature-flags",
-        "toggles"
-      ],
-      "job": "Feature flags: on or off, a percentage, or chosen users",
-      "provider": "None: the app's own database",
-      "keys": "None",
-      "requires": [],
-      "keeps": [],
-      "requiredBy": [],
-      "features": [
-        {
-          "feature": "Feature flags: on or off, a percentage, or chosen users and organizations, overridden by operators",
-          "inApp": "`/flags`",
-          "reach": "`Contribution.flags`, `kernel.flags.is_on(ctx, key)`, `useFlag(key)` (both answer a flag's default without the pack)",
-          "docs": [
-            "docs/features/flags.md"
-          ]
-        }
-      ],
-      "guide": "docs/features/flags.md",
-      "pages": [
-        "/flags"
-      ],
-      "api": [
-        {
-          "method": "GET",
-          "path": "/api/v1/flags/overrides",
-          "contract": true
-        },
-        {
-          "method": "DELETE",
-          "path": "/api/v1/flags/overrides/{key}",
-          "contract": true
-        },
-        {
-          "method": "PUT",
-          "path": "/api/v1/flags/overrides/{key}",
-          "contract": true
-        }
-      ],
-      "settings": [],
-      "migrations": [
-        "supabase/migrations/20261226000300_flags.sql"
-      ],
-      "dependencies": {
-        "python": [],
-        "npm": []
-      },
-      "take": {
-        "needs": []
-      },
-      "commands": {
-        "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with flags",
-        "show": "pnpm --silent pack:show flags --summary",
-        "take": "pnpm pack:take flags --to <folder>"
       }
     },
     {
@@ -2506,20 +2331,20 @@
       "name": "site",
       "aliases": [
         "landing",
-        "marketing",
-        "seo"
+        "legal",
+        "marketing"
       ],
-      "job": "The public side: landing sections, legal pages, search engines and link previews",
+      "job": "Sections for the home page, terms and privacy pages to write, a footer",
       "provider": "None: static pages",
-      "keys": "None (built from APP_BASE_URL)",
+      "keys": "None",
       "requires": [],
       "keeps": [],
       "requiredBy": [],
       "features": [
         {
-          "feature": "Sections on the home page and legal pages to write, a preview image, `robots.txt`, a sitemap of the public pages and a web manifest; every other page is `noindex`",
+          "feature": "Sections on the home page and legal pages for you to write, a footer on every page and a web manifest",
           "inApp": "`/`, `/terms`, `/privacy`",
-          "reach": "`indexedPage(path)` in a public page's metadata",
+          "reach": "-",
           "docs": [
             "docs/features/site.md"
           ]

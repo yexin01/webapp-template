@@ -1,4 +1,4 @@
--- The operators' console (the backoffice pack; specification section 10.13).
+-- The operators' console (the backoffice pack; specification section 10.21).
 --
 -- It shows the system and no tenant's data, read as the worker role (app_worker), which already reads the outbox for
 -- system work. Nothing here gives a request role (app_api) any privilege.

@@ -4,7 +4,7 @@ import { accessibilityFindings } from "@/ui/axe.testing";
 
 import { LandingSections, SiteFooter } from "./index";
 
-/** SITE-01, SITE-03 and SITE-09: the names and landmarks of what the pack adds around the pages. */
+/** SITE-01, SITE-03 and SITE-05: the names and landmarks of what the pack adds around the pages. */
 describe("the home page's sections", () => {
   it("are each a region named by its heading, and pass axe", async () => {
     const { container } = render(<LandingSections />);

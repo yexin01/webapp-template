@@ -66,7 +66,6 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
-from datetime import datetime
 from typing import TypeVar
 from uuid import UUID
 
@@ -81,7 +80,6 @@ from app.kernel.errors import DependencyUnavailableError, DomainError
 from app.kernel.events import DomainEvent
 from app.kernel.infrastructure.store import (
     describe_login_role,
-    increment_rate_counter,
     insert_audit_entry,
     insert_outbox_event,
     lock_my_membership,
@@ -837,9 +835,6 @@ class PgTx[R]:
 
     def lock_my_role(self, org_id: UUID) -> Role | None:
         return lock_my_membership(self._conn, org_id)
-
-    def count_hit(self, bucket_key: str, window_start: datetime) -> int:
-        return increment_rate_counter(self._conn, bucket_key, window_start)
 
 
 class PgTransactions[R]:

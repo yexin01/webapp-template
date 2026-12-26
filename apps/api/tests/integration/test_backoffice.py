@@ -1,4 +1,4 @@
-"""The operators' console over HTTP (spec section 10.13, BKO-01 onward).
+"""The operators' console over HTTP (spec section 10.21, BKO-01 onward).
 
 Who may read it is the diagnostics operator policy and nothing else. What it shows is the system, never a tenant's
 data: a marker planted in a payload, in a handler's and a job's error, and in a stored failure is in no answer.

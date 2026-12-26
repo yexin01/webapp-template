@@ -371,7 +371,6 @@ def test_cli_lists_jobs(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.
     names = {j["name"] for j in json.loads(capsys.readouterr().out)}
     assert names == {
         "drain-outbox",
-        "prune-api-keys",  # pack:api-keys
         "prune-expired",
         "prune-llm-usage",  # pack:llm
         "prune-notifications",  # pack:notifications

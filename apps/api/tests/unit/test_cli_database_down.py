@@ -69,7 +69,6 @@ def test_the_commands_that_connect_as_the_schema_owner_say_where_and_what_to_do(
     [
         ["reconcile"],  # pack:stripe
         ["job", "prune-expired"],
-        ["api-keys", "revoke", "--user", "user_alice"],  # pack:api-keys
     ],
 )
 def test_the_commands_that_connect_as_the_api_say_where_and_what_to_do(

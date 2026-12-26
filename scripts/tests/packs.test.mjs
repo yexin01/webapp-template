@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "api-keys", "flags", "backoffice", "docker"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "backoffice", "docker"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -85,10 +85,8 @@ test("the manifest holds the public packs in order, then the internal template p
       ["connectors", ["mcp-client", "remote-tools"], "Tools of other systems for the assistant", "None: the servers you name"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["audit", ["audit-log", "activity"], "Administrators read their organization's audit log and export it", "None: the app's own database"],
-      ["site", ["marketing", "landing", "seo"], "The public side: landing sections, legal pages, search engines and link previews", "None: static pages"],
+      ["site", ["marketing", "landing", "legal"], "Sections for the home page, terms and privacy pages to write, a footer", "None: static pages"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
-      ["api-keys", ["keys", "personal-access-tokens"], "Programs call the API in a user's name, with a key the user made", "None"],
-      ["flags", ["feature-flags", "toggles"], "Feature flags: on or off, a percentage, or chosen users", "None: the app's own database"],
       ["backoffice", ["ops", "operations", "admin"], "An operators' console: the outbox, the jobs and the migrations", "None: the app's own database"],
       ["docker", ["self-host", "container"], "Run the app in containers, without Vercel", "None: Docker on your own host"],
       ["template", [], "Template tooling", "none"],
@@ -111,10 +109,8 @@ test("the manifest holds the public packs in order, then the internal template p
       "CONNECTORS_TOKENS",
       "None",
       "None",
-      "None (built from APP_BASE_URL)",
-      "OUTGOING_WEBHOOKS_SIGNING_KEY",
-      "API_KEYS_ENABLED (no account)",
       "None",
+      "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "None",
       "None",
       "",
@@ -135,57 +131,24 @@ test("the template pack owns the template's own tooling, design notes and plans,
   }
 });
 
-test("flags' identifiers match its module, operator routes and names, and never the port that every app keeps", () => {
-  const flags = PACKS.find((p) => p.name === "flags").identifiers;
-  for (const hit of [
-    "from app.modules.flags.module import FlagsModule, build_flags",
-    'import { FlagsPanel } from "@/features/flags";',
-    '<Link href="/flags">Flags</Link>',
-    'sweep("GET", f"{api}/flags/overrides", 200)',
-    "CREATE TABLE app.flag_overrides (",
-    "const rules = await api.listFlagOverrides();",
-    "await api.setFlagOverride(key, body);",
-    "await api.deleteFlagOverride(key, revision);",
-    "class PgFlagRepository:",
-    "uv run pytest tests/integration/test_flags_api.py",
-    "tests/unit/test_flag_rules.py",
-    'Flag("flags.preview", "Shown on the flags page")',
-    "--selection no-flags",
-    "[the guide](docs/features/flags.md), the `flags` pack",
-  ]) {
-    assert.match(hit, flags, hit);
-  }
-  for (const miss of [
-    "from app.kernel.flags import Flag, FlagRegistry, Flags",
-    "await self._flags.is_on(ctx, NEW_EDITOR.key)",
-    'const on = useFlag("projects.new_editor");',
-    'client.get("/api/v1/flags")',
-    'f"/api/v1/orgs/{org_id}/flags"',
-    "Contribution(flags=(NEW_EDITOR,))",
-    "re.compile(pattern, flags=re.IGNORECASE)",
-    "the command's flags",
-  ]) {
-    assert.doesNotMatch(miss, flags, miss);
-  }
-});
-
-test("site's identifiers match its names, paths and requirements, and never what the scrape pack reads of other sites", () => {
+test("site's identifiers match its names, paths and requirements, and never what the scrape and seo packs say of a site", () => {
   const site = PACKS.find((p) => p.name === "site").identifiers;
   for (const hit of [
     'import { SiteFooter } from "@/features/site";',
     '<Link href="/terms">',
     'for (const path of ["/privacy"])',
     "apps/web/src/app/terms/page.tsx",
-    "apps/web/src/app/sitemap.ts",
-    "opengraph-image.png",
-    "NEXT_PUBLIC_SITE_ORIGIN: env.siteOrigin,",
-    "SITE-07",
+    "apps/web/src/app/manifest.ts",
+    'await request.get("/manifest.webmanifest")',
+    "SITE-04",
     "the `site` pack",
   ]) {
     assert.match(hit, site, hit);
   }
   for (const miss of [
     "the site's robots.txt and /sitemap.xml",
+    "apps/web/src/app/sitemap.ts",
+    "publicEnv.siteOrigin",
     "<footer>Sample footer</footer>",
     "const host = site.hostname;",
     "the rules of ``site`` (scheme and host)",
@@ -650,40 +613,6 @@ test("outgoing-webhooks' identifiers match its module, settings and names, and n
     "def receive_clerk_webhook(request: Request) -> None:",
   ]) {
     assert.doesNotMatch(miss, webhooks, miss);
-  }
-});
-
-test("api-keys' identifiers match its module, page, table and key shape, and never a provider's API key", () => {
-  const keys = PACKS.find((p) => p.name === "api-keys").identifiers;
-  for (const hit of [
-    "from app.modules.api_keys.module import ApiKeysModule, build_api_keys",
-    "API_KEYS_ENABLED=true",
-    "API_KEY_REQUESTS_PER_MINUTE=120",
-    'import { ApiKeysPanel } from "@/features/api-keys";',
-    "CREATE TABLE app.api_keys (",
-    'ROLE_NAMES.push("app_api_key_lookup");',
-    'client.GET("/api/v1/api-keys"',
-    "/api/v1/orgs/{org_id}/api-keys",
-    "`/api-keys`",
-    'Schemas["ApiKeyPage"]',
-    'Permission("api_key:create", personal=True)',
-    '"path": "/api/v1/jobs/prune-api-keys",',
-    "r\"\\buak_[A-Za-z0-9]{16,}\",",
-    'id = "template-user-api-key"',
-  ]) {
-    assert.match(hit, keys, hit);
-  }
-  for (const miss of [
-    "LLM_API_KEY=",
-    "resend_api_key: SecretStr | None = None",
-    'API_KEY_AUTH = "apiKeyAuth"',
-    "An operation that also lists `apiKeyAuth` takes a key of the application.",
-    "from app.kernel.access_keys import AccessKeys, NoAccessKeys",
-    "def headers(self, api_key: str) -> dict[str, str]:",
-    'const SECURITY_SCHEME_TYPES = new Set(["apiKey", "http"]);',
-    "Ask before you create an API key in an account.",
-  ]) {
-    assert.doesNotMatch(miss, keys, miss);
   }
 });
 

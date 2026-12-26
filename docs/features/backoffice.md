@@ -2,7 +2,7 @@
 
 What an operator looks at when something is stuck: the outbox, the jobs and the migrations, on one page. The pack is `backoffice` (aliases `ops`, `operations`, `admin`). It has no provider, no key and no setting of its own.
 
-Requirements: BKO-01 to BKO-08 ([specification §10.13](../../dev-docs/engineering-implementation-plan.md)).
+Requirements: BKO-01 to BKO-08 ([specification §10.21](../../dev-docs/engineering-implementation-plan.md)).
 
 ## What it does
 
@@ -185,7 +185,7 @@ The tests are in `apps/api/tests/`.
 ## Extend it
 
 - **Another section:** add a read to `ports.py`, `adapters.py` and `service.py`, a route with the same operator dependency, and a section to the panel. Keep it bounded and by an index, and pass nothing that a tenant or a provider wrote.
-- **A retry from the page:** it would be a write over HTTP for operators, which DEC-018 and ADM-01 would have to cover (a role check, an audit entry per event); today it stays on the command line.
+- **A retry from the page:** it would be a write over HTTP for operators, which DEC-019 and ADM-01 would have to cover (a role check, an audit entry per event); today it stays on the command line.
 - **The age of the oldest leased event, or a failure's time:** `app.outbox` records neither, so it would take a column.
 
 ## Limits and cost

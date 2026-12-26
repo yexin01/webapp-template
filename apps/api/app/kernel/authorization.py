@@ -200,16 +200,11 @@ def note_operator_grant(granted: bool = True) -> bool:
     return granted
 
 
-def _user_holds(ctx: TenantContext, permission: Permission) -> bool:
-    """Whether the context's kind and role grant it, whatever a key names."""
-    if ctx.kind is ContextKind.PERSONAL:
-        return permission.personal
-    return ctx.role is not None and ctx.role in permission.org_roles
-
-
 def is_allowed(ctx: TenantContext, permission: Permission) -> bool:
-    # A key narrows what its user may do to the permissions it names, wherever the question is asked (KeyGrant).
-    granted = _user_holds(ctx, permission) and (ctx.scopes is None or permission.name in ctx.scopes)
+    if ctx.kind is ContextKind.PERSONAL:
+        granted = permission.personal
+    else:
+        granted = ctx.role is not None and ctx.role in permission.org_roles
     record = _record.get()
     if record is not None:
         record.add(permission.name)
@@ -220,13 +215,8 @@ def is_allowed(ctx: TenantContext, permission: Permission) -> bool:
 
 
 def authorize(ctx: TenantContext, permission: Permission) -> None:
-    if is_allowed(ctx, permission):
-        return
-    # An operation can ask for more than the scope its route declares, so the key's owner is told which is missing;
-    # not where the user may not do it either, since a key with that scope could not be made.
-    if ctx.scopes is not None and permission.name not in ctx.scopes and _user_holds(ctx, permission):
-        raise ForbiddenError(f"This key does not have the scope {permission.name}.")
-    raise ForbiddenError()
+    if not is_allowed(ctx, permission):
+        raise ForbiddenError()
 
 
 ALL_ROLES: frozenset[Role] = frozenset(Role)

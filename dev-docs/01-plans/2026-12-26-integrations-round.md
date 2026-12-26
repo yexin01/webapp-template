@@ -1,26 +1,28 @@
 # The Integrations Round: Plan
 
 - **Date:** 2026-12-26
-- **Decisions:** [ADR-0010](../adr/0010-integrations-round.md) (binding; each lane fills its own section), DEC-018 in the specification's register
+- **Decisions:** [ADR-0011](../adr/0011-integrations-round.md) (binding; each lane fills its own section), DEC-019 in the specification's register
 - **How it is built:** one branch and worktree per lane, in parallel, merged into the integration branch by the orchestrator, reviewed twice by agents that did not write the code, then pushed to `main` (the owner authorized that push on 2026-12-25, after two adversarial reviews). A lane never merges into the integration branch and never pushes.
 
 The owner asked on 2026-12-25 for "every possible integration and optimization", "all the integrations and functions any webapp should be able to provide", inspiration from other toolkits and MCP servers, and a repository that any coding agent can be pointed to and take from: one tool or a combination. Two surveys (other SaaS toolkits; agent-facing conventions and distribution) chose the lanes below. What a standing decision of the owner excludes is not built: [What is not built](#what-is-not-built).
 
+**Read with ADR-0011, G13.** This is the plan as it was carried out, up to `72d98bef`. The packs of the lanes `keys` and `flags`, and what search engines read of the lane `site`, gave way to those of the owner's second round of toolkit features when the two rounds were joined: their KEY-, FLAG- and SITE- numbers, and T-35, T-36 and T-38, are this round's own here. The other numbers are the merged tree's.
+
 | Lane | Branch | Delivers | IDs it owns |
 |---|---|---|---|
 | `keys` | `lane/keys` | pack `api-keys`: programs call the API with a key a user made | KEY-01…, T-35, T-36, migration `20261226000100` |
-| `audit` | `lane/audit` | pack `audit`: an organization's administrators read and export its audit log | AUD-01…, T-37, migration `20261226000200` |
+| `audit` | `lane/audit` | pack `audit`: an organization's administrators read and export its audit log | AUD-01…, T-43, migration `20261226000200` |
 | `flags` | `lane/flags` | pack `flags`: feature flags, declared in code, overridden by operators | FLAG-01…, T-38, migration `20261226000300` |
-| `backoffice` | `lane/backoffice` | pack `backoffice`: the operators' read-only console (outbox, jobs, migrations) | BKO-01…, T-39, migration `20261226000400` |
-| `site` | `lane/site` | pack `site`: the public site (landing sections, legal placeholders, footer) and what search engines read | SITE-01…, T-40 |
-| `connectors` | `lane/connectors` | pack `connectors`: the assistant uses the read-only tools of MCP servers an operator names | CONN-01…, T-41, T-42, migration `20261226000500` (not used: it needs no table) |
-| `docker` | `lane/docker` | pack `docker`: container images and a compose file to run the app anywhere | HOST-01…, T-43 |
+| `backoffice` | `lane/backoffice` | pack `backoffice`: the operators' read-only console (outbox, jobs, migrations) | BKO-01…, T-44, migration `20261226000400` |
+| `site` | `lane/site` | pack `site`: the public site (landing sections, legal placeholders, footer) and what search engines read | SITE-01…, T-45 |
+| `connectors` | `lane/connectors` | pack `connectors`: the assistant uses the read-only tools of MCP servers an operator names | CONN-01…, T-46, T-47, migration `20261226000500` (not used: it needs no table) |
+| `docker` | `lane/docker` | pack `docker`: container images and a compose file to run the app anywhere | HOST-01…, T-48 |
 | `agent-kit` | `lane/agent-kit` | a machine-readable catalogue, `pnpm pack:take`, a toolkit MCP server | REPO-15, REPO-16, REPO-17 |
 | `agent-entry` | `lane/agent-entry` | agent skills, entry files for the agents that do not read `AGENTS.md`, a dev container, the two-command start from a tarball | REPO-18, REPO-19, REPO-20 |
 | `deps` | `lane/deps` | a dependency refresh inside SEC-04 | none new (SEC-04) |
 | `perf` | `lane/perf` | optimizations that a measurement justifies | none new (PERF) |
 
-The orchestrator built the foundation before the lanes started: this plan, ADR-0010's skeleton, DEC-018, the empty sections of the specification (§10.10 to §10.16, the sub-tables of §21) and of the evidence record.
+The orchestrator built the foundation before the lanes started: this plan, ADR-0011's skeleton, DEC-019, the empty sections of the specification (§10.10 to §10.16, the sub-tables of §21) and of the evidence record.
 
 ## Global Constraints
 
@@ -28,7 +30,7 @@ The orchestrator built the foundation before the lanes started: this plan, ADR-0
 
 1. Never push, publish, release, deploy, or change remote state. Local commits on your lane's branch only.
 2. Never expose, commit, print, log or send secrets, credentials or personal data. Requests to outside services (a documentation page) carry nothing about the owner or the project.
-3. Never resolve an open decision on the owner's behalf. The choices of this round are adopted by delegation in ADR-0010; if you must choose something it does not cover, take the most conservative option that still gives a feature that works on the first run, and write it into your section of ADR-0010 and under "Decisions" in your report.
+3. Never resolve an open decision on the owner's behalf. The choices of this round are adopted by delegation in ADR-0011; if you must choose something it does not cover, take the most conservative option that still gives a feature that works on the first run, and write it into your section of ADR-0011 and under "Decisions" in your report.
 4. Never fabricate a result. Evidence is `mocked` or `local` here; write `NOT RUN` for a check that exists and was not run. **No lane calls a provider or creates anything in an account.** What you take from a specification or a provider's documentation, say so, with the date read.
 5. Never weaken, skip or delete a test, and never bypass a hook (`--no-verify`). A test that your change makes wrong is corrected to say what is now right, and your report names it.
 6. Preserve unrelated work. Nothing destructive outside your worktree.
@@ -99,7 +101,7 @@ Written for a coding agent that has never seen this repository, with the heading
 
 ### What every lane writes besides code
 
-- Its section of [ADR-0010](../adr/0010-integrations-round.md): each choice numbered, with the alternative and what reversing it costs.
+- Its section of [ADR-0011](../adr/0011-integrations-round.md): each choice numbered, with the alternative and what reversing it costs.
 - Its section of the specification's §10 (requirements with IDs, in the style of §10.8), its threats in §13.2 with their residual risk, and its rows in its sub-table of §21.
 - Its section of [the evidence record](../evidence/2026-12-26-integrations-round.md): the commands run, with their last lines and a label each.
 - Its report, a file of its own outside the repository: what was built, each requirement and edge case with the test that proves it, the commands run with their last lines, decisions, deviations from this plan, what is `NOT RUN`, and concerns. Then answer the orchestrator with only: status (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED`, `NEEDS_CONTEXT`), the commits, one line on tests, concerns, and the report's path.
@@ -115,7 +117,7 @@ Standing decisions of the owner exclude these; no lane builds them, in any form:
 - A `.mcp.json` or any other project file that starts an MCP server unasked ([limitations](../../docs/limitations.md#what-the-template-deliberately-does-not-do)).
 - Server-rendered data, Route Handlers and Server Actions in the web app; a cache; counters outside PostgreSQL (DEC-011); another identity provider than Clerk.
 
-Proposed and left for the owner (ADR-0010, "Open for the owner"): translations of the interface, a blog, an onboarding checklist, seat-based billing, billing by use, web push, a consent banner, account deletion and export.
+Proposed and left for the owner (ADR-0011, "Open for the owner"): translations of the interface, a blog, an onboarding checklist, seat-based billing, billing by use, web push, a consent banner, account deletion and export.
 
 ## Lanes
 
@@ -149,7 +151,7 @@ Feature flags. Aliases `feature-flags`, `toggles`. Module `flags`; page `/flags`
 
 1. A module declares its flags in code (`Contribution.flags`: a key `<module>.<name>`, a description, a default, and whether the browser may see it). The kernel has the port, `kernel.flags.is_on(ctx, key)`, and an adapter that answers every flag's default, so a module asks whether or not the pack is kept. An undeclared key is refused at startup or by the first test, never at a user's request.
 2. The pack stores what operators override: on or off for everyone, a percentage, and the users and organizations that get it whatever the percentage. A percentage is a stable function of the flag's key and of the organization (in an organization's context) or the user (in the personal one), so the same people keep it as the percentage grows.
-3. Operators manage them: the diagnostics operator policy (`Access.OPERATOR`, `404` for everyone else), each change audited. It is an operator capability (ADM-02), registered under DEC-018.
+3. Operators manage them: the diagnostics operator policy (`Access.OPERATOR`, `404` for everyone else), each change audited. It is an operator capability (ADM-02), registered under DEC-019.
 4. `GET /api/v1/flags` and `/orgs/{org_id}/flags` answer the caller's values of the flags the browser may see, and nothing about anyone else. `useFlag(key)` reads them once per page.
 5. No cache between requests ([architecture](../../docs/architecture.md#scaling-and-performance)): an evaluation is one indexed read. A read that fails answers the default and logs it.
 6. The pack declares one flag of its own and shows its value on its page, so that the feature can be seen working in an app with no other flag.
@@ -158,7 +160,7 @@ Feature flags. Aliases `feature-flags`, `toggles`. Module `flags`; page `/flags`
 
 What an operator needs to see when something is stuck. Aliases `ops`, `operations`, `admin`. Module `backoffice`; page `/backoffice` (operators); requires nothing.
 
-1. Read-only over HTTP, for operators only (the diagnostics operator policy, `404` for everyone else): an operator capability (ADM-02), registered under DEC-018.
+1. Read-only over HTTP, for operators only (the diagnostics operator policy, `404` for everyone else): an operator capability (ADM-02), registered under DEC-019.
 2. It shows the system and no tenant's data: the outbox (how many events of each type are pending, leased, processed and dead; the age of the oldest pending one; the dead events with their ID, type, attempts and times, and the class or code of the last failure, never a payload or a message that may hold text); the jobs (each registered job with its schedule, its last start and end, and how it ended); the migrations (applied against present).
 3. What an operator may then do stays on the command line, where the database's owner already is: where no command retries a dead event or lists them, add one to `app.cli`, bounded and logged, and document it in `docs/operations.md`.
 4. It reads as the role the outbox and the job guard already use for system work; it adds no grant that lets a request read the outbox.
@@ -223,7 +225,7 @@ For an agent that has never seen the repository and wants one tool or a combinat
 A second wave, cut once `api-keys` is merged. It belongs to that pack (`pack:api-keys`), and is no pack of its own: page `/api-keys/reference`, linked from `/api-keys`.
 
 1. **What it shows.** Every operation of the OpenAPI document that takes a key (its `security` names `apiKeyAuth`), grouped by tag: the method and path, what it does, the scope a key needs, its parameters, the fields of its body and of its answers, the statuses and codes it refuses with, and a `curl` example with `$API_KEY` where the key goes. Before them, once: the address, the header, the form of an error, the limits and `Retry-After`, paging by cursor, and the idempotency key.
-2. **Where it comes from.** The committed document, `packages/contracts/openapi.json`, read when the web app is built. Nothing about an operation is written by hand, so nothing can drift. A construct that the page has no words for is shown as the document writes it: never left out in silence, and never a reason for an app's build to stop (ADR-0010 G2 item 19; this plan first asked for a build that fails). A test holds that the template's own document needs none of it.
+2. **Where it comes from.** The committed document, `packages/contracts/openapi.json`, read when the web app is built. Nothing about an operation is written by hand, so nothing can drift. A construct that the page has no words for is shown as the document writes it: never left out in silence, and never a reason for an app's build to stop (ADR-0011 G2 item 19; this plan first asked for a build that fails). A test holds that the template's own document needs none of it.
 3. **What it costs.** The document is half a megabyte: it must not reach the browser's bundle. The page is static HTML from server components (the rendering baseline holds: no route handler, no request-time API), split where one page would be too long to use; measure the HTML and the JavaScript of each page and write both down.
 4. **Who sees it.** Signed-in users, as `/api-keys`: the API does not publish its document in production either. It is not indexed.
 5. **Every build finds the document**: the Vercel web service (`pnpm test:vercel-build` covers it), the container's image once the `docker` pack is merged (its build context lists what a build may read), `next dev`, and an app that left packs out, whose document has fewer operations.

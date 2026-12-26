@@ -165,9 +165,6 @@ A dump holds no roles, which belong to the whole server. The procedure works for
    <!-- pack:files:start -->
    File uploads add `app_file_queue`, created the same way: without it the restore fails at the first grant to it.
    <!-- pack:files:end -->
-   <!-- pack:api-keys:start -->
-   API keys add `app_api_key_lookup`, created the same way: without it the restore fails at the first grant to it.
-   <!-- pack:api-keys:end -->
    <!-- pack:backoffice:start -->
    The operators' console adds `app_ledger_reader`, created the same way.
    <!-- pack:backoffice:end -->
@@ -177,9 +174,6 @@ A dump holds no roles, which belong to the whole server. The procedure works for
    <!-- pack:files:start -->
    `queue_file_deletion` belongs to `app_file_queue`: owned by anyone else, deleting a file, a user or an organization fails or runs with more rights than it needs.
    <!-- pack:files:end -->
-   <!-- pack:api-keys:start -->
-   `find_api_key` belongs to `app_api_key_lookup`: owned by anyone else, it reads every user's key with more rights than it needs, or none is found.
-   <!-- pack:api-keys:end -->
    <!-- pack:backoffice:start -->
    `applied_migrations` belongs to `app_ledger_reader`: owned by anyone else, it reads the ledger with that owner's rights.
    <!-- pack:backoffice:end -->
@@ -276,7 +270,6 @@ Jobs are registered in code ([architecture](architecture.md#jobs)). Run them in 
 | `prune-webhook-deliveries` | 05:30 daily | Deletes outgoing webhook deliveries older than 30 days, in batches of 1,000 for up to 30 s | Rows pile up; the lists show the last 30 days whatever is stored | <!-- pack:outgoing-webhooks -->
 | `reconcile-billing` | 04:00 daily | Compares a batch of `BILLING_RECONCILE_BATCH_SIZE` customers with Stripe: up to half are customers with recently flagged (`needs_reconciliation`) webhook events, the rest the least recently checked, so every customer is checked in turn. A customer Stripe rejects (for example, deleted in Stripe) is reported as `rejected` and still moves to the back of the rotation. So does one Stripe does not answer for: the run goes on past it and then answers `503`, and the third such customer of a run ends it at once (an outage). A run stops starting new checks after 60 s. It applies Stripe's state (the same read and lock as a webhook) unless `BILLING_MODE=mock` or `BILLING_RECONCILE_APPLY=false`, in which case it only reports (the `billing_divergence` warning) | A missed webhook is not repaired until the next run, or `pnpm billing:reconcile` | <!-- pack:stripe -->
 | `prune-notifications` | 04:30 daily | Deletes read notifications older than 90 days, and every one older than a year, in batches of 1,000 for up to 60 s; the next run continues. Its `job_completed` summary counts them (`notifications`) | Old notifications stay until the next run; nothing else changes | <!-- pack:notifications -->
-| `prune-api-keys` | 04:15 daily | Deletes API keys 30 days after they expired, in batches of 1,000 for up to 30 s; the next run continues. Its `job_completed` summary counts them (`keys`) | Expired keys stay on the list, refused, and still count toward their user's 10 | <!-- pack:api-keys -->
 | `reconcile-memberships` | 03:30 daily | Re-verifies the stalest organization-membership mirrors against Clerk (`MEMBERSHIP_RECONCILE_BATCH_SIZE` per run). It reads only users who hold a membership (`users.has_memberships`), so a run's cost does not grow with users who hold none | A mirror is re-verified later; access still follows the `MEMBERSHIP_MAX_STALENESS_SECONDS` bound on each request |
 | `sweep-files` | 03:40 daily | Removes uploads nobody completed within a day, marks `failed` a file whose reading died two days ago, and deletes the queued objects of deleted files, batch after batch until 60 s have passed (it stops starting new work then). One run deletes objects one at a time: at 50 ms a deletion, about 1,200, fewer when the store is slow. Reading each upload also deletes up to 10 that are due, so the queue has only the tail; if `SELECT count(*) FROM app.file_deletions WHERE not_before <= now()` still grows, run the job hourly. Its summary counts `uploads_abandoned`, `files_stalled`, `objects_deleted` and `objects_failed` | Objects of deleted files stay in the store until a run; files are gone from the application at once | <!-- pack:files -->
 | `reindex-knowledge` | 03:50 daily | Marks up to 100 documents whose vectors another embedding model made for `drain-outbox` to process again. Fails a document nothing has moved for 72 hours, so that it can be tried again. Its summary counts `reindexed` and `failed` | Documents of the other model stay out of searches until it runs | <!-- pack:rag -->
@@ -366,8 +359,6 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 | One list of a site's pages, `robots.txt` and redirects included | 20 requests, 10 sitemaps, 200 pages of the same host, in the time of one read | None | The list says `truncated`; a start page that takes all 20 requests is `400` | <!-- pack:scrape -->
 | Integration checks | 20 a minute per user; 1,000 a day for everyone | `DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE`, `DIAGNOSTICS_RUNS_GLOBAL_PER_DAY` | `429`; the daily budget answers code `BUDGET_EXCEEDED` |
 | Requests to the MCP endpoint (AI agents; only while `MCP_ENABLED=true`), per user | 60 a minute | `MCP_REQUESTS_PER_USER_PER_MINUTE` (1 to 600) | `429`, `Retry-After` | <!-- pack:mcp -->
-| Requests made with one API key | 120 a minute | `API_KEY_REQUESTS_PER_MINUTE` (1 to 100000) | `429`, `Retry-After`. A write is also counted against the key's user | <!-- pack:api-keys -->
-| API keys of one user in one context; the lifetime of a key | 10; 366 days | `MAX_KEYS_PER_CONTEXT` and `MAX_LIFETIME_DAYS` in the module's `domain.py` | `409`; `422` | <!-- pack:api-keys -->
 | A job started over HTTP | One run at a time; 60 s between starts | `JOB_MIN_SPACING_SECONDS` (0: only the one-at-a-time rule) | `409` while it runs; `429`, `Retry-After` when too soon |
 | One job call by the container stack's scheduler | 300 s | `CALL_TIMEOUT_SECONDS` in `docker/api/scheduler.py` | Logged as failed; the API goes on with the job | <!-- pack:docker -->
 | JSON request body | 1,000,000 bytes | `MAX_REQUEST_BODY_BYTES` | `413` (`PAYLOAD_TOO_LARGE`) |
@@ -381,9 +372,7 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
   adding a knowledge document, trying it again and deleting it, <!-- pack:rag -->
   creating and deleting a conversation with the assistant (a message has a limit of its own), <!-- pack:assistant -->
   marking notifications as read and changing their preferences, <!-- pack:notifications -->
-  changing and deleting a feature flag's rule (operators only, counted after the operator policy), <!-- pack:flags -->
   adding, changing and deleting a webhook endpoint, showing or rotating its secret, and a test or a redelivery (which have a second limit of their own), <!-- pack:outgoing-webhooks -->
-  making and revoking an API key, and every write a program makes with one, <!-- pack:api-keys -->
   exporting the audit log (which has an hourly limit of its own too), <!-- pack:audit -->
   and whatever a route you add with the same dependency does.
 - **Whose counter.** A write is counted for the signed-in user (by Clerk user ID), whatever its outcome. A new account has an allowance of its own, so the per-IP rule, not this limit, is what holds back a crowd of accounts.
@@ -422,7 +411,6 @@ Size them so that the maximum number of concurrent instances times both pool siz
 - request threads waiting for a connection outside a request scope, which get what is left: 40 less `DATABASE_POOL_MAX_SIZE` (5) and the bounds above.
 
 Startup refuses settings that leave fewer than 8 waiter places and names the variables. Each module declares what it reserves (`<module>_reservations` in its `settings.py`). Past the waiter places, a request gets a `503` at once (logged as `database_waiters_exhausted`). The places are for request threads alone. A thread that is no request thread takes none and is never refused one, so what it has to write (the outcome of a handler, the usage of a call) is not lost because many requests wait: it waits in the pool's queue with them, in the order they came. Those of the dispatch after a response wait up to 60 s ([Connection pools](#connection-pools)); a module's own threads (below), the readiness check and a job run over HTTP (on a request thread the budget leaves out: each job runs once at a time) wait for the connect timeout. Not counted, because no limit caps them though they hold threads while they run: operator diagnostics, and Clerk key-set lookups while no usable key set is cached.
-A key is looked up before anyone is known, so at most `DATABASE_WORKER_POOL_MAX_SIZE - 1` (2) lookups run at once in each process. The other requests with a key wait without a thread for at most the connect timeout, then get a `503` (logged as `database_admission_timeout`). Many keys asked about at once, made-up ones too, therefore delay each other but take no waiter's place from a signed-in user. <!-- pack:api-keys -->
 An email send made from a request is capped by `EMAIL_MAX_CONCURRENT_SENDS`, but the thread it holds is not counted either (the email module reserves 0): sends belong in outbox handlers, which run on threads of their own. <!-- pack:resend -->
 
 Slow calls made for a user on threads of their own (`OwnThreads` in `app/kernel/http/own_threads.py`) hold no request thread and reserve none, nor a waiter place. Each kind is bounded by its module's `*_MAX_CONCURRENT_*` setting, per instance; past it a request gets `429` with `Retry-After: 1`. Work on another thread of a module's own says so with `off_the_request_threads()`, or is counted, and refused, as a request thread.
@@ -438,10 +426,9 @@ The `/integrations` page and `/api/v1/diagnostics/*` expose configuration facts 
 
 - **Access.** Only Clerk user IDs listed in `DIAGNOSTICS_OPERATOR_IDS` may use them. The one exception is `APP_ENV=local` with no operators listed. A session someone else started as the user (an `act` claim) is never an operator.
 - **Production.** They are disabled unless `DIAGNOSTICS_ENABLED=true`.
-- **Feature flags.** The same operators set flags' rules on `/flags` ([features/flags.md](features/flags.md)), under the same policy: with diagnostics off, no rule can be changed, and the stored rules still apply. <!-- pack:flags -->
 - **When disabled or not permitted**, every diagnostics route returns `404`, except `GET /api/v1/diagnostics/access`, which answers any signed-in caller with `{"available": false}` and writes no audit entry.
 - **Audit.** Each run from the Integrations page is audited as `diagnostics:run` once it is over, in a short transaction of its own. A run whose limits cannot be counted (the rate limiter's storage failed, before any call) writes none: the limits come before the audited part. `diagnostics:run` keeps its own `denied` entries for non-operators, up to the per-user limit.
-  An operator's run of `POST /api/v1/llm/check` is audited the same way, as `llm:check` (target `integration`/`llm`, outcome `succeeded` or `failed`, the request ID). A refusal writes no `llm:check` entry: the `404` a non-operator gets, a `429` from a limit, or a `403`. Nor does a check whose limits cannot be counted, nor a check while `LLM_MODE=disabled`: it calls nothing and uses no limit. <!-- pack:llm -->
+  An operator's run of `POST /api/v1/llm/check` is audited the same way, as `llm:check` (target `integration`/`llm`, outcome `succeeded` or `failed`, the request ID). A refusal writes no `llm:check` entry: the `404` a non-operator gets, a `429` from a limit, or a refusal by the permission. Nor does a check whose limits cannot be counted, nor a check while `LLM_MODE=disabled`: it calls nothing and uses no limit. <!-- pack:llm -->
 - **Outbox insert policies (the command line only).** After the integration checks, `pnpm check:setup` checks that an `app_api` outbox insert policy allows each event type the modules record in requests (decided by the owner on 2026-12-16): every type their events declare except `WORKER_EVENT_TYPES` in `apps/api/app/doctor.py`, the types only system work records. It asks the database as a request would, as `app_api` for its synthetic user acting for themselves, appending one event of each type in a savepoint it always rolls back, so nothing is kept. A type no policy allows is a `FAIL`, with the policy to add per module (as `pnpm new:module` writes it) and where to number its migration, and the command exits 1. A missing `INSERT` privilege on `app.outbox` is a `FAIL` that names the grant, not a policy. On a database whose policies allow a type no module declares (migration `20261212000100` not applied, or a policy that does not list its types) it reports `SKIPPED`: it cannot tell. It runs only once the database check has passed (otherwise `SKIPPED`). It checks a user acting for themselves: a policy that allows a type only in an organization is reported as a gap (keep it, check it by hand), and one that allows a type only outside an organization passes although an organization's requests are refused.
 
 ## Log events
@@ -476,7 +463,7 @@ The scheduler of the container stack (the `jobs` service) is not the API and wri
 | `analytics_flush_failed` | WARNING | `kernel.infrastructure.posthog` | none | A PostHog flush raised. | <!-- pack:posthog -->
 | `analytics_flush_unconfirmed` | WARNING | `kernel.infrastructure.posthog` | `flush_timeout_seconds` | A PostHog flush ended with events still queued. | <!-- pack:posthog -->
 | `analytics_shutdown_failed` | WARNING | `kernel.infrastructure.posthog` | none | Shutting the PostHog client down raised. | <!-- pack:posthog -->
-| `database_admission_timeout` | WARNING | `kernel.http.request_scope` | `limit` | A request waited longer than the connect timeout for a database place, or for its turn at one; it gets `503`. |
+| `database_admission_timeout` | WARNING | `kernel.http.request_scope` | `limit` | A request found no free database place within the connect timeout; it gets `503`. |
 | `database_waiters_exhausted` | WARNING | `kernel.infrastructure.db` | `role`, `limit` | Too many request threads already wait for a connection of that role; the call fails at once (`503`). |
 | `database_not_migrated` | WARNING | `kernel.infrastructure.store` | `missing_tables` | Readiness (or the integrations check) found kernel tables missing: migrations not applied. |
 | `unsafe_database_login_role` | ERROR | `kernel.infrastructure.db` | `problems` | Once per process, on the first transaction, when the login role could skip row-level security; every transaction then fails (`503`). |
@@ -573,21 +560,11 @@ The scheduler of the container stack (the `jobs` service) is not the API and wri
 | `scrape_budget_exhausted` | WARNING | `modules.scrape.service` | `scope` (`global`), `retry_after_seconds` | The same for page reads. | <!-- pack:scrape -->
 | `firecrawl_request_failed` | WARNING | `modules.scrape.adapters.firecrawl` | `http_status` (Firecrawl answered), or `error_type` (no answer) | A Firecrawl request refused or failed. Never the key or the address. | <!-- pack:scrape -->
 | `mcp_request` | INFO | `modules.mcp.routes` | `mcp_method`, `mcp_tool`, `mcp_outcome`, `mcp_error_code`, `mcp_tool_error`, `mcp_protocol_version`, `mcp_client_id`, `mcp_status` | After every MCP request (only while `MCP_ENABLED=true`): known names and codes only, never arguments or results. | <!-- pack:mcp -->
-| `key_request` | INFO | `modules.identity.routes` | `key_id` | A request whose API key was accepted, beside its `request` line. Never the key. | <!-- pack:api-keys -->
-| `key_rejected` | WARNING | `modules.api_keys.service` | `cause` (`turned_off`, `malformed`, `unknown`, `expired`), `key_id` (when expired) | A bearer token written as a key was not accepted; the caller gets one `401` whatever the cause. Never the token. | <!-- pack:api-keys -->
-| `key_refused` | WARNING | `kernel.http.auth` | `key_id`, `cause` (`no_keys`, `scope`, `context`) | A good key asked for what it may not: the operation takes no key, the scope is missing, or the context is another. `403`. | <!-- pack:api-keys -->
-| `key_creation_refused` | WARNING | `modules.api_keys.service` | `cause` (`actor_session`), `user_id` | A session someone else started (an impersonation) tried to make a key. | <!-- pack:api-keys -->
-| `api_keys_revoked_by_operator` | INFO | `modules.api_keys.service` | `user_id`, `revoked` | `api-keys revoke` deleted every key of a user (the count may be 0). | <!-- pack:api-keys -->
 | `mcp_admission_timeout` | WARNING | `modules.mcp.routes` | `limit` | No MCP place came free in time; the request gets `503`. | <!-- pack:mcp -->
-| `flag_read_failed` | WARNING | `modules.flags.service` | `error_type`, `flags` (the keys asked) | The stored rules could not be read; each flag answered its default. Never the database's message. | <!-- pack:flags -->
-| `flag_override_changed` | INFO | `modules.flags.service` | `flag`, `everyone`, `percentage`, `users`, `organizations` (how many) | An operator set a flag's rule, or emptied it. | <!-- pack:flags -->
-| `flag_override_cleared` | INFO | `modules.flags.service` | `flag` | An operator deleted a flag's rule. | <!-- pack:flags -->
 
 ## Incident response
 
 1. **Contain**: revoke or rotate exposed credentials ([Key rotation](#key-rotation)), and disable affected features through configuration.
-   A user's API key that leaked: they revoke it on `/api-keys`, or an administrator of its organization does; `API_KEYS_ENABLED=false` refuses every key of everybody, from the next start of the API (on Vercel, after a redeploy). `key_request` lines name the key that made each request. <!-- pack:api-keys -->
-   A user banned at the identity provider, or whose account was taken over, keeps their keys: in `apps/api`, `uv run python -m app.cli api-keys revoke --user <Clerk user ID>` deletes all of them, with `--allow-remote` for a database that is not local ([guide](features/api-keys.md#stop-a-users-keys-at-once)). <!-- pack:api-keys -->
 2. **Assess**: start from a request ID. A user who hits a `5xx` sees `Reference: <request ID>`; it is the `X-Request-ID` response header, also present in the logs.
    Sentry's events carry it too. <!-- pack:sentry -->
    Then:
@@ -651,7 +628,6 @@ Current behavior:
 - Webhook ledgers store event IDs and types only, not payloads.
 - The assistant's conversations are kept until the person who started them deletes them; `user.deleted` keeps the user row, and so keeps them. Somebody who has left an organization can no longer read or delete theirs there (`404`), and no administrator sees them: they stay until the user's or the organization's row is removed. <!-- pack:assistant -->
 - Telemetry retention follows each provider's project settings.
-- A user's API keys are deleted on `user.deleted`, and every key 30 days after it expired. A revoked key's row is deleted at once; the audit log keeps the record of it, with its ID and no part of the key. <!-- pack:api-keys -->
 
 ## Performance testing
 

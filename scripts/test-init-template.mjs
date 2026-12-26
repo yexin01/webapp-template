@@ -128,7 +128,7 @@ function checkPlaceholders(dir) {
 
 /**
  * Writes the public site's text in the renamed copy `dir`, as its owner would, after check-placeholders has refused the
- * copy and named every file that still holds a placeholder (SITE-10): no option of init-template writes that text.
+ * copy and named every file that still holds a placeholder (SITE-06): no option of init-template writes that text.
  */
 function writeSiteText(dir, when) {
   const refused = spawnSync(process.execPath, [path.join(dir, "scripts/check-placeholders.mjs")], {

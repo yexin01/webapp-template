@@ -86,7 +86,6 @@ _ENV_PREFIXES = (
     "SCRAPE_",  # pack:scrape
     "RAG_",  # pack:rag
     "OUTGOING_WEBHOOKS_",  # pack:outgoing-webhooks
-    "API_KEY",  # pack:api-keys
 )
 
 

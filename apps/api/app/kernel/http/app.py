@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
-from http import HTTPStatus
 from typing import Any
 
 import anyio
@@ -15,12 +14,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.middleware import Middleware
 
-from app.kernel.authorization import Permission
-from app.kernel.http.auth import Requires, requirements_of
+from app.kernel.http.auth import Requires
 from app.kernel.http.body_limit import BodySizeLimitMiddleware
 from app.kernel.http.middleware import RequestContextMiddleware, UnhandledExceptionMiddleware
 from app.kernel.http.problem import VALIDATION_FAILED, error_codes, install_error_handlers, payload_too_large_response
-from app.kernel.http.schemas import MAX_VALIDATION_ERRORS, PROBLEM_REF, Problem, ValidationProblem, errors
+from app.kernel.http.schemas import MAX_VALIDATION_ERRORS, PROBLEM_REF, Problem, ValidationProblem
 from app.kernel.infrastructure.config import AppEnv, CoreSettings
 from app.kernel.pagination import MAX_PAGE_SIZE
 from app.kernel.strict_input import MAX_INPUT_ITEMS
@@ -39,19 +37,6 @@ _BEARER_SCHEME = {
     "bearerFormat": "JWT",
     "description": "A Clerk session token in the Authorization header. Cookies are not accepted.",
 }
-# A key in place of the session token (app.kernel.access_keys): in the document only where the application takes keys.
-API_KEY_AUTH = "apiKeyAuth"
-_API_KEY_SCHEME = {
-    "type": "http",
-    "scheme": "bearer",
-    "description": "An API key in the Authorization header. Each requirement names the scope the key needs.",
-}
-_KEY_DESCRIPTION = """\
-**API keys.** An operation that also lists `apiKeyAuth` takes a key of the application as \
-`Authorization: Bearer <key>`, within the key's scopes and the context it was made for: its requirement names the \
-scope (none: any key). Every other operation refuses a key with 403. A key that asks too often gets 429 with \
-`Retry-After`.
-"""
 # The repository's license (LICENSE, pyproject.toml); test_document_metadata.py keeps them the same.
 _LICENSE = {"name": "Apache-2.0", "identifier": "Apache-2.0"}
 _BODY_LIMIT = CoreSettings.model_fields["max_request_body_bytes"].default
@@ -89,16 +74,13 @@ class _Application(FastAPI):
     in place of FastAPI's default ``HTTPValidationError``, for every route that can fail validation,
     every problem response under the content type the API sends it with (``application/problem+json``)
     with its schema (``Problem``), the codes a problem can carry (``ErrorCode``), and who may call each
-    operation (``bearerAuth``, and ``apiKeyAuth`` where this application takes keys)."""
-
-    takes_keys = False  # set by build_fastapi
+    operation (``bearerAuth``)."""
 
     def openapi(self) -> dict[str, Any]:
         if not self.openapi_schema:
             document = _document_problem_schema(_document_validation_problems(super().openapi()))
             document = _document_error_codes(_document_problem_media_types(_document_event_streams(document)))
-            document = _document_security(document, self.routes)
-            self.openapi_schema = _document_keys(document, self.routes) if self.takes_keys else document
+            self.openapi_schema = _document_security(document, self.routes)
         return self.openapi_schema
 
 
@@ -125,49 +107,6 @@ def _document_security(document: dict[str, Any], routes: Sequence[Any]) -> dict[
     if protected:
         document.setdefault("components", {})["securitySchemes"] = {BEARER_AUTH: dict(_BEARER_SCHEME)}
     return document
-
-
-def _document_keys(document: dict[str, Any], routes: Sequence[Any]) -> dict[str, Any]:
-    """Says which operations also take a key (``admit_key``): each that declares a ``Permission``, with that name, and
-    each that answers a key about itself. A key is a second way to sign in, so the requirement gains an alternative and
-    loses none; and such an operation can answer what a key brings, 401, 403 and 429."""
-    taking = {
-        (method.lower(), context.path_format): scopes
-        for context in iter_route_contexts(routes)
-        if isinstance(context.original_route, APIRoute)
-        and context.dependant is not None
-        and (scopes := _key_scopes(context.dependant)) is not None
-        for method in context.methods or ()
-    }
-    if not taking:
-        return document
-    for path, item in document.get("paths", {}).items():
-        for method, operation in item.items():
-            if (scopes := taking.get((method, path))) is None:
-                continue
-            operation["security"].append({API_KEY_AUTH: scopes})
-            for status in (401, 403, 429):
-                operation["responses"].setdefault(str(status), _problem_response(status))
-            operation["responses"] = dict(sorted(operation["responses"].items()))
-    document["components"]["securitySchemes"][API_KEY_AUTH] = dict(_API_KEY_SCHEME)
-    document["info"]["description"] = f"{document['info']['description']}\n\n{_KEY_DESCRIPTION}"
-    return document
-
-
-def _key_scopes(dependant: Dependant) -> list[str] | None:
-    """The scopes a key needs on a route that declares ``dependant``; None when the route takes none."""
-    declared = requirements_of(dependant.dependencies)
-    if len(declared) != 1:
-        return None
-    if declared[0].answers_keys:
-        return []
-    requirement = declared[0].requirement
-    return [requirement.name] if isinstance(requirement, Permission) else None
-
-
-def _problem_response(status: int) -> dict[str, Any]:
-    """What ``errors(status)`` documents, for an operation whose route declares no such error itself."""
-    return {"description": HTTPStatus(status).phrase, **errors(status)[status]}
 
 
 def _document_event_streams(document: dict[str, Any]) -> dict[str, Any]:
@@ -273,7 +212,6 @@ def build_fastapi(
     worker_threads: int,
     on_shutdown: Callable[[], None] = lambda: None,
     flush_telemetry: Callable[[float], None] | None = None,
-    takes_keys: bool = False,
     # pack:files:start
     upload_limits: dict[str, int] | None = None,
     # pack:files:end
@@ -282,10 +220,7 @@ def build_fastapi(
     context, CORS, the 500 problem, body-size limit), in Starlette's order: the first entry is the outermost.
 
     ``flush_telemetry(seconds)`` sends the telemetry queued in the background; the request
-    context middleware calls it after the response of a request that queued some.
-
-    ``takes_keys`` says that something issues keys (``app.kernel.access_keys``), so the document says which
-    operations take one."""
+    context middleware calls it after the response of a request that queued some."""
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -315,7 +250,6 @@ def build_fastapi(
         redirect_slashes=False,
     )
 
-    app.takes_keys = takes_keys
     install_error_handlers(app)
     for router in routers:
         app.include_router(router, prefix=API_PREFIX)

@@ -91,20 +91,6 @@ END
 $$;
 `);
 // pack:files:end
-// pack:api-keys:start
-// The role that owns the function which finds one API key by its digest.
-ROLE_NAMES.push("app_api_key_lookup");
-ROLE_BLOCKS.push(`
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_api_key_lookup') THEN
-    CREATE ROLE app_api_key_lookup NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;
-  END IF;
-  EXECUTE format('GRANT app_api_key_lookup TO %I', current_user);
-END
-$$;
-`);
-// pack:api-keys:end
 // pack:backoffice:start
 // The role that owns the function which reads the migration ledger for the operators' console.
 ROLE_NAMES.push("app_ledger_reader");

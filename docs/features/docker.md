@@ -2,7 +2,7 @@
 
 Images for the API and the web app, and a compose file that runs the whole app on one host with Docker: the database, the migrations, the API, the web app and the scheduled jobs. The pack is `docker` (aliases `self-host`, `container`). It has no API module, provider or mode: Vercel stays the deployment the template is built around, and this is a second way to run the same code.
 
-Requirements: HOST-01 to HOST-08 ([specification §10.16](../../dev-docs/engineering-implementation-plan.md)). Verified on one machine only (`local`): no hosting platform was tried.
+Requirements: HOST-01 to HOST-08 ([specification §10.24](../../dev-docs/engineering-implementation-plan.md)). Verified on one machine only (`local`): no hosting platform was tried.
 
 ## What it does
 

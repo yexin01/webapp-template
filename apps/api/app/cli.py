@@ -254,34 +254,6 @@ def _dead_event(event: DeadEvent) -> dict[str, object]:
 
 
 # pack:backoffice:end
-# pack:api-keys:start
-def cmd_api_keys(args: argparse.Namespace) -> int:
-    """Revoke every key of one user, whom the identity provider's ID names (docs/features/api-keys.md, "Stop a user's
-    keys at once"), as the worker role of the API's own database (DATABASE_URL). Prints how many: no name, no key."""
-    from app.bootstrap import bootstrap
-
-    if not migrations.is_local_database(load_database_url()) and not args.allow_remote:
-        raise migrations.UnsafeTargetError(
-            "The database is not local. Re-run with --allow-remote only with explicit owner authorization."
-        )
-    container = bootstrap()
-    try:
-        user_id = container.identity.users.id_of(args.user)
-        if user_id is None:
-            print(
-                "The application knows no user with this ID, so nothing was revoked. Give the ID the identity "
-                "provider shows for the user (user_...).",
-                file=sys.stderr,
-            )
-            return 1
-        revoked = container.api_keys.service.revoke_all(user_id)
-    finally:
-        container.close()
-    print(json.dumps({"revoked": revoked}))
-    return 0
-
-
-# pack:api-keys:end
 def cmd_openapi(args: argparse.Namespace) -> int:
     """Export the OpenAPI document without connecting to any service."""
     from app.bootstrap import build_container, create_app
@@ -311,7 +283,6 @@ def cmd_openapi(args: argparse.Namespace) -> int:
 _RUNTIME_COMMANDS = ["job"]
 _RUNTIME_COMMANDS.append("reconcile")  # pack:stripe
 _RUNTIME_COMMANDS.append("outbox")  # pack:backoffice
-_RUNTIME_COMMANDS.append("api-keys")  # pack:api-keys
 
 
 def _database_down(command: str) -> str:
@@ -425,17 +396,6 @@ def main(argv: list[str] | None = None) -> int:
         action.set_defaults(func=cmd_outbox)
 
     # pack:backoffice:end
-    # pack:api-keys:start
-    p = sub.add_parser("api-keys", help="Revoke every API key of one user")
-    actions = p.add_subparsers(dest="action", required=True)
-    revoke = actions.add_parser("revoke", help="Delete every key of one user, personal and organizations'")
-    revoke.add_argument("--user", required=True, help="The identity provider's ID of the user (user_...)")
-    revoke.add_argument(
-        "--allow-remote", action="store_true", help="Permit a non-local DATABASE_URL (requires authorization)"
-    )
-    revoke.set_defaults(func=cmd_api_keys)
-
-    # pack:api-keys:end
     p = sub.add_parser("openapi", help="Write the OpenAPI document")
     p.add_argument("--output", required=True)
     p.set_defaults(func=cmd_openapi)

@@ -70,10 +70,6 @@ export type ServerEnv = Readonly<{
    * proxy verifies session tokens without fetching Clerk's key set, as the API does.
    */
   clerkJwtKey: string;
-  // pack:site:start
-  /** The origin of APP_BASE_URL: the public pages' absolute addresses start with it. */
-  siteOrigin: string;
-  // pack:site:end
   // pack:stripe:start
   /** The Stripe custom domain of Checkout and the Customer Portal, if the account has one. */
   stripeCustomDomain: string | null;
@@ -447,11 +443,6 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
   const origins = originSettings(source, platformValue, appEnv, vercelEnv);
   problems.push(...origins.problems);
 
-  // pack:site:start
-  // With originSettings' default, and refused there when it is no origin.
-  const siteOrigin = browserOrigin(source("APP_BASE_URL") ?? DEFAULT_APP_BASE_URL) ?? DEFAULT_APP_BASE_URL;
-  // pack:site:end
-
   // pack:stripe:start
   const stripeCustomDomain = source("STRIPE_CUSTOM_DOMAIN") ?? null;
   if (stripeCustomDomain !== null && !HOSTNAME.test(stripeCustomDomain)) {
@@ -509,7 +500,6 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
     clerkPublishableKey: source("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY") ?? "",
     clerkAuthorizedParties: Object.freeze(origins.parties),
     clerkJwtKey: clerkJwtKey(source),
-    siteOrigin, // pack:site
     stripeCustomDomain, // pack:stripe
     filesOrigin, // pack:files
     filesThroughApp, // pack:files

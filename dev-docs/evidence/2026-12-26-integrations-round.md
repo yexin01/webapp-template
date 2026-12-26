@@ -3,11 +3,13 @@
 | Field | Value |
 |---|---|
 | Scope | What was built for the owner's request of 2026-12-25, from `b54ebf5d` to `3bc8330f`: seven packs (which makes twenty), the catalogue, `pnpm pack:take`, a server that tells an agent about the toolkit, skills, entry files and a dev container, a dependency refresh and measured optimizations; two rounds of adversarial review; and the merge with the owner's own updates of the same day (`1004dc5f`). 364 commits, 69 of them merges, before this record's own |
-| Why | The owner asked on 2026-12-25 for every integration and function a web app should offer, and for a repository agents can take from ([ADR-0010](../adr/0010-integrations-round.md), DEC-018) |
+| Why | The owner asked on 2026-12-25 for every integration and function a web app should offer, and for a repository agents can take from ([ADR-0011](../adr/0011-integrations-round.md), DEC-019) |
 | Method | Twelve lanes, each built by an agent on a branch and a worktree of its own and recorded below. Then fourteen reviews in two rounds, by agents that had written none of what they read ([The reviews](#the-reviews)). The integrator read every branch and merged it through the same gate: formatting, lint, import boundaries, the packs' footprint, links and the tests of what it touched. The final runs were made on the merged tree, with the Node version of CI |
 | Environment | One Linux container (kernel 6.18, x86-64, 4 CPUs, 15 GB), shared by up to eight agents at a time. Node 22.24.0 for the lanes and 24.24.0 for the final runs, pnpm 10.34.9 and then 10.34.10, uv 0.11.32 (CI pins 0.11.1), Python 3.12.13, Docker 29.10.2, PostgreSQL 17 with pgvector 0.8.7 from `pnpm db:up`. The browser tests ran on Chromium 159.0.8154.112 (build 1243), which the machine has: Playwright 1.65.2 pins build 1255, and the network refuses its download. No `.env` in the working tree |
 | Integration mode | `mocked` and `local`. **Nothing is `sandbox` or `live`: no provider was called** |
 | Remote actions | The development branch was pushed after the second round of review (at `d1330f81`, `2e079800` and `3bc8330f`), to try the README's commands against GitHub's own archive and to keep the work. While the last runs were going, the owner's second round of toolkit features reached `main` (`0c59c79b`), so this tree did not go there as it is: the merge of the two has a record of its own. Nothing was deployed or published, and no provider was contacted. Read only: the package registries and their advisory services, public documentation, public repositories, and this repository's own workflow logs and settings. One disclosed accident: a command of the dev containers CLI, run to read a feature's manifest from GitHub's container registry, offered that registry the machine's GitHub token on its own; the registry refused it, and nothing was printed or stored |
+
+**What this record is of.** The tree at `72d98bef`, before it was joined to the owner's second round of toolkit features ([ADR-0011](../adr/0011-integrations-round.md#g13--two-rounds-at-once), G13). Its packs `api-keys` and `flags`, and the half of `site` that search engines read, are not in the merged tree, where `main`'s `api-keys`, `feature-flags` and `seo` stand in their place. So the requirement numbers KEY-, FLAG- and SITE- and the threats T-35, T-36 and T-38 are this round's own here, as the specification has them at `72d98bef`, and so are the files and commands of those packs. Every other number is the merged tree's. The runs and the reviews below do not cover the merged tree: it has a record of its own.
 
 ## Labels
 
@@ -250,7 +252,7 @@ Branch `lane/docker`, on the machine of the lanes. The builds reached the regist
 
 ### The catalogue, `pack:take` and the toolkit's MCP server
 
-REPO-15 to REPO-17 and a start from an archive without git ([ADR-0010](../adr/0010-integrations-round.md), G9). Integration mode: `local`; nothing contacts a provider.
+REPO-15 to REPO-17 and a start from an archive without git ([ADR-0011](../adr/0011-integrations-round.md), G9). Integration mode: `local`; nothing contacts a provider.
 
 | Check | Result |
 |---|---|
@@ -302,7 +304,7 @@ On `1c63199` and the commit after it, which change documents only, the full gate
 
 ### The dependency refresh
 
-Lane `deps`, from `b54ebf5`. All of it is `local`; no provider was called. SEC-04: no release younger than 15 days was taken (cutoff 2026-12-11). What was left and why: [ADR-0010, G11](../adr/0010-integrations-round.md#g11--the-dependency-refresh).
+Lane `deps`, from `b54ebf5`. All of it is `local`; no provider was called. SEC-04: no release younger than 15 days was taken (cutoff 2026-12-11). What was left and why: [ADR-0011, G11](../adr/0011-integrations-round.md#g11--the-dependency-refresh).
 
 Direct dependencies of the web app and of the repository:
 
@@ -388,7 +390,7 @@ Observed on the way:
 
 ### Optimizations that a measurement justified
 
-The decisions, and what was left alone, are in [ADR-0010, G12](../adr/0010-integrations-round.md#g12--optimizations-that-a-measurement-justified). Every number is `local`. Eleven lanes shared the machine (4 CPUs, load average 7 to 9 during the timed runs), so counts (modules, response fields, round trips, bytes) are exact and a time is the least of many repetitions, with the median beside it. A platform's cold start was not measured: `NOT VERIFIED`.
+The decisions, and what was left alone, are in [ADR-0011, G12](../adr/0011-integrations-round.md#g12--optimizations-that-a-measurement-justified). Every number is `local`. Eleven lanes shared the machine (4 CPUs, load average 7 to 9 during the timed runs), so counts (modules, response fields, round trips, bytes) are exact and a time is the least of many repetitions, with the median beside it. A platform's cold start was not measured: `NOT VERIFIED`.
 
 **The API's cold start.** Production dependencies only, a fresh process each time, the base commit of the lane (`b54ebf5`, a copy made with `git archive`) and each change in turn, one after the other in every round so that all see the same load. `cold.py`, run from `apps/api`:
 

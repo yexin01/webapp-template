@@ -33,12 +33,10 @@ def test_known_overrides_build_a_container() -> None:
         assert container.identity.resolver._directory is directory
         assert container.billing.service is not None  # pack:stripe
         built_from_the_modules = [
-            container.flag_values,
             container.diagnostics,
             container.mcp,  # pack:mcp
             container.assistant,  # pack:assistant
         ]
-        # The flag values' routes are a contribution of their own, which holds no module (FLAG-05).
         assert len(container.contributions()) == len(container.module_contributions()) + len(built_from_the_modules)
     finally:
         container.close()
