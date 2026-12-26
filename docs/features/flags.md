@@ -40,7 +40,7 @@ In `service.py`, with the caller's `TenantContext`:
             ...
 ```
 
-Ask before you open a transaction block: the answer is read on a connection of its own. A key that no module declares raises `ValueError`; `tests/architecture/test_flag_keys.py` reads the keys written in the code and fails on one that is not declared, and two modules that declare one key stop startup. So that the test can read every key, a module's `is_on` takes a string or a declared flag's `.key`.
+Ask before you open a transaction block: the answer is read on a connection of its own. Each call of `is_on` is a read of its own, since nothing is cached: where one piece of work asks about several flags, or about one flag for each of many rows, ask once with `self._flags.values(ctx, [WEEKLY.key, ...])` before it starts and keep the answers. A key that no module declares raises `ValueError`; `tests/architecture/test_flag_keys.py` reads the keys written in the code and fails on one that is not declared, and two modules that declare one key stop startup. So that the test can read every key, a module's `is_on` takes a string or a declared flag's `.key`.
 
 In the browser, for a flag that is `browser_visible`:
 
@@ -202,7 +202,7 @@ Tests are under `apps/api/tests/`: `rules` is `unit/test_flag_rules.py`, `port` 
 
 ## Limits and cost
 
-A rule names at most 1,000 users and 1,000 organizations. A key has at most 81 characters, a description 200. A request that asks about flags does one indexed read for all of them (`GET /flags` reads once for every browser-visible flag). There is no cache: with many flags asked on every request, that read is the cost.
+A rule names at most 1,000 users and 1,000 organizations. A key has at most 81 characters, a description 200. Each call of `is_on` or `values` is one indexed read, in a transaction of its own: `values` reads any number of keys at once (`GET /flags` reads every browser-visible flag so), while `is_on` in a loop reads once a turn. There is no cache, so a request that asks on a hot path pays that read each time.
 
 ## What it does not do
 
