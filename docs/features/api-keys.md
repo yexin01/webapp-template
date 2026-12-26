@@ -2,6 +2,10 @@
 
 A signed-in person makes a key; a program that sends it reads your app's API with that person's rights, in one context (their own, or one organization), and can change nothing. Pack `api-keys` (aliases `api-tokens`, `personal-access-tokens`), requirements KEY-01 to KEY-10 (§10.18 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this for a program that calls your HTTP API with a key.
+For an AI agent that reads the app over the Model Context Protocol, take the `mcp` pack ([MCP clients](../integrations.md#mcp-clients-optional)). <!-- pack:mcp -->
+For your app to read from other systems, take [Tools of other systems](connectors.md). <!-- pack:connectors -->
+
 **Keys are off until you turn them on** (`API_KEYS_ENABLED=true`), and **a key works for whoever holds it**, until it is revoked or expires. It is a second way into your API beside the sign-in, so every choice here is the narrow one.
 
 ## What it does

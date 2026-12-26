@@ -2,6 +2,12 @@
 
 Search the web from a page or from your own code, through Tavily, Brave or Exa, with a mock for a laptop without an account. Pack `websearch` (aliases `search`, `web-search`), requirements WEB-01 to WEB-06 (§10.3 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this to search the public web.
+For scholarly works and citations, take [Scholarly works](scholar.md). <!-- pack:scholar -->
+To find rows of your own app, take [Search over the app's rows](app-search.md). <!-- pack:app-search -->
+For answers from documents that you uploaded, take [A knowledge base](rag.md). <!-- pack:rag -->
+To order what a search returns by how well it answers a question, add [Reranking](rerank.md). <!-- pack:rerank -->
+
 **The search provider receives every query**, as it was typed, and can read it. Tell your users so if a query can be about a person.
 
 ## What it does

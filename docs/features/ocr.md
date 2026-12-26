@@ -2,6 +2,9 @@
 
 A scanned PDF and a picture (PNG, JPEG, WebP, TIFF) made into text, page by page, through Mistral OCR, with a mock for a laptop without an account. Pack `ocr` (aliases `text-recognition`, `scans`), which requires `files`; requirements OCR-01 to OCR-06 (§10.19 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this for pictures of text: scans and photos. A PDF with a text layer needs [Files](files.md) alone.
+To read fields out of the recognized text, add [Text tools](nlp.md). <!-- pack:nlp -->
+
 **The recognition provider receives the whole file**, every page of a PDF included, and can read it. Tell your users so if a file can be about a person. A PDF with a text layer is never sent.
 
 ## What it does

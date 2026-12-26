@@ -2,6 +2,9 @@
 
 A search engine is shown the public pages of the web app and asked to leave the rest alone, and a link to one of them shows as a card. Pack `seo` (aliases `sitemap`, `robots`, `open-graph`), requirements SEO-01 to SEO-05 (§10.15 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this to be found by search engines and shown as a card when shared. It writes no page of its own.
+For sections on the home page and pages for terms and privacy, take [Public site](site.md). <!-- pack:site -->
+
 **`robots.txt` and `noindex` ask a crawler to stay out; they keep nobody out.** What is behind the sign-in is kept there by the sign-in, which this pack does not change.
 
 ## What it does

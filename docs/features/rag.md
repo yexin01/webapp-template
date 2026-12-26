@@ -2,6 +2,12 @@
 
 Documents go in, a text or a file, and out come the passages nearest a query, or an answer that cites the passages it rests on, from a page or from your own code. Pack `rag` (aliases `knowledge`, `knowledge-base`), requirements RAG-01 to RAG-08 ([specification](../../dev-docs/engineering-implementation-plan.md)). It uses the models of the pack `llm` and the files of the pack `files`, which both come with it.
 
+Take this to search the text inside documents, and to answer from it with citations.
+To find a row of the app by its title, take [Search over the app's rows](app-search.md). <!-- pack:app-search -->
+To search the public web, take [Web search](websearch.md). <!-- pack:websearch -->
+For a chat over the documents, add the [Assistant](assistant.md). <!-- pack:assistant -->
+For scanned PDFs and pictures, add [Reading scans](ocr.md). <!-- pack:ocr -->
+
 **With a real embedding model, the text of every document, with its title (often the name of a file), and every query go to its provider. With a real language model, a question and the passages nearest it go to that one.** Tell your users so.
 With the pack `rerank` and a reranker set up, every query and the passages a search found first, each under its document's title and its label, go to the reranking provider too ([Reranking](rerank.md#in-the-knowledge-base)). <!-- pack:rerank -->
 

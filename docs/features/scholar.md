@@ -2,6 +2,10 @@
 
 Find scholarly works (articles, preprints, books, data sets) from a page or from your own code, through OpenAlex, Crossref or Semantic Scholar, look one up by its DOI, and write citations as BibTeX, RIS, CSL-JSON or APA, with a mock for a laptop without an account. Pack `scholar` (aliases `references`, `papers`, `citations`), requirements SCH-01 to SCH-06 (§10.10 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this to find articles, preprints and books, and to cite them.
+For pages of the public web, take [Web search](websearch.md). <!-- pack:websearch -->
+For answers from documents that you uploaded, take [A knowledge base](rag.md). <!-- pack:rag -->
+
 **The scholarly index receives every query and every DOI that is looked up**, and can read them. Tell your users so if a query can be about a person. Crossref is also sent the operator's contact address, when one is set.
 
 ## What it does

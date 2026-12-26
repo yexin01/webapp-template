@@ -2,6 +2,10 @@
 
 Your customers register an address of their own, choose events, and the app sends each event to it: signed as the [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) describes, retried with growing waits until it arrives or is given up, and the address turned off when it keeps failing. Pack `outgoing-webhooks` (alias `webhooks`), requirements HOOK-01 to HOOK-08 (§10.9 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this to send your app's events to servers that your customers run.
+To tell a person something inside the app, take [Notifications](notifications.md). <!-- pack:notifications -->
+For the assistant to read from another system, take [Tools of other systems](connectors.md). <!-- pack:connectors -->
+
 In this repository "webhook" alone means one that comes in, from a provider such as Clerk. This feature is the other direction, and says "outgoing webhook" and `webhook_endpoint`.
 
 **What an event holds leaves your application for a server that a customer chose.** Send identifiers and small facts, never personal data.

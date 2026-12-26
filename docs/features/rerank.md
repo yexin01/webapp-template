@@ -2,6 +2,9 @@
 
 Put passages in the order of how well each answers a question, through Cohere, Voyage, Jina or a server of your own, with a mock for a laptop without an account. Pack `rerank` (aliases `reranker`, `ranking`), requirements RRK-01 to RRK-05 (§10.11 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this when a search already gave you passages and you want the best ones first: it finds nothing by itself.
+The knowledge base uses it on what its own search finds. <!-- pack:rag -->
+
 **The reranking provider receives the question and every passage of a call**, and can read them. Tell your users so if a question or a passage can be about a person.
 With the knowledge base and a reranker set up, that is every question searched there and the passages the search found first, each under its document's title and its label. <!-- pack:rag -->
 

@@ -2,6 +2,9 @@
 
 What a visitor reads before signing in, for you to write. The pack is `site` (aliases `marketing`, `landing`, `legal`). It has no API, no table, no provider and no key: every page it adds is written when the web app is built.
 
+Take this for what a visitor reads before signing in: sections of the home page, terms, privacy, a footer.
+To be found by search engines and shown as a card when shared, take [Public pages for search engines](seo.md). <!-- pack:seo -->
+
 Requirements: SITE-01 to SITE-06 ([specification §10.22](../../dev-docs/engineering-implementation-plan.md)).
 
 ## What it does
