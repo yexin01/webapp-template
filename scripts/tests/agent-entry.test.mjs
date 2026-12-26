@@ -194,6 +194,16 @@ test("the skill that runs init-template says that its names and contacts are the
   assert.match(skill, /contacts and the code owners[^.]*are examples: ask for the real ones/);
 });
 
+test("the steps for an agent on a new machine make .env before the database is migrated", () => {
+  // No clone has a `.env` (it is ignored), and `pnpm db:migrate` stops at "DATABASE_URL is required" without one.
+  const section = read("docs/setup.md").split("### An agent on a new machine or in a sandbox")[1].split(/^##/m)[0];
+  const [container, without] = section.split("**Without it**");
+  for (const [name, part] of [["with the dev container", container], ["without it", without ?? ""]]) {
+    const made = part.indexOf("cp .env.example .env");
+    assert.ok(made >= 0 && made < part.indexOf("pnpm db:migrate"), `${name}: .env is not made before pnpm db:migrate`);
+  }
+});
+
 test("the template has the three skills, in both folders", () => {
   for (const folder of [".agents/skills", ".claude/skills"]) {
     for (const skill of ["add-module", "new-app", "take-feature"]) assert.ok(exists(`${folder}/${skill}/SKILL.md`), `${folder}/${skill}/SKILL.md is missing`);
