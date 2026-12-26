@@ -78,7 +78,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `features/site/seo.ts` (under `apps/web/src/`) | `publicEnv.siteOrigin` of `lib/env.ts`, which `next.config.ts` derives from `APP_BASE_URL`; `PUBLIC_PAGES` of `lib/page-access.ts` | Your public origin, fixed at build time, and your list of public pages |
+| `features/site/seo.ts` (under `apps/web/src/`) | `publicEnv.siteOrigin` of `lib/env.ts`, which `next.config.ts` derives from `APP_BASE_URL`; `publicEnv.appEnv`, the deployment's `APP_ENV`; `PUBLIC_PAGES` of `lib/page-access.ts` | Your public origin, fixed at build time; which builds are previews, since a preview must say `noindex` and list nothing; and your list of public pages |
 | `app/layout.tsx` | | The pack's metadata spread into the root layout's (`siteMetadata`), and `SiteFooter` after your `main` element |
 | `app/page.tsx`, `app/terms/page.tsx`, `app/privacy/page.tsx` | The metadata of `indexedPage` | `LandingSections` on your home page; your two legal pages |
 | `app/robots.ts`, `app/sitemap.ts`, `app/manifest.ts`, `app/opengraph-image.png`, `opengraph-image.alt.txt` | `features/site/index.ts`; `app/icon.svg`, which the manifest names | The files as they are, your own icon and image |
@@ -90,7 +90,8 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `features/site/indexing.test.ts` | It reads this app's pages and its public list | Load every page of yours, merge its metadata over its layouts', and fail for a signed-in page that is not `noindex` |
-| `features/site/seo.test.ts`, `features/site/origin.test.ts` | `seo.ts` and `next.config.ts` of this app | The sitemap holds your public pages only, on your origin |
+| `features/site/seo.test.ts`, `features/site/origin.test.ts` | `seo.ts` and `next.config.ts` of this app | The sitemap holds your public pages only, on your origin; a preview build lists nothing and says `noindex` |
+| `features/site/guide.test.ts` | It reads this page beside `seo.ts` | Nothing |
 | `features/site/components.test.tsx`, `app/public-pages.test.tsx`, `apps/web/e2e/site.spec.ts` | This app's routes, its accessibility helper and its browser harness | One `h1` a page, named regions and links, no axe finding, desktop and mobile |
 
 ## How it works
