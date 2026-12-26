@@ -37,6 +37,7 @@ pnpm hooks:install    # once per clone: scans staged changes for secrets before 
 
 - First-time setup, from clone to a running app, is in [`docs/setup.md`](docs/setup.md).
 - `pnpm verify --help` lists its options and `pnpm verify --list` its steps. A step that cannot run (gitleaks not installed, no secret scanner for the self-test, no earlier contract to compare with, `--offline`) is reported as SKIPPED with the reason, never as PASS; `--no-db` skips the steps that need PostgreSQL, and the API tests still run, with the database tests not required. `pnpm verify` and `pnpm test:new-module` copy the files git tracks and stop at a file git neither tracks nor ignores: run `git add -A` after you create files (`pnpm new:module`).
+- CI's `docker` job runs `pnpm test:docker`: it builds the container images and runs the stack (needs Docker and the network; `SKIPPED` without Docker). <!-- pack:docker -->
 - `pnpm check:setup` checks the configuration and the integration probes without signing in; it contacts only the providers whose mode is `sandbox`. Commands that contact a provider or create objects in an account need the owner's authorization (rule 1):
   `pnpm verify:sandbox`, `E2E_SANDBOX=1 pnpm test:e2e` (it creates a Clerk test user), `pnpm check:setup --send-test-events`,
   `pnpm setup:stripe`, `pnpm test:stripe-sandbox`, <!-- pack:stripe -->
