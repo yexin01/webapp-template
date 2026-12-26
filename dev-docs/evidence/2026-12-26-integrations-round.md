@@ -73,7 +73,7 @@ On the lane's own tree:
 | `vitest run src/features/assistant` | `Tests  238 passed (238)` |
 | ESLint and Prettier on the web files the lane changed | no finding |
 | `node --test` on the `check-packs`, `packs` and `verify-sandbox` tests | `pass 172`, `fail 0` |
-| `pnpm check:packs` | `packs: footprint clean (1104 files, 3114 markers)` |
+| `pnpm check:packs` | `packs: footprint clean (1104 files, 3115 markers)` |
 | `pnpm check:links`, `pnpm contracts:check`, `pnpm check:placeholders` | passed (placeholders are expected in template mode) |
 
 The one failure of the whole API run was a fault of this lane, repaired in the commit after it: `tests/conftest.py` did not remove exported `CONNECTORS_*` variables, so a developer's own settings, tokens among them, would have reached the tests (`test_environment_isolation.py` said so). The whole suite was not run again on the lane's tree, so its check that every declared status is answered by a test did not run there either.
