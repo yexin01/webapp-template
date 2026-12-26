@@ -587,6 +587,27 @@ def test_a_use_is_noted_at_most_once_in_five_minutes(harness: Harness) -> None:
     assert used() == first + timedelta(minutes=5)
 
 
+def test_a_use_another_request_noted_meanwhile_is_not_written_again(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KEY-08: two requests read the key before either noted its use; the second writes nothing over the first."""
+    alice, _ = world(harness)
+    key, _item = make(harness, alice, READ)
+    assert status(harness, "GET", PROJECTS, bearer(key)) == 200
+    noted = superuser_query(harness.database_url, "SELECT last_used_at FROM app.api_keys")
+    lookup = PgApiKeyRepository.lookup
+
+    def read_before_it_was_noted(repo: PgApiKeyRepository, digest: bytes) -> Any:
+        found = lookup(repo, digest)
+        assert found is not None
+        return replace(found, last_used_at=None)
+
+    monkeypatch.setattr(PgApiKeyRepository, "lookup", read_before_it_was_noted)
+    harness.clock.advance(minutes=1)
+    assert status(harness, "GET", PROJECTS, bearer(key)) == 200
+    assert superuser_query(harness.database_url, "SELECT last_used_at FROM app.api_keys") == noted
+
+
 def test_the_job_deletes_keys_thirty_days_after_they_expired(harness: Harness) -> None:
     alice, _ = world(harness)
     make(harness, alice, READ, days=1, name="old")
