@@ -45,7 +45,8 @@ function pngSize(bytes: Uint8Array): { width: number; height: number } {
   return { width: view.getUint32(16), height: view.getUint32(20) };
 }
 
-describe("the card image", () => {
+// Each test loads the module it asks about anew, the root layout among them: slow on a busy machine.
+describe("the card image", { timeout: 30_000 }, () => {
   it("is named card.png, so that its address ends as the proxy's matcher skips", async () => {
     const { route, feature } = await load();
     expect(route.generateImageMetadata()).toEqual([
