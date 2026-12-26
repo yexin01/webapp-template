@@ -63,3 +63,13 @@ test("a renamed, removed, repeated or untagged step is reported", () => {
   assert.deepEqual(problems(`${setup}\n**[YOU Z98]**\n`), [wrong("Z98", 0, 1)]);
   assert.deepEqual(problems(setup, deployment.replace(`**[YOU ${deployed}]**`, "")), [wrong(deployed, 1, 0)]);
 });
+
+// The branch ruleset (D9) makes these checks required. One that is left out can fail while its change is merged.
+test("the ruleset step names every job of CI, by the name GitHub shows", () => {
+  const ci = read(".github/workflows/ci.yml").replace(/^ *# pack:template:start\n[\s\S]*?^ *# pack:template:end\n/gm, "");
+  const jobs = [...ci.matchAll(/^ {4}name: (.+)$/gm)].map(([, name]) => name);
+  assert.ok(jobs.length >= 5, `only ${jobs.length} jobs read from ci.yml`);
+  const step = /Select "Require status checks before merging"[\s\S]*?\n {3}\d\. /.exec(setup)?.[0] ?? "";
+  const named = [...step.replace("`ci.yml`", "").matchAll(/`([^`]+)`/g)].map(([, name]) => name);
+  assert.deepEqual(named, jobs);
+});
