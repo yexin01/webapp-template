@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -97,6 +98,33 @@ test("without the Stripe CLI the result is 'missing'", async (t) => {
   const empty = mkdtempSync(path.join(tmpdir(), "no-stripe-"));
   t.after(() => rmSync(empty, { recursive: true, force: true }));
   assert.deepEqual(await readSigningSecret({ apiKey: API_KEY, base: { PATH: empty } }), { status: "missing" });
+});
+
+test("the listener's exit is reported after its last output, a line without an end included", () => {
+  const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+  const seen = [];
+  startListener({
+    apiKey: API_KEY,
+    secret: SIGNING_SECRET,
+    base: {},
+    spawnImpl: () => child,
+    onLine: (line) => seen.push(line),
+    onExit: ({ code }) => seen.push(code),
+  });
+  // A process has ended when `exit` is emitted; what it wrote may still be in the pipes until `close`.
+  child.emit("exit", 1, null);
+  child.stderr.emit("data", Buffer.from(`the key ${API_KEY} has expired\nlog in again`));
+  child.emit("close", 1, null);
+  assert.deepEqual(seen, ["the key sk_... has expired", "log in again", 1]);
+});
+
+test("a listener that cannot be started is reported once", async (t) => {
+  const empty = mkdtempSync(path.join(tmpdir(), "no-stripe-"));
+  t.after(() => rmSync(empty, { recursive: true, force: true }));
+  const ends = [];
+  const child = startListener({ apiKey: API_KEY, secret: SIGNING_SECRET, base: { PATH: empty }, onLine: () => {}, onExit: (end) => ends.push(end) });
+  await once(child, "close").catch(() => once(child, "close"));
+  assert.deepEqual(ends.map(({ error, code }) => error?.code ?? code), ["ENOENT"]);
 });
 
 test("the listener forwards to the API, masks the secret and the key in its output, and reports its exit", async (t) => {
