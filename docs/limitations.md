@@ -143,6 +143,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A user's own log holds their entries of no organization. If you delete an organization's row (the app marks an organization deleted and never deletes the row), its entries lose their organization and show in each actor's own log.
 - An export is at most 31 days and 10,000 entries or about 4 MB a time, and 10 an hour: a long history takes many, a part at a time.
 - A filter on the action, the user, the target type or the outcome is not indexed: with a rare value in a very large log, a page reads all the rows of its organization or user. Add an index for the filter your administrators use.
+- An entry's `id` is a number that the whole app counts with, so that an exported entry can be told from another: the gap between two of an organization's entries tells its administrators how many the whole app wrote in between, and nothing of what they were.
 - Nothing deletes entries: retention is your decision (DEC-004).
 - The page was checked with component tests and an accessibility scan, not signed in against Clerk in a browser (NOT RUN).
 

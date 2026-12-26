@@ -68,17 +68,17 @@ export const PLACEHOLDERS = [
  */
 export const SITE_PLACEHOLDER_MARK = "[Placeholder:";
 export const SITE_PLACEHOLDERS = [
-  "apps/web/src/features/site/product.ts",
-  "apps/web/src/features/site/landing-sections.tsx",
-  "apps/web/src/app/terms/page.tsx",
-  "apps/web/src/app/privacy/page.tsx",
-].map((file) => ({ file, token: SITE_PLACEHOLDER_MARK, note: undefined }));
-// The home page's own words are the core's, and no placeholder: they describe the template.
-SITE_PLACEHOLDERS.push({
-  file: "apps/web/src/app/page.tsx",
-  token: "Ship your SaaS on a secure foundation",
-  note: "the headline, and the sentence under it, describe the template",
-});
+  { file: "apps/web/src/features/site/product.ts", token: SITE_PLACEHOLDER_MARK },
+  { file: "apps/web/src/features/site/landing-sections.tsx", token: SITE_PLACEHOLDER_MARK },
+  { file: "apps/web/src/app/terms/page.tsx", token: SITE_PLACEHOLDER_MARK },
+  { file: "apps/web/src/app/privacy/page.tsx", token: SITE_PLACEHOLDER_MARK },
+  // The home page's own words are the core's, and no placeholder: they describe the template.
+  {
+    file: "apps/web/src/app/page.tsx",
+    token: "Ship your SaaS on a secure foundation",
+    note: "the headline, and the sentence under it, describe the template",
+  },
+];
 /** The pages of the web app, each of which is read for the mark too, the ones added later included. */
 export const SITE_PAGES = "apps/web/src/app";
 // pack:site:end
