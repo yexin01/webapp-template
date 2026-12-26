@@ -94,6 +94,16 @@ test("a route with a dynamic segment is prerendered when some of its paths were 
   assert.deepEqual(onDemandPages(app, manifest), ["/blog/[slug]"]);
 });
 
+test("a route with a dynamic segment that made no path is static when it answers no other (dynamicParams = false)", () => {
+  const app = appRoutes("/", "/docs/[slug]");
+  // What Next 16 writes of such a route: `false`, and `null` for one that renders the paths it was not given.
+  const withFallback = (fallback) => ({ ...prerendered("/"), dynamicRoutes: { "/docs/[slug]": { fallback, dataRoute: "/docs/[slug].rsc" } } });
+  assert.deepEqual(onDemandPages(app, withFallback(false)), []);
+  assert.deepEqual(onDemandPages(app, withFallback(null)), ["/docs/[slug]"]);
+  assert.deepEqual(onDemandPages(app, withFallback("/docs/[slug].html")), ["/docs/[slug]"]);
+  assert.deepEqual(onDemandPages(app, { ...prerendered("/"), dynamicRoutes: undefined }), ["/docs/[slug]"], "nothing said of it: reported");
+});
+
 test("a manifest of another version is refused, not read: a Next upgrade must not pass every page by accident", () => {
   const app = appRoutes("/", "/dashboard");
   assert.throws(() => onDemandPages(app, { ...prerendered("/", "/dashboard"), version: 5 }), /prerender manifest has version 5, and this check reads version 4.*update scripts\/lib\/static-pages\.mjs/);

@@ -1,4 +1,4 @@
-"""Keys that let a program read the app's API (the api-keys pack, KEY-01 to KEY-10): what the sign-in and the pack agree
+"""Keys that let a program read the app's API (the api-keys pack, KEY-01 to KEY-12): what the sign-in and the pack agree
 on.
 
 A route takes a key only when it says so (``requires(PERMISSION, accepts_api_key=True)``, ``app.kernel.http.auth``).

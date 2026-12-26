@@ -96,16 +96,21 @@ def routes_taking_keys(routers: Iterable[APIRouter]) -> dict[str, Permission]:
 
 
 def document_api_keys(document: dict[str, Any], routes: Sequence[Any]) -> dict[str, Any]:
-    """Add ``apiKeyAuth`` as an alternative to the operations whose route takes a key, and say so once."""
+    """Add ``apiKeyAuth`` as an alternative to the operations whose route takes a key, and say so once. Each such
+    operation's description names the permission the key must hold (KEY-11). The requirement names none: it was
+    published without, and a client of that contract would take a name added there for a new demand."""
     taking = {
-        context.path_format
+        context.path_format: permission
         for context in iter_route_contexts(routes)
-        if accepted_permission(context.original_route) is not None
+        if (permission := accepted_permission(context.original_route)) is not None
     }
-    operations = [item["get"] for path, item in document.get("paths", {}).items() if path in taking and "get" in item]
+    paths = document.get("paths", {})
+    operations = [(paths[path]["get"], held) for path, held in taking.items() if "get" in paths.get(path, {})]
     if operations:
-        for operation in operations:
+        for operation, permission in operations:
             operation["security"] = [*operation.get("security", []), {API_KEY_AUTH: []}]
+            said = f"An API key that holds `{permission.name}` may call it too."
+            operation["description"] = f"{operation['description']}\n\n{said}" if operation.get("description") else said
         document.setdefault("components", {}).setdefault("securitySchemes", {})[API_KEY_AUTH] = dict(_API_KEY_SCHEME)
         document["info"]["description"] += _DESCRIPTION
     return document

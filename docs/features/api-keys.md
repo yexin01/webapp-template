@@ -1,6 +1,6 @@
 # API keys
 
-A signed-in person makes a key; a program that sends it reads your app's API with that person's rights, in one context (their own, or one organization), and can change nothing. Pack `api-keys` (aliases `api-tokens`, `personal-access-tokens`), requirements KEY-01 to KEY-10 (§10.18 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+A signed-in person makes a key; a program that sends it reads your app's API with that person's rights, in one context (their own, or one organization), and can change nothing. Pack `api-keys` (aliases `api-tokens`, `personal-access-tokens`), requirements KEY-01 to KEY-12 (§10.18 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 **Keys are off until you turn them on** (`API_KEYS_ENABLED=true`), and **a key works for whoever holds it**, until it is revoked or expires. It is a second way into your API beside the sign-in, so every choice here is the narrow one.
 
@@ -8,6 +8,7 @@ A signed-in person makes a key; a program that sends it reads your app's API wit
 
 - A page, `/api-keys` ("API keys" in the Tools menu): make a key (a name, what it may read, how long it lasts), see it once, copy it, list your keys and revoke them.
 - The same over the API, at `/api/v1/api-keys` and, for an organization, at `/api/v1/orgs/{org_id}/api-keys`, with a session only: a key makes, lists and revokes no key.
+- A page for whoever writes such a program, `/api-keys/reference` ("API reference", linked from `/api-keys`), lists every operation that takes a key: [the API's reference](#the-apis-reference).
 - A notice to the person when a key is made in their name, so that one that somebody else made from their open session does not go unseen.
   The notifications pack shows it. <!-- pack:notifications -->
 - Two routes take a key: `GET /api/v1/projects` and `GET /api/v1/orgs/{org_id}/projects`. Every other route answers a key with `401`, as it answers an unknown token. [Let a route take a key](#let-a-route-take-a-key) says how to add one.
@@ -74,8 +75,8 @@ Content-Type: application/json
 | Status | `code` | When |
 |---|---|---|
 | `400` | `INVALID_REQUEST` | A name with characters that hide or reorder text, or one that shows nothing, or a permission no route takes |
-| `401` | `UNAUTHENTICATED` | Not signed in; with a key, every refusal |
-| `403` | `FORBIDDEN` | A permission you do not have here, or a session someone else started (an impersonation) making a key |
+| `401` | `UNAUTHENTICATED` | Not signed in; with a key, every refusal of the key itself |
+| `403` | `FORBIDDEN` | A permission you do not have here, a key that does not hold the one its operation needs, or a session someone else started (an impersonation) making a key |
 | `404` | `NOT_FOUND` | No key of yours with this ID that is not revoked already, or you are not a member of the organization |
 | `409` | `CONFLICT` | You have 10 keys here already, neither revoked nor expired |
 | `422` | `VALIDATION_FAILED` | A field is missing, too long or not of its type, or the expiry is out of range |
@@ -109,6 +110,18 @@ It prints `{"user": "<id>", "revoked": ["<key id>", …]}`, writes each end to t
 
 `ApiKeysPanel` from `@/features/api-keys` is the whole page: it mounts anew when the user or the organization changes. To build your own, call `api.listApiKeys(orgId)`, `createApiKey(orgId, body)` and `revokeApiKey(orgId, keyId)` from `useApi()`, take what may be done from `can`, and never keep the key: show it once.
 
+`ReferenceIndex` and `ReferenceTag` from `@/features/api-reference` are the pages of the reference, below.
+
+### The API's reference
+
+`/api-keys/reference` says how to call the API with a key: the address, the header, what a key may do, what it is refused with and the form of an error. It lists every operation that takes a key. Each group of them (a tag of the OpenAPI document) has a page of its own, `/api-keys/reference/<tag>`, where every operation has its method and path, the permission and the context a key needs, its parameters, the fields of its answer, the statuses it refuses with, and a `curl` example that reads the key from `$API_KEY`. With the template's two routes that is one group, `projects`.
+
+It is for signed-in users, as `/api-keys` is, and is not indexed. It shows the committed document (`packages/contracts/openapi.json`), so nothing about an operation is written for it: a route that comes to take a key is on it at the next build, with the words of its handler's docstring and of its models. Write those for the person who calls the route.
+
+The document names the permission in the operation's description ("An API key that holds `project:read` may call it too."), and the page shows that sentence with the rest. The requirement itself stays `{"apiKeyAuth": []}`: a name added there would be a breaking change of the published contract.
+
+A route of your own never stops the build for the sake of this page. What the reference has no words for it shows as the document writes it, under "As the document writes it" or "Also in the document". In an app where no operation takes a key, the first page says so and is the only one.
+
 ### Let a route take a key
 
 A route takes a key only when its own declaration says so:
@@ -127,7 +140,7 @@ def list_reports(ctx: Personal) -> ReportPage:
 - It costs nothing: no call to a provider, a model or a search.
 - It answers no more than the permission lets its owner read.
 
-Then declare `429` among its responses (a key has a limit), add the route to `TAKING` in `tests/architecture/test_api_keys_routes.py`, and run `pnpm contracts`: the OpenAPI document then offers `apiKeyAuth` on it, and a key can be given the permission.
+Then declare `401`, `403`, `429` and `503` among its responses, as the example does (a key can be refused with each), add the route to `TAKING` in `tests/architecture/test_api_keys_routes.py`, and run `pnpm contracts`: the OpenAPI document then offers `apiKeyAuth` on it and names the permission, and a key can be given it. The route is in [the API's reference](#the-apis-reference) at the next build of the web app.
 
 ## Take it elsewhere
 
@@ -168,9 +181,23 @@ tests:
 packages:
   psycopg[binary]>=3.3,<3.4
   pytest>=9.1,<10
+web files:
+  apps/web/src/features/api-reference/curl.ts
+  apps/web/src/features/api-reference/model.ts
+  apps/web/src/features/api-reference/operation.tsx
+  apps/web/src/features/api-reference/prose.tsx
+  apps/web/src/features/api-reference/reference.module.css
+  apps/web/src/features/api-reference/reference.module.css.d.ts
+  apps/web/src/features/api-reference/schema.ts
+  apps/web/src/features/api-reference/scroll-to-fragment.tsx
+  apps/web/src/features/api-reference/setup.tsx
+  apps/web/src/features/api-reference/shape-view.tsx
+web packages:
+  next@16.5.1
+  react@19.3.1
 ```
 
-`pytest tests/unit` checks the key's form, its checksum, names, permissions and lifetimes with no database. `domain.py` uses no framework, and `service.py` takes ports.
+`pytest tests/unit` checks the key's form, its checksum, names, permissions and lifetimes with no database. `domain.py` uses no framework, and `service.py` takes ports. The web files read an OpenAPI document and draw its operations: `model.ts`, `schema.ts` and `curl.ts` use no framework.
 
 Write or adapt these:
 
@@ -188,7 +215,15 @@ Write or adapt these:
 | The limiter and the clock | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)` |
 | Your redaction and secret scanner | `redaction.py`, `.gitleaks.toml` | The key's shape, so that a key in a log line is replaced and a key in a commit is found |
 
-The web part is under `apps/web/src/`, and every file of it uses the template's web kit: the types and calls of `lib/api`, its hooks, the shared state views and classes. Take `features/api-keys/` and `app/api-keys/page.tsx` as a model, and keep the rules [below](#edge-cases-handled).
+The web part is under `apps/web/src/`. The page of the keys uses the template's web kit in every file: the types and calls of `lib/api`, its hooks, the shared state views and classes. Take `features/api-keys/` and `app/api-keys/page.tsx` as a model, and keep the rules [below](#edge-cases-handled). Around the listed files of the reference, write these:
+
+| File | What it takes from the template | What to give it |
+|---|---|---|
+| `features/api-reference/contract.ts` | The `server-only` marker, which Next.js resolves, and an OpenAPI 3.1 document whose requirement of a key is `apiKeyAuth` | One module, marked `server-only`, that imports your document and gives it to `buildReference` of `model.ts` |
+| `features/api-reference/index-page.tsx`, `features/api-reference/tag-page.tsx`, `features/api-reference/index.ts` | The classes `page-heading`, `muted` and `badge` and the color `--border` of `globals.css`, the type of an error's code | Your own words on how to call your API and what refuses a key; a page for each of the reference's `tags`, with an `OperationEntry` for each operation |
+| `app/api-keys/reference/page.tsx`, `app/api-keys/reference/[tag]/page.tsx` | The Next.js App Router | Two routes, the second prerendered for each tag and closed to any other (`generateStaticParams`, `dynamicParams = false`) |
+| The `server-only` line in `apps/web/vitest.config.ts` | Vitest does not know the marker that Next.js resolves | The same alias, or a test runner that takes it |
+| The lines on `packages/contracts/openapi.json` in `docker/web/Dockerfile` and its `.dockerignore` | A web image built from this repository's layout | Whatever puts your document where the build of your web app reads it | <!-- pack:docker -->
 
 Tests that stay behind, and what to test in their place:
 
@@ -203,6 +238,10 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_api_keys_rls.py` | The template's tables, roles and row-level security | A caller reads and revokes their own rows of their context only, and changes nothing else |
 | `tests/architecture/test_api_keys_routes.py` | The template's routes and their declarations | A list of the routes that take a key, which fails when one is added |
 | `features/api-keys/api-keys-panel.test.tsx` | The template's web kit | The key is shown once and hidden when the page is left; a revocation asks first |
+| `features/api-reference/model.test.ts` | Reads this repository's committed document | Each operation that takes a key is in the model once, and a keyword the model does not know is kept as it is written |
+| `features/api-reference/written.test.tsx` | Renders your pages for a made-up document that stands in for yours | What your pages have no words for is on them all the same |
+| `features/api-reference/sources.test.ts` | Reads this repository's sources, stylesheet and container files | Only a server-only module imports your document |
+| `app/api-keys/reference/pages.test.tsx`, `app/api-keys/reference/no-operation.test.tsx` | Render your pages and compare them with this repository's document and guide | The same against your document, and once with no operation that takes a key |
 
 ## How it works
 
@@ -218,9 +257,25 @@ A request with a key passes these, in this order, and every refusal but the limi
 
 Then the request runs in read-only transactions, and whatever it may do is what the route's `requires` and the services' `authorize` allow to that intersection. What the sign-in itself writes (the count of the limit, what Clerk said of the owner, "last used" once a minute, a refreshed membership, the audit entry of a revoked key) is written before, as for any request.
 
+The reference is made when the web app is built:
+
+1. `document_api_keys` (`app/kernel/http/api_keys.py`) writes into the OpenAPI document which operations take a key, and the permission into the description of each, from the routes' own declarations.
+2. `features/api-reference/contract.ts` imports `packages/contracts/openapi.json` (the file `pnpm contracts` writes and CI compares with the code). It is marked `server-only`: a client component that imported it fails the build, so the document never reaches the browser's bundle.
+3. `model.ts` reads it into the operations that list `apiKeyAuth`, `schema.ts` into the shapes of their values, and `curl.ts` into their examples. Nothing is left out or guessed, and nothing stops the build short of a file that is no OpenAPI document:
+   - a schema with a keyword the page does not know (`prefixItems`, `patternProperties`) is printed as its JSON where its shape would stand;
+   - every media type is named, with its schema if it has one;
+   - an operation with several tags stands under its first, and one without a tag in a group of its own, "other operations", at the end;
+   - the scopes that a requirement names, a request body and an `Idempotency-Key`, which no operation of the template that takes a key has, are shown where a document has them;
+   - anything else (callbacks, links, a requirement written another way) stands beside its operation, or on the first page, as JSON;
+   - where an example cannot be filled in, the line of its body says so.
+   The template's own document needs none of this JSON, and `features/api-reference/model.test.ts` holds that and names the place when it stops being true. <!-- pack:template -->
+4. The pages are server components, prerendered: one to start on and one for each tag. The only client code of theirs writes the browser's address into the example's `APP_URL` and scrolls to the operation a link names, which the page's sign-in gate renders after the browser looked for it.
+
+So a change of the API shows on the pages after `pnpm contracts` and a new build of the web app. They describe the committed document, not the API that happens to run: deploy the two from one commit.
+
 ## Edge cases handled
 
-Tests are under `apps/api/tests/`; without a file they are in `integration/test_api_keys.py`.
+Tests are under `apps/api/tests/`, and those of the pages under `apps/web/src/`; without a file they are in `integration/test_api_keys.py`.
 
 | Case | What happens | Test |
 |---|---|---|
@@ -265,6 +320,15 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | An impersonation makes a key | `403`, audited: it would outlive the impersonation | `test_a_session_someone_else_started_makes_no_key` |
 | A name of hidden characters, 0 or 366 days, a permission you lack | Refused (`400`, `422` or `403`) | `test_a_key_is_made_only_as_asked_in_its_bounds` |
 | Eleven keys, or two creations at once at ten | `409`; one lock for each person and context | `test_ten_live_keys_in_each_context`, `test_two_creations_at_once_never_make_an_eleventh_key` |
+| Which permission a key needs for an operation | The document says it in the operation's description, on the operations that take a key and no other; the requirement stays as it was published | `architecture/test_api_keys_routes.py`: `test_the_document_names_the_permission_a_key_needs_where_one_is_taken_and_nowhere_else` |
+| The reference misses an operation that takes a key, or lists one that takes none | It cannot: each is on its tag's page exactly once, with whose key it needs and the permission | `features/api-reference/model.test.ts`, `app/api-keys/reference/pages.test.tsx` |
+| What the reference says a key is refused with | The codes of the table above; each is in the document, and every operation that takes a key declares its status | `app/api-keys/reference/pages.test.tsx` |
+| No operation takes a key | The app builds, and the first page says so and names this guide; there is no other | `app/api-keys/reference/no-operation.test.tsx` |
+| A route of yours holds what the reference has no words for: a tuple, a map with constrained keys, an upload, a CSV answer, a cookie, two tags or none | It is shown as the document writes it and the build goes on; an example that cannot be filled in says so | `features/api-reference/model.test.ts`, `features/api-reference/written.test.tsx` |
+| `packages/contracts/openapi.json` is no OpenAPI document | The build fails and says so | `features/api-reference/model.test.ts` |
+| A client component imports the document | The build fails (`server-only`); the import has one place | `features/api-reference/sources.test.ts` |
+| A long path, name or example on a narrow screen | Breaks and wraps; no box scrolls on its own | `features/api-reference/sources.test.ts` (the rules; jsdom lays nothing out) |
+| A link to one operation, behind the sign-in gate | The page scrolls to it once it is rendered | `features/api-reference/written.test.tsx` |
 
 ## Extend it
 
@@ -274,7 +338,7 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 
 ## Limits and cost
 
-No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read, one write of its limit's counter and the checks of a session (and, at most once a minute, the write of when it was last used), and now and then one read of the owner from Clerk: when what was read is older than 300 seconds, or Clerk has reported a change of them; a flood of made-up keys with a right checksum costs one indexed read each, and nothing limits that by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted.
+No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read, one write of its limit's counter and the checks of a session (and, at most once a minute, the write of when it was last used), and now and then one read of the owner from Clerk: when what was read is older than 300 seconds, or Clerk has reported a change of them; a flood of made-up keys with a right checksum costs one indexed read each, and nothing limits that by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted. The reference costs a step of the web app's build, and no request to the API.
 
 ## What it does not do
 
@@ -282,11 +346,13 @@ It writes nothing, takes no key for a webhook or a job, and reads no key from a 
 It is not how an AI agent signs in: the MCP endpoint takes OAuth tokens alone. <!-- pack:mcp -->
  An administrator does not see or revoke their members' keys. A password change, or signing out of every session, ends no key: a key made with a stolen session outlives both, so revoke the keys when an account is recovered. A ban refuses a user's keys but revokes none ([End every key of a user](#end-every-key-of-a-user)), and a lock does not even refuse them. There is no list of allowed addresses for a key, and no scope finer than a permission. See [limitations](../limitations.md).
 
+The reference sends no request (it is no console), is no client library, and is not offered as a download: `pnpm contracts` writes the document to `packages/contracts/openapi.json`, and whether to publish it is yours to decide. It names the statuses of each operation, not the error codes each status can carry, which the document does not say: the codes a key is refused with are listed once, on the first page. It is no secret: the sign-in gate keeps it off the screen and the web proxy redirects a signed-out visitor, but its text is in the prerendered files ([limitations](../limitations.md)). Write nothing in the docstring of a route that only some users may read.
+
 ## Evidence
 
-`mocked` and `local`: session tokens, the membership directory, what Clerk says of a user, and its events are stubs of the tests (which changes Clerk reports with `user.updated` was never observed; its documentation names it for a deprovisioning); the rules, the table, its row-level security and the read-only transactions run against local PostgreSQL; the page runs with its test tools and axe. **No key has been used against a deployed API** (`NOT RUN`).
+`mocked` and `local`: session tokens, the membership directory, what Clerk says of a user, and its events are stubs of the tests (which changes Clerk reports with `user.updated` was never observed; its documentation names it for a deprovisioning); the rules, the table, its row-level security and the read-only transactions run against local PostgreSQL; the pages run with their test tools and axe. The reference was also looked at in Chromium, at 320 and 1280 pixels, light and dark, in a local production build that made its pages public for the run. **No key has been used against a deployed API** (`NOT RUN`).
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_account.py tests/integration/test_api_keys.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_notice.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
-cd ../.. && pnpm --filter web exec vitest run src/features/api-keys
+cd ../.. && pnpm --filter web exec vitest run src/features/api-keys src/features/api-reference src/app/api-keys
 ```

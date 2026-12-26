@@ -6,7 +6,9 @@
 !pnpm-workspace.yaml
 !apps/web
 !scripts/check-bundle-secrets.mjs
+# pack:api-keys:start
 !packages/contracts/openapi.json
+# pack:api-keys:end
 apps/web/node_modules
 apps/web/.next
 apps/web/coverage

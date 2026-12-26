@@ -3,7 +3,7 @@
  * packs an app does not keep. `scripts/lib/packs.mjs` re-exports this with the manifest's pack names filled in.
  *
  * Markers, at any indentation; <name> is a pack name (`[a-z][a-z0-9-]*`, so the placeholder itself never parses).
- *   hash   (.py .toml .yml .yaml .sh .cfg, .env.example, .gitignore, Dockerfile)
+ *   hash   (.py .toml .yml .yaml .sh .cfg .dockerignore, .env.example, .gitignore, Dockerfile)
  *            block: `# pack:<name>:start` ... `# pack:<name>:end`    line, at the end of a line: `# pack:<name>`
  *   slash  (.ts .tsx .js .mjs .cjs .mts .cts)
  *            block: `// pack:<name>:start` ... `// pack:<name>:end`, or the same inside JSX braces (a block comment in braces)
@@ -37,7 +37,7 @@ const SYNTAX_BY_NAME = new Map([
 ]);
 const SYNTAX_BY_EXTENSION = new Map(
   Object.entries({
-    hash: [".py", ".toml", ".yml", ".yaml", ".sh", ".cfg"],
+    hash: [".py", ".toml", ".yml", ".yaml", ".sh", ".cfg", ".dockerignore"],
     slash: [".ts", ".tsx", ".js", ".mjs", ".cjs", ".mts", ".cts"],
     sql: [".sql"],
     css: [".css"],

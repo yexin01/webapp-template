@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { Schemas } from "@/lib/api/client";
@@ -148,7 +149,8 @@ function Keys({ orgId, heading }: { orgId: string | null; heading: RefObject<HTM
       <p className="muted">
         A key lets a program read this app&apos;s API with your rights in{" "}
         {orgId ? "this organization" : "your personal workspace"}, and change nothing. Anyone who has it can
-        use it until you revoke it or it expires: keep it like a password.
+        use it until you revoke it or it expires: keep it like a password. The{" "}
+        <Link href="/api-keys/reference">API reference</Link> lists what a key can call.
       </p>
       {data && !data.enabled && (
         <p className="notice notice-warning">

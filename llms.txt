@@ -39,7 +39,7 @@ If you were asked to build a feature with this repository as the reference, read
 - [Feature flags](docs/features/feature-flags.md): a feature turned on for one user, one organization or a growing share of users, and off again, without a deployment <!-- pack:feature-flags -->
 - [First steps](docs/features/first-steps.md): what a new user does first, as a list on the dashboard that knows what is done, and how a module adds its step <!-- pack:first-steps -->
 - [Import and export of rows](docs/features/import-export.md): a list's rows as a CSV file and back through the module's own create, checked first, every row or none, no text taken for a formula <!-- pack:import-export -->
-- [API keys](docs/features/api-keys.md): a user's keys for the app's API, read-only, and how a route says that it takes one <!-- pack:api-keys -->
+- [API keys](docs/features/api-keys.md): a user's keys for the app's API, read-only, how a route says that it takes one, and the pages that list what a key can call <!-- pack:api-keys -->
 - [Reading scans](docs/features/ocr.md): a scanned PDF or a picture made into text, page by page, through Mistral OCR or a mock <!-- pack:ocr -->
 - [Operators' console](docs/features/backoffice.md): the outbox's dead events, each job's last run and the migrations, for operators <!-- pack:backoffice -->
 - [Containers](docs/features/docker.md): the whole app without Vercel, from two images and a compose file, with the scheduled jobs <!-- pack:docker -->

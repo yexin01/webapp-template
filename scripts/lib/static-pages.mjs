@@ -48,9 +48,11 @@ export function onDemandPages(appPathRoutes, prerender, allowed = ALLOWED_ON_DEM
   const pages = [...new Set(Object.values(appPathRoutes))];
   if (pages.length === 0) throw new Error("the app path routes manifest lists no routes, so there is nothing to check: the build produced no pages");
   // A route with a dynamic segment is prerendered when some of its paths were (`generateStaticParams`): the
-  // prerendered entries name their route as `srcRoute`.
+  // prerendered entries name their route as `srcRoute`. One that made no path at all is static too when it answers no
+  // other (`dynamicParams = false`, which Next writes as `fallback: false`): every path of it is a 404.
   const prerendered = new Set(Object.entries(prerender.routes).flatMap(([route, entry]) => [route, entry?.srcRoute]));
-  return pages.filter((route) => !prerendered.has(route) && !allowed.includes(route));
+  const closed = (route) => prerender.dynamicRoutes?.[route]?.fallback === false;
+  return pages.filter((route) => !prerendered.has(route) && !closed(route) && !allowed.includes(route));
 }
 
 /**

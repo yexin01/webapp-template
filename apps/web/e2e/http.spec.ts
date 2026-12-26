@@ -37,6 +37,7 @@ for (const path of [
   "/first-steps", // pack:first-steps
   "/import-export", // pack:import-export
   "/api-keys", // pack:api-keys
+  "/api-keys/reference", // pack:api-keys
   "/integrations",
   "/backoffice", // pack:backoffice
   "/files", // pack:files

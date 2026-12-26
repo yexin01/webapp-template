@@ -11,11 +11,12 @@ import inspect
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
 
 from app.bootstrap import build_container, create_app
 from app.kernel.authorization import Access, Permission
-from app.kernel.http.api_keys import accepted_permission
+from app.kernel.http.api_keys import API_KEY_AUTH, accepted_permission, document_api_keys
 from app.kernel.http.auth import Requires, requires
 from tests.conftest import make_settings
 
@@ -55,6 +56,39 @@ def test_the_routes_that_take_a_key_are_the_ones_listed_here() -> None:
         assert any(context in calls for context in contexts), f"{where} does not take its context from the key"
         taking[where] = permission.name
     assert taking == TAKING
+
+
+def test_the_document_names_the_permission_a_key_needs_where_one_is_taken_and_nowhere_else() -> None:
+    """KEY-11: the web app's reference shows an operation's description as it is, so the permission stands there. The
+    requirement itself names none: a name added to the published one is a breaking change of the contract."""
+    container = build_container(make_settings())
+    try:
+        document = create_app(container).openapi()
+    finally:
+        container.close()
+    said: dict[str, str] = {}
+    for path, item in document["paths"].items():
+        for method, operation in item.items():
+            if {API_KEY_AUTH: []} in operation["security"]:
+                said[f"{method.upper()} {path}"] = operation["description"].split("\n\n")[-1]
+            else:
+                assert not any(API_KEY_AUTH in requirement for requirement in operation["security"]), path
+                assert "An API key that holds" not in operation["description"], path
+    assert said == {where: f"An API key that holds `{name}` may call it too." for where, name in TAKING.items()}
+
+
+def test_an_operation_that_says_nothing_of_itself_still_names_the_permission_a_key_needs() -> None:
+    app = FastAPI(description="About.")
+    taken = requires(Permission("probe:read", personal=True), accepts_api_key=True)
+    app.add_api_route("/probes", lambda: None, dependencies=[taken])
+    app.add_api_route("/probes", lambda: None, methods=["POST"])
+
+    item = document_api_keys(app.openapi(), app.routes)["paths"]["/probes"]
+
+    assert item["get"]["description"] == "An API key that holds `probe:read` may call it too."
+    assert item["get"]["security"] == [{API_KEY_AUTH: []}]
+    assert "description" not in item["post"]
+    assert "security" not in item["post"]
 
 
 def test_while_keys_are_off_the_sign_in_is_the_session_s_own() -> None:

@@ -574,7 +574,7 @@
       "features": [
         {
           "feature": "Keys that let a user's program read the app's API with their rights, in one context, changing nothing",
-          "inApp": "`/api-keys`, `POST /api/v1/api-keys`",
+          "inApp": "`/api-keys`, `/api-keys/reference`, `POST /api/v1/api-keys`",
           "reach": "`requires(PERMISSION, accepts_api_key=True)` on a route",
           "docs": [
             "docs/features/api-keys.md"
@@ -583,7 +583,9 @@
       ],
       "guide": "docs/features/api-keys.md",
       "pages": [
-        "/api-keys"
+        "/api-keys",
+        "/api-keys/reference",
+        "/api-keys/reference/[tag]"
       ],
       "api": [
         {

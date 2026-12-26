@@ -15959,7 +15959,7 @@
     },
     "/api/v1/orgs/{org_id}/projects": {
       "get": {
-        "description": "List the organization's projects, newest first, one page at a time.",
+        "description": "List the organization's projects, newest first, one page at a time.\n\nAn API key that holds `project:read` may call it too.",
         "operationId": "list_org_projects",
         "parameters": [
           {
@@ -20126,7 +20126,7 @@
     },
     "/api/v1/projects": {
       "get": {
-        "description": "List the caller's personal projects, newest first, one page at a time.",
+        "description": "List the caller's personal projects, newest first, one page at a time.\n\nAn API key that holds `project:read` may call it too.",
         "operationId": "list_projects",
         "parameters": [
           {

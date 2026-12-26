@@ -996,6 +996,8 @@ test("api-keys' identifiers match its module, table, routes, names and key shape
     "INSERT INTO app.api_keys (id)",
     'client.get("/api/v1/orgs/{org_id}/api-keys")',
     'import { ApiKeysPanel } from "@/features/api-keys";',
+    'import { ReferenceIndex } from "@/features/api-reference";',
+    '<Link href="/api-keys/reference">API reference</Link>',
     "kernel = Kernel(api_keys=ApiKeysOutlet())",
     "requires(PROJECT_READ, accepts_api_key=True)",
     '{"apiKeyAuth": []}',
@@ -1004,6 +1006,8 @@ test("api-keys' identifiers match its module, table, routes, names and key shape
     "API_KEYS_ENABLED=",
     "(KEY-05)",
     "(KEY-10)",
+    "(KEY-11)",
+    "(KEY-12)",
     'API_KEY_PREFIX = "yourapp_apikey_"',
     "--selection no-api-keys",
     "if not self._may_sign_in(key.user_id, key.external_user_id):",
@@ -1021,7 +1025,7 @@ test("api-keys' identifiers match its module, table, routes, names and key shape
     "Create an API key for this environment",
     "[Resend: API keys](https://resend.com/docs/dashboard/api-keys/introduction)",
     "https://docs.stripe.com/api-reference/api-keys",
-    "KEY-11",
+    "KEY-13",
     "sk_live_and_a_key",
   ]) {
     assert.ok(!apiKeys.test(other), `matched: ${other}`);
@@ -1606,7 +1610,7 @@ test("jsonEntries: the entries a manifest edit names, as the file holds them", (
 
 test("syntaxFor classifies files by extension or name, and a .tmpl file by what it becomes", () => {
   const table = {
-    hash: ["a.py", "pyproject.toml", "ci.yml", "x/ci.yaml", "run.sh", "setup.cfg", ".env.example", "apps/web/.env.example", ".gitignore", "apps/api/Dockerfile", "Dockerfile", "test_module.py.tmpl", ".env.example.tmpl"],
+    hash: ["a.py", "pyproject.toml", "ci.yml", "x/ci.yaml", "run.sh", "setup.cfg", ".env.example", "apps/web/.env.example", ".gitignore", "apps/api/Dockerfile", "Dockerfile", "docker/web/Dockerfile.dockerignore", "test_module.py.tmpl", ".env.example.tmpl"],
     slash: ["a.ts", "a.tsx", "a.js", "a.mjs", "a.cjs", "a.mts", "a.cts", "eslint.guards.d.mts", "scripts/new.mjs.tmpl"],
     sql: ["a.sql", "apps/api/migrations/20260101000000_x.sql", "migration.sql.tmpl"],
     css: ["globals.css", "apps/web/src/app/globals.css"],

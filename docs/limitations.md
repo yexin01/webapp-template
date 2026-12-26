@@ -470,7 +470,9 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - An organization's administrators neither see nor revoke their members' keys.
 - Revoked and expired keys stay in the table until their user is deleted; nothing prunes them.
 - On the page, a new key stays on screen while its tab is hidden, unlike a webhook secret, which can be shown again: it goes when the page is left, at Done, or when it is revoked.
-- Not run: a deployed API, and a browser signed in against Clerk. The page was checked with component tests in jsdom, with axe on its states.
+- The API's reference (`/api-keys/reference`) is prerendered: its text is in the pages the server holds, and the web proxy and the browser's sign-in gate keep it from a signed-out visitor. Where the proxy does not run (NOT VERIFIED for a web app that is a Vercel service, DEC-001), whoever asks for the page is sent the text, though the browser shows the sign-in placeholder. It says nothing that the repository's `openapi.json` does not.
+- The reference describes the document it was built from, not the API that runs: a web app deployed from another commit than the API can list an operation that takes no key there.
+- Not run: a deployed API, and a browser signed in against Clerk. The pages were checked with component tests in jsdom, with axe on their states.
 
 <!-- pack:api-keys:end -->
 <!-- pack:docker:start -->

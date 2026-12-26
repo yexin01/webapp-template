@@ -1529,6 +1529,8 @@ export interface paths {
         /**
          * List Org Projects
          * @description List the organization's projects, newest first, one page at a time.
+         *
+         *     An API key that holds `project:read` may call it too.
          */
         get: operations["list_org_projects"];
         put?: never;
@@ -2049,6 +2051,8 @@ export interface paths {
         /**
          * List Projects
          * @description List the caller's personal projects, newest first, one page at a time.
+         *
+         *     An API key that holds `project:read` may call it too.
          */
         get: operations["list_projects"];
         put?: never;
