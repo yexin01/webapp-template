@@ -151,6 +151,23 @@ def test_a_guide_says_that_the_routes_one_writes_answer_the_refusals(guide: str)
     assert [row for row in rows if "DomainError" in row and pointer in row]
 
 
+# The core's own tables of who is who, which an app that takes a feature has under names of its own.
+IDENTITY_TABLES = frozenset({"users", "organizations", "organization_memberships"})
+
+
+@pytest.mark.parametrize("guide", [page for page in PAGES if page not in WITHOUT_BLOCK])
+def test_a_guide_names_the_identity_tables_that_the_copied_files_read(guide: str) -> None:
+    """Copied SQL that reads them fails on an app that has none, and nothing but the guide can say so beforehand."""
+    section = (GUIDES / guide).read_text(encoding="utf-8").split("## Take it elsewhere", 1)[1].split("\n## ", 1)[0]
+    listed_files = parse(block_of(REPO, guide) or "")["files"]
+    queried = {
+        table
+        for path in listed_files
+        for table in re.findall(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+app\.([a-z_]+)", (REPO / path).read_text("utf-8"))
+    }
+    assert sorted(table for table in queried & IDENTITY_TABLES if f"app.{table}" not in section) == []
+
+
 def test_the_index_says_how_a_transaction_names_its_user_to_the_copied_policies() -> None:
     """The migrations a guide says to copy read the user and the organization from settings that the template's
     transactions set. An app that copies them and sets none reads nothing, and no error says so."""
