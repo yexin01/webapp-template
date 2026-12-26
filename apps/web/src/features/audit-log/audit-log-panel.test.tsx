@@ -110,6 +110,16 @@ describe("the audit log", () => {
     expect(api.listAuditLog).toHaveBeenCalledWith(null, { limit: 20 }, { signal: expect.any(AbortSignal) });
   });
 
+  it("marks a refusal and a failure in the colour of one, and nothing that was let through", async () => {
+    const outcomes = ["allowed", "denied", "failed", "succeeded"] as const;
+    api.listAuditLog.mockResolvedValue(page(outcomes.map((outcome) => entry({ id: outcome, outcome }))));
+    render(<AuditLogPanel />);
+    await screen.findByText("Allowed", { selector: ".badge" });
+
+    const marked = rows().map((row) => /refused/.test(row.querySelector(".badge")!.className));
+    expect(marked).toEqual([false, true, true, false]);
+  });
+
   it("asks for the active organization's", async () => {
     clerk.organization = { id: "org_1", name: "Acme" };
     render(<AuditLogPanel />);
