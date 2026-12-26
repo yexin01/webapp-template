@@ -10,4 +10,4 @@
 # - Supabase's PostgreSQL: the default IMAGE of scripts/test-supabase-image.mjs (`pnpm test:supabase`).
 # The digest decides which image runs: a tag moves together with its digest.
 FROM zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-FROM ghcr.io/supabase/postgres:17.6.1.106@sha256:21ab971149317ea9cd12a8126fe4ebb34def08c8972956b0958cba0924409dab
+FROM ghcr.io/supabase/postgres:17.12.0.013@sha256:1609fec2bcbc10119c7d67684ac7f8e673c32eab4abdf04e3603bb6cfe844138
