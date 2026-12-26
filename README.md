@@ -75,6 +75,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `websearch` | `search`, `web-search` | Search the web | Tavily, Brave or Exa | - | The websearch module (its port, the three adapters and the mock), the `/web-search` page, the `web_search` tool and the check | `WEBSEARCH_PROVIDER`, `WEBSEARCH_API_KEY` |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
+| `site` | `marketing`, `landing`, `seo` | The public side: landing sections, legal pages, search engines and link previews | None: static pages | - | Sections on the home page, `/terms` and `/privacy` as placeholders to write, a footer, `robots.txt`, `sitemap.xml`, a web manifest and a preview image; every other page is marked `noindex` ([guide](docs/features/site.md)) | None (built from `APP_BASE_URL`) |
 | `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
@@ -171,6 +172,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm test:compose --selection <preset>` | Run every gate on a copy that `init-template --with` trimmed to a selection, as init delivers it, then generate a module and check it (`--with <names>` for any other selection; `--help` lists the presets); CI's compose job runs each preset | <!-- pack:template -->
 | `pnpm test:new-module` | Check that freshly generated modules pass every gate, their own tests included (same copy rule, but it stops at any file git does not track yet: `git add -A` first, as after `pnpm new:module`) |
 | `pnpm check:placeholders` | Fail if `SECURITY.md`, `CODE_OF_CONDUCT.md` or `.github/CODEOWNERS` still has a placeholder after the project was renamed |
+| `pnpm check:placeholders`, the public site | It also fails while the home page's sections, the description or a legal page is still a placeholder | <!-- pack:site -->
 
 ## Repository map
 

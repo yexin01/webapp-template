@@ -129,6 +129,7 @@ function nextConfig(phase: string): NextConfig {
       NEXT_PUBLIC_ANALYTICS_ENABLED: String(env.analytics.enabled), // pack:posthog
       NEXT_PUBLIC_ERROR_REPORTING_ENABLED: String(env.errorReporting.enabled), // pack:sentry
       NEXT_PUBLIC_APP_ENV: env.appEnv,
+      NEXT_PUBLIC_SITE_ORIGIN: env.siteOrigin, // pack:site
       NEXT_PUBLIC_STRIPE_CUSTOM_DOMAIN: env.stripeCustomDomain ?? "", // pack:stripe
       // Origins, not secrets: src/proxy.ts reads them where it may not read the server-only variables they come from.
       NEXT_PUBLIC_CLERK_AUTHORIZED_PARTIES: env.clerkAuthorizedParties.join(","),

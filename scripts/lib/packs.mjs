@@ -474,6 +474,32 @@ export const PACKS = [
       /modules[./]notifications\b|features\/notifications\b|(?<![\w.-])\/notifications\b|\bapp\.notification(?:s|_preferences)\b|\btest_notifications|\bprune[-_]notifications\b|\bbuild_notifications\b|\bNotifications(?:Module|Panel)\b|\bNotification(?:Bell|Page|Service|Preferences?|Repository)\b|\b(?:list|unread)Notifications\b|\bmark(?:All)?Notifications?Read\b|\b(?:set)?[nN]otificationPreferences?\b|\bno-notifications\b|`notifications`/i,
   }),
   pack({
+    name: "site",
+    aliases: ["marketing", "landing", "seo"],
+    job: "The public side: landing sections, legal pages, search engines and link previews",
+    provider: "None: static pages",
+    keys: "None (built from APP_BASE_URL)",
+    // The web feature (the sections, the footer, the legal page, what search engines read), the legal pages, Next.js's
+    // metadata files (robots, sitemap, web manifest, preview image), their browser tests and the guide.
+    owns: [
+      "apps/web/src/features/site/",
+      "apps/web/src/app/terms/",
+      "apps/web/src/app/privacy/",
+      "apps/web/src/app/robots.ts",
+      "apps/web/src/app/sitemap.ts",
+      "apps/web/src/app/manifest.ts",
+      "apps/web/src/app/opengraph-image.png",
+      "apps/web/src/app/opengraph-image.alt.txt",
+      "apps/web/src/app/public-pages.test.tsx",
+      "scripts/tests/site-placeholders.test.mjs",
+    ],
+    // The feature and its names, the legal pages' and metadata files' paths, the origin the web build derives, the
+    // placeholders of its text, its requirements and the pack by name. Never "site" alone, which is prose and what the
+    // scrape pack reads, nor a bare sitemap, robots.txt or footer, which it reads too.
+    identifiers:
+      /features\/site\b|app\/(?:terms|privacy)\b|["'`]\/(?:terms|privacy)(?=["'`?#/])|app\/(?:robots|sitemap|manifest)\.ts\b|opengraph-image|\b(?:SiteFooter|LandingSections|LegalPage|LegalSection|siteMetadata|indexedPage|SITE_PLACEHOLDERS)\b|\bsiteOrigin\b|\bNEXT_PUBLIC_SITE_ORIGIN\b|\bSITE-0\d\b|`site` pack\b/i,
+  }),
+  pack({
     name: "outgoing-webhooks",
     aliases: ["webhooks"],
     job: "Signed events to your customers' servers",

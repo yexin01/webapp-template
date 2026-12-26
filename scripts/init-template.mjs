@@ -133,6 +133,7 @@ const IDENTIFIER_FILES = [
   "apps/api/app/bootstrap.py",
   "apps/web/src/app/layout.tsx",
   "apps/web/src/ui/site-header.tsx",
+  "apps/web/src/features/site/product.ts", // pack:site
   "packages/contracts/openapi.json",
 ];
 
@@ -570,6 +571,11 @@ if (!envCreated && dbPort && changes.has(".env.example")) {
 if (!envCreated && plan.envNames.length) {
   console.log(`Your existing .env was not changed: delete the settings of the integrations left out yourself (${plan.envNames.join(", ")}).`);
 }
+// pack:site:start
+if (firstRun && !dryRun && selection.keep.includes("site")) {
+  console.log("The public site's text is yours to write: `pnpm check:placeholders`, a step of `pnpm verify`, names the files and fails until you have.");
+}
+// pack:site:end
 if (composeNotice) console.log(composeNotice);
 else if (composeName === undefined && /^name:/m.test(pending.get("docker-compose.yml") ?? "")) {
   console.log(

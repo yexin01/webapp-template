@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "site", "outgoing-webhooks"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -83,6 +83,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
+      ["site", ["marketing", "landing", "seo"], "The public side: landing sections, legal pages, search engines and link previews", "None: static pages"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -102,6 +103,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
       "None",
+      "None (built from APP_BASE_URL)",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "",
     ],
@@ -118,6 +120,36 @@ test("the template pack owns the template's own tooling, design notes and plans,
   const owner = PACKS.find((p) => p.name === "template");
   for (const entry of ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs", "dev-docs/00-brainstorming/", "dev-docs/01-plans/"]) {
     assert.ok(owner.owns.includes(entry), `the template pack does not own ${entry}`);
+  }
+});
+
+test("site's identifiers match its names, paths and requirements, and never what the scrape pack reads of other sites", () => {
+  const site = PACKS.find((p) => p.name === "site").identifiers;
+  for (const hit of [
+    'import { SiteFooter } from "@/features/site";',
+    '<Link href="/terms">',
+    'for (const path of ["/privacy"])',
+    "apps/web/src/app/terms/page.tsx",
+    "apps/web/src/app/sitemap.ts",
+    "opengraph-image.png",
+    "NEXT_PUBLIC_SITE_ORIGIN: env.siteOrigin,",
+    "SITE-07",
+    "the `site` pack",
+  ]) {
+    assert.match(hit, site, hit);
+  }
+  for (const miss of [
+    "the site's robots.txt and /sitemap.xml",
+    "<footer>Sample footer</footer>",
+    "const host = site.hostname;",
+    "the rules of ``site`` (scheme and host)",
+    "apps/api/app/modules/scrape/adapters/sitemaps.py",
+    "watchCspViolations(page, appOrigin)",
+    "https://posthog.com/privacy",
+    "the SiteHeader of ui/site-header",
+    "terms of the licence",
+  ]) {
+    assert.doesNotMatch(miss, site, miss);
   }
 });
 
