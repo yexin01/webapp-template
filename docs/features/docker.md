@@ -26,6 +26,7 @@ Copy `docker/.env.example` to `docker/.env` (git ignores it) and set:
 | `POSTGRES_PASSWORD`, `API_DB_PASSWORD`, `CRON_SECRET` | Secrets you make: `openssl rand -hex 32` for each. `POSTGRES_PASSWORD` is set when the database is first made; changing it later does not change it in the database |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | From the Clerk Dashboard: a development instance with `APP_ENV=preview`, a production instance with `production` |
 | the `*_MODE` variables | One for each integration the app keeps, as on any deployment (ENV-03): [deployment.md](../deployment.md#containers) |
+| `COMPOSE_PROJECT_NAME` | Optional: the stack's name. Set it for a second copy on one host (below) |
 
 Every other variable of the root `.env.example` may be added to `docker/.env`, and reaches the API. The web app's variables that are fixed at build time are build arguments ([deployment.md](../deployment.md#containers)): after changing one, build again.
 
@@ -37,6 +38,8 @@ docker compose -f docker/compose.yaml up --build --wait
 ```
 
 Open `http://localhost:3000` and `http://localhost:3000/integrations`. Stop it with `docker compose -f docker/compose.yaml down`; `down -v` also deletes the database.
+
+**Two copies on one host** (a staging stack beside production, say): the stack's name comes from `name:` in `docker/compose.yaml`, not from the folder, so a second copy started as above takes over the first one's containers **and database**. Give it a name of its own before its first start, `COMPOSE_PROJECT_NAME=<name>` in its `docker/.env` (or `-p <name>` on every command), and its own `WEB_PORT`.
 
 Behind a company proxy, or with a certificate authority of your own, the build takes the usual `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables, and the bundle named by `DOCKER_BUILD_CA_FILE`; set `DOCKER_BUILD_NETWORK=host` when the proxy listens on this machine's loopback. The bundle is a build secret: no layer of an image holds it.
 
