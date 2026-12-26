@@ -31,15 +31,16 @@ vi.mock("next/navigation", () => ({
 }));
 
 /**
- * Not pages of this shape: confirming a payment is a card in the middle of the page, and the API reference is a
- * document with its own, closer spacing (features/api-reference/reference.module.css).
+ * Whether a route is a signed-in page of this shape. Not one: a payment's confirmation, which is a card in the middle
+ * of the page, and the reference for programs, which is a document with its own, closer spacing.
  */
-const NOT_THIS_SHAPE = new Set(["/billing/success", "/api-keys/reference"]);
+function ofThisShape(pattern: string): boolean {
+  if (pattern === "/billing/success") return false; // pack:stripe
+  if (pattern === "/api-keys/reference") return false; // pack:api-keys
+  return !pattern.includes("[") && !EXPECTED_PUBLIC_ROUTES.includes(pattern);
+}
 
-const signedIn = routes().filter(
-  ({ pattern }) =>
-    !EXPECTED_PUBLIC_ROUTES.includes(pattern) && !pattern.includes("[") && !NOT_THIS_SHAPE.has(pattern),
-);
+const signedIn = routes().filter(({ pattern }) => ofThisShape(pattern));
 
 it.each(signedIn)("$pattern puts its heading as the other pages do", async ({ file }) => {
   const { default: Page } = (await import(/* @vite-ignore */ path.join(appDir, file))) as {
