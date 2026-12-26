@@ -26,7 +26,11 @@ class BackofficeRepository(Protocol):
         """Make those of ``ids`` that are dead pending again, due at ``now`` with no attempt made."""
         ...
 
-    def job_started(self, name: str, started_at: datetime) -> None: ...
+    def job_started(self, name: str, started_at: datetime, *, stale_after: datetime) -> None:
+        """Record that a run of ``name`` started at ``started_at``. A stored run that started later is kept, since it is
+        the later one of two that ran at once, unless it started after ``stale_after``: no run that is going can have
+        started that far ahead, so a wrong clock wrote it."""
+        ...
 
     def job_ended(
         self,

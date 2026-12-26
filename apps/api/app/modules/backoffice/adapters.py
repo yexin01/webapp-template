@@ -88,16 +88,16 @@ class PgBackofficeRepository:
             )
             return [Retried(row["id"], row["event_type"]) for row in cur.fetchall()]
 
-    def job_started(self, name: str, started_at: datetime) -> None:
+    def job_started(self, name: str, started_at: datetime, *, stale_after: datetime) -> None:
         self._conn.execute(
             """
             INSERT INTO app.job_outcomes AS o (job_name, started_at) VALUES (%(name)s, %(started_at)s)
             ON CONFLICT (job_name) DO UPDATE
               SET started_at = EXCLUDED.started_at, ended_at = NULL, outcome = NULL, error_type = NULL,
                   error_code = NULL
-              WHERE o.started_at <= EXCLUDED.started_at
+              WHERE o.started_at <= EXCLUDED.started_at OR o.started_at > %(stale_after)s
             """,
-            {"name": name, "started_at": started_at},
+            {"name": name, "started_at": started_at, "stale_after": stale_after},
         )
 
     def job_ended(

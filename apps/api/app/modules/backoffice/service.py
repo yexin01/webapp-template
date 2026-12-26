@@ -120,7 +120,8 @@ class BackofficeService:
     def started(self, name: str) -> RunEnded:
         """The kernel's ``JobRecorder``: keep when the run of ``name`` started, and then how it ended."""
         started_at = self._clock.now()
-        self._record(name, lambda repo: repo.job_started(name, started_at))
+        stale_after = started_at + _LONGEST_RUN
+        self._record(name, lambda repo: repo.job_started(name, started_at, stale_after=stale_after))
 
         def ended(error: Exception | None) -> None:
             self._record(
