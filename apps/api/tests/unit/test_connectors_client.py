@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import socket
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -445,6 +446,21 @@ def test_an_answer_that_arrives_a_little_at_a_time_is_cut_by_the_deadline(monkey
         session.list_tools()
 
     assert raised.value.failure is Failure.TIMEOUT
+
+
+def test_a_stream_left_open_after_the_answer_is_not_waited_for() -> None:
+    """A server should end the stream after its answer, and one that does not must cost nothing."""
+    released = threading.Event()
+
+    def held_open() -> Iterator[bytes]:
+        yield b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+        yield b'data: {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "one"}]}}\n\n'
+        released.wait(AMPLE_SECONDS * 2)  # past the client's deadline: waiting for the end would fail the call
+
+    with web_server(lambda _seen: held_open()) as site:
+        with server(site).session(time.monotonic() + AMPLE_SECONDS) as session:
+            assert session.list_tools() == [{"name": "one"}]
+        released.set()
 
 
 def test_a_deadline_already_passed_opens_no_connection() -> None:
