@@ -26,10 +26,10 @@ There is no mode: nothing is called outside the application.
 
 ### Try it
 
-Open `/api-keys` in the running app, make a key with `project:read`, copy it, and in a terminal:
+Open `/api-keys` in the running app, make a key with `project:read`, copy it, and in a terminal (bash or zsh). The first line waits: paste the key and press Enter, and it stays out of the shell's history. The lines carry no comment, since zsh, the shell of macOS, takes a `#` typed after a command for words of that command.
 
 ```bash
-read -rs API_KEY   # paste the key and press Enter: it stays out of the shell's history
+read -rs API_KEY
 curl -H "Authorization: Bearer $API_KEY" http://localhost:3000/api/v1/api-keys/current
 curl -H "Authorization: Bearer $API_KEY" http://localhost:3000/api/v1/projects
 ```
