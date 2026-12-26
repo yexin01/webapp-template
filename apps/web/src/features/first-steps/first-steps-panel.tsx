@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 
 import { useApi } from "@/lib/api/use-api";
 import { useResource } from "@/lib/use-resource";
@@ -16,15 +16,18 @@ import { Progress, StepList } from "./step-list";
  * Every first step of the active workspace, done or not, whether the caller put the dashboard's card away or not.
  */
 export function FirstStepsPanel() {
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <div className="stack">
       <div className="page-heading">
-        <h1>First steps</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          First steps
+        </h1>
       </div>
       <TenantScope loading="Loading your first steps…">
         {(orgId) => (
           <PanelBoundary>
-            <AllSteps orgId={orgId} />
+            <AllSteps orgId={orgId} heading={heading} />
           </PanelBoundary>
         )}
       </TenantScope>
@@ -32,7 +35,7 @@ export function FirstStepsPanel() {
   );
 }
 
-function AllSteps({ orgId }: { orgId: string | null }) {
+function AllSteps({ orgId, heading }: { orgId: string | null; heading: RefObject<HTMLElement | null> }) {
   const api = useApi();
   const read = useResource(
     (signal) => api.firstSteps(orgId, { signal }),
@@ -59,7 +62,9 @@ function AllSteps({ orgId }: { orgId: string | null }) {
     focusAfterRender(() => said.current, origin);
   }
 
-  if (read.error !== undefined) return <ErrorState error={read.error} onRetry={read.reload} />;
+  if (read.error !== undefined) {
+    return <ErrorState error={read.error} onRetry={read.reload} retryFocus={heading} />;
+  }
   const checklist = read.data;
   if (!checklist) return <LoadingState label="Loading your first steps…" />;
   if (checklist.steps.length === 0) {

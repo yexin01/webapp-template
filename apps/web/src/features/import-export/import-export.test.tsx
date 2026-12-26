@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useRef } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { stubModalDialog } from "@/ui/modal-dialog.testing";
 
 import { ImportExportButtons } from "./import-export-buttons";
+import styles from "./import-export.module.css";
 
 const api = vi.hoisted(() => ({
   rowFormats: vi.fn(),
@@ -137,9 +139,22 @@ describe("what is offered", () => {
   it("says that it could not be loaded, and tries again", async () => {
     api.rowFormats.mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null));
     const actor = userEvent.setup();
-    render(<ImportExportButtons orgId={null} kind="projects" onImported={onImported} />);
+    function List() {
+      const heading = useRef<HTMLHeadingElement>(null);
+      return (
+        <>
+          <h2 ref={heading} tabIndex={-1}>
+            Projects
+          </h2>
+          <ImportExportButtons orgId={null} kind="projects" onImported={onImported} retryFocus={heading} />
+        </>
+      );
+    }
+    render(<List />);
     expect(await screen.findByText("Export and import could not be loaded.")).toBeInTheDocument();
     await actor.click(screen.getByRole("button", { name: "Try again" }));
+    // The button goes with its message: the list's heading takes the keyboard, not the page's body (FE-09).
+    expect(screen.getByRole("heading", { name: "Projects" })).toHaveFocus();
     expect(await screen.findByRole("button", { name: "Export CSV: Projects" })).toBeInTheDocument();
   });
 });
@@ -292,6 +307,11 @@ describe("import", () => {
       "2nameA value is required.",
       "4The whole rowThis row has more cells than the header has names.",
     ]);
+    // Where the dialog is too narrow for it, the table scrolls, by keyboard too, and the dialog does not.
+    expect(table.parentElement).toBe(within(dialog()).getByRole("region", { name: "Problems in the file" }));
+    expect(table.parentElement).toHaveAttribute("tabindex", "0");
+    // A message may hold a time with no space in it: it wraps there, where the table's other words stay whole.
+    expect(within(table).getByText("A value is required.")).toHaveClass(styles.sentence!);
     expect(within(dialog()).getByText("And 99 more problems.")).toBeInTheDocument();
     expect(within(dialog()).getByRole("status")).toHaveTextContent(
       "projects.csv: 3 rows, read with semicolons between cells. 101 problems: nothing is imported until the file has none.",

@@ -37,10 +37,15 @@
   padding-inline-start: 1.25rem;
 }
 
-/* The cells wrap, so that a table needs no scrolling on a narrow screen (WCAG 1.4.10). */
+/* A table too wide for the window scrolls inside this, so that it does not widen the page (WCAG 1.4.10) and no word
+   of a heading or a column's name is broken to make it fit: "Col umn" and "Req uire d" were what that gave. */
+.scroll {
+  margin: 1rem 0;
+  overflow-x: auto;
+}
+
 .table {
   width: 100%;
-  margin: 1rem 0;
   border-collapse: collapse;
 }
 
@@ -55,5 +60,11 @@
   border-bottom: 1px solid var(--border);
   text-align: start;
   vertical-align: top;
+}
+
+/* A sentence in a cell (what a column holds, a problem of the file) may hold a time with no space to wrap at. */
+.sentence {
+  display: block;
+  min-width: 6rem;
   overflow-wrap: anywhere;
 }

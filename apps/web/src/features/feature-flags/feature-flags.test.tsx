@@ -254,6 +254,8 @@ describe("the Feature flags page", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
 
+    // The button goes with its message: the heading takes the keyboard, not the page's body (FE-09).
+    expect(screen.getByRole("heading", { level: 1, name: "Feature flags" })).toHaveFocus();
     await waitFor(() => expect(screen.getByText("New board")).toBeInTheDocument());
     expect(screen.getByRole("listitem")).toHaveTextContent("projects.new_board: on");
     expect(api.featureFlags).toHaveBeenCalledTimes(2);

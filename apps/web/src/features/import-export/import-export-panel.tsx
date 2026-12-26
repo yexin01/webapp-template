@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useRef } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
@@ -32,6 +32,7 @@ export function ImportExportPanel() {
 
 function Kinds({ orgId }: { orgId: string | null }) {
   const api = useApi();
+  const heading = useRef<HTMLHeadingElement>(null);
   const formats = useResource(
     (signal) => api.rowFormats(orgId, { signal }),
     `row-formats:${orgId ?? "personal"}`,
@@ -39,13 +40,17 @@ function Kinds({ orgId }: { orgId: string | null }) {
   return (
     <div className="stack">
       <div className="page-heading">
-        <h1>Import and export</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          Import and export
+        </h1>
       </div>
       <p>
         Rows in and out as CSV files, for {orgId === null ? "your personal workspace" : "this organization"}.
       </p>
       {formats.loading && <LoadingState label="Loading import and export…" />}
-      {formats.error !== undefined && <ErrorState error={formats.error} onRetry={formats.reload} />}
+      {formats.error !== undefined && (
+        <ErrorState error={formats.error} onRetry={formats.reload} retryFocus={heading} />
+      )}
       {formats.data && formats.data.formats.length === 0 && (
         <EmptyState title="Nothing to import or export here" />
       )}
@@ -77,27 +82,32 @@ function Kind({
   return (
     <section className="card" aria-labelledby={headingId}>
       <h2 id={headingId}>{format.label}</h2>
-      <table className={styles.table}>
-        <caption className="visually-hidden">Columns of {format.label}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Column</th>
-            <th scope="col">Holds</th>
-            <th scope="col">In an import</th>
-          </tr>
-        </thead>
-        <tbody>
-          {format.columns.map((column) => (
-            <tr key={column.name}>
-              <th scope="row">
-                <code>{column.name}</code>
-              </th>
-              <td>{HOLDS[column.type]}</td>
-              <td>{column.exported_only ? "Not read" : column.required ? "Required" : "Optional"}</td>
+      {/* It scrolls sideways where the window cannot hold it, by keyboard too: WCAG 1.4.10 lets a data table scroll. */}
+      <div className={styles.scroll} role="region" aria-label={`Columns of ${format.label}`} tabIndex={0}>
+        <table className={styles.table}>
+          <caption className="visually-hidden">Columns of {format.label}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Column</th>
+              <th scope="col">Holds</th>
+              <th scope="col">In an import</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {format.columns.map((column) => (
+              <tr key={column.name}>
+                <th scope="row">
+                  <code>{column.name}</code>
+                </th>
+                <td>
+                  <span className={styles.sentence}>{HOLDS[column.type]}</span>
+                </td>
+                <td>{column.exported_only ? "Not read" : column.required ? "Required" : "Optional"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p className="muted">
         {format.can.import && `One import takes at most ${counted(maxImportRows, "row")}. `}
         {format.can.export && `One export file holds at most ${counted(maxExportRows, "row")}.`}
