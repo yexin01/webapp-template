@@ -284,6 +284,28 @@ describe("api client", () => {
   });
   // pack:notifications:end
 
+  // pack:audit:start
+  it.each([
+    ["personal", null, "/api/v1/audit-log"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/audit-log"],
+  ])("reads and exports the %s audit log at its paths", async (_context, orgId, base) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    await client.listAuditLog(orgId);
+    await client.listAuditLog(orgId, { limit: 20, cursor: "c u", outcome: "denied", actor: "a/1" });
+    await client.exportAuditLog(orgId, { format: "csv", action: "project:delete" });
+    expect(requestedUrls).toEqual([
+      base,
+      `${base}?limit=20&cursor=c%20u&outcome=denied&actor=a%2F1`,
+      `${base}/export`,
+    ]);
+    expect(sentRequest(fetchMock, 2).method).toBe("POST");
+    expect(await sentRequest(fetchMock, 2).text()).toBe(
+      JSON.stringify({ format: "csv", action: "project:delete" }),
+    );
+  });
+  // pack:audit:end
+
   // pack:outgoing-webhooks:start
   it.each([
     ["personal", null, "/api/v1/webhook-endpoints"],
@@ -954,6 +976,7 @@ describe("api client", () => {
       ["unreadNotifications", (api, readOptions) => api.unreadNotifications(readOptions)],
       ["notificationPreferences", (api, readOptions) => api.notificationPreferences(readOptions)],
       // pack:notifications:end
+      ["listAuditLog", (api, readOptions) => api.listAuditLog(null, {}, readOptions)], // pack:audit
     ];
     const api = () => createApiClient(async () => "t", { timeoutMs: 5_000 });
     /**
@@ -1249,6 +1272,10 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"notificationPreferences">>().toEqualTypeOf<Schemas["NotificationPreferences"]>();
     expectTypeOf<Result<"setNotificationPreference">>().toEqualTypeOf<Schemas["NotificationPreference"]>();
     // pack:notifications:end
+    // pack:audit:start
+    expectTypeOf<Result<"listAuditLog">>().toEqualTypeOf<Schemas["AuditLogPage"]>();
+    expectTypeOf<Result<"exportAuditLog">>().toEqualTypeOf<Schemas["AuditLogExport"]>();
+    // pack:audit:end
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();
