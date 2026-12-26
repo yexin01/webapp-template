@@ -221,7 +221,9 @@ jobs:
         # flagged by its own rule, and no public key may be. Node is the runner's own: the script has no dependency.
         run: node scripts/check-secret-scan.mjs --self-test --require
       - name: Scan the full history reachable from this commit
-        run: gitleaks git --config .gitleaks.toml --log-opts="--full-history HEAD" --redact --no-banner .
+        # --diff-merges=first-parent: `git log -p` shows no patch for a merge commit without it, so what the resolution
+        # of a conflict added would never be read.
+        run: gitleaks git --config .gitleaks.toml --log-opts="--full-history --diff-merges=first-parent HEAD" --redact --no-banner .
 
   # pack:docker:start
   docker:
