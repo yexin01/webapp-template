@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { brokenLinks, resolveTarget } from "../lib/doc-links.mjs";
+import { resolveSelection } from "../lib/packs.mjs";
 
 /**
  * What the template offers a coding agent that is pointed at it (REPO-18, REPO-19): `AGENTS.md` stays the one set
@@ -160,6 +161,13 @@ test("llms.txt links every feature guide, every skill and the rules", () => {
   for (const guide of guides) assert.ok(listed.has(`docs/features/${guide}`), `docs/features/${guide} is not listed`);
   for (const skill of ["new-app", "take-feature", "add-module"]) assert.ok(listed.has(`.agents/skills/${skill}/SKILL.md`), `the skill ${skill} is not listed`);
   assert.ok(listed.has("AGENTS.md"));
+});
+
+test("llms.txt has a line for every optional feature, those without a guide included", () => {
+  const lines = read("llms.txt").split("\n");
+  const listed = resolveSelection(undefined).keep;
+  assert.ok(listed.length > 0);
+  for (const name of listed) assert.ok(lines.some((line) => line.startsWith("- [") && line.endsWith(`<!-- pack:${name} -->`)), `llms.txt has no line for ${name}`);
 });
 
 test("llms.txt names the commands that take a feature, and every command it names exists", () => {
