@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PLACEHOLDERS } from "../lib/template.mjs";
+import { stripPacks } from "../lib/packs.mjs";
+import { PLACEHOLDERS, TEMPLATE_ONLY_BLOCK } from "../lib/template.mjs";
 
 /**
  * The quick start of README.md and step 2 of docs/setup.md tell a new adopter to run `pnpm init-template` with a set
@@ -139,6 +140,34 @@ test("a documented command without --code-owners, or with an unknown option, fai
   assert.equal(without.status, 2);
   assert.match(without.stderr, /--code-owners is required: \.github\/CODEOWNERS still contains \{\{CODE_OWNERS\}\}/);
   assert.notEqual(dryRun([...options, "--code-owner", "@a"]).status, 0);
+});
+
+// An app made from the template keeps README.md without its template lines. Its next developer clones an app that is
+// named already, and has no .env: init-template is refused there, so the quick start must not tell them to run it.
+test("in an app, README.md's quick start runs no init-template and makes the .env a clone lacks", () => {
+  const readme = readFileSync(path.join(repo, "README.md"), "utf8");
+  const app = stripPacks(readme, "README.md", new Set(["template"])).replace(TEMPLATE_ONLY_BLOCK, "");
+  const from = app.indexOf("\n## Quick start\n");
+  assert.ok(from >= 0, "README.md has no Quick start section");
+  const quickStart = app.slice(from, app.indexOf("\n## ", from + 1));
+  assert.doesNotMatch(quickStart, /^\s*pnpm init-template\b/m);
+  assert.match(quickStart, /^test -f \.env \|\| cp \.env\.example \.env\b/m);
+});
+
+// The first command of a new adopter: asking it what it takes is no mistake of theirs.
+test("init-template --help prints its usage and exits 0, changing nothing", () => {
+  const root = placeholderRoot();
+  try {
+    const before = contents(root);
+    const env = { PATH: process.env.PATH, TEMPLATE_ROOT: root };
+    const result = spawnSync(process.execPath, [path.join(repo, "scripts/init-template.mjs"), "--help"], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^Usage: pnpm init-template --name /);
+    assert.match(result.stdout, /pnpm init-template --list/);
+    assert.equal(JSON.stringify(contents(root)), JSON.stringify(before));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("shellWords reads the documented form: quotes, continued lines, and a comment after the command", () => {

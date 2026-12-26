@@ -81,7 +81,7 @@ export async function runPreflight({ root, env, childEnv, run = capture, require
   if (readDotenv(root) === null && !env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
     return {
       ok: false,
-      problems: ["there is no .env file: run `pnpm init-template` (it creates one), or `cp .env.example .env`"],
+      problems: ["there is no .env file: `cp .env.example .env` (a new app gets one from `pnpm init-template`)"],
       warnings,
     };
   }

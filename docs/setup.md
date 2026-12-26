@@ -157,7 +157,7 @@ You get: dependencies installed, a migrated local database, a passing test suite
 
    The rename adds one file, `dev-docs/evidence/README.md`, and stages it (`git add`), because `pnpm verify` stops, naming the file, at any file git does not track yet: its generator check works on a copy of the files git tracks. Commit when you like.
 
-   Otherwise: the error names the option and its rule (a name of up to 60 characters; a lowercase slug; both contacts and the code owners while the placeholders remain). Re-running with the same values changes nothing; re-running with different values is refused. To try the template without renaming it, run `cp .env.example .env` instead of this step.
+   Otherwise: the error names the option and its rule (a name of up to 60 characters; a lowercase slug; both contacts and the code owners while the placeholders remain). Re-running with the same values changes nothing; re-running with different values is refused. To try the template without renaming it, run `cp .env.example .env` instead of this step, and so too in a new clone of an app that was already made with it: the app is named, and a clone has no `.env`.
 
 3. **Install dependencies.**
 

@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { footprint, footprintReport, main } from "../check-packs.mjs";
-import { ALLOW, PACKS, applyRemoval, linePacks, parseMarkers, planRemoval } from "../lib/packs.mjs";
+import { ALLOW, PACKS, SELECTIONS, applyRemoval, linePacks, parseMarkers, planRemoval, resolveSelection } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const script = path.join(repoRoot, "scripts/check-packs.mjs");
@@ -1105,3 +1105,28 @@ test("--help prints the usage and exits 0", () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage: node scripts\/check-packs\.mjs \[--root <dir>\] \[--pack <name>\]… \[--absent <names>\]/);
 });
+
+/** The names a TypeScript or JavaScript file imports and never names again. Comments and quoted strings do not count. */
+function importedAndUnused(source) {
+  const statement = /^import\s+(?:type\s+)?([^;"']*?)\s+from\s+["'][^"']+["'];?/gm;
+  const body = source.replace(statement, "").replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?<![:\\])\/\/[^\n]*|\/\*[\s\S]*?\*\//g, " ");
+  const names = [...source.matchAll(statement)].flatMap(([, clause]) =>
+    clause.replace(/[{}]/g, ",").split(",").map((part) => part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()));
+  return names.filter((name) => /^[A-Za-z_]\w*$/.test(name) && !new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(body));
+}
+
+// ESLint takes no warning (`--max-warnings=0`), so one such name fails `pnpm verify` and CI in every app that was made
+// without what used it. The template's own lint sees the whole file and says nothing.
+test("what init-template takes out of a file leaves no import without its use", () => {
+  const left = new Set();
+  for (const spec of [undefined, ...Object.values(SELECTIONS)]) {
+    const { rewrites } = planRemoval(repoRoot, [...resolveSelection(spec).remove, "template"]);
+    for (const [rel, stripped] of rewrites) {
+      if (!/\.(ts|tsx|mjs)$/.test(rel)) continue;
+      const before = new Set(importedAndUnused(readFileSync(path.join(repoRoot, rel), "utf8")));
+      for (const name of importedAndUnused(stripped)) if (!before.has(name)) left.add(`${rel}: ${name}`);
+    }
+  }
+  assert.deepEqual([...left], []);
+});
+
