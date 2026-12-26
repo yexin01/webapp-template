@@ -1,6 +1,10 @@
 # SaaS Template
 
-An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeScript, strict) web app and a **Python (FastAPI)** API. What it has, ready to take, with tests and a guide each:
+<!-- pack:template:start -->
+An open-source SaaS starter to deploy on **Vercel**, or in containers on a host of your own. Take all of it, or only the features you want.
+<!-- pack:template:end -->
+
+A **Next.js** (TypeScript, strict) web app and a **Python (FastAPI)** API. What it has, with tests and a guide each:
 
 | You get | Pack | Guide |
 |---|---|---|
@@ -75,7 +79,7 @@ pnpm dev                   # API on :8000, web on :3000
 mkdir your-product && curl -fsSL https://codeload.github.com/<owner>/<repository>/tar.gz/refs/heads/main | tar -xz -C your-product --strip-components=1 && cd your-product
 ```
 
-`<owner>/<repository>` is this repository's address; the archive of a private one needs your GitHub sign-in. Then go on with the second block. The new app's `AGENTS.md` records the commit the archive was made from. Before `pnpm verify` and `pnpm hooks:install`, which need a repository, run `git init && git add -A`.
+`<owner>/<repository>` is this repository's address. The command sends no sign-in, so it reads a public repository only: clone a private one. Then go on with the second block. The new app's `AGENTS.md` records the commit the archive was made from. Before `pnpm verify` and `pnpm hooks:install`, which need a repository, run `git init && git add -A`.
 <!-- pack:template:end -->
 
 Everything up to `pnpm check:setup` needs no account and no key. `pnpm dev` needs the two keys of a free Clerk development instance, with Organizations enabled and **Membership optional**: until you paste them it stops with a message, because the web app cannot show a page without a Clerk instance. Then open http://localhost:3000 and http://localhost:3000/integrations.

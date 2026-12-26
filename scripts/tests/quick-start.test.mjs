@@ -154,6 +154,15 @@ test("in an app, README.md's quick start runs no init-template and makes the .en
   assert.match(quickStart, /^test -f \.env \|\| cp \.env\.example \.env\b/m);
 });
 
+// What the template says of itself is not true of an app made from it, whatever the app is and wherever it runs.
+test("in an app, README.md does not open by calling it an open-source starter to deploy on Vercel", () => {
+  const readme = readFileSync(path.join(repo, "README.md"), "utf8");
+  const app = stripPacks(readme, "README.md", new Set(["template"])).replace(TEMPLATE_ONLY_BLOCK, "");
+  const opening = app.slice(0, app.indexOf("\n|"));
+  assert.match(opening, /web app and a \*\*Python \(FastAPI\)\*\* API/);
+  assert.doesNotMatch(opening, /starter|open-source|Vercel/i);
+});
+
 // The first command of a new adopter: asking it what it takes is no mistake of theirs.
 test("init-template --help prints its usage and exits 0, changing nothing", () => {
   const root = placeholderRoot();
