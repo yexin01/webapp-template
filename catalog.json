@@ -1466,6 +1466,14 @@
           "commentedOut": false
         },
         {
+          "name": "LLM_EFFORT",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "",
+          "commentedOut": false
+        },
+        {
           "name": "LLM_EMBEDDING_API_KEY",
           "kind": "secret",
           "need": "optional",

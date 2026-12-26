@@ -160,7 +160,7 @@ Membership read times and the staleness bound use each API instance's own clock.
 **Session tokens only.** Of the tokens Clerk signs, the API accepts session tokens only: the header's `typ` absent or `JWT`, its `cat` Clerk's session category (a token without one is refused), a session ID (`sid`), and a user ID as `sub`. `exp`, `iat` and `nbf` (where present) must be JSON numbers, and `exp` after `iat`. Any other token the instance signs, such as a JWT template's token, is refused like an invalid one (answered by the owner on 2026-12-16: it stays refused), and the log says `clerk_token_refused` with its cause (`time_claim_malformed`, `lifetime_not_positive`, `token_type`, `token_category_missing`, `token_category`, `session_missing` or `subject_malformed`), at most once a minute per process.
 The MCP endpoint takes Clerk OAuth access tokens instead, and nothing else does ([MCP clients](#mcp-clients-optional)). <!-- pack:mcp -->
 A program may send an [API key](features/api-keys.md) instead, which is no Clerk token; only a route that declares a permission takes one. <!-- pack:api-keys -->
-The web proxy's `@clerk/backend` (3.28) applies the same header rule on its session path.
+The web proxy's `@clerk/backend` (3.38) applies the same header rule on its session path.
 
 **The clerk-js version.** The browser loads exactly the version of `@clerk/clerk-js` in `apps/web/package.json` (`devDependencies`, an exact version): nothing imports that package; it is there so that Dependabot proposes each release in a pull request that CI tests. `next.config.ts` passes its version to Clerk at build time as `NEXT_PUBLIC_CLERK_JS_VERSION`; do not set that variable yourself. To move to another release, change the version in `apps/web/package.json` and run `pnpm install` (or merge Dependabot's pull request). It must have the major of the installed `@clerk/nextjs` and be no older than the release that SDK was built with: `src/next-config.test.ts` fails otherwise. A new major of clerk-js therefore waits for an `@clerk/nextjs` release that uses it. Take a release that is at least 15 days old, as for every dependency, and not older than the one pinned: the pinned release is the one every visitor runs, its session fixes included. Clerk's UI layer (`@clerk/ui`) still loads the newest release of its major. NOT VERIFIED against a Clerk instance: that Clerk serves the pinned version, and that it signs in.
 
@@ -190,7 +190,7 @@ An [API key](features/api-keys.md) is refused there (`401`): an agent signs in w
 
 Before you enable it, each of these must hold:
 
-1. The API refuses a session token without the `cat` header, as the web proxy's `@clerk/backend` 3.28 does (decided by the owner on 2026-12-12, AUTH-01): nothing to set. Turning on an OAuth application, CIMD or DCR in Clerk is what makes the instance issue other token kinds. That real session tokens carry the header is NOT VERIFIED until a sandbox sign-in (DEC-006).
+1. The API refuses a session token without the `cat` header, as the web proxy's `@clerk/backend` 3.38 does (decided by the owner on 2026-12-12, AUTH-01): nothing to set. Turning on an OAuth application, CIMD or DCR in Clerk is what makes the instance issue other token kinds. That real session tokens carry the header is NOT VERIFIED until a sandbox sign-in (DEC-006).
 2. The web's `@clerk/backend` is at 3.28.0 or later. An instance with CIMD, DCR or an OAuth application that asks for `openid` issues ID tokens, and older versions accept them as session tokens (GHSA-wpqf-h9rq-rg73).
 3. `CLERK_AUDIENCE` is unset, or another value than the MCP resource: session tokens and access tokens need audiences of their own, and the API refuses to start with MCP on when they are equal.
 
@@ -395,13 +395,14 @@ Anthropic, OpenAI, Gemini, Mistral, or any server that speaks OpenAI's chat comp
 | `LLM_MODE` | api | `disabled` is valid in every environment and needs no key or model. `mock` and `sandbox` are refused in production |
 | `LLM_PROVIDER` | api | `anthropic`, `openai`, `gemini`, `mistral` or `openai_compatible` |
 | `LLM_API_KEY` | api | Set a spending limit at the provider. An `openai_compatible` server may need none |
-| `LLM_MODEL` | api | A model ID your key can access |
+| `LLM_MODEL` | api | A model ID your key can access ([Claude models](features/llm.md#claude-models)) |
+| `LLM_EFFORT` | api | `anthropic` only: how much the model thinks, from `low` to `max`. Empty leaves each model its own level |
 | `LLM_BASE_URL` | api | Required for `openai_compatible`; for the others, in place of the provider's own address |
 | `LLM_EMBEDDING_PROVIDER`, `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_API_KEY`, `LLM_EMBEDDING_BASE_URL` | api | Where vectors come from; empty takes the chat provider's where it offers them ([features/llm.md](features/llm.md#settings)) |
 | `LLM_TOKENS_PER_USER_PER_DAY`, `LLM_TOKENS_GLOBAL_PER_DAY` | api | The budgets of a day, in UTC |
 | `LLM_TIMEOUT_SECONDS`, `LLM_ANSWER_TIMEOUT_SECONDS`, `LLM_CHECKS_PER_USER_PER_MINUTE`, and the other limits | api | Limits, in [`.env.example`](../.env.example) |
 
-The check retrieves the model's metadata and generates no tokens. With a server of your own (`openai_compatible`) an OK check proves the address and the model, not always the key: a server may show its models to anyone, as OpenRouter's public list does. With `LLM_MODE=disabled` it answers `200 {"ok": false, "provider": "none", "error_code": "not_configured"}` without touching a rate limiter, and the web card says the check is turned off.
+The check retrieves the model's metadata and generates no tokens, so it can pass for a model that the account is refused, such as Claude Opus 5.6 without data retention ([Claude models](features/llm.md#claude-models)). With a server of your own (`openai_compatible`) an OK check proves the address and the model, not always the key: a server may show its models to anyone, as OpenRouter's public list does. With `LLM_MODE=disabled` it answers `200 {"ok": false, "provider": "none", "error_code": "not_configured"}` without touching a rate limiter, and the web card says the check is turned off.
 
 It is an operator tool, like the Integrations page, and for the same reason: every account would spend one daily budget (`LLM_CHECKS_GLOBAL_PER_DAY`). `POST /api/v1/llm/check` follows the [diagnostics policy](#the-integrations-page): a caller who may not use diagnostics gets the `404` the diagnostics routes give, and the refused call uses no limit. That includes every caller in production while `DIAGNOSTICS_ENABLED` is not `true`. The dashboard card appears for the same callers.
 
