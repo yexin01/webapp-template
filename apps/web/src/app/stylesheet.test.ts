@@ -124,6 +124,12 @@ describe("the stylesheet, beyond color (FE-01)", () => {
     expect(values(narrow, ".nav-menu > ul", "margin-top")).toEqual(["0.5rem"]);
   });
 
+  // An input is as wide as its browser makes it unless told it may be narrower: at 320 px it stood out of its card.
+  // Measured in Chromium (272 px in a row of 246), on the dashboard, webhooks, API keys and flags pages.
+  it("lets a form's text input be as narrow as its row (WCAG 1.4.10)", () => {
+    expect(values(always, ".inline-form input", "min-width").at(-1)).toBe("0");
+  });
+
   // The words are placed absolutely. A link that is not positioned lets them be placed in a box further out, and below
   // the visible part of a box that scrolls they then lengthen the page. Measured in a browser: jsdom lays nothing out.
   it("keeps the hidden words of a link to another site inside their link", () => {

@@ -301,6 +301,8 @@ a:has(> .new-tab-words) {
 }
 .inline-form input {
   flex: 1 1 14rem;
+  /* Without this an input keeps the width its browser gives it, and stands out of a narrow card. */
+  min-width: 0;
   min-height: 2.5rem;
   padding: 0.4rem 0.7rem;
   border-radius: 8px;
