@@ -188,6 +188,12 @@ test("whoever is told to run the copy command is told where the copy lands", () 
   assert.match(rename ?? "", /pack:take[^\n]*<folder>\/api/);
 });
 
+test("the skill that runs init-template says that its names and contacts are the person's to give", () => {
+  // The quick start's examples pass check:placeholders: a copied command would publish a contact that does not exist.
+  const skill = read(".agents/skills/new-app/SKILL.md");
+  assert.match(skill, /contacts and the code owners[^.]*are examples: ask for the real ones/);
+});
+
 test("the template has the three skills, in both folders", () => {
   for (const folder of [".agents/skills", ".claude/skills"]) {
     for (const skill of ["add-module", "new-app", "take-feature"]) assert.ok(exists(`${folder}/${skill}/SKILL.md`), `${folder}/${skill}/SKILL.md is missing`);
