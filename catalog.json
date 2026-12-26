@@ -970,6 +970,14 @@
           "commentedOut": false
         },
         {
+          "name": "CONNECTORS_LISTING_TIMEOUT_SECONDS",
+          "kind": "config",
+          "need": "optional",
+          "apps": "api",
+          "default": "3",
+          "commentedOut": false
+        },
+        {
           "name": "CONNECTORS_MAX_CONCURRENT_CALLS",
           "kind": "config",
           "need": "optional",

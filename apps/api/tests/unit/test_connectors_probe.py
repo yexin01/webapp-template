@@ -3,10 +3,14 @@ answers alone. It calls no tool."""
 
 from __future__ import annotations
 
+import pytest
+
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, Outcome
+from app.modules.connectors import service as connectors_service
 from app.modules.connectors.ports import Failure, ServerError
 from app.modules.connectors.probe import ConnectorsProbe
 from tests.connectors_server import declaration
+from tests.deadlines import StandingClock
 from tests.unit.test_connectors_service import SAID_BY_SERVER, Limiter, Server, context, service
 
 INFO = IntegrationInfo(IntegrationKey.CONNECTORS, "Tools of other systems", IntegrationMode.SANDBOX, ())
@@ -61,3 +65,14 @@ def test_a_server_of_which_nothing_listed_is_offered_says_so() -> None:
         Outcome.FAILED,
         "tickets answers and offers no listed tool. Not offered: search, as the server does not offer it.",
     )
+
+
+def test_it_waits_for_a_server_no_longer_than_a_run_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Or it would say that a server offers tools which no run is patient enough to get."""
+    clock = StandingClock()
+    monkeypatch.setattr(connectors_service, "time", clock)
+    server = Server()
+
+    checked(server)
+
+    assert server.deadlines == [clock.monotonic() + 3]

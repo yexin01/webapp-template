@@ -463,6 +463,37 @@ def test_a_stream_left_open_after_the_answer_is_not_waited_for() -> None:
         released.set()
 
 
+def test_a_host_with_several_addresses_that_do_not_answer_keeps_to_the_one_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CONN-05: ``socket.create_connection`` gives every address of a name the whole time it is given, one after the
+    other. By a clock that each attempt moves past what it was allowed to wait."""
+    clock = StandingClock()
+    monkeypatch.setattr(public_http, "time", clock)
+    waited: list[float] = []
+
+    def never(sock: socket.socket, _address: object) -> None:
+        allowed = sock.gettimeout()
+        assert allowed is not None
+        waited.append(allowed)
+        clock.advance(allowed)
+        raise TimeoutError("timed out")
+
+    def three_addresses(host: str, port: int, *_args: object, **_kwargs: object) -> list[tuple[Any, ...]]:
+        found = ["192.0.2.1", "192.0.2.2", "192.0.2.3"] if host == "tickets.test" else [host]  # a literal is itself
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port)) for address in found]
+
+    monkeypatch.setattr(socket, "getaddrinfo", three_addresses)
+    monkeypatch.setattr(socket.socket, "connect", never)
+    server = HttpToolServer("tickets", "http://tickets.test/mcp", ("search",))
+
+    with pytest.raises(ServerError) as raised, server.session(clock.monotonic() + 8) as session:
+        session.list_tools()
+
+    assert raised.value.failure is Failure.TIMEOUT
+    assert waited == [4, 2, 2]  # half of what is left while there is another address to try
+
+
 def test_a_deadline_already_passed_opens_no_connection() -> None:
     speaks = Speaks()
     with (

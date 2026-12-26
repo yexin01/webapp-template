@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 
 import httpcore
 
-from app.kernel.infrastructure.public_http import BoundedStream, OutOfTimeError, time_left
+from app.kernel.infrastructure.public_http import BoundedStream, OutOfTimeError, resolve_host, time_left
 from app.modules.connectors.ports import Failure, ServerError
 
 REVISION = "2026-07-28"
@@ -253,10 +253,26 @@ class _Backend(httpcore.NetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.NetworkStream:
-        stream = httpcore.SyncBackend().connect_tcp(
-            host, port, time_left(self._deadline), local_address, socket_options
-        )
-        return BoundedStream(stream, self._deadline)
+        # Address by address, each within the time that is left. Given the name, the system's ``create_connection``
+        # gives every address the whole time it was given, so three that do not answer would take three deadlines.
+        try:
+            addresses = resolve_host(host, port)
+        except (OSError, UnicodeError):  # a name that is not found, or cannot be looked up
+            raise httpcore.ConnectError from None
+        direct = httpcore.SyncBackend()
+        while True:
+            address, *addresses = addresses
+            left = time_left(self._deadline)
+            try:
+                # Half the time is kept back while there is another address to try. TLS checks the name all the same.
+                stream = direct.connect_tcp(
+                    address, port, left / 2 if addresses else left, local_address, socket_options
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout):
+                if not addresses:
+                    raise
+                continue
+            return BoundedStream(stream, self._deadline)
 
     def sleep(self, seconds: float) -> None:  # httpcore waits only between retries, of which there are none
         raise OutOfTimeError
