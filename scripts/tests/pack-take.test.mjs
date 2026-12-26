@@ -12,7 +12,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { PACKS, resolveSelection } from "../lib/packs.mjs";
-import { FOLDERS, leftToWrite, parseTake, planTake, takeClosure, takeOf } from "../lib/take.mjs";
+import { FOLDERS, applyTake, leftToWrite, parseTake, planTake, takeClosure, takeOf } from "../lib/take.mjs";
 import { main } from "../pack-take.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -235,6 +235,25 @@ test("a file that is already there is left as it is and named; the same file is 
   const second = JSON.parse(take("alpha", "--to", host, "--json").out);
   assert.deepEqual([second.copied, second.same, second.kept.map((file) => file.path)], [[], ["api/app/alpha.py", "web/src/alpha.ts"], ["api/app/shared.py"]]);
   assert.deepEqual(contents(host), before);
+});
+
+test("a file of the same length and other text is not called the same", (t) => {
+  const { host, take } = setup(t);
+  mkdirSync(path.join(host, "api/app"), { recursive: true });
+  writeFileSync(path.join(host, "api/app/alpha.py"), "alpha = 9\n");
+  const result = JSON.parse(take("alpha", "--to", host, "--json").out);
+  assert.deepEqual([result.same, result.kept.map((file) => file.path)], [[], ["api/app/alpha.py"]]);
+  assert.equal(readFileSync(path.join(host, "api/app/alpha.py"), "utf8"), "alpha = 9\n");
+});
+
+test("a file that appears after the plan was made is left as it is", (t) => {
+  const { root, host } = setup(t);
+  const plan = planTake(root, ["alpha"], { to: host });
+  mkdirSync(path.join(host, "api/app"), { recursive: true });
+  writeFileSync(path.join(host, "api/app/alpha.py"), "written meanwhile\n");
+  applyTake(root, plan);
+  assert.equal(readFileSync(path.join(host, "api/app/alpha.py"), "utf8"), "written meanwhile\n");
+  assert.equal(plan.files.find((file) => file.path === "api/app/alpha.py").status, "kept");
 });
 
 test("--dry-run says what would be done and changes nothing, not even by making the folder", (t) => {
