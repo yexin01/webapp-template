@@ -24,9 +24,12 @@ const GUIDE_NAMES = readdirSync(path.join(repoRoot, "docs/features")).filter((na
 const PERMISSION = process.allowedNodeEnvironmentFlags.has("--permission") ? "--permission" : "--experimental-permission";
 const sandbox = (root) => [PERMISSION, `--allow-fs-read=${root}/*`, "--no-warnings"];
 
-/** A running server of the clone at `root`: `send` writes lines, `answer` waits for the next message it writes. */
-function start(t, root = repoRoot) {
-  const child = spawn(process.execPath, [...sandbox(root), path.join(root, "scripts/toolkit-mcp.mjs")], { cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"] });
+/**
+ * A running server of the clone at `root`: `send` writes lines, `answer` waits for the next message it writes. A server
+ * that stops answering is stopped after `limitMs`, so that its test fails instead of holding the run.
+ */
+function start(t, root = repoRoot, { program = [...sandbox(root), path.join(root, "scripts/toolkit-mcp.mjs")], limitMs = 120_000 } = {}) {
+  const child = spawn(process.execPath, program, { cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"], timeout: limitMs });
   t.after(() => child.kill());
   let out = "";
   let errors = "";
@@ -37,13 +40,14 @@ function start(t, root = repoRoot) {
     for (let end = out.indexOf("\n"); end >= 0; end = out.indexOf("\n")) {
       const message = JSON.parse(out.slice(0, end)); // anything on stdout that is no message fails the test here
       out = out.slice(end + 1);
-      if (waiting.length) waiting.shift()(message);
+      if (waiting.length) waiting.shift().resolve(message);
       else messages.push(message);
     }
   });
   child.stderr.setEncoding("utf8").on("data", (chunk) => (errors += chunk));
   const ended = new Promise((resolve) => child.on("close", (code) => resolve({ code, errors, rest: out, unread: messages })));
-  const answer = () => (messages.length ? Promise.resolve(messages.shift()) : new Promise((resolve) => waiting.push(resolve)));
+  child.on("close", () => waiting.splice(0).forEach(({ reject }) => reject(new Error(`the server ended and had not answered: ${errors}`))));
+  const answer = () => (messages.length ? Promise.resolve(messages.shift()) : new Promise((resolve, reject) => waiting.push({ resolve, reject })));
   let next = 0;
   const send = (text) => child.stdin.write(text);
   const request = async (method, params) => {
@@ -74,6 +78,11 @@ function client(t, root) {
   };
   return { ...server, ask, tool };
 }
+
+test("a server that stops answering fails its test, rather than holding the run", async (t) => {
+  const silent = start(t, repoRoot, { program: ["-e", "process.stdin.resume()"], limitMs: 300 });
+  await assert.rejects(silent.request("ping"), /had not answered/);
+});
 
 // ------------------------------------------------------------------------------------------------ the two eras
 
