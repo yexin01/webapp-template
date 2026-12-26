@@ -227,7 +227,7 @@ export const PACKS = [
     job: "Language models: text, tools, embeddings",
     provider: "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
     keys: "LLM_PROVIDER, LLM_API_KEY, LLM_MODEL",
-    keywords: ["language model", "openai", "anthropic", "claude", "gpt", "gemini", "mistral", "ollama", "embeddings", "structured output", "tool calling", "token budget", "token usage"],
+    keywords: ["language model", "claude", "gpt", "ollama", "embeddings", "structured output", "tool calling", "token budget", "token usage"],
     owns: [
       // The packs together: it goes when any pack it needs does.
       "apps/api/tests/integration/test_packs_together.py",
@@ -437,7 +437,7 @@ export const PACKS = [
     job: "An AI agent in a chat, with tools",
     provider: "The llm pack's model",
     keys: "None of its own (the llm pack's)",
-    keywords: ["chatbot", "ai chat", "ai assistant", "copilot", "conversations", "agent loop", "streaming answers"],
+    keywords: ["chatbot", "chatgpt", "ai chat", "ai assistant", "copilot", "conversations", "agent loop", "streaming answers"],
     requires: ["llm"],
     // The tools the modules offer to its model (their contract in the kernel, each module's tools.py and their tests,
     // the generator's templates for them), and the module that talks to the model and runs them, with its tables.
@@ -616,7 +616,7 @@ export const PACKS = [
     job: "Put passages in the order of their relevance to a question",
     provider: "Cohere, Voyage, Jina, or a server of your own",
     keys: "RERANK_PROVIDER, RERANK_API_KEY",
-    keywords: ["reranker", "relevance", "sort results", "better search results", "order passages", "cohere", "voyage", "jina"],
+    keywords: ["reranker", "relevance", "sort results", "better search results", "order passages"],
     // The module, its tests, the page /rerank and the guide. The knowledge base's search in a reranker's order is
     // marked lines of the rag pack's files, and their test goes with either pack.
     owns: [

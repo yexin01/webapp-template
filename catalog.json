@@ -773,6 +773,7 @@
         "ai assistant",
         "ai chat",
         "chatbot",
+        "chatgpt",
         "conversations",
         "copilot",
         "streaming answers"
@@ -1790,15 +1791,11 @@
       "provider": "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
       "keys": "LLM_PROVIDER, LLM_API_KEY, LLM_MODEL",
       "keywords": [
-        "anthropic",
         "claude",
         "embeddings",
-        "gemini",
         "gpt",
         "language model",
-        "mistral",
         "ollama",
-        "openai",
         "structured output",
         "token budget",
         "token usage",
@@ -2909,13 +2906,10 @@
       "keys": "RERANK_PROVIDER, RERANK_API_KEY",
       "keywords": [
         "better search results",
-        "cohere",
-        "jina",
         "order passages",
         "relevance",
         "reranker",
-        "sort results",
-        "voyage"
+        "sort results"
       ],
       "requires": [],
       "keeps": [],
