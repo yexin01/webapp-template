@@ -54,6 +54,8 @@ DOCKER_BUILD_CA_FILE=/path/to/company-ca.pem docker compose -f docker/compose.ya
 
 The API is reached through the web app, at the same origin: `GET /api/v1/health` (the process is up), `GET /api/v1/ready` (the database answers too), and every route of the OpenAPI document. A provider's webhook goes to `/api/v1/webhooks/<provider>` of your address, and the web app passes its bytes through unchanged.
 
+The API's command line runs in the `api` container: `docker compose -f docker/compose.yaml exec api python -m app.cli check-config` checks the settings. A command that asks for `--allow-remote` on a hosted database asks for it here too, because the database is reached by its service name.
+
 The job routes are there too, guarded by `CRON_SECRET` as on Vercel. To run a job now:
 
 ```bash
