@@ -803,6 +803,16 @@ def test_an_organization_a_prompts_input_names_by_itself_still_needs_the_organiz
     assert endpoint.agents.resolved == []
 
 
+def test_records_attached_to_one_prompt_share_the_room(shelf: Shelf, make_endpoint: Callable[..., Endpoint]) -> None:
+    notes = [shelf.add("notes", ALICE, f"Long {n}", "z" * 200_000).id for n in range(2)]
+    both = PromptText("Compare the two.", tuple(Attached("notes", note) for note in notes))
+    prompt = replace(wordy("Compare the two.", "notes", notes[0]), render=lambda _args: both)
+    response = make_endpoint(prompts=(prompt,)).call("prompts/get", {"name": "wordy"})
+    assert len(response.content) <= MAX_RESULT_BYTES + 200
+    texts = [message["content"]["resource"]["text"] for message in result_of(response)["messages"][1:]]
+    assert [(text[:3], text.endswith(service.CUT_NOTE)) for text in texts] == [("zzz", True), ("zzz", True)]
+
+
 def test_an_unknown_prompt_is_refused(mcp: Endpoint) -> None:
     for name in ("summarize_everything", "SUMMARIZE_WIDGET", ""):
         assert rpc_error(get(mcp, name=name), 400, INVALID_PARAMS) == "Unknown prompt."
