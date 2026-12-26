@@ -139,7 +139,7 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 | `CONNECTORS_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
 | `CONNECTORS_SERVERS` | api | config | With `sandbox` | With `live` |
 | `CONNECTORS_TOKENS` | api | secret | Where a server wants a token | Where a server wants a token |
-| `CONNECTORS_TIMEOUT_SECONDS`, `CONNECTORS_CALLS_PER_USER_PER_MINUTE`, `CONNECTORS_CALLS_PER_USER_PER_DAY`, `CONNECTORS_MAX_CONCURRENT_CALLS` | api | config | Optional | Optional |
+| `CONNECTORS_TIMEOUT_SECONDS`, `CONNECTORS_LISTING_TIMEOUT_SECONDS`, `CONNECTORS_CALLS_PER_USER_PER_MINUTE`, `CONNECTORS_CALLS_PER_USER_PER_DAY`, `CONNECTORS_MAX_CONCURRENT_CALLS` | api | config | Optional | Optional |
 
 <!-- pack:connectors:end -->
 <!-- pack:websearch:start -->

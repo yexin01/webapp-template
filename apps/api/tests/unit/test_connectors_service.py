@@ -3,7 +3,9 @@ that a tool is still the one offered, and what is said and logged when a server 
 
 from __future__ import annotations
 
+import contextvars
 import logging
+import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -97,6 +99,7 @@ def service(*servers: Server, limiter: Limiter | None = None, places: int = 2) -
         servers or [Server()],
         limiter or Limiter(),  # type: ignore[arg-type]
         timeout_seconds=10,
+        listing_timeout_seconds=3,
         calls_per_user_per_minute=3,
         calls_per_user_per_day=4,
         max_concurrent_calls=places,
@@ -144,29 +147,67 @@ def test_a_run_with_no_time_left_asks_no_server() -> None:
     assert server.listed == 0
 
 
-def test_all_servers_are_listed_within_one_deadline_each_with_its_share(monkeypatch: pytest.MonkeyPatch) -> None:
-    """CONN-05: a slow server does not take the time of the next."""
+def test_the_servers_are_listed_at_once_and_each_has_the_whole_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONN-05: a slow server takes nothing of another's time, and a run waits for the slowest of them, not for one
+    after the other. Each list is answered only once all three are being asked."""
     clock = StandingClock()
     monkeypatch.setattr(connectors_service, "time", clock)
+    together = threading.Barrier(3, timeout=10)  # broken, and the list with it, unless all three are in it at once
+    request: contextvars.ContextVar[str] = contextvars.ContextVar("request", default="none")
+    request.set("request-7")
+    seen: list[str] = []
     servers = [Server("a"), Server("b"), Server("c")]
-    servers[0].list_tools = lambda: clock.advance(2) or []  # type: ignore[method-assign,func-returns-value]
-    started = clock.monotonic()
 
-    service(*servers).offers(context(), 9)
+    def listing(server: Server) -> Callable[[], list[Mapping[str, Any]]]:
+        def answer() -> list[Mapping[str, Any]]:
+            together.wait()
+            seen.append(request.get())
+            return list(server.declared)
 
-    # A third of 9; then half of the 7 left; then, as the second used none of its own, all 7.
-    assert [server.deadlines[0] - started for server in servers] == [3, 2 + 3.5, 9]
+        return answer
+
+    for server in servers:
+        server.list_tools = listing(server)  # type: ignore[method-assign]
+
+    offers = service(*servers).offers(context(), 100)
+
+    assert [offer.server for offer in offers] == ["a", "b", "c"]  # as configured, whichever answered first
+    assert [server.deadlines[0] - clock.monotonic() for server in servers] == [3, 3, 3]
+    assert seen == ["request-7"] * 3  # what a thread logs names the request it works for
 
 
-def test_the_listing_takes_no_longer_than_the_run_has_left(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_run_waits_for_the_lists_less_long_than_for_a_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every message waits for the lists, so their window is shorter than a call's time, and never longer than what
+    the run has left."""
     clock = StandingClock()
     monkeypatch.setattr(connectors_service, "time", clock)
     server = Server()
+    subject = service(server)
 
-    service(server).offers(context(), 4)
-    service(server).offers(context(), 400)
+    subject.offers(context(), 2)
+    [offer] = subject.offers(context(), 400)
+    subject.call(context(), offer, {})
 
-    assert [deadline - clock.monotonic() for deadline in server.deadlines] == [4, 10]
+    assert [deadline - clock.monotonic() for deadline in server.deadlines] == [2, 3, 10]
+
+
+def test_the_window_for_the_lists_is_never_longer_than_the_time_for_a_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = StandingClock()
+    monkeypatch.setattr(connectors_service, "time", clock)
+    server = Server()
+    subject = ConnectorsService(
+        [server],
+        Limiter(),  # type: ignore[arg-type]
+        timeout_seconds=1,
+        listing_timeout_seconds=3,
+        calls_per_user_per_minute=3,
+        calls_per_user_per_day=4,
+        max_concurrent_calls=1,
+    )
+
+    subject.offers(context(), 100)
+
+    assert server.deadlines == [clock.monotonic() + 1]
 
 
 @pytest.mark.parametrize(

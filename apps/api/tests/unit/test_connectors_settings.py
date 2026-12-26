@@ -84,7 +84,7 @@ def test_what_the_operator_reads_holds_the_hosts_and_tools_and_no_token_or_path(
     configured = settings(connectors_tokens=json.dumps({"tickets": TOKEN}))
     info = describe(configured)
     assert info.details[0] == "tickets (tickets.example.com): search_tickets"
-    assert info.details[1] == "Limits: 10/min and 200/day per user, 10 s a call"
+    assert info.details[1] == "Limits: 10/min and 200/day per user, 10 s a call, 3 s for the lists of tools"
     assert TOKEN not in str(info)
     assert "/mcp" not in str(info)
 
@@ -223,6 +223,8 @@ def test_http_is_accepted_for_a_server_on_this_machine_in_local_use(url: str, en
     [
         ("connectors_timeout_seconds", 0),
         ("connectors_timeout_seconds", 31),
+        ("connectors_listing_timeout_seconds", 0),
+        ("connectors_listing_timeout_seconds", 31),
         ("connectors_calls_per_user_per_minute", 0),
         ("connectors_calls_per_user_per_day", 0),
         ("connectors_max_concurrent_calls", 0),

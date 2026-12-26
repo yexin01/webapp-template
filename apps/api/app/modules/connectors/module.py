@@ -29,6 +29,7 @@ def build_connectors(settings: ConnectorsSettings, kernel: Kernel, overrides: Ma
         servers,
         kernel.rate_limiter,
         timeout_seconds=settings.connectors_timeout_seconds,
+        listing_timeout_seconds=settings.connectors_listing_timeout_seconds,
         calls_per_user_per_minute=settings.connectors_calls_per_user_per_minute,
         calls_per_user_per_day=settings.connectors_calls_per_user_per_day,
         max_concurrent_calls=settings.connectors_max_concurrent_calls,
@@ -56,8 +57,10 @@ def describe(settings: ConnectorsSettings) -> IntegrationInfo:
     if mode is IntegrationMode.DISABLED:
         return IntegrationInfo(IntegrationKey.CONNECTORS, title, mode, ("Disabled: no server is asked",))
     listed = [f"{server.name} ({server.where}): {', '.join(server.tools)}" for server in _servers(settings)]
+    listing = min(settings.connectors_listing_timeout_seconds, settings.connectors_timeout_seconds)
     limits = (
         f"Limits: {settings.connectors_calls_per_user_per_minute}/min and "
-        f"{settings.connectors_calls_per_user_per_day}/day per user, {settings.connectors_timeout_seconds:g} s a call"
+        f"{settings.connectors_calls_per_user_per_day}/day per user, {settings.connectors_timeout_seconds:g} s a call, "
+        f"{listing:g} s for the lists of tools"
     )
     return IntegrationInfo(IntegrationKey.CONNECTORS, title, mode, (*listed, limits))

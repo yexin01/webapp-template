@@ -23,7 +23,8 @@ It has no page, table or route of its own, and nothing a user types adds a serve
 | `CONNECTORS_MODE` | `mock` | `disabled` (no tool), `mock` (the built-in server, no connection), `sandbox` or `live` (the servers below). A mock is refused in production |
 | `CONNECTORS_SERVERS` | empty | A JSON list of 1 to 5 `{"name", "url", "tools"}`; required in `sandbox` and `live` |
 | `CONNECTORS_TOKENS` | empty | A JSON object, a static token by server name; a server secret |
-| `CONNECTORS_TIMEOUT_SECONDS` | 10 | For the listing at a run's start, all servers together, and for one call, its check included; above 0, up to 30 |
+| `CONNECTORS_TIMEOUT_SECONDS` | 10 | For one call, its check of the tool included; above 0, up to 30 |
+| `CONNECTORS_LISTING_TIMEOUT_SECONDS` | 3 | What a run waits for the servers' lists of tools, all asked at once; above 0, up to 30, and never more than the line above |
 | `CONNECTORS_CALLS_PER_USER_PER_MINUTE` | 10 | 1 to 600 |
 | `CONNECTORS_CALLS_PER_USER_PER_DAY` | 200 | 1 to 1000000; a day ends at 00:00 UTC |
 | `CONNECTORS_MAX_CONCURRENT_CALLS` | 4 | Calls in flight per API instance, 1 to 16 |
@@ -136,7 +137,7 @@ Around the files, do what the index lists under [What the template does around e
 
 **The list is the control.** `domain.review` offers a tool only if the operator listed it for that server by name and the server declares `annotations.readOnlyHint` as `true`. The declaration comes from the server, which may say anything: it only narrows the list, never widens it. A listed tool that is not offered is logged (`connectors_tool_refused`) and named by the check on `/integrations`, with why. A tool the operator did not list is never looked at.
 
-**At the start of a run** the assistant asks the source (`tools.build_tool_source`): every server is listed within one deadline, the shorter of the timeout and what the run has left, each with an equal share of what is left. A server that fails is logged (`connectors_server_failed`) and its tools are missing from that run; the others are there. Listing counts against no limit.
+**At the start of a run** the assistant asks the source (`tools.build_tool_source`): every server is asked for its list at once, each within `CONNECTORS_LISTING_TIMEOUT_SECONDS`, or within what the run has left if that is less, so a slow one takes nothing from the others and the run waits for the slowest, not for all of them in turn. A server that fails, or is not done by then, is logged (`connectors_server_failed`) and its tools are missing from that run; the others are there. Listing counts against no limit.
 
 **A call** (`ConnectorsService.call`) checks, in this order: `connector:use`, the arguments (8,000 bytes, 10 levels, no `NaN`), a place among the calls in flight, the person's calls of the minute and of the day. Then one session, with one deadline: the tools are listed again, the tool is called only if its description, schema and declaration are those that were offered, and the result is cut to 18,000 characters.
 
@@ -164,6 +165,7 @@ Around the files, do what the index lists under [What the template does around e
 | An answer over 1,000,000 bytes, compressed, or not of the protocol | Not read further | `unit/test_connectors_client.py::test_an_answer_longer_than_its_bound_is_not_read` |
 | A redirect | Not followed: the token goes nowhere else | `unit/test_connectors_client.py::test_no_redirect_is_followed` |
 | A certificate that does not match | The server does not answer | `unit/test_connectors_client.py::test_over_https_the_certificate_is_checked` |
+| A server that is slow to list its tools | It takes nothing of another's time, and after the listing's timeout the run goes on without it | `unit/test_connectors_service.py::test_the_servers_are_listed_at_once_and_each_has_the_whole_window` |
 | A server that does not answer at all | The run goes on with the other tools | `integration/test_connectors_assistant.py::test_a_server_that_does_not_answer_leaves_the_run_with_the_other_tools` |
 | Past a limit, or with every place taken | The model is told the call was refused | `unit/test_connectors_service.py::test_past_a_limit_the_server_is_not_asked` |
 | What a server is sent about the user | Only the arguments the model wrote | `unit/test_connectors_client.py::test_a_request_holds_these_headers_and_no_other` |
@@ -177,7 +179,7 @@ Around the files, do what the index lists under [What the template does around e
 
 ## Limits and cost
 
-A run asks every server for its tools once, and each call asks again and then calls: with servers that answer in 100 ms, a run with one call adds three requests and about 300 ms. A server of the older revisions costs three requests more per operation (the refused one and the two of the handshake), and one more where it gives a session to end. What a server charges for is between the operator and the server. The limits above bound calls per person; nothing bounds them for everyone together but the servers' own.
+A run asks every server for its tools once, and each call asks again and then calls: with a server that answers in 100 ms, a run with one call adds three requests and about 300 ms. Nothing is remembered from run to run, so a server that hangs costs every message of every person the listing's timeout, 3 seconds by default, and each waiting run holds one of the assistant's places (`ASSISTANT_MAX_CONCURRENT_RUNS`, 4 per instance) for that long, and no database connection: watch `connectors_server_failed`, and take a server that keeps failing out of the list. A server that needs longer than the listing's timeout to answer, a cold start included, is missing from those runs; raise the setting for it. A server of the older revisions costs three requests more per operation (the refused one and the two of the handshake), and one more where it gives a session to end. What a server charges for is between the operator and the server. The limits above bound calls per person; nothing bounds them for everyone together but the servers' own.
 
 ## What it does not do
 
