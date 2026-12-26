@@ -84,6 +84,11 @@ class MembershipDirectory(Protocol):
         """
         ...
 
+    def list_memberships_for_a_key(self, external_user_id: str) -> list[ExternalMembership]:
+        """``list_user_memberships``, for a request with an API key of the user. Like ``user_may_sign_in``, which only
+        keys ask, it never makes a read of ``list_user_memberships`` fail."""
+        ...
+
     # pack:api-keys:end
     def list_user_memberships(self, external_user_id: str) -> list[ExternalMembership]:
         """Every membership of the user, or an error: never a partial list.

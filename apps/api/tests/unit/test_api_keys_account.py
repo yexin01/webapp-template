@@ -1,4 +1,5 @@
-"""Whether Clerk has barred the owner of an API key (KEY-05): ``GET /v1/users/{user_id}`` of the Backend API.
+"""What is asked of Clerk for an API key (KEY-05): whether its owner is barred, ``GET /v1/users/{user_id}`` of the
+Backend API, and the breaker that this read shares with the one of the owner's memberships.
 
 From the Backend User object (https://clerk.com/docs/reference/backend/types/backend-user) and the Backend API's
 specification (operation ``GetUser``, https://github.com/clerk/openapi-specs/blob/main/bapi/2026-11-18.yml), and the
@@ -23,10 +24,15 @@ import pytest
 
 from app.kernel.errors import DependencyUnavailableError
 from app.modules.identity.adapters.clerk import ClerkMembershipDirectory
+from app.modules.identity.ports import MembershipListTooLargeError
 from tests.stub_server import stub_server
 
 API = "https://api.clerk.invalid"
 SECRET_KEY = "sk_test_only_x"
+# What a request with a key may have to ask of Clerk.
+READS_FOR_A_KEY = [ClerkMembershipDirectory.user_may_sign_in, ClerkMembershipDirectory.list_memberships_for_a_key]
+Read = Callable[[ClerkMembershipDirectory, str], Any]
+for_each_read = pytest.mark.parametrize("read", READS_FOR_A_KEY, ids=["the owner", "the owner's memberships"])
 
 
 def unread(response: httpx.Response) -> httpx.Response:
@@ -139,8 +145,9 @@ def test_an_answer_that_does_not_say_is_an_outage_never_a_yes(response: httpx.Re
         directory(Answer(response)).user_may_sign_in("user_1")
 
 
-def test_a_timeout_is_an_outage_and_the_reads_that_follow_fail_fast() -> None:
-    """A provider that is down costs one timeout, not one for each request with a key."""
+@for_each_read
+def test_a_timeout_is_an_outage_and_the_reads_that_follow_fail_fast(read: Read) -> None:
+    """A provider that is down costs one timeout, not one for each request with a key, whatever each has to ask."""
     calls: list[httpx.Request] = []
 
     def slow(request: httpx.Request) -> httpx.Response:
@@ -148,9 +155,9 @@ def test_a_timeout_is_an_outage_and_the_reads_that_follow_fail_fast() -> None:
         raise httpx.ReadTimeout("timed out", request=request)
 
     clerk = directory(slow)
-    for _ in range(3):
+    for one in (read, *READS_FOR_A_KEY):
         with pytest.raises(DependencyUnavailableError):
-            clerk.user_may_sign_in("user_1")
+            one(clerk, "user_1")
     assert len(calls) == 1
 
 
@@ -191,7 +198,8 @@ def test_the_read_of_a_key_s_owner_never_goes_through_the_environments_proxy(mon
     assert (len(own.requests), proxy.requests) == (1, [])
 
 
-def test_a_membership_read_that_failed_holds_back_the_reads_for_keys_too() -> None:
+@for_each_read
+def test_a_session_s_read_that_failed_holds_back_the_reads_for_keys_too(read: Read) -> None:
     calls: list[httpx.Request] = []
 
     def down(request: httpx.Request) -> httpx.Response:
@@ -202,20 +210,35 @@ def test_a_membership_read_that_failed_holds_back_the_reads_for_keys_too() -> No
     with pytest.raises(DependencyUnavailableError):
         clerk.list_user_memberships("user_1")
     with pytest.raises(DependencyUnavailableError):
-        clerk.user_may_sign_in("user_1")
+        read(clerk, "user_1")
     assert len(calls) == 1
 
 
-def test_a_failing_user_read_never_holds_back_the_reads_a_session_needs() -> None:
-    """The read that only keys make opens a breaker of its own: no key can make a session's membership read fail."""
+@for_each_read
+def test_a_failing_read_for_a_key_never_holds_back_the_reads_a_session_needs(read: Read) -> None:
+    """The reads that only keys make open a breaker of their own: no key can make a session's membership read fail."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/v1/users/user_1":
+        if request.url.path.startswith("/v1/users/user_1"):
             return httpx.Response(500, text="oops")
         return httpx.Response(200, json={"data": []})
 
     clerk = directory(handler)
     with pytest.raises(DependencyUnavailableError):
-        clerk.user_may_sign_in("user_1")
+        read(clerk, "user_1")
 
-    assert clerk.list_user_memberships("user_1") == []
+    assert clerk.list_user_memberships("user_2") == []
+
+
+def test_an_owner_with_too_many_memberships_to_read_holds_back_no_other_key() -> None:
+    """One user's list, not an outage, as for a session."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        count = int(request.url.params["limit"]) if "/user_big/" in request.url.path else 1
+        return httpx.Response(200, json={"data": [{"role": "org:member", "organization": {"id": "org_a"}}] * count})
+
+    clerk = directory(handler)
+    with pytest.raises(MembershipListTooLargeError):
+        clerk.list_memberships_for_a_key("user_big")
+
+    assert [m.external_org_id for m in clerk.list_memberships_for_a_key("user_1")] == ["org_a"]

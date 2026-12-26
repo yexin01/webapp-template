@@ -102,8 +102,10 @@ _FOR_A_KEY: ContextVar[bool] = ContextVar("identity_for_a_key", default=False)
 
 @contextmanager
 def _for_a_key() -> Iterator[None]:
-    """Every provider read made in this block leaves the slots kept for sessions' reads (``_ReadSlots.take``), and no
-    session waits for it (``_shared_refresh``): keys take nothing from the requests of sessions (KEY-05)."""
+    """What is read from the provider in this block is read for a key, and takes nothing that a session needs (KEY-05):
+    it leaves the slots kept for sessions (``_ReadSlots``), no session waits for it (``_shared_refresh``) or loses a
+    claim to it (``_refresh_on_miss``), and one that fails holds back only the reads for keys (``MembershipDirectory``).
+    """
     before = _FOR_A_KEY.set(True)
     try:
         yield
@@ -131,6 +133,11 @@ class _ReadSlots:
     def __init__(self, size: int) -> None:
         self.size = size
         self.reserve = size // 4  # what a burst sharing one read leaves free for other users' reads
+        # pack:api-keys:start
+        # What requests with API keys leave free: as many as a page of a signed-in user always may take, its read and
+        # those that wait for it, or a quarter if that is more. One is theirs, however few there are.
+        self.kept_for_sessions = min(max(1 + _MAX_WAITERS_PER_READ, self.reserve), size - 1)
+        # pack:api-keys:end
         self.in_use = 0  # guarded by _lock
         self._lock = threading.Lock()
 
@@ -138,7 +145,7 @@ class _ReadSlots:
         """Take a slot if at least ``keep_free`` others stay free."""
         # pack:api-keys:start
         if _FOR_A_KEY.get():
-            keep_free += max(1, self.reserve)
+            keep_free += self.kept_for_sessions
         # pack:api-keys:end
         with self._lock:
             if self.in_use + keep_free >= self.size:
@@ -295,8 +302,13 @@ class ContextResolver:
             until = self._too_large_until.get(user_id)
         if until is not None and read_at < until:
             raise MembershipListTooLargeError()
+        read = self._directory.list_user_memberships
+        # pack:api-keys:start
+        if _FOR_A_KEY.get():
+            read = self._directory.list_memberships_for_a_key
+        # pack:api-keys:end
         try:
-            memberships = self._directory.list_user_memberships(external_user_id)
+            memberships = read(external_user_id)
         except MembershipListTooLargeError:
             self._remember_too_large(user_id, read_at + _TOO_LARGE_RETRY_AFTER)
             raise
@@ -462,7 +474,12 @@ class ContextResolver:
         with self._read_slot():
             # At most one miss-triggered refresh per user per window, across
             # instances: concurrent misses do not each call the provider.
-            if self._claim(f"identity:miss-refresh:{personal.user_id}", 1):
+            claim = f"identity:miss-refresh:{personal.user_id}"
+            # pack:api-keys:start
+            if _FOR_A_KEY.get():
+                claim = f"{claim}:{_FOR_KEYS}"
+            # pack:api-keys:end
+            if self._claim(claim, 1):
                 self._read_and_apply(personal.user_id, personal.external_user_id)
 
     def _recently_verified(self, personal: TenantContext) -> bool:

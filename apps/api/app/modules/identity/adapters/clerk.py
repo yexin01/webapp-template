@@ -499,7 +499,7 @@ class ClerkMembershipDirectory:
         )
         self._clock = clock
         self._unavailable_until = float("-inf")
-        self._users_unavailable_until = float("-inf")  # pack:api-keys
+        self._unavailable_for_keys_until = float("-inf")  # pack:api-keys
         self._timeout_seconds = timeout_seconds  # pack:api-keys
 
     def list_user_memberships(self, external_user_id: str) -> list[ExternalMembership]:
@@ -564,16 +564,23 @@ class ClerkMembershipDirectory:
         (https://github.com/clerk/openapi-specs/blob/main/bapi/2026-11-18.yml), and its pages on banning and locking a
         user (https://clerk.com/docs/reference/backend/user/ban-user and .../lock-user), all read 2026-12-25; never
         observed against a real instance.
-
-        Its failures open a breaker of its own, so that no read for a key makes a session's membership read fail; the
-        membership reads' breaker holds it back too, as a provider that is down does.
         """
-        if self._clock() < max(self._unavailable_until, self._users_unavailable_until):
+        return self._read_for_a_key(lambda: self._read_user(external_user_id))
+
+    def list_memberships_for_a_key(self, external_user_id: str) -> list[ExternalMembership]:
+        return self._read_for_a_key(lambda: self._read(external_user_id))
+
+    def _read_for_a_key[T](self, read: Callable[[], T]) -> T:
+        """What only a request with a key asks. Its failures open a breaker of their own, so that no key makes the
+        membership read of a session fail; the breaker of those holds it back too, as a provider that is down does."""
+        if self._clock() < max(self._unavailable_until, self._unavailable_for_keys_until):
             raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
         try:
-            return self._read_user(external_user_id)
+            return read()
+        except MembershipListTooLargeError:
+            raise  # one user's list, not an outage
         except DependencyUnavailableError:
-            self._users_unavailable_until = self._clock() + _DIRECTORY_COOLDOWN_SECONDS
+            self._unavailable_for_keys_until = self._clock() + _DIRECTORY_COOLDOWN_SECONDS
             raise
 
     def _read_user(self, external_user_id: str) -> bool:

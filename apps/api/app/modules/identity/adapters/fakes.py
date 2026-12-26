@@ -38,6 +38,9 @@ class StaticMembershipDirectory:
                 raise DependencyUnavailableError("Organization directory is unavailable.")
             return external_user_id not in self.barred
 
+    def list_memberships_for_a_key(self, external_user_id: str) -> list[ExternalMembership]:
+        return self.list_user_memberships(external_user_id)
+
     # pack:api-keys:end
     def set(self, external_user_id: str, memberships: list[ExternalMembership]) -> None:
         with self._lock:

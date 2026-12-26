@@ -7,21 +7,24 @@ key is refused with 503. A lock ends no session, so it bars no key (``tests/unit
 mocked (Clerk, tokens, identity events), local (PostgreSQL).
 """
 
+import json
 import threading
 from collections import Counter
 from collections.abc import Callable
 from datetime import timedelta
 
 import anyio
+import httpx
 import pytest
 
 from app.kernel.tenancy import Role
-from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
+from app.modules.identity.adapters.clerk import ClerkMembershipDirectory, ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_api_keys import (
     ACME,
     ACME_PROJECTS,
+    GLOBEX,
     IN_ACME,
     ON,
     PERSONAL,
@@ -151,47 +154,68 @@ def test_concurrent_requests_of_one_user_share_one_read(harness: Harness, monkey
     assert reads == ["user_alice"]
 
 
-@pytest.mark.parametrize(("size", "held_by_keys"), [(8, 6), (3, 2)])
+@pytest.mark.parametrize(
+    ("size", "held_by_keys", "page"),
+    [(16, 12, [200] * 3), (8, 5, [200] * 3), (4, 1, [200] * 3), (3, 1, [200, 200, 503])],
+)
 def test_keys_waiting_for_clerk_never_take_the_reads_kept_for_sessions(
-    make_harness: Make, monkeypatch: pytest.MonkeyPatch, size: int, held_by_keys: int
+    make_harness: Make, monkeypatch: pytest.MonkeyPatch, size: int, held_by_keys: int, page: list[int]
 ) -> None:
-    """Clerk not answering for the owners of keys holds their requests, but of the provider reads in flight a quarter, at
-    least one, stays free: a session whose membership must be read gets its answer."""
+    """Clerk not answering for the owners of keys holds their requests, but of the provider reads in flight three stay
+    free, or a quarter if that is more: a page of a signed-in user whose membership must be read, three requests at
+    once, gets its answers. (Of the smallest bound, three, keys may have one.)"""
     harness = make_harness({**ON, "clerk_max_concurrent_reads": size})
-    alice, bob = world(harness)
-    keys = [make_key(harness, alice)["key"], make_key(harness, bob)["key"]]
+    world(harness)
+    keys = []
+    for owner in range(size):  # each with a read of its own: together they ask for every slot
+        harness.directory.set(f"user_owner{owner}", [])
+        keys.append(make_key(harness, harness.login(f"user_owner{owner}"))["key"])
     harness.directory.set("user_carol", [ExternalMembership(ACME, Role.MEMBER)])
     carol = harness.login("user_carol")
-    release = threading.Event()
+    assert harness.client.get(ACME_PROJECTS, headers=carol).status_code == 200
+    harness.clock.advance(seconds=BOUND + 1)  # carol's membership is older than the bound now
+    release, together = threading.Event(), threading.Event()
+    real = harness.directory.list_user_memberships
 
     def hung(external_user_id: str) -> bool:  # Clerk not answering GET /v1/users/{id}
         assert release.wait(timeout=30)
         return True
 
+    def read(external_user_id: str) -> list[ExternalMembership]:  # answers once the page's requests have met
+        assert together.wait(timeout=30)
+        return real(external_user_id)
+
     monkeypatch.setattr(harness.directory, "user_may_sign_in", hung)
+    monkeypatch.setattr(harness.directory, "list_user_memberships", read)
     slots = harness.container.identity.resolver._read_slots
+    refused: list[int] = []
     answers: list[int] = []
     requests = [
-        threading.Thread(target=lambda token=token: answers.append(get(harness, PROJECTS, token).status_code))
-        for token in keys
-        for _ in range(7)
+        threading.Thread(target=lambda key=key: refused.append(get(harness, PROJECTS, key).status_code)) for key in keys
+    ]
+    of_the_page = [
+        threading.Thread(target=lambda: answers.append(harness.client.get(ACME_PROJECTS, headers=carol).status_code))
+        for _ in range(3)
     ]
     try:
         for request in requests:
             request.start()
-        wait_until(lambda: slots.in_use + len(answers) == len(requests), "each key request holds a slot or is refused")
-        held, refused = slots.in_use, set(answers)
-        session = harness.client.get(ACME_PROJECTS, headers=carol)  # carol's membership is not mirrored yet
+        wait_until(lambda: slots.in_use + len(refused) == size, "each key request holds a slot or is refused")
+        held, at_once = slots.in_use, list(refused)
+        for request in of_the_page:
+            request.start()
+        wait_until(lambda: slots.in_use + len(answers) == held + 3, "each of the page holds a slot or is refused")
     finally:
+        together.set()
         release.set()
-        for request in requests:
+        for request in requests + of_the_page:
             request.join(timeout=30)
-    assert session.status_code == 200
-    assert (held, refused) == (held_by_keys, {503})
+    assert sorted(answers) == page
+    assert (held, at_once) == (held_by_keys, [503] * (size - held_by_keys))
 
 
 @pytest.mark.parametrize("mirror", ["stale", "without them"])
-@pytest.mark.parametrize(("size", "held_by_keys"), [(8, 6), (3, 2)])
+@pytest.mark.parametrize(("size", "held_by_keys"), [(8, 5), (3, 1)])
 def test_reads_of_key_owners_memberships_leave_the_reads_kept_for_sessions_too(
     make_harness: Make, monkeypatch: pytest.MonkeyPatch, size: int, held_by_keys: int, mirror: str
 ) -> None:
@@ -278,15 +302,79 @@ def test_a_session_does_not_wait_behind_a_read_that_its_owner_s_keys_began(
     assert asked == ["user_bob", "user_bob"]
 
 
+def test_a_membership_read_that_fails_for_a_key_fails_for_no_session(make_harness: Make) -> None:
+    """After a failure Clerk is not asked again for some seconds, so that an outage costs one timeout. One that a key
+    met is waited out by keys alone: Clerk may be refusing what is asked about its owner, and not every request."""
+    refused: set[str] = set()
+
+    def clerk(request: httpx.Request) -> httpx.Response:
+        _v1, _users, user_id, *memberships = request.url.path.strip("/").split("/")
+        if not memberships:
+            return httpx.Response(200, stream=httpx.ByteStream(json.dumps({"id": user_id, "banned": False}).encode()))
+        if user_id in refused:
+            return httpx.Response(429, json={"errors": [{"code": "too_many_requests"}]})
+        return httpx.Response(200, json={"data": [{"role": "org:member", "organization": {"id": ACME}}]})
+
+    harness = make_harness(
+        ON,
+        directory=ClerkMembershipDirectory(
+            secret_key="sk_test_only_x", api_url="https://api.clerk.invalid", transport=httpx.MockTransport(clerk)
+        ),
+    )
+    bob, carol = harness.login("user_bob"), harness.login("user_carol")
+    key = make_key(harness, bob, IN_ACME)["key"]
+    assert harness.client.get(ACME_PROJECTS, headers=carol).status_code == 200
+    harness.clock.advance(seconds=BOUND)
+    assert get(harness, ACME_PROJECTS, key).status_code == 200  # whether Clerk bars bob is read here
+    harness.clock.advance(seconds=1)  # both memberships are older than the bound now
+    refused.add("user_bob")
+    assert status(harness, ACME_PROJECTS, key) == (503, "DEPENDENCY_UNAVAILABLE")
+
+    assert harness.client.get(ACME_PROJECTS, headers=carol).status_code == 200
+
+
+def test_an_owner_s_session_finds_a_new_organization_while_their_key_misses_another(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A program goes on with the key of an organization that its owner has left, and now and then a miss of its reads
+    Clerk. The owner's session, in an organization they have just joined, reads Clerk for itself."""
+    _, bob = world(harness)
+    key = make_key(harness, bob, IN_ACME)["key"]
+    harness.directory.set("user_bob", [])  # bob leaves Acme
+    harness.clock.advance(seconds=BOUND + 1)
+    assert get(harness, ACME_PROJECTS, key).status_code == 401
+    harness.clock.advance(seconds=31)  # past a miss's cooldown
+    real, asked, release = harness.directory.list_user_memberships, [], threading.Event()
+
+    def first_hangs(external_user_id: str) -> list[ExternalMembership]:
+        answer = real(external_user_id)
+        asked.append(external_user_id)
+        assert len(asked) > 1 or release.wait(timeout=30)
+        return answer
+
+    monkeypatch.setattr(harness.directory, "list_user_memberships", first_hangs)
+    program = threading.Thread(target=lambda: get(harness, ACME_PROJECTS, key))
+    try:
+        program.start()
+        wait_until(lambda: asked, "the key's miss reads Clerk")
+        harness.directory.set("user_bob", [ExternalMembership(GLOBEX, Role.MEMBER)])
+        session = harness.client.get(f"/api/v1/orgs/{GLOBEX}/projects", headers=bob)
+    finally:
+        release.set()
+        program.join(timeout=30)
+    assert session.status_code == 200
+    assert asked == ["user_bob", "user_bob"]
+
+
 def test_a_key_whose_owner_was_read_is_served_while_others_wait_for_clerk(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Clerk not answering for some owners holds the sign-ins of their keys, as many as may read it at once. There are
     more places than those (KEY-07), so a key whose owner was read within the bound does not wait behind them."""
     waiting = []
-    for user in ("user_dan", "user_eve", "user_fay"):
+    for user, count in (("user_dan", 5), ("user_eve", 5), ("user_fay", 1)):
         harness.directory.set(user, [])
-        waiting += [make_key(harness, harness.login(user))["key"]] * 5
+        waiting += [make_key(harness, harness.login(user))["key"]] * count
     harness.directory.set("user_carol", [])
     known = make_key(harness, harness.login("user_carol"))["key"]
     assert get(harness, PROJECTS, known).status_code == 200  # carol is read here, before Clerk stops answering
@@ -310,7 +398,7 @@ def test_a_key_whose_owner_was_read_is_served_while_others_wait_for_clerk(
                 async with anyio.create_task_group() as requests:
                     for token in waiting:
                         requests.start_soon(ask, token)
-                    while slots.in_use < 6:  # all that keys may hold of the eight: two requests of each of the three
+                    while slots.in_use < 5:  # all that keys may hold of the eight: two with a key at once, and fay's
                         await anyio.sleep(0.01)
                     status = (await client.get(PROJECTS, headers=bearer(known))).status_code
                     release.set()
