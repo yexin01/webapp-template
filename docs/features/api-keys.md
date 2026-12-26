@@ -279,6 +279,9 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 - **A key is not made shorter-lived by anything but its date and revocation.** A user whom the identity provider locks or bans keeps their keys until they expire. A personal key does not ask the provider about its user, so a deletion counts once the `user.deleted` webhook arrives. A member who is removed and added again finds their keys working again.
 - **Nobody revokes another user's personal keys in the app.** An organization's administrator revokes that organization's keys, any member's; a user's personal keys only that user, so [stopping them](#stop-a-users-keys-at-once) is an operator's work.
 - **What a key was used to create stays.** A download link, a checkout or portal address, or a webhook's signing secret that a key obtained outlives the key.
+- **A scope names a permission, not a wall around data.** Some reach further than their name says:
+  - `assistant:use` reads its user's conversations with the assistant in that context, and so whatever their answers quote. <!-- pack:assistant -->
+  - `webhook:manage` has the context's events sent to an address of the key holder's choosing, whatever the other scopes, and the endpoint stays when the key is revoked: look through the endpoints after a key leaked. <!-- pack:outgoing-webhooks -->
 - No refresh, no rotation in place: make a new key, switch the program, revoke the old one.
 - No key for an application of its own (a "service account"): a key is always a user's.
 - No scopes finer than the app's permissions, and no key for two organizations.
