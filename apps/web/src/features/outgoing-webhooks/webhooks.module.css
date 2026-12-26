@@ -49,6 +49,12 @@
   width: 1.5rem;
 }
 
+/* An event's name is one long word: without this the words beside the box stand outside it on a narrow page. */
+.choices .choice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .panel {
   border-left: 3px solid var(--border);
   margin-top: 0.75rem;
