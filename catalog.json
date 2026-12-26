@@ -1064,13 +1064,10 @@
         "python": [],
         "npm": []
       },
-      "take": {
-        "needs": []
-      },
+      "take": null,
       "commands": {
         "newApp": "pnpm init-template --name \"<product name>\" --slug <product-slug> --security-contact <email-or-url> --conduct-contact <email-or-url> --code-owners \"<@owner>\" --with docker",
-        "show": "pnpm --silent pack:show docker --summary",
-        "take": "pnpm pack:take docker --to <folder>"
+        "show": "pnpm --silent pack:show docker --summary"
       }
     },
     {

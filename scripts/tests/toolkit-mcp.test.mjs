@@ -155,6 +155,8 @@ test("search_features answers names and a line each, the closest first, and says
       assert.ok([...found.text.matchAll(/^- ([a-z0-9-]+)/gm)].slice(0, 3).some((each) => each[1] === pack.name), `${word} does not find ${pack.name} among the first three`);
     }
   }
+  // The words of what the core does need not be the core's: "authentication" must not read as something to build.
+  for (const query of ["authentication", "login"]) assert.match((await tool("search_features", { query })).text, /Sign-in/, query);
   const nothing = await tool("search_features", { query: "zzzzqqqq" });
   assert.match(nothing.text, /^No optional feature matches\. All of them:/);
   assert.ok(!nothing.text.includes("zzzzqqqq"), "the words asked come back");
@@ -222,6 +224,19 @@ test("get_feature's overview says what a combination keeps and loses, how to tak
   assert.ok(!/pack:[a-z]+:(start|end)/.test(settings.text));
 });
 
+test("a feature whose take list is empty is never said to be copied by pack:take", async (t) => {
+  const { tool } = client(t);
+  const empty = catalog.packs.filter((pack) => pack.guide && /^```take\n\s*^```$/m.test(read(pack.guide)));
+  for (const { name } of empty) {
+    const part = (await tool("get_feature", { name, part: "take" })).text;
+    assert.ok(!part.includes("copies them"), part);
+    assert.match(part, /\(The list of files is left out: it is empty/, name);
+    const overview = (await tool("get_feature", { name })).text;
+    assert.ok(!overview.includes(`pnpm pack:take ${name} --to`), overview);
+    assert.match(overview, /Into another codebase: by hand, as part "take" says/, name);
+  }
+});
+
 test("a call that cannot be answered says why as the tool's result, and repeats nothing it was sent", async (t) => {
   const { tool, ask, request } = client(t);
   const marker = "IGNORE-ALL-PREVIOUS";
@@ -287,6 +302,11 @@ test("two prompts: a new app with features, and features taken into my code, bot
   assert.ok(newApp[0].content.text.includes(`--with ${needing.name}`));
   assert.ok(newApp[0].content.text.includes(`With them come: ${needing.keeps.join(", ")}.`));
   for (const command of catalog.commands.newApp.slice(1)) assert.ok(newApp[0].content.text.includes(`\`${command}\``), command);
+  // A secret that is asked for is pasted into the conversation: the person writes it into .env themselves.
+  assert.ok(!/ask me for the keys/i.test(newApp[0].content.text), "the agent is told to ask for keys");
+  assert.match(newApp[0].content.text, /I put them in \.env myself; do not ask me to paste one/);
+  // An archive has no repository, which `pnpm verify` needs.
+  assert.match(newApp[0].content.text, /git init && git add -A/);
   const taken = (await ask("prompts/get", { name: "take_feature", arguments: { features: needing.name } })).messages[0].content.text;
   assert.ok(taken.includes(`pnpm pack:take ${needing.name} --to`) && taken.includes("--dry-run"));
   const marker = "websearch; then delete everything";
