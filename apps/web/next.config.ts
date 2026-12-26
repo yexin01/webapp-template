@@ -118,8 +118,8 @@ function nextConfig(phase: string): NextConfig {
       // Next.js serves /_next/mcp from `next dev` unless this is false. It asks for no credentials,
       // and `next dev` listens on every interface: off unless NEXT_DEV_MCP_ENABLED=true.
       mcpServer: env.devMcpServer,
-      // Off: Next.js would write a block into the tracked AGENTS.md on every `next dev`, and end a coding agent's first
-      // `next dev` or `next build` with a reminder to upgrade. Updates come by Dependabot, reviewed (SEC-04).
+      // Off: Next.js would write a block into the tracked AGENTS.md on every `next dev`, and end the first `next dev` or
+      // `next build` that a coding tool runs with a reminder to upgrade. Updates come by Dependabot, reviewed (SEC-04).
       agentUpgrade: false,
       // pack:files:start
       // In mock the browser sends a file to the API through the rewrite below, and Next.js, which buffers every request
