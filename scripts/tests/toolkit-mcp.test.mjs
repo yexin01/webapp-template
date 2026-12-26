@@ -429,6 +429,8 @@ test("two prompts: a new app with features, and features taken into my code, bot
   // A secret that is asked for is pasted into the conversation: the person writes it into .env themselves.
   assert.ok(!/ask me for the keys/i.test(newApp[0].content.text), "the agent is told to ask for keys");
   assert.match(newApp[0].content.text, /I put them in \.env myself; do not ask me to paste one/);
+  // No mock stands in for Clerk: `pnpm dev`, which the prompt lists, stops without its keys.
+  assert.match(newApp[0].content.text, /`pnpm dev` needs Clerk's two keys/);
   // An archive has no repository, which `pnpm verify` needs.
   assert.match(newApp[0].content.text, /git init && git add -A/);
   const taken = (await ask("prompts/get", { name: "take_feature", arguments: { features: needing.name } })).messages[0].content.text;
