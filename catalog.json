@@ -583,7 +583,9 @@
       ],
       "guide": "docs/features/api-keys.md",
       "pages": [
-        "/api-keys"
+        "/api-keys",
+        "/api-keys/reference",
+        "/api-keys/reference/[tag]"
       ],
       "api": [
         {
@@ -637,7 +639,8 @@
       ],
       "migrations": [
         "supabase/migrations/20261225000300_api_keys.sql",
-        "supabase/migrations/20261225000310_api_keys_owner_sign_in.sql"
+        "supabase/migrations/20261225000310_api_keys_owner_sign_in.sql",
+        "supabase/migrations/20261226000600_api_keys_notice.sql"
       ],
       "dependencies": {
         "python": [],
