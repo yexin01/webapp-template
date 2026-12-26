@@ -159,6 +159,16 @@ def test_the_api_never_gets_the_database_owners_password() -> None:
     assert environment["DATABASE_URL"].startswith("postgresql://app_login@")
 
 
+def test_a_stop_lets_a_running_job_end() -> None:
+    """A restart and an update send SIGTERM, and kill after the grace period (10 s unless said): a job cut off then
+    keeps its lease for 15 minutes, and a file it was reading waits for the next run."""
+    from app.kernel.jobs import TIME_BUDGET_SECONDS
+
+    grace = str(services()["api"].get("stop_grace_period", "10s"))
+    assert re.fullmatch(r"\d+s", grace), grace
+    assert int(grace.removesuffix("s")) > TIME_BUDGET_SECONDS
+
+
 def test_every_image_compose_pulls_is_pinned_by_digest() -> None:
     pulled = [service["image"] for service in services().values() if "image" in service]
     assert pulled
