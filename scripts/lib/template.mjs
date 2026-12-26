@@ -51,12 +51,13 @@ const OWNERS = {
 /**
  * Community contacts are adopter-owned (DEC-012, ADR-0002): the template
  * ships placeholders that init-template replaces. So are the code owners of
- * .github/CODEOWNERS (SEC-12).
+ * .github/CODEOWNERS (SEC-12). `example` is what the quick start's command gives: run as it is printed, it leaves a
+ * contact that reaches nobody, which check:placeholders reports like the placeholder itself.
  */
 export const PLACEHOLDERS = [
-  { file: "SECURITY.md", token: "{{SECURITY_CONTACT}}", option: "security-contact", ...CONTACT },
-  { file: "CODE_OF_CONDUCT.md", token: "{{CONDUCT_CONTACT}}", option: "conduct-contact", ...CONTACT },
-  { file: ".github/CODEOWNERS", token: "{{CODE_OWNERS}}", option: "code-owners", ...OWNERS },
+  { file: "SECURITY.md", token: "{{SECURITY_CONTACT}}", example: "security@your-product.example", option: "security-contact", ...CONTACT },
+  { file: "CODE_OF_CONDUCT.md", token: "{{CONDUCT_CONTACT}}", example: "conduct@your-product.example", option: "conduct-contact", ...CONTACT },
+  { file: ".github/CODEOWNERS", token: "{{CODE_OWNERS}}", example: "@your-org/your-team", option: "code-owners", ...OWNERS },
 ];
 // pack:site:start
 

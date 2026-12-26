@@ -78,6 +78,10 @@ export function renderResult(result) {
   return [
     `pack:take ${result.requested.join(", ")}${brought.length ? ` (with what they need: ${brought.join(", ")})` : ""} into ${result.to}`,
     ...(result.dryRun ? ["Nothing was changed (--dry-run)."] : []),
+    // Said aloud: a run that ends well and lists no file would read as done.
+    ...(result.copied.length || result.same.length || result.kept.length
+      ? []
+      : ["", `Nothing was copied: no file of ${result.requested.join(", ")} is under apps/api or apps/web.`]),
     ...listed(`${result.dryRun ? "Would copy" : "Copied"} (${result.copied.length}):`, result.copied),
     ...listed(
       `Left as they are, because yours differ (${result.kept.length}): compare each with this repository's, the copied code imports names from ours.`,

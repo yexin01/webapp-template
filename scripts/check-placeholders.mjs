@@ -3,7 +3,8 @@
  * DEC-012 (ADR-0002): community contacts are adopter placeholders, and so are
  * the code owners of .github/CODEOWNERS (SEC-12). In the un-initialized
  * template they are expected; once the project has been renamed (package.json
- * name changed), any remaining placeholder fails.
+ * name changed), any remaining placeholder fails, and so does an example of the
+ * quick start's command that was taken for a value.
  *
  *   pnpm check:placeholders
  */
@@ -17,9 +18,11 @@ import { SITE_PAGES, SITE_PLACEHOLDER_MARK, SITE_PLACEHOLDERS } from "./lib/temp
 const root = process.env.TEMPLATE_ROOT ?? path.resolve(import.meta.dirname, "..");
 const packageName = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).name;
 
-const remaining = PLACEHOLDERS.filter(({ file, token }) => {
+const remaining = PLACEHOLDERS.flatMap(({ file, token, example, option }) => {
   const target = path.join(root, file);
-  return existsSync(target) && readFileSync(target, "utf8").includes(token);
+  if (!existsSync(target)) return [];
+  const text = readFileSync(target, "utf8");
+  return [token, example].filter((left) => text.includes(left)).map((left) => ({ file, token: left, option }));
 });
 
 if (packageName === ORIGINAL_SLUG) {

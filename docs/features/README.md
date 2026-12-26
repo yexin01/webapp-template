@@ -240,7 +240,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    Two things come with the copy:
 
    - **The licence.** The code is under the Apache License 2.0 ([LICENSE](../../LICENSE)). Keep that text with your copy, keep the notices in the files, and say in a file you changed that you changed it.
-   - **The package's name.** Every file imports `app.…`. Your project may have an `app` of its own: a package with a `kernel` or a `modules`, or a module `app.py`. Then give `take` an empty folder, rename there, and move the result into your project:
+   - **The package's name.** Every file imports `app.…`. Your project may have an `app` of its own: a package with a `kernel` or a `modules`, or a module `app.py`. Then give `take` an empty folder, rename there, and move the result into your project. After `pnpm pack:take`, the folder that holds `app` is `<folder>/api`, so go there instead:
 
      ```bash
      cd "<the empty folder>" && mv app toolkit &&
