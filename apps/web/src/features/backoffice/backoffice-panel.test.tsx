@@ -216,6 +216,62 @@ describe("operators' console", () => {
     expect(within(shown).getByRole("table", { name: /All migrations/ })).toHaveTextContent("20261226000400");
   });
 
+  it("shows each moment as the answer gave it, and not another of the row's", async () => {
+    await loaded();
+    const moments = (element: HTMLElement) =>
+      [...element.querySelectorAll("time")].map((time) => [time.getAttribute("datetime"), time.textContent]);
+    const as = (...values: string[]) => values.map((value) => [value, new Date(value).toLocaleString()]);
+    expect(moments(within(section("Jobs")).getByRole("row", { name: /drain-outbox/ }))).toEqual(
+      as("2026-12-26T08:00:00Z", "2026-12-26T08:00:02Z"),
+    );
+    expect(moments(section("Dead events"))).toEqual(as("2026-12-25T10:00:00Z", "2026-12-25T13:00:00Z"));
+    const unusual = within(section("Migrations")).getByRole("table", { name: "Migrations that need a look" });
+    expect(unusual).toHaveTextContent("Not yet");
+    await userEvent.click(within(section("Migrations")).getByText("All migrations"));
+    const all = within(section("Migrations")).getByRole("table", { name: /All migrations/ });
+    expect(moments(all)).toEqual(as("2026-12-26T00:00:00Z"));
+  });
+
+  it("lists a migration this release does not hold among those that need a look", async () => {
+    api.backofficeMigrations.mockResolvedValue({
+      files_present: true,
+      pending: 0,
+      items: [{ version: "20261226000900", state: "not_in_release", applied_at: "2026-12-26T00:00:00Z" }],
+    });
+    render(<BackofficePanel />);
+    await screen.findByText("All migrations");
+    const shown = section("Migrations");
+    // None pending is said, not left out: it is another thing than not knowing.
+    expect(shown).toHaveTextContent("1 applied, 0 pending.");
+    expect(within(shown).getByRole("table", { name: "Migrations that need a look" })).toHaveTextContent(
+      "Not in this release",
+    );
+  });
+
+  it("says how often a dead event was tried, and that no failure was recorded", async () => {
+    api.backofficeDeadEvents.mockResolvedValue({
+      items: [dead(1, { attempts: 7, failure: null, handlers: [] })],
+      next_cursor: null,
+    });
+    await loaded();
+    const events = section("Dead events");
+    expect(within(events).getByText("7")).toBeInTheDocument();
+    expect(events).toHaveTextContent("None recorded");
+  });
+
+  it("says when more dead events cannot be read, and reads them on Try again", async () => {
+    api.backofficeDeadEvents
+      .mockResolvedValueOnce({ items: [dead(1)], next_cursor: "c2" })
+      .mockRejectedValueOnce(unavailable)
+      .mockResolvedValueOnce({ items: [dead(2)], next_cursor: null });
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Load more dead events" }));
+    const events = section("Dead events");
+    await userEvent.click(await within(events).findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(events).toHaveTextContent("000000000002"));
+    expect(events).toHaveTextContent("000000000001");
+  });
+
   it("says where a deployment cannot tell what is pending, and how to find out", async () => {
     api.backofficeMigrations.mockResolvedValue({
       files_present: false,

@@ -4,6 +4,7 @@ log line is taken out, and a key's name follows the rule a project's name does."
 from __future__ import annotations
 
 import logging
+import re
 import tomllib
 from typing import Any
 
@@ -12,12 +13,24 @@ import pytest
 from app.kernel.errors import InvalidRequestError
 from app.kernel.infrastructure.migrations import repository_file
 from app.kernel.infrastructure.redaction import REDACTED, redact_text
-from app.modules.api_keys.domain import PREFIX, clean_name, new_key
+from app.modules.api_keys.domain import MAX_SCOPE_LENGTH, PREFIX, clean_name, new_key
 from app.modules.projects.domain import clean_name as project_name
 
 
 def a_key(seed: int = 0) -> str:
     return new_key(lambda n: bytes([seed]) * n)
+
+
+def test_a_key_can_name_every_permission_the_generator_can_make() -> None:
+    """``pnpm new:module`` takes an entity of as many characters as its own rule says, and in a permission each capital
+    after the first adds a "_". The webhooks' event names hold entities shorter, so an app without that pack can have a
+    permission the key form offers and the API refuses: a key that asks for all its maker may was answered 422."""
+    script = repository_file("scripts", "new-module.mjs").read_text(encoding="utf-8")
+    rule = re.search(r"\[A-Za-z0-9\]\{1,(\d+)\}\$/\.test\(Entity\)", script)
+    assert rule, "the generator's rule for an entity was not found"
+    longest = "_".join("a" * (int(rule[1]) + 1)) + ":delete"
+
+    assert len(longest) <= MAX_SCOPE_LENGTH
 
 
 def test_the_shape_is_no_provider_key_of_this_repository_and_the_logs_redact_it() -> None:

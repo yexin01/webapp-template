@@ -277,7 +277,13 @@ def test_an_error_of_the_current_revision_is_no_reason_for_the_handshake(status:
 
 @pytest.mark.parametrize(
     ("status", "expected"),
-    [(401, Failure.ACCESS_REFUSED), (403, Failure.ACCESS_REFUSED), (429, Failure.BUSY), (503, Failure.FAILED)],
+    [
+        (401, Failure.ACCESS_REFUSED),
+        (403, Failure.ACCESS_REFUSED),
+        (429, Failure.BUSY),
+        (500, Failure.FAILED),
+        (503, Failure.FAILED),
+    ],
 )
 def test_a_server_that_refuses_or_fails_is_asked_once(status: int, expected: Failure) -> None:
     speaks = Speaks()
@@ -368,17 +374,25 @@ def test_a_request_of_the_servers_on_the_stream_is_passed_over() -> None:
     assert speaks.methods() == ["tools/list"]  # nothing is answered to it
 
 
-def test_an_answer_that_asks_for_input_is_not_followed() -> None:
+@pytest.mark.parametrize("result_type", ["input_required", "a_kind_of_later_revisions"])
+def test_an_answer_that_asks_for_input_is_not_followed(result_type: str) -> None:
+    """Nor one of a kind this client does not know."""
     speaks = Speaks()
-    speaks.instead = lambda _seen, message: speaks.result(message, {"resultType": "input_required", "tools": []})
+    speaks.instead = lambda _seen, message: speaks.result(message, {"resultType": result_type, "tools": []})
     with web_server(speaks) as site:
         assert failure(site) is Failure.UNSUPPORTED
 
 
-def test_a_compressed_answer_is_not_unpacked() -> None:
+@pytest.mark.parametrize("encoding", ["gzip", "br", "deflate", "identity, gzip"])
+def test_a_compressed_answer_is_not_unpacked(encoding: str) -> None:
     body = b'{"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}'
-    with web_server(_with(body, headers=[("Content-Encoding", "gzip")])) as site:
+    with web_server(_with(body, headers=[("Content-Encoding", encoding)])) as site:
         assert failure(site) is Failure.UNREADABLE
+
+
+def test_the_bounds_of_an_answer_are_those_the_guide_states() -> None:
+    """CONN-05: the tests above write each by its name, so that a bound changed would take its test along."""
+    assert (client.MAX_ANSWER_BYTES, client.MAX_PAGES, client.MAX_DECLARED) == (1_000_000, 10, 500)
 
 
 @pytest.mark.parametrize("content_type", ["application/json", "text/event-stream"])
@@ -492,6 +506,29 @@ def test_a_host_with_several_addresses_that_do_not_answer_keeps_to_the_one_deadl
 
     assert raised.value.failure is Failure.TIMEOUT
     assert waited == [4, 2, 2]  # half of what is left while there is another address to try
+
+
+def test_a_name_whose_lookup_hangs_is_left_at_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONN-05: ``getaddrinfo`` takes no time limit, and a message to the assistant waits for the list of tools."""
+    places = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(public_http, "_LOOKUPS", places)  # its own: the lookup left behind touches no other test
+    released, looked_up = threading.Event(), threading.Event()
+
+    def hangs(*_args: object, **_kwargs: object) -> list[tuple[Any, ...]]:
+        released.wait(AMPLE_SECONDS)
+        looked_up.set()
+        return []
+
+    monkeypatch.setattr(socket, "getaddrinfo", hangs)
+    server = HttpToolServer("tickets", "http://tickets.test/mcp", ("search",))
+    try:
+        with pytest.raises(ServerError) as raised, server.session(deadline(0.3)) as session:
+            session.list_tools()
+        assert raised.value.failure is Failure.TIMEOUT
+        assert not looked_up.is_set()  # the call did not wait for the lookup to come back
+    finally:
+        released.set()
+    assert places.acquire(timeout=AMPLE_SECONDS)
 
 
 def test_a_deadline_already_passed_opens_no_connection() -> None:

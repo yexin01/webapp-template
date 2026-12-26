@@ -302,6 +302,22 @@ def test_a_tool_that_changed_since_it_was_offered_is_not_called(now: list[Mappin
     assert server.called == []
 
 
+def test_a_tool_that_is_gone_is_not_called_for_one_that_is_declared_as_it_was() -> None:
+    """CONN-03: the name is part of what was offered. Two tools may be declared alike."""
+    server = Server("tickets", ("search", "read"))
+    alike = {"description": "Finds tickets.", "inputSchema": {"type": "object"}}
+    server.declared = [declaration("search", **alike), declaration("read", **alike)]
+    subject = service(server)
+    offer, _ = subject.offers(context(), 100)
+    server.declared = [declaration("search", read_only=False, **alike), declaration("read", **alike)]
+
+    with pytest.raises(DependencyUnavailableError) as raised:
+        subject.call(context(), offer, {})
+
+    assert raised.value.public_message == CHANGED
+    assert server.called == []
+
+
 def test_who_may_not_use_them_cannot_call_one_offered_before(monkeypatch: pytest.MonkeyPatch) -> None:
     server, limiter = Server(), Limiter()
     subject = service(server, limiter=limiter)

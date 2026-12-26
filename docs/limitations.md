@@ -194,7 +194,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - Every message to the assistant waits for every server's list of tools, asked at once: one that hangs costs each message `CONNECTORS_LISTING_TIMEOUT_SECONDS` (3 s by default) and holds one of the assistant's places meanwhile. Nothing remembers that it failed.
 - A server's description of a tool is text that the model reads. It is marked as the server's words and cleaned, and can still try to steer the model (T-41).
 - No result of these tools teaches the assistant an address, so it cannot open a page one of them found unless the person writes the address.
-- Looking a server's name up is bounded by the machine's resolver, not by the call's deadline, and no proxy of the environment is used.
+- No proxy of the environment is used. A lookup of a server's name that hangs is given up at the call's deadline, but the system's resolver keeps one of 32 lookup places until it answers.
 - Nothing is kept between operations: a server of the older revisions costs a refused request, a handshake and the end of the session each time.
 - A token is fixed and never refreshed; there is no OAuth. A tool whose schema refers to another schema (`$ref`) is not offered.
 - The places for calls at once are counted per API instance, and no person has a share of them. No limit counts everyone's calls together.

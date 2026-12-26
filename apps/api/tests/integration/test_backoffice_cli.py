@@ -150,7 +150,7 @@ def test_retry_leaves_what_is_not_dead_alone_and_says_so(operator: Harness) -> N
     [leased] = seed(operator, "processing", "projects.created", 1)
     unknown = uuid4()
     before = [outbox_row(operator, i) for i in (pending, processed, leased)]
-    asked = [dead, pending, processed, leased, unknown, dead]  # one asked twice is put back once
+    asked = [dead, pending, processed, leased, unknown, dead, unknown]  # one asked twice counts once
     done = run(operator.database_url, "outbox", "retry", *[str(i) for i in asked])
     assert done.returncode == 1
     assert answer(done) == {

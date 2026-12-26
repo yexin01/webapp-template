@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { footprint, footprintReport, main } from "../check-packs.mjs";
-import { ALLOW, PACKS, applyRemoval, linePacks, parseMarkers, planRemoval } from "../lib/packs.mjs";
+import { ALLOW, PACKS, SELECTIONS, applyRemoval, linePacks, parseMarkers, planRemoval, resolveSelection } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const script = path.join(repoRoot, "scripts/check-packs.mjs");
@@ -1106,6 +1106,30 @@ test("--help prints the usage and exits 0", () => {
   assert.match(result.stdout, /Usage: node scripts\/check-packs\.mjs \[--root <dir>\] \[--pack <name>\]… \[--absent <names>\]/);
 });
 
+/** The names a TypeScript or JavaScript file imports and never names again. Comments and quoted strings do not count. */
+function importedAndUnused(source) {
+  const statement = /^import\s+(?:type\s+)?([^;"']*?)\s+from\s+["'][^"']+["'];?/gm;
+  const body = source.replace(statement, "").replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?<![:\\])\/\/[^\n]*|\/\*[\s\S]*?\*\//g, " ");
+  const names = [...source.matchAll(statement)].flatMap(([, clause]) =>
+    clause.replace(/[{}]/g, ",").split(",").map((part) => part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()));
+  return names.filter((name) => /^[A-Za-z_]\w*$/.test(name) && !new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(body));
+}
+
+// ESLint takes no warning (`--max-warnings=0`), so one such name fails `pnpm verify` and CI in every app that was made
+// without what used it. The template's own lint sees the whole file and says nothing.
+test("what init-template takes out of a file leaves no import without its use", () => {
+  const left = new Set();
+  for (const spec of [undefined, ...Object.values(SELECTIONS)]) {
+    const { rewrites } = planRemoval(repoRoot, [...resolveSelection(spec).remove, "template"]);
+    for (const [rel, stripped] of rewrites) {
+      if (!/\.(ts|tsx|mjs)$/.test(rel)) continue;
+      const before = new Set(importedAndUnused(readFileSync(path.join(repoRoot, rel), "utf8")));
+      for (const name of importedAndUnused(stripped)) if (!before.has(name)) left.add(`${rel}: ${name}`);
+    }
+  }
+  assert.deepEqual([...left], []);
+});
+
 // What no identifier can see: a sentence that names, in words of its own, something only a pack gives.
 test("an app with API keys and no other pack is not told that its keys obtained what it cannot give", () => {
   const { rewrites } = planRemoval(repoRoot, PACKS.map((each) => each.name).filter((name) => name !== "api-keys"));
@@ -1131,20 +1155,4 @@ test("an app without API keys is not told of a key's lookup in the log events", 
   const operations = rewrites.get("docs/operations.md");
   assert.match(operations, /^\| `database_admission_timeout` \|/m);
   assert.doesNotMatch(operations, /key's lookup|request with a key|a key is looked up/i);
-});
-
-// Every app loses the template's own pack. An import that only a region of that pack used fails the app's lint.
-test("removing the template's own material leaves no web file importing a name it no longer uses", () => {
-  const unused = [];
-  for (const [rel, text] of planRemoval(repoRoot, ["template"]).rewrites) {
-    if (!rel.startsWith("apps/web/") || !/\.(m?[jt]sx?)$/.test(rel)) continue;
-    for (const [statement, list] of text.matchAll(/^import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["'][^"']+["'];/gm)) {
-      const rest = text.replace(statement, "").replace(/"(?:\\.|[^"\\\n])*"/g, '""'); // a word in a string is no use of a name
-      for (const specifier of list.split(",").map((each) => each.trim()).filter(Boolean)) {
-        const name = specifier.replace(/^type\s+/, "").split(/\s+as\s+/).at(-1);
-        if (!new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(rest)) unused.push(`${rel}: ${name}`);
-      }
-    }
-  }
-  assert.deepEqual(unused, []);
 });

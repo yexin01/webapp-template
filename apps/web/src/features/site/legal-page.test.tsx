@@ -23,6 +23,15 @@ describe("a legal page", () => {
     expect(text(["Be kind."])).toBe("TermsUseBe kind.");
   });
 
+  it("says it too when only one section of several is still to be written", () => {
+    const sections = [
+      { heading: "Use", paragraphs: ["Be kind."] },
+      { heading: "Fees", paragraphs: [`${PLACEHOLDER_MARK} the fees.]`] },
+    ];
+    render(<LegalPage title="Terms" sections={sections} />);
+    expect(screen.getByRole("article").textContent).toContain("This page is a placeholder.");
+  });
+
   it("says that it is a placeholder, and no legal advice, while one paragraph still is one", () => {
     expect(text(["Be kind.", `${PLACEHOLDER_MARK} the rest.]`])).toContain(
       "This page is a placeholder. It is not legal advice",

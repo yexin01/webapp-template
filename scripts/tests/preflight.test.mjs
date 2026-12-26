@@ -47,7 +47,9 @@ const validatorsReject = async (command) =>
 test("without a .env the first message says how to get one", async (t) => {
   const result = await runPreflight({ root: withRoot(t, null), env: {}, childEnv: {}, run: passing });
   assert.equal(result.ok, false);
-  assert.match(result.problems[0], /no \.env file: run `pnpm init-template`/);
+  // The command that works in the template and in an app alike comes first: in an app, `pnpm init-template` without
+  // its options is an error, and with other options than the app was made with it is refused.
+  assert.match(result.problems[0], /no \.env file: `cp \.env\.example \.env`/);
 });
 
 test("the shipped placeholder pair passes with one warning when nothing needs a page to load (check:setup)", async (t) => {
