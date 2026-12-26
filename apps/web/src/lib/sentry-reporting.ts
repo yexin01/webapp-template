@@ -9,6 +9,7 @@ import type { ErrorEvent, EventHint } from "@sentry/nextjs";
 
 import { ApiError } from "./api/errors";
 import { publicEnv } from "./env";
+import { dropRepeatedErrors } from "./sentry-repeats";
 import {
   scrubBreadcrumb,
   scrubEnvelopeHeaders,
@@ -84,6 +85,7 @@ export function startErrorReporting(): Promise<BrowserSdk> {
         // No tracePropagationTargets either: the browser's default is the page's own origin, so no other host gets
         // a trace header.
         // Session replay is not enabled; it would require an approved privacy review.
+        integrations: [dropRepeatedErrors()],
         beforeSend: prepareReport,
         beforeBreadcrumb: scrubBreadcrumb,
         // The browser records no spans; this keeps URLs out of them if tracing is ever turned on.
@@ -125,15 +127,16 @@ export function reportToSentry(error: unknown): void {
  * (integrations page). `flushed` means the SDK drained its queue within the
  * timeout; it does not prove that Sentry stored the event. Unlike
  * `reportToSentry`, it rejects when the SDK cannot be loaded or started, so a
- * failed check is not mistaken for a disabled one.
+ * failed check is not mistaken for a disabled one. The time makes each error
+ * one of its own: the SDK returns an event ID also for an error it does not
+ * send because it repeats the one before it (OBS-07).
  */
 export async function sendTestError(): Promise<TestErrorResult> {
   if (!errorReportingEnabled()) return { status: "disabled" };
   const Sentry = await startErrorReporting();
   if (!Sentry.getClient()) return { status: "disabled" };
-  const eventId = Sentry.captureException(new Error("Synthetic error from the integrations page (web)"), {
-    tags: { integration_test: "true" },
-  });
+  const error = new Error(`Synthetic error from the integrations page (web), ${new Date().toISOString()}`);
+  const eventId = Sentry.captureException(error, { tags: { integration_test: "true" } });
   const flushed = await Sentry.flush(3000);
   return { status: "sent", eventId, flushed };
 }

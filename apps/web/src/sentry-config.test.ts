@@ -69,6 +69,7 @@ type Options = {
   beforeSend: (event: ErrorEvent, hint: EventHint) => ErrorEvent | null;
   beforeBreadcrumb: (breadcrumb: Breadcrumb, hint?: unknown) => Breadcrumb | null;
   beforeSendSpan?: (span: SpanJSON) => SpanJSON;
+  integrations?: Array<{ setup?: (client: unknown) => void }>;
 };
 
 async function optionsOf(module: string): Promise<Options> {
@@ -313,8 +314,23 @@ describe.each([
       beforeSend: expect.any(Function),
       beforeBreadcrumb: expect.any(Function),
       beforeSendSpan: expect.any(Function),
+      // lib/sentry-repeats.ts (OBS-07), by the name of the SDK's own, which the SDK then leaves out.
+      integrations: [expect.objectContaining({ name: "Dedupe" })],
       ...only,
     });
+  });
+});
+
+describe("server: an error that repeats (OBS-07)", () => {
+  it.each([
+    ["nodejs", ["afterSendEvent"]],
+    ["edge", []], // its transport answers before it has sent a report
+  ])("in the %s runtime, hears what became of a report: %j", async (runtime, hooks) => {
+    vi.stubEnv("NEXT_RUNTIME", runtime);
+    const { integrations } = await optionsOf("./sentry.server.config");
+    const on = vi.fn();
+    integrations?.[0]?.setup?.({ on });
+    expect(on.mock.calls.map(([hook]) => hook as string)).toEqual(hooks);
   });
 });
 

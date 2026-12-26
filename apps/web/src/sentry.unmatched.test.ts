@@ -79,6 +79,11 @@ describe("unmatchedSpan", () => {
     ["an RSC request", { "http.route": "/_not-found" }, "RSC GET /_not-found"],
     ["the Pages Router's not-found page", { "http.route": "/404", "next.route": "/404" }, "GET /404"],
     [
+      "the page for a request Next.js cannot read, which the SDK names after the path",
+      { "http.route": "/_error", "next.route": "/_error" },
+      `GET /wp-admin/${PROBE}.php`,
+    ],
+    [
       "a route Next.js names with its page",
       { "http.route": undefined, "next.route": "/_not-found/page" },
       "HEAD",
@@ -102,10 +107,26 @@ describe("unmatchedSpan", () => {
     expect(JSON.stringify(sent)).not.toContain(PROBE);
   });
 
-  it("leaves the segment of a request a route matched as it is", () => {
+  it.each([
+    [`https://app.example.com:8443/${PROBE}`, "https://app.example.com:8443"],
+    [`http://[::1]:3000?${PROBE}`, "http://[::1]:3000"],
+    // The target of `OPTIONS *<anything>` follows the host directly.
+    [`http://localhost:3000*${PROBE}`, undefined],
+    [`http://localhost*${PROBE}`, undefined],
+    [`https://someone:${PROBE}@app.example.com/`, undefined],
+  ])("takes as the origin of %s: %s", (url, origin) => {
+    const sent = unmatchedSpan(notFoundSegment({ "url.full": url }));
+    expect(sent.attributes["url.full"]).toBe(origin);
+    expect(JSON.stringify(sent)).not.toContain(PROBE);
+  });
+
+  it.each([
+    ["both attributes", { "http.route": "/dashboard/[section]", "next.route": "/dashboard/[section]" }],
+    ["the SDK's attribute only", { "http.route": "/dashboard/[section]", "next.route": undefined }],
+    ["Next.js's attribute only", { "http.route": undefined, "next.route": "/dashboard/[section]" }],
+  ])("leaves the segment of a request a route matched as it is, by %s", (_case, routes) => {
     const matched = notFoundSegment({
-      "http.route": "/dashboard/[section]",
-      "next.route": "/dashboard/[section]",
+      ...routes,
       "http.target": "/dashboard/projects",
       "url.full": "https://app.example.com/dashboard/projects",
     });
@@ -117,9 +138,10 @@ describe("unmatchedSpan", () => {
   });
 
   /**
-   * The proxy's own segment, as the SDK ends it on a production server (`next start` 16.4.6, 2026-12-16): Next.js runs
-   * the proxy as a request of its own, before routing, in the same trace. It looked the same whether the proxy passed
-   * the request on to a route, passed it on to the not-found page, or redirected it to sign-in.
+   * The proxy's own segment, as the SDK 11.27.0 ends it on a production server (`next start` 16.5.1, 2026-12-26):
+   * Next.js runs the proxy as a request of its own, before routing, in the same trace. The SDK names it after the
+   * method, and the application's route where the path is one. Apart from that it looked the same whether the proxy
+   * passed the request on to a route, passed it on to the not-found page, or redirected it to sign-in.
    */
   const proxySegment = (attributes: Record<string, unknown> = {}, name = "middleware GET"): SpanJSON =>
     span({
@@ -130,9 +152,9 @@ describe("unmatchedSpan", () => {
         "sentry.segment.name.source": "route",
         "sentry.segment.name": name,
         "next.span_type": "BaseServer.handleRequest",
-        "next.span_name": name,
+        // Next.js's own name of the proxy's run: it has no route.
+        "next.span_name": name.split(" ").slice(0, 2).join(" "),
         "http.method": "GET",
-        "http.route": name,
         "http.status_code": 200,
         "http.target": `/nope/${PROBE}`,
         "url.full": `https://app.example.com/nope/${PROBE}`,
@@ -152,15 +174,11 @@ describe("unmatchedSpan", () => {
       "next.span_type": "BaseServer.handleRequest",
       "next.span_name": "middleware GET",
       "http.method": "GET",
-      "http.route": "middleware GET",
       "http.status_code": 200,
       "url.full": "https://app.example.com",
     });
     expect(JSON.stringify(sent)).not.toContain(PROBE);
   });
-
-  /** Each of the three marks of the proxy's segment alone: the other two are those of a route's segment. */
-  const routeLike = { "sentry.op": "http.server", "http.route": undefined, "next.span_name": undefined };
 
   it.each([
     ["a HEAD request", proxySegment({ "http.method": "HEAD" }, "middleware HEAD")],
@@ -172,51 +190,74 @@ describe("unmatchedSpan", () => {
       ),
     ],
     [
-      "a segment known by its operation only",
-      proxySegment({ ...routeLike, "sentry.op": "middleware" }, "GET"),
+      "a request for one of the application's routes, which the SDK adds to the name",
+      proxySegment({ "http.target": `/dashboard/${PROBE}` }, "middleware GET /dashboard/[section]"),
     ],
     [
-      "a segment known by its span type only (the edge runtime's proxy run)",
-      proxySegment({ ...routeLike, "next.span_type": "Middleware.execute" }, "GET"),
+      "a method the SDK has no name for: nothing but Next.js's own name of the run says that it is the proxy's",
+      proxySegment(
+        { "sentry.op": "http.server", "next.span_name": "middleware PROPFIND", "http.method": "PROPFIND" },
+        "PROPFIND",
+      ),
     ],
     [
-      "the request Next.js puts around a proxy that runs apart from the page (Vercel), by its span type only",
-      proxySegment({ ...routeLike, "next.span_type": "Next.request" }, "GET"),
+      "the proxy's run in the edge runtime",
+      proxySegment({ "sentry.op": "http.server", "next.span_type": "Middleware.execute" }, "GET"),
     ],
-    ["a segment known by its name only", proxySegment(routeLike, "middleware GET")],
     [
-      "a segment known by its name only, which says the route the path matches",
-      proxySegment(routeLike, "middleware GET /nope/[[...rest]]"),
+      "the span Next.js puts around a proxy it runs apart from the page",
+      proxySegment({ "sentry.op": "http.server", "next.span_type": "Next.request" }, "GET"),
+    ],
+    [
+      "a name in the place of a route, as the SDK 11.26.0 sent it",
+      proxySegment({ "http.route": "middleware GET" }),
     ],
     [
       "attributes held as { value, type }",
-      proxySegment(
-        {
-          ...routeLike,
-          "sentry.op": { value: "middleware", type: "string" },
-          "url.full": { value: `https://app.example.com/nope/${PROBE}`, type: "string" },
-        },
-        "GET",
-      ),
+      proxySegment({
+        "http.route": { value: "middleware GET", type: "string" },
+        "url.full": { value: `https://app.example.com/nope/${PROBE}`, type: "string" },
+      }),
     ],
-  ])("does so for %s", (_case, segment) => {
-    const { name } = segment;
-    const sent = unmatchedSpan(segment);
-    expect(sent.name).toBe(name);
-    expect(sent.attributes).not.toHaveProperty("http.target");
-    expect(sent.attributes).not.toHaveProperty("url.path");
-    expect(JSON.stringify(sent)).toContain('https://app.example.com"');
-    expect(JSON.stringify(sent)).not.toContain(PROBE);
-  });
-
-  it.each(["GET", "GET /middleware/[id]"])(
-    "leaves a segment with none of the proxy's marks as it is: %s",
-    (name) => {
-      const segment = proxySegment(routeLike, name);
-      const before = structuredClone(segment);
-      expect(unmatchedSpan(segment)).toEqual(before);
+    [
+      "a request Next.js refuses before it starts one (`/_next/data/<anything>.json`, as next start 16.5.1 sends it)",
+      span({
+        is_segment: true,
+        name: "start response",
+        attributes: {
+          "sentry.segment.name.source": "custom",
+          "next.span_type": "NextNodeServer.startResponse",
+          "next.span_name": "start response",
+          "url.full": `https://app.example.com/_next/data/x/${PROBE}.json`,
+        },
+      }),
+    ],
+    [
+      "a request Next.js answered with its page for a failure: the API behind the web server did not answer",
+      { ...notFoundSegment({ "http.route": "/500", "next.route": "/500" }), name: "GET /500" },
+    ],
+  ])(
+    "keeps the origin only, and the name, of a segment that names no route of the app: %s",
+    (_case, segment) => {
+      const { name } = segment;
+      const sent = unmatchedSpan(segment);
+      expect(sent.name).toBe(name);
+      expect(sent.attributes).not.toHaveProperty("http.target");
+      expect(sent.attributes).not.toHaveProperty("url.path");
+      expect(JSON.stringify(sent)).toContain('https://app.example.com"');
+      expect(JSON.stringify(sent)).not.toContain(PROBE);
     },
   );
+
+  it("leaves the segment of a call the server makes itself as it is", () => {
+    const call = span({
+      is_segment: true,
+      name: "GET api.example.com",
+      attributes: { "sentry.op": "http.client", "url.full": "https://api.example.com/api/v1/me" },
+    });
+    const before = structuredClone(call);
+    expect(unmatchedSpan(call)).toEqual(before);
+  });
 
   it("never lets Next.js's request spans below a segment repeat the request's URL, matched or not", () => {
     for (const type of ["BaseServer.handleRequest", "Middleware.execute"]) {
@@ -349,7 +390,7 @@ describe("unmatchedTraceContext", () => {
     expect(context).toEqual({ trace_id: "0".repeat(32), transaction: UNMATCHED });
   });
 
-  it.each(["GET /dashboard", "middleware GET", "GET", "GET /_not-found/x"])(
+  it.each(["GET /dashboard", "middleware GET", "middleware GET /dashboard", "GET", "GET /_not-found/x"])(
     "leaves %j as it is",
     (transaction) => {
       const context = { transaction };

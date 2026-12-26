@@ -110,8 +110,8 @@ _URL_DATA = frozenset({"url", "http.url", "http.target", "url.full", "url.path"}
 # Stripe's are cus_..., price_..., and cs_test_... for a Checkout Session.
 # pack:stripe:end
 _ID_SEGMENT = re.compile(r"(?<=/)[a-z]{2,6}_(?:(?:test|live)_)?[A-Za-z0-9]{10,}(?![A-Za-z0-9_])")
-# The scheme and host of an absolute URL.
-_ORIGIN = re.compile(r"[a-z][a-z0-9+.-]*://[^/]*", re.IGNORECASE)
+# The scheme and host of an absolute URL. A target such as `*<anything>` follows the host directly: then it has none.
+_ORIGIN = re.compile(r"[a-z][a-z0-9+.-]*://[^/*@]*(?=/|$)", re.IGNORECASE)
 # An ERROR log line becomes a Sentry event (the SDK's logging integration). A failure that repeats at one call site,
 # with every request or outbox attempt, goes to Sentry at most once a minute per instance (OBS-07, ``before_send``).
 LOG_EVENT_INTERVAL_SECONDS = 60.0

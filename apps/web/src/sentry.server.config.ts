@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/nextjs";
 
 import { loadServerEnv } from "./lib/env.server";
+import { dropRepeatedErrors } from "./lib/sentry-repeats";
 import {
   scrubBreadcrumb,
   scrubEnvelopeHeaders,
@@ -38,6 +39,7 @@ if (errorReporting.enabled) {
       stackFrameVariables: false,
     },
     tracesSampleRate: errorReporting.tracesSampleRate,
+    integrations: [dropRepeatedErrors({ hearsBack: process.env.NEXT_RUNTIME !== "edge" })],
     // The Node SDK names the machine on every event and transaction (os.hostname()); on a developer's laptop
     // that is often a person's name. The API's scrubber drops its equivalent.
     includeServerName: false,

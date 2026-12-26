@@ -469,11 +469,26 @@ class TestUnmatchedRequests:
         assert path.strip("/").split("/")[-1].partition("?")[0] not in sent
         assert_clean(scrubbed)
 
-    def test_a_url_without_an_origin_is_dropped(self) -> None:
-        event = {"transaction": "/x/CANARYPATH", "transaction_info": {"source": "url"}, "request": {"url": "/x/y"}}
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "/x/CANARYPATH",
+            # The target of `OPTIONS *<anything>`, which uvicorn passes on, follows the host directly.
+            "http://localhost:8000*CANARYPATH",
+            "http://localhost*CANARYPATH",
+            "https://someone:CANARYPATH@api.example.com/",
+        ],
+    )
+    def test_a_url_without_an_origin_is_dropped(self, url: str) -> None:
+        event = {"transaction": url, "transaction_info": {"source": "url"}, "request": {"url": url}}
         scrubbed = scrub_event(event, {})
         assert scrubbed["transaction"] == "unmatched"
         assert scrubbed["request"] == {}
+
+    @pytest.mark.parametrize("origin", ["http://localhost:8000", "http://[::1]:8000", "https://api.example.com"])
+    def test_an_origin_with_a_port_or_an_address_is_kept(self, origin: str) -> None:
+        event = {"transaction": f"{origin}/x", "transaction_info": {"source": "url"}, "request": {"url": f"{origin}/x"}}
+        assert scrub_event(event, {})["request"] == {"url": origin}
 
     def test_the_real_sdk_names_a_request_no_route_matched_unmatched(self) -> None:
         """Through Sentry's ASGI middleware, which names a request after its URL until a framework names its route

@@ -134,6 +134,8 @@ export const PACKS = [
       "apps/web/src/lib/sentry-browser.ts",
       "apps/web/src/lib/sentry-reporting.ts",
       "apps/web/src/lib/sentry-reporting.test.ts",
+      "apps/web/src/lib/sentry-repeats.ts",
+      "apps/web/src/lib/sentry-repeats.test.ts",
       "apps/web/src/lib/sentry-scrub.ts",
       "apps/web/src/lib/sentry-scrub.test.ts",
       "apps/web/src/features/integrations/sentry-check.tsx",

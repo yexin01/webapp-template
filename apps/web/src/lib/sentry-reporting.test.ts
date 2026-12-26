@@ -237,10 +237,31 @@ describe("sendTestError", () => {
       flushed: true,
     });
     expect(sdk.captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "Synthetic error from the integrations page (web)" }),
+      expect.objectContaining({
+        message: expect.stringMatching(
+          /^Synthetic error from the integrations page \(web\), \d{4}-\d\d-\d\dT/,
+        ),
+      }),
       { tags: { integration_test: "true" } },
     );
     expect(sdk.flush).toHaveBeenCalledExactlyOnceWith(3000);
+  });
+
+  // The SDK drops an error that repeats the one before it and still returns an event ID, which the page would show.
+  it("sends an error of its own at each press, so that the event ID it shows is one Sentry receives", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-26T12:00:00.000Z"), toFake: ["Date"] });
+    try {
+      await errors.sendTestError();
+      vi.setSystemTime(new Date("2026-12-26T12:00:01.000Z"));
+      await errors.sendTestError();
+    } finally {
+      vi.useRealTimers();
+    }
+    const messages = sdk.captureException.mock.calls.map(([error]) => (error as Error).message);
+    expect(messages).toEqual([
+      "Synthetic error from the integrations page (web), 2026-12-26T12:00:00.000Z",
+      "Synthetic error from the integrations page (web), 2026-12-26T12:00:01.000Z",
+    ]);
   });
 
   it("says when the SDK could not flush within the timeout", async () => {
