@@ -307,6 +307,9 @@ describe("import", () => {
       "2nameA value is required.",
       "4The whole rowThis row has more cells than the header has names.",
     ]);
+    // Where the dialog is too narrow for it, the table scrolls, by keyboard too, and the dialog does not.
+    expect(table.parentElement).toBe(within(dialog()).getByRole("region", { name: "Problems in the file" }));
+    expect(table.parentElement).toHaveAttribute("tabindex", "0");
     // A message may hold a time with no space in it: it wraps there, where the table's other words stay whole.
     expect(within(table).getByText("A value is required.")).toHaveClass(styles.sentence!);
     expect(within(dialog()).getByText("And 99 more problems.")).toBeInTheDocument();

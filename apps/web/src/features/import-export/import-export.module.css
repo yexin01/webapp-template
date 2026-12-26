@@ -65,6 +65,6 @@
 /* A sentence in a cell (what a column holds, a problem of the file) may hold a time with no space to wrap at. */
 .sentence {
   display: block;
-  min-width: 7rem;
+  min-width: 6rem;
   overflow-wrap: anywhere;
 }

@@ -221,27 +221,29 @@ function Problems({ check }: { check: Check }) {
   const more = check.error_count - check.errors.length;
   return (
     <>
-      <table className={styles.table}>
-        <caption>Problems in the file</caption>
-        <thead>
-          <tr>
-            <th scope="col">Row</th>
-            <th scope="col">Column</th>
-            <th scope="col">Problem</th>
-          </tr>
-        </thead>
-        <tbody>
-          {check.errors.map((error, place) => (
-            <tr key={place}>
-              <th scope="row">{error.row}</th>
-              <td>{error.column === null ? "The whole row" : <bdi>{error.column}</bdi>}</td>
-              <td dir="auto">
-                <span className={styles.sentence}>{error.message}</span>
-              </td>
+      <div className={styles.scroll} role="region" aria-label="Problems in the file" tabIndex={0}>
+        <table className={styles.table}>
+          <caption>Problems in the file</caption>
+          <thead>
+            <tr>
+              <th scope="col">Row</th>
+              <th scope="col">Column</th>
+              <th scope="col">Problem</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {check.errors.map((error, place) => (
+              <tr key={place}>
+                <th scope="row">{error.row}</th>
+                <td>{error.column === null ? "The whole row" : <bdi>{error.column}</bdi>}</td>
+                <td dir="auto">
+                  <span className={styles.sentence}>{error.message}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {more > 0 && <p>And {counted(more, "more problem")}.</p>}
     </>
   );
