@@ -316,7 +316,7 @@ def test_the_secrets_minimum_is_the_apis() -> None:
     """A secret the scheduler takes is one the API accepts, and the other way round."""
 
     def refused_by_the_api(secret_value: str) -> bool:
-        settings = CoreSettings(_env_file=None, cron_secret=secret_value)  # type: ignore[call-arg]
+        settings = CoreSettings(_env_file=None, cron_secret=secret_value)
         return any("CRON_SECRET" in problem for problem in core_problems(settings))
 
     assert refused_by_the_api("x" * (scheduler.MIN_SECRET_LENGTH - 1))
