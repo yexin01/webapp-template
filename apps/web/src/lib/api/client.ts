@@ -723,6 +723,38 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
             }),
       ),
     // pack:outgoing-webhooks:end
+    // pack:api-keys:start
+    listApiKeys: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
+      const query = { limit: 20, cursor: cursor || undefined };
+      return send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/api-keys", {
+              params: { ...org(orgId), query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/api-keys", { params: { query }, ...readInit(readOptions) }),
+      );
+    },
+    /**
+     * Makes a key; the answer holds it, once. It takes no Idempotency-Key, since the answer to one would have to
+     * keep the key: a submission sent again after a lost answer makes a second key, which the list shows.
+     */
+    createApiKey: (orgId: string | null, body: Schemas["ApiKeyCreate"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/api-keys", { params: org(orgId), body })
+          : client.POST("/api/v1/api-keys", { body }),
+      ),
+    deleteApiKey: (orgId: string | null, id: string): Promise<void> =>
+      send(
+        orgId
+          ? client.DELETE("/api/v1/orgs/{org_id}/api-keys/{key_id}", {
+              params: { path: { org_id: orgId, key_id: id } },
+            })
+          : client.DELETE("/api/v1/api-keys/{key_id}", { params: { path: { key_id: id } } }),
+      ),
+    // pack:api-keys:end
+
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

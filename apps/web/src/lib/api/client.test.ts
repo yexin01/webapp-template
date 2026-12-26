@@ -328,6 +328,32 @@ describe("api client", () => {
   });
   // pack:outgoing-webhooks:end
 
+  // pack:api-keys:start
+  it.each([
+    ["personal", null, "/api/v1/api-keys"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/api-keys"],
+  ])("asks for each thing about %s API keys at its path", async (_context, orgId, base) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    await client.listApiKeys(orgId);
+    await client.listApiKeys(orgId, "c u");
+    await client.createApiKey(orgId, { name: "ci", scopes: ["project:read"], expires_in_days: 90 });
+    await client.deleteApiKey(orgId, "k/1");
+
+    expect(requestedUrls).toEqual([
+      `${base}?limit=20`,
+      `${base}?limit=20&cursor=c%20u`,
+      base,
+      `${base}/k%2F1`,
+    ]);
+    const sent = requestedUrls.map((_url, index) => sentRequest(fetchMock, index));
+    expect(sent.map((request) => request.method).join(" ")).toBe("GET GET POST DELETE");
+    expect(await sent[2]?.text()).toBe(
+      JSON.stringify({ name: "ci", scopes: ["project:read"], expires_in_days: 90 }),
+    );
+  });
+  // pack:api-keys:end
+
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });
