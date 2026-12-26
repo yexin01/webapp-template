@@ -21,7 +21,7 @@ A key is a password that does not wait for its user: whoever holds it can do wha
 
 | Variable | Default | What it is |
 |---|---|---|
-| `API_KEYS_ENABLED` | `true` | `false` refuses every key at once, and no new one is made. Keys that exist are still listed and can be revoked, and the page says they are turned off. Set it back and the keys that have not expired work again |
+| `API_KEYS_ENABLED` | `true` | `false` refuses every key, from the next start of the API, and no new one is made. Keys that exist are still listed and can be revoked, and the page says they are turned off. Set it back and the keys that have not expired work again |
 | `API_KEY_REQUESTS_PER_MINUTE` | `120` | Requests one key may make in a minute, 1 to 100000 |
 
 There is no mode: nothing is called outside the application.
