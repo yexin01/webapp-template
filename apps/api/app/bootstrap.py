@@ -169,6 +169,7 @@ class Container:
                     self.kernel.flag_registry,
                     self.identity.auth,
                     self.kernel.request_transaction,
+                    self.kernel.database.release_request_transaction,
                 )
             ]
         )

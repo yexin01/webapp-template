@@ -8,6 +8,7 @@ browser may not see, and nothing about anyone else.
 # No ``from __future__ import annotations`` here: FastAPI must evaluate the
 # dependencies named in the router factory's signatures at definition time.
 
+from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
@@ -26,16 +27,20 @@ class FlagValues(BaseModel):
     )
 
 
-def build_flags_router(flags: Flags, declared: FlagRegistry, auth: AuthDeps, request_transaction: Any) -> APIRouter:
+def build_flags_router(
+    flags: Flags, declared: FlagRegistry, auth: AuthDeps, request_transaction: Any, release: Callable[[], None]
+) -> APIRouter:
     # A read of one's own values, with nothing to count. Every page that asks about a flag asks once, so it is
     # admitted as any request that only reads the database: many at once wait without a thread instead of being
-    # refused. The values are read on a connection of the worker pool.
+    # refused. The values are read on a connection of the worker pool, after ``release``: a request that waits for
+    # one keeps no place from the requests that need none.
     router = APIRouter(
         tags=["flags"],
         dependencies=[Depends(auth.authenticate), Depends(request_transaction, scope="function")],
     )
 
     def seen(ctx: TenantContext) -> FlagValues:
+        release()
         # Asked at each request: the registry is filled once every module has been built.
         return FlagValues(flags=flags.values(ctx, [flag.key for flag in declared.all() if flag.browser_visible]))
 
