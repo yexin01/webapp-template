@@ -14,7 +14,7 @@ connection, so that however many keys are asked about, the database places of si
 # its caller's function, when it is defined.
 
 import logging
-from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Annotated, Any
 
@@ -114,7 +114,7 @@ async def key_identity(keys: ApiKeysOutlet, request: Request, token: str) -> Key
         )
 
 
-def reading_only(authenticate: Callable[..., VerifiedIdentity]) -> Callable[..., Any]:
+def reading_only(authenticate: Callable[..., Awaitable[VerifiedIdentity]]) -> Callable[..., Any]:
     """``authenticate``, and the rest of a request that a key made run in read-only transactions: a request
     transaction begun after it, and every other (``app.kernel.infrastructure.db.read_only_transactions``).
 
