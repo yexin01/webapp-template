@@ -44,6 +44,9 @@ HEARTBEAT_MAX_AGE_SECONDS = 180
 CALL_TIMEOUT_SECONDS = 300
 # The least the API accepts (kernel config), so a secret that could not work is refused here too.
 MIN_SECRET_LENGTH = 32
+# A clock set back further than this is followed, and the minutes it repeats are run again. A smaller correction
+# repeats nothing: the schedule waits for the clock to pass the minute it last ran.
+SET_BACK_SECONDS = 300
 
 _RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
 _PART = re.compile(r"(?:(?P<all>\*)|(?P<first>\d+)(?:-(?P<last>\d+))?)(?:/(?P<step>\d+))?")
@@ -187,22 +190,28 @@ def run_forever(
     The minute the process started in is not run: it may already have been, by the process before this one. A wake-up
     that comes late still runs the minute it waited for; one that comes minutes late (the machine was asleep) runs the
     minute it is in, and not the ones that passed.
+
+    It waits to the next minute of the clock as it is now, never longer, so that a clock that changes is seen at once
+    and the heartbeat goes on. A clock set back a long way (a host that started with a clock ahead, then corrected) is
+    followed: waiting for it to pass the old time would stop every job for as long as it had been wrong.
     """
     wait = stop.wait if wait is None else wait
     done = clock() // 60 * 60
     beat()
     while not stop.is_set():
-        target = done + 60
-        wait(max(0.0, target - clock()))
+        wait(60 - clock() % 60)
         if stop.is_set():
             return
         current = clock() // 60 * 60
-        if current < target:  # woken early
+        if done - current > SET_BACK_SECONDS:
+            logger.warning("the clock was set back %d s: the schedule follows it", done - current)
+            done = current - 60
+        beat()
+        if current <= done:  # woken early, or the clock was set back a little
             continue
         done = current
         for cron in due(crons, current):
             fire(cron)
-        beat()
 
 
 def heartbeat_is_fresh(path: Path, now: float) -> bool:

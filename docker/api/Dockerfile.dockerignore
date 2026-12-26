@@ -16,3 +16,9 @@
 **/*.pem
 **/*.key
 **/*.crt
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+**/.secrets
+**/secrets

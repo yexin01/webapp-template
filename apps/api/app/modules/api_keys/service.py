@@ -1,8 +1,9 @@
 """API keys: making, listing and revoking them, and answering for one at a request (``AccessKeys``).
 
-A key is checked in two steps. ``verify`` finds it by its digest, before any context, and says whom it stands for, in
-which context and with which scopes. The kernel then holds it to the route (``admit_key``) and identity reads the
-user's membership as for a session (TEN-07), so this service never decides what a member may do.
+A key is checked in two steps. ``verify`` finds it by its digest, before any context, counts the request against it,
+and says whom it stands for, in which context and with which scopes. The kernel then holds it to the route
+(``admit_key``) and identity reads the user's membership as for a session (TEN-07), so this service never decides what
+a member may do.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID
 
+from app.kernel.access_keys import VerifiedKey
 from app.kernel.application.outbox import prune_in_batches
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Permission, is_allowed
@@ -62,6 +64,7 @@ _PRUNE_BATCH = 1_000
 _TARGET = "api_key"
 _OFF = "API keys are turned off in this environment."
 _REVOKE = "api_key:delete"  # the action of a revocation in the audit log; anyone may revoke their own
+_REVOKE_ALL = "api_key:revoke_all"  # an operator's, of every key of a user: its target is that user
 
 
 class ApiKeyService:
@@ -91,9 +94,11 @@ class ApiKeyService:
     def recognizes(self, token: str) -> bool:
         return token.startswith(PREFIX)
 
-    def verify(self, token: str) -> VerifiedIdentity:
-        """Whom the key stands for. Every refusal is the same ``AuthenticationError``, so that a caller cannot tell an
-        unknown key from an expired or revoked one; the log says which."""
+    def verify(self, token: str) -> VerifiedKey:
+        """Whom the key stands for, with this request counted against it. Every refusal is the same
+        ``AuthenticationError``, so that a caller cannot tell an unknown key from an expired or revoked one; the log
+        says which. One worker transaction holds the lookup, the count and, when due, ``last_used_at``, so that a key
+        costs a request few round trips (ARCH-08, PERF-07)."""
         if not self.enabled:
             raise self._refused("turned_off")
         if not well_formed(token):
@@ -101,22 +106,19 @@ class ApiKeyService:
         digest = key_digest(token)
         with self._tx.as_system() as t:
             found = t.repo.lookup(digest)
-        # The lookup is by digest already; comparing again here, in constant time, is what holds whatever the query
-        # answers.
-        if found is None or not hmac.compare_digest(found.digest, digest):
-            raise self._refused("unknown")
-        now = self._clock.now()
-        if found.expires_at <= now:
-            raise self._refused("expired", found.id)
-        due = now - USE_WRITTEN_EVERY
-        if found.last_used_at is None or found.last_used_at <= due:
-            with self._tx.as_system() as t:
+            # The lookup is by digest already; comparing again here, in constant time, is what holds whatever the query
+            # answers. Nothing is written for a key that either check refuses.
+            if found is None or not hmac.compare_digest(found.digest, digest):
+                raise self._refused("unknown")
+            now = self._clock.now()
+            if found.expires_at <= now:
+                raise self._refused("expired", found.id)
+            wait = self._limiter.count(t, f"api-key:{found.id}", self._requests_per_minute, 60)
+            due = now - USE_WRITTEN_EVERY
+            if found.last_used_at is None or found.last_used_at <= due:
                 t.repo.note_use(found.id, now, due)
         grant = KeyGrant(found.id, found.external_org_id, frozenset(found.scopes))
-        return VerifiedIdentity(found.external_user_id, key=grant)
-
-    def count(self, key: KeyGrant) -> None:
-        self._limiter.hit(f"api-key:{key.key_id}", self._requests_per_minute, 60)
+        return VerifiedKey(VerifiedIdentity(found.external_user_id, key=grant), wait)
 
     def _refused(self, cause: str, key_id: UUID | None = None) -> AuthenticationError:
         extra = {"cause": cause} if key_id is None else {"cause": cause, "key_id": str(key_id)}
@@ -161,6 +163,8 @@ class ApiKeyService:
         if ctx.actor_external_id is not None:
             # A key outlives the session that made it: one someone else started must not leave access behind.
             logger.warning("key_creation_refused", extra={"cause": "actor_session", "user_id": str(ctx.user_id)})
+            with self._tx.as_tenant(ctx) as t:  # KEY-09: the attempt is audited, with who made it
+                t.audit(self._entry(ctx, API_KEY_CREATE.name, None, "denied", request_id))
             raise ForbiddenError("A key cannot be made in a session that someone else started.")
         if not self.enabled:
             raise NotConfiguredError(_OFF)
@@ -250,6 +254,16 @@ class ApiKeyService:
         """Outbox handler: a deleted user's keys go."""
         with self._tx.as_system() as t:
             t.repo.forget_user(delivered.event.user_id)
+
+    def revoke_all(self, user_id: UUID) -> int:
+        """Delete every key of one user, in every context: an operator's act, for a user who must lose access at once
+        (the CLI's ``api-keys revoke``). No user of the application does it, so its audit entry names no actor."""
+        with self._tx.as_system() as t:
+            revoked = t.repo.forget_user(user_id)
+            if revoked:
+                t.audit(AuditEntry(None, None, _REVOKE_ALL, "user", str(user_id), "succeeded", None))
+        logger.info("api_keys_revoked_by_operator", extra={"user_id": str(user_id), "revoked": revoked})
+        return revoked
 
     def prune(self, time_budget_seconds: float) -> int:
         """Delete keys 30 days after they expired, in batches, each its own short transaction."""

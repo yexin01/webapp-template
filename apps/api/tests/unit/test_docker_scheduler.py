@@ -178,6 +178,36 @@ def test_a_wait_that_ends_early_waits_again() -> None:
     assert fired_by(crons(a="15 2 * * *"), clock) == [("/api/v1/jobs/a", "02:15")]
 
 
+def test_a_clock_set_back_is_followed_instead_of_waited_for() -> None:
+    """A host whose clock ran ahead and is corrected. Without this, no job would run until the clock passed the old
+    time again, which is as long as it was wrong, while the health check, fed by an old heartbeat, said all was well."""
+    clock = Time(at(2026, 1, 2, 2, 10), late=(-86_400.0,), waits=7)  # set back a day during the first wait
+    waited: list[float] = []
+    fired: list[datetime] = []
+
+    def wait(seconds: float) -> None:
+        waited.append(seconds)
+        clock.wait(seconds)
+
+    scheduler.run_forever(
+        crons(a="15 2 * * *"),
+        lambda _: fired.append(datetime.fromtimestamp(clock.now, UTC)),
+        stop=clock.stop,
+        clock=clock,
+        wait=wait,
+    )
+    assert fired == [at(2026, 1, 1, 2, 15)]
+    assert max(waited) <= 60  # so the loop sees the clock, and writes its heartbeat, at least each minute
+
+
+def test_a_small_correction_of_the_clock_repeats_no_job() -> None:
+    clock = Time(at(2026, 1, 1, 2, 14), late=(0.0, -90.0), waits=5)  # 02:15 is run, then the clock says 02:14 again
+    fired = fired_by(crons(a="15 2 * * *", b="* * * * *"), clock)
+    assert fired.count(("/api/v1/jobs/a", "02:15")) == 1
+    assert fired.count(("/api/v1/jobs/b", "02:15")) == 1
+    assert ("/api/v1/jobs/b", "02:16") in fired  # and the schedule goes on
+
+
 def test_the_loop_writes_its_heartbeat_each_minute() -> None:
     clock = Time(at(2026, 1, 1, 0, 0), waits=3)
     beats: list[float] = []

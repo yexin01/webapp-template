@@ -32,6 +32,7 @@ Sources: [Vercel Services](https://vercel.com/docs/services), [configuration ref
 
 - **`APP_ENV` on Vercel.** Leave it unset: it is taken from `VERCEL_ENV` (`production`, `preview`; `development` is `local`). A value that contradicts the platform is refused: `production` on a Preview deployment, or `local` / `test` on a Preview or Production one. Both the API (at start) and the web build (when `VERCEL=1`) refuse a deployment with neither `APP_ENV` nor `VERCEL_ENV`, so keep **Enable access to System Environment Variables** checked (Project Settings > Environment Variables; [Vercel: system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables)). Vercel gave every new project these variables by default in 2020 ([changelog](https://vercel.com/changelog/system-environment-variables-are-now-available-by-default)); the current default is NOT VERIFIED, so look at the box.
 - **A staging or pre-launch project** may set `APP_ENV=preview` on the Production scope.
+  Its public pages then ask search engines not to list them, until a build with `APP_ENV=production`. <!-- pack:site -->
 - **Explicit modes.** In Preview and Production, set every integration's `*_MODE` variable; none defaults there.
 - **Never** import the local `.env` into a Vercel project (`APP_ENV=local` is refused). Put production values only in the Production scope. Live keys are refused unless `APP_ENV=production`, and test keys are refused in production.
 
@@ -507,7 +508,7 @@ Only the owner can give these; an agent never does them on its own initiative.
 The template leaves these decisions to each adopter ([ADR-0002](../dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). **[YOU D17]** Make and record them.
 
 1. Security and conduct contacts, and the code owners: `pnpm init-template` asks for them, and CI fails while placeholders remain.
-   The public site's words too: the home page's sections, its one-sentence description and both legal pages ([Public site](features/site.md#write-your-text)). <!-- pack:site -->
+   The public site's words too: the home page's headline and sections, its one-sentence description and both legal pages ([Public site](features/site.md#write-your-text)). <!-- pack:site -->
 2. Data retention, deletion, export, and analytics consent: [data-inventory.md](data-inventory.md#adopter-decision-checklist). This includes account deletion: whether users may delete their own account in Clerk (S12 in [setup.md](setup.md#clerk)), and what you do about a deleted user's data. The template refuses the user's remaining tokens and keeps their data ([operations.md](operations.md#a-user-deleted-in-clerk)).
    With billing, it also expires the user's open Checkout Sessions and ends the user's subscription at the period's end. <!-- pack:stripe -->
 3. Backup objectives, plus a timed hosted restore test: [operations.md](operations.md#backup-and-restore).

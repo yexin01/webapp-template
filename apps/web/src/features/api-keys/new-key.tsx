@@ -8,7 +8,8 @@ import styles from "./api-keys.module.css";
 
 /**
  * A key just made, the one time it can be read (KEY-02), with how to try it. The example reads the key from a
- * variable, so that running it does not put the key itself in a shell's history.
+ * variable, so that running it does not put the key itself in a shell's history. It carries no comment: it is pasted
+ * as it stands, and zsh, the shell of macOS, takes a "#" typed after a command for words of that command.
  */
 export function NewKey({
   made,
@@ -24,7 +25,7 @@ export function NewKey({
   // The form that made it is above: a screen reader and a keyboard go to what it made.
   useEffect(() => heading.current?.focus(), [made.key]);
   const example = [
-    "read -rs API_KEY   # paste the key and press Enter: it stays out of the shell's history",
+    "read -rs API_KEY",
     `curl -H "Authorization: Bearer $API_KEY" ${window.location.origin}/api/v1/api-keys/current`,
   ].join("\n");
 
@@ -53,7 +54,10 @@ export function NewKey({
           Copy key
         </button>
       </div>
-      <p>To try it, ask the API what the key is:</p>
+      <p>
+        To try it, ask the API what the key is. The first line waits: paste the key and press Enter, and it
+        stays out of the shell&apos;s history.
+      </p>
       <pre className={styles.example}>
         <code>{example}</code>
       </pre>

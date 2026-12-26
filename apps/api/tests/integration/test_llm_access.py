@@ -116,6 +116,26 @@ def test_the_check_still_needs_a_session(make_harness: Callable[..., Harness]) -
     assert h.client.post(CHECK, headers={"Authorization": "Bearer not-a-token"}).status_code == 401
 
 
+# pack:api-keys:start
+def test_an_operators_key_is_no_operators_session(make_harness: Callable[..., Harness]) -> None:
+    """KEY-05: as on every operator route. No scope of a key stands for being an operator, and none is offered."""
+    h = make_harness(OPERATORS)
+    session = h.login("user_ops")
+    offered = h.client.get("/api/v1/api-keys", headers=session).json()["scopes"]
+    assert "llm:check" not in offered
+    body = {"name": "ops", "scopes": offered, "expires_in_days": 1}
+    key = h.client.post("/api/v1/api-keys", json=body, headers=session).json()["key"]
+    response = h.client.post(CHECK, headers={"Authorization": f"Bearer {key}"})
+    assert (response.status_code, response.json()["detail"]) == (
+        403,
+        "This operation does not accept a key. Sign in with a session.",
+    )
+    assert superuser_query(h.database_url, "SELECT count(*) FROM app.audit_log WHERE action = 'llm:check'") == [(0,)]
+
+
+# pack:api-keys:end
+
+
 # --- An operator's run is audited (ADM-01) -----------------------------------------------------------------
 
 

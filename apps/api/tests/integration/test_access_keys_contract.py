@@ -14,9 +14,9 @@ from typing import Annotated, Any
 import pytest
 from fastapi import APIRouter, Depends
 
-from app.kernel.access_keys import AccessKeyOutlet, NoAccessKeys
-from app.kernel.authorization import ALL_ROLES, Access, Permission, is_allowed
-from app.kernel.errors import AuthenticationError, ForbiddenError, RateLimitedError
+from app.kernel.access_keys import AccessKeyOutlet, NoAccessKeys, VerifiedKey
+from app.kernel.authorization import ALL_ROLES, Access, Permission, authorize, is_allowed
+from app.kernel.errors import AuthenticationError, ForbiddenError
 from app.kernel.http.auth import requires
 from app.kernel.tenancy import ContextKind, KeyGrant, Role, TenantContext, VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership
@@ -48,16 +48,14 @@ class StandInKeys:
     def recognizes(self, token: str) -> bool:
         return token.startswith(PREFIX)
 
-    def verify(self, token: str) -> VerifiedIdentity:
+    def verify(self, token: str) -> VerifiedKey:
         self.asked.append(token)
         if token not in self.known:
             raise AuthenticationError()
-        return self.known[token]
-
-    def count(self, key: KeyGrant) -> None:
-        self.counted.append(key.key_id)
-        if self.limited:
-            raise RateLimitedError(retry_after_seconds=7)
+        identity = self.known[token]
+        assert identity.key is not None
+        self.counted.append(identity.key.key_id)
+        return VerifiedKey(identity, retry_after_seconds=7 if self.limited else None)
 
 
 @pytest.fixture
@@ -96,6 +94,12 @@ def mount_probes(harness: Harness) -> None:
     @router.get("/nothing-declared")
     def nothing_declared(ctx: Annotated[TenantContext, Depends(auth.personal)]) -> dict[str, str]:
         ran.append("nothing")
+        return {}
+
+    # Signs in and resolves no context: nothing but ``admit_key`` holds a key to this path's organization.
+    @router.get("/orgs/{org_id}/unresolved", dependencies=[requires(PROJECT_READ)])
+    def unresolved(identity: Annotated[VerifiedIdentity, Depends(auth.authenticate)]) -> dict[str, str]:
+        ran.append("unresolved")
         return {}
 
     # A permission whose declaration comes before the sign-in (no router-level authenticate) ...
@@ -201,6 +205,11 @@ def test_an_organization_route_takes_only_a_key_of_that_organization(world: tupl
         response = get(harness, path, headers)
         assert response.status_code == 403, (path, response.text)
     assert ran == ["org-read"]
+    # Before any context is resolved: also where the handler would resolve none.
+    for headers in (keys.add("user_a", PROJECT_READ.name), keys.add("user_a", PROJECT_READ.name, org=OTHER)):
+        response = get(harness, f"/orgs/{ACME}/unresolved", headers)
+        assert (response.status_code, response.json()["detail"]) == (403, "This key was made for another context.")
+    assert "unresolved" not in ran
 
 
 def test_a_key_narrows_what_its_user_may_do_to_its_scopes(world: tuple[Harness, StandInKeys]) -> None:
@@ -291,3 +300,25 @@ def test_scopes_of_a_context_narrow_every_permission(role: Role | None) -> None:
     for scopes, allowed in ((None, True), (frozenset({"probe:do"}), True), (frozenset(), False)):
         ctx = TenantContext(uuid.uuid4(), "user_a", kind, scopes=scopes, **organization)  # type: ignore[arg-type]
         assert is_allowed(ctx, permission) is allowed, scopes
+
+
+@pytest.mark.parametrize(
+    ("kind", "role", "scopes", "told"),
+    [
+        (ContextKind.PERSONAL, None, frozenset({"probe:see"}), "This key does not have the scope probe:do."),
+        (ContextKind.ORGANIZATION, Role.ADMIN, frozenset(), "This key does not have the scope probe:do."),
+        # Adding the scope would not help where the user may not do it, nor is a session refused for a key's reason.
+        (ContextKind.ORGANIZATION, Role.MEMBER, frozenset(), ForbiddenError.default_message),
+        (ContextKind.ORGANIZATION, Role.MEMBER, None, ForbiddenError.default_message),
+    ],
+    ids=["own-account", "administrator", "role-refuses", "session"],
+)
+def test_a_key_refused_past_its_routes_scope_is_told_which_it_lacks(
+    kind: ContextKind, role: Role | None, scopes: frozenset[str] | None, told: str
+) -> None:
+    """An operation can ask for a second permission, past the one its route declares and a key is admitted by."""
+    organization = {} if role is None else {"org_id": uuid.uuid4(), "external_org_id": ACME, "role": role}
+    ctx = TenantContext(uuid.uuid4(), "user_a", kind, scopes=scopes, **organization)  # type: ignore[arg-type]
+    with pytest.raises(ForbiddenError) as refused:
+        authorize(ctx, Permission("probe:do", personal=True, org_roles=frozenset({Role.ADMIN})))
+    assert str(refused.value) == told
