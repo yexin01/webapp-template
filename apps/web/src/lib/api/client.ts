@@ -611,6 +611,29 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
         }),
       ),
     // pack:notifications:end
+    // pack:audit:start
+    /** The audit log of an organization, or of your personal workspace, newest first. */
+    listAuditLog: (
+      orgId: string | null,
+      query: paths["/api/v1/audit-log"]["get"]["parameters"]["query"] = {},
+      readOptions?: ReadOptions,
+    ) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/audit-log", {
+              params: { ...org(orgId), query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/audit-log", { params: { query }, ...readInit(readOptions) }),
+      ),
+    /** Entries of at most 31 days as CSV or JSON Lines, at most 10,000 a time. The server records each export. */
+    exportAuditLog: (orgId: string | null, body: Schemas["AuditLogExportRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/audit-log/export", { params: org(orgId), body })
+          : client.POST("/api/v1/audit-log/export", { body }),
+      ),
+    // pack:audit:end
     // pack:outgoing-webhooks:start
     listWebhookEndpoints: (orgId: string | null, readOptions?: ReadOptions) =>
       send(

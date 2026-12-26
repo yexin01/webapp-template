@@ -65,6 +65,7 @@ from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.api_keys.module import ApiKeysModule, build_api_keys  # pack:api-keys
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
+from app.modules.audit.module import AuditModule, build_audit  # pack:audit
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
@@ -99,6 +100,7 @@ class Container:
     kernel: Kernel
     identity: IdentityModule
     notifications: NotificationsModule  # pack:notifications
+    audit: AuditModule  # pack:audit
     billing: BillingModule  # pack:stripe
     email: EmailModule  # pack:resend
     files: FilesModule  # pack:files
@@ -385,6 +387,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     notifications = built.add(build_notifications(kernel, identity.auth))
     notices.connect(notifications.service)
     # pack:notifications:end
+    audit = built.add(build_audit(kernel, identity.auth))  # pack:audit
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend
     files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
@@ -432,6 +435,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         kernel=kernel,
         identity=identity,
         notifications=notifications,  # pack:notifications
+        audit=audit,  # pack:audit
         billing=billing,  # pack:stripe
         email=email,  # pack:resend
         files=files,  # pack:files

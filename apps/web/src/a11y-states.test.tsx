@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 
 import { ApiKeysPanel } from "@/features/api-keys"; // pack:api-keys
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
+import { AuditLogPanel } from "@/features/audit-log"; // pack:audit
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { FilesPanel } from "@/features/files"; // pack:files
 import { IntegrationsPanel } from "@/features/integrations";
@@ -75,6 +76,10 @@ const api = vi.hoisted(() => ({
   notificationPreferences: vi.fn(),
   setNotificationPreference: vi.fn(),
   // pack:notifications:end
+  // pack:audit:start
+  listAuditLog: vi.fn(),
+  exportAuditLog: vi.fn(),
+  // pack:audit:end
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -489,6 +494,32 @@ const apiKeys = (
   ...over,
 });
 // pack:api-keys:end
+// pack:audit:start
+const auditEntries: Schemas["AuditLogEntry"][] = (["succeeded", "denied", "failed", "allowed"] as const).map(
+  (outcome, n) => ({
+    id: String(10 - n),
+    occurred_at: "2026-12-02T10:00:00Z",
+    actor_user_id: n === 2 ? null : "00000000-0000-4000-8000-000000000001",
+    you: n === 0,
+    action: "project:delete",
+    target_type: n === 3 ? null : "project",
+    target_id: n === 3 ? null : "p1",
+    outcome,
+    request_id: "req_123456",
+    impersonated: n === 1,
+  }),
+);
+const auditExport: Schemas["AuditLogExport"] = {
+  format: "csv",
+  filename: "audit-log-2026-11-01-2026-12-02.csv",
+  content: "",
+  entries: 10000,
+  more: true,
+  next_cursor: "c2",
+  since: "2026-11-01T10:00:00Z",
+  until: "2026-12-02T10:00:00Z",
+};
+// pack:audit:end
 
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
@@ -558,6 +589,12 @@ beforeEach(() => {
   api.notificationPreferences.mockReset().mockResolvedValue({ items: [choice] });
   api.setNotificationPreference.mockReset().mockResolvedValue({ ...choice, enabled: false });
   // pack:notifications:end
+  // pack:audit:start
+  api.listAuditLog.mockReset().mockResolvedValue({ items: auditEntries, next_cursor: "c2" });
+  api.exportAuditLog.mockReset().mockResolvedValue(auditExport);
+  // jsdom navigates nowhere: the download of an export is a click of its link.
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  // pack:audit:end
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -1730,6 +1767,98 @@ describe("notifications panel", () => {
   ]);
 });
 // pack:notifications:end
+// pack:audit:start
+describe("audit log panel", () => {
+  const listed = async () => {
+    const { container } = render(<AuditLogPanel />);
+    await screen.findByRole("button", { name: "Load more" });
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listAuditLog.mockReturnValue(never());
+        const { container } = render(<AuditLogPanel />);
+        await screen.findByText("Loading entries…");
+        return container;
+      },
+    ],
+    [
+      "no entries yet",
+      async () => {
+        api.listAuditLog.mockResolvedValue({ items: [], next_cursor: null });
+        const { container } = render(<AuditLogPanel />);
+        await screen.findByText("No entries yet");
+        return container;
+      },
+    ],
+    ["entries of every outcome, and more to load", listed],
+    [
+      "filters that match nothing",
+      async () => {
+        const container = await listed();
+        api.listAuditLog.mockResolvedValue({ items: [], next_cursor: null });
+        await user().type(screen.getByLabelText("Action"), "nothing");
+        await user().click(screen.getByRole("button", { name: "Apply filters" }));
+        await screen.findByText("No entries match these filters");
+        return container;
+      },
+    ],
+    [
+      "a filter that cannot be read",
+      async () => {
+        const container = await listed();
+        await user().type(screen.getByLabelText("User ID"), "not-an-id");
+        await user().click(screen.getByRole("button", { name: "Apply filters" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "a member of an organization",
+      async () => {
+        world.organization = { id: "org_1", name: "Acme" };
+        api.listAuditLog.mockRejectedValue(new ApiError(403, "FORBIDDEN", "Not permitted.", "req_403"));
+        const { container } = render(<AuditLogPanel />);
+        await screen.findByText("Only administrators read the audit log");
+        return container;
+      },
+    ],
+    [
+      "the log could not be loaded",
+      async () => {
+        api.listAuditLog.mockRejectedValue(serverError);
+        const { container } = render(<AuditLogPanel />);
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "an export with another part to download",
+      async () => {
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Export CSV" }));
+        await screen.findByRole("button", { name: "Download the next part" });
+        return container;
+      },
+    ],
+    [
+      "an export refused for the hour",
+      async () => {
+        api.exportAuditLog.mockRejectedValue(
+          new ApiError(429, "RATE_LIMITED", "Too many requests.", "req_429", { retryAfterSeconds: 3600 }),
+        );
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Export JSON Lines" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+  ]);
+});
+// pack:audit:end
 // pack:outgoing-webhooks:start
 describe("webhooks panel", () => {
   const shown = async (name: string | RegExp = "https://example.com/hooks") => {

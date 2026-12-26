@@ -1,0 +1,327 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import type { Schemas } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
+
+import { AuditLogPanel } from "./audit-log-panel";
+
+const api = vi.hoisted(() => ({ listAuditLog: vi.fn(), exportAuditLog: vi.fn() }));
+const clerk = vi.hoisted(() => ({ organization: null as { id: string; name: string } | null }));
+vi.mock("@/lib/api/use-api", () => ({ useApi: () => api }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/audit-log" }));
+vi.mock("@clerk/nextjs", () => ({
+  useAuth: () => ({ isLoaded: true, userId: "user_1" }),
+  useClerk: () => ({ status: "ready" }),
+  useOrganization: () => ({ isLoaded: true, organization: clerk.organization, membership: null }),
+}));
+
+const ACTOR = "00000000-0000-4000-8000-000000000001";
+
+function entry(over: Partial<Schemas["AuditLogEntry"]> = {}): Schemas["AuditLogEntry"] {
+  return {
+    id: "1",
+    occurred_at: "2026-12-02T10:00:00Z",
+    actor_user_id: ACTOR,
+    you: false,
+    action: "project:delete",
+    target_type: "project",
+    target_id: "p1",
+    outcome: "succeeded",
+    request_id: "req_123456",
+    impersonated: false,
+    ...over,
+  };
+}
+
+const page = (items: Schemas["AuditLogEntry"][], next_cursor: string | null = null) => ({
+  items,
+  next_cursor,
+});
+
+function answer(over: Partial<Schemas["AuditLogExport"]> = {}): Schemas["AuditLogExport"] {
+  return {
+    format: "csv",
+    filename: "audit-log-2026-11-01-2026-12-02.csv",
+    content: '"id"\r\n',
+    entries: 2,
+    more: false,
+    next_cursor: null,
+    since: "2026-11-01T12:00:00Z",
+    until: "2026-12-02T12:00:00Z",
+    ...over,
+  };
+}
+
+/** The downloads made: each the name the link gave and what the file held. */
+let downloads: { name: string; blob: Blob }[];
+let revoked: string[];
+
+beforeEach(() => {
+  clerk.organization = null;
+  api.listAuditLog.mockReset().mockResolvedValue(page([entry()]));
+  api.exportAuditLog.mockReset().mockResolvedValue(answer());
+  downloads = [];
+  revoked = [];
+  const blobs = new Map<string, Blob>();
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    const url = `blob:${blobs.size}`;
+    blobs.set(url, blob as Blob);
+    return url;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => void revoked.push(url));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push({ name: this.download, blob: blobs.get(this.getAttribute("href") ?? "") as Blob });
+  });
+});
+afterEach(() => vi.restoreAllMocks());
+
+const rows = () => within(screen.getByRole("list")).getAllByRole("listitem");
+
+describe("the audit log", () => {
+  it("shows what each entry holds, and who", async () => {
+    api.listAuditLog.mockResolvedValue(
+      page([
+        entry({ id: "4", you: true, outcome: "denied" }),
+        entry({ id: "3", impersonated: true }),
+        entry({ id: "2", actor_user_id: null, target_type: null, target_id: null, request_id: null }),
+        entry({ id: "1", you: true, impersonated: true, outcome: "failed" }),
+      ]),
+    );
+    render(<AuditLogPanel />);
+    await screen.findByRole("heading", { name: "What you did in your personal workspace" });
+
+    const [mine, theirs, gone, forMe] = await waitFor(() => {
+      expect(rows()).toHaveLength(4);
+      return rows();
+    });
+
+    expect(mine).toHaveTextContent("project:delete Denied");
+    expect(mine).toHaveTextContent("By you");
+    expect(mine).toHaveTextContent("On project p1");
+    expect(mine).toHaveTextContent("Request req_123456");
+    expect(mine?.querySelector("time")).toHaveAttribute("datetime", "2026-12-02T10:00:00Z");
+    expect(theirs).toHaveTextContent(`By ${ACTOR} (someone else acted for them)`);
+    expect(gone).toHaveTextContent("By a removed user");
+    expect(gone).not.toHaveTextContent("On ");
+    expect(gone).not.toHaveTextContent("Request");
+    expect(forMe).toHaveTextContent("By you (someone else acted for you)");
+    expect(forMe).toHaveTextContent("Failed");
+    expect(api.listAuditLog).toHaveBeenCalledWith(null, { limit: 20 }, { signal: expect.any(AbortSignal) });
+  });
+
+  it("asks for the active organization's", async () => {
+    clerk.organization = { id: "org_1", name: "Acme" };
+    render(<AuditLogPanel />);
+
+    await screen.findByRole("heading", { name: "What was done in this organization" });
+    await screen.findByText("project:delete");
+    expect(api.listAuditLog).toHaveBeenCalledWith(
+      "org_1",
+      { limit: 20 },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("is only for administrators of an organization, and says so", async () => {
+    clerk.organization = { id: "org_1", name: "Acme" };
+    api.listAuditLog.mockRejectedValue(new ApiError(403, "FORBIDDEN", "Not permitted.", "req1"));
+    render(<AuditLogPanel />);
+
+    expect(await screen.findByText("Only administrators read the audit log")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
+    expect(screen.queryByLabelText("Action")).toBeNull();
+  });
+
+  it("says when there is nothing yet, and when nothing matches", async () => {
+    api.listAuditLog.mockResolvedValue(page([]));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    expect(await screen.findByText("No entries yet")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Action"), "file:delete");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    expect(await screen.findByText("No entries match these filters")).toBeInTheDocument();
+  });
+
+  it("loads the next page where the last one ended", async () => {
+    api.listAuditLog
+      .mockResolvedValueOnce(page([entry({ id: "2" })], "c2"))
+      .mockResolvedValueOnce(page([entry({ id: "1", action: "project:create" })]));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(api.listAuditLog).toHaveBeenLastCalledWith(
+      null,
+      { limit: 20, cursor: "c2" },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("filters by what is typed, a day at a time, once applied, and clears", async () => {
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await screen.findByText("project:delete");
+
+    await user.type(screen.getByLabelText("Action"), " file:create ");
+    await user.type(screen.getByLabelText("Target type"), "file");
+    await user.selectOptions(screen.getByLabelText("Outcome"), "failed");
+    await user.type(screen.getByLabelText("User ID"), ACTOR);
+    await user.type(screen.getByLabelText("From"), "2026-11-30");
+    await user.type(screen.getByLabelText("To"), "2026-12-01");
+    expect(api.listAuditLog).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    await waitFor(() => expect(api.listAuditLog).toHaveBeenCalledTimes(2));
+    const sent = {
+      action: "file:create",
+      target_type: "file",
+      outcome: "failed",
+      actor: ACTOR,
+      // Midnight here, on the first day, and at the end of the last one.
+      since: new Date(2026, 10, 30).toISOString(),
+      until: new Date(2026, 11, 2).toISOString(),
+    };
+    expect(api.listAuditLog).toHaveBeenLastCalledWith(
+      null,
+      { ...sent, limit: 20 },
+      { signal: expect.any(AbortSignal) },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Export CSV" }));
+    expect(api.exportAuditLog).toHaveBeenCalledWith(null, { format: "csv", ...sent });
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(api.listAuditLog).toHaveBeenCalledTimes(3));
+    expect(api.listAuditLog).toHaveBeenLastCalledWith(
+      null,
+      { limit: 20 },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(screen.getByLabelText("Action")).toHaveValue("");
+  });
+
+  it.each([
+    ["a user ID that is none", "User ID", "someone", "Enter a user ID as the entries show it."],
+    ["a last day before the first", "To", "2026-10-01", "Choose a day on or after “From”."],
+  ])("says what is wrong with %s, and asks for nothing", async (_case, label, value, message) => {
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await screen.findByText("project:delete");
+    if (label === "To") await user.type(screen.getByLabelText("From"), "2026-11-01");
+
+    await user.type(screen.getByLabelText(label), value);
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByLabelText(label)).toHaveAttribute("aria-invalid", "true");
+    expect(api.listAuditLog).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an export", () => {
+  it.each([
+    ["Export CSV", "csv", "text/csv;charset=utf-8"],
+    ["Export JSON Lines", "jsonl", "application/x-ndjson"],
+  ] as const)("downloads the file that %s answers", async (button, format, type) => {
+    clerk.organization = { id: "org_1", name: "Acme" };
+    api.exportAuditLog.mockResolvedValue(
+      answer({ format, filename: `log.${format}`, content: "the content", entries: 1 }),
+    );
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+
+    await user.click(await screen.findByRole("button", { name: button }));
+
+    expect(await screen.findByText(/^Downloaded log\./)).toHaveTextContent("1 entry");
+    expect(api.exportAuditLog).toHaveBeenCalledWith("org_1", { format });
+    expect(downloads.map((made) => [made.name, made.blob.type])).toEqual([[`log.${format}`, type]]);
+    expect(await downloads[0]?.blob.text()).toBe("the content");
+    await waitFor(() => expect(revoked).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: "Download the next part" })).toBeNull();
+  });
+
+  it("offers the next part of a range with more than a file holds, which goes on where it ended", async () => {
+    api.exportAuditLog
+      .mockResolvedValueOnce(answer({ entries: 10_000, more: true, next_cursor: "after-10000" }))
+      .mockResolvedValueOnce(answer({ entries: 3 }));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+    expect(await screen.findByText(/The range holds more/)).toHaveTextContent("10000 entries");
+
+    await user.click(screen.getByRole("button", { name: "Download the next part" }));
+
+    await waitFor(() => expect(downloads).toHaveLength(2));
+    expect(api.exportAuditLog).toHaveBeenLastCalledWith(null, {
+      format: "csv",
+      since: "2026-11-01T12:00:00Z",
+      until: "2026-12-02T12:00:00Z",
+      cursor: "after-10000",
+    });
+    expect(screen.queryByRole("button", { name: "Download the next part" })).toBeNull();
+  });
+
+  it("offers a next part that failed again", async () => {
+    api.exportAuditLog
+      .mockResolvedValueOnce(answer({ more: true, next_cursor: "after" }))
+      .mockRejectedValueOnce(new ApiError(429, "RATE_LIMITED", "Too many requests.", "req1"))
+      .mockResolvedValueOnce(answer({ entries: 1 }));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+    await user.click(await screen.findByRole("button", { name: "Download the next part" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests.");
+    expect(screen.queryByText(/^Downloaded/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Download the next part" }));
+
+    await waitFor(() => expect(downloads).toHaveLength(2));
+    expect(api.exportAuditLog).toHaveBeenLastCalledWith(null, expect.objectContaining({ cursor: "after" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("ends the offer of a next part when other filters are applied", async () => {
+    api.exportAuditLog.mockResolvedValue(answer({ more: true, next_cursor: "after" }));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+    await screen.findByRole("button", { name: "Download the next part" });
+
+    await user.type(screen.getByLabelText("Action"), "file:delete");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Download the next part" })).toBeNull());
+    expect(screen.queryByText(/^Downloaded/)).toBeNull();
+  });
+
+  it("cannot be started twice at once, and says that it is under way", async () => {
+    api.exportAuditLog.mockReturnValue(new Promise(() => undefined));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+
+    expect(screen.getByText("Exporting…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Export JSON Lines" })).toBeDisabled();
+  });
+
+  it("says why one failed, and downloads nothing", async () => {
+    api.exportAuditLog.mockRejectedValue(
+      new ApiError(400, "INVALID_REQUEST", "An export covers at most 31 days.", "req1"),
+    );
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("An export covers at most 31 days.");
+    expect(downloads).toEqual([]);
+  });
+});

@@ -54,7 +54,38 @@ The controls were proven by taking them away: without the refusal of `admit_key`
 
 ### The `audit` pack
 
-*(The `audit` lane fills this section.)*
+Branch `lane/audit`, on the base `b54ebf5`. All `local`; the pack calls no provider.
+
+Run on the branch's last code commit (`7e51438`):
+
+| Command | Last line |
+|---|---|
+| `pytest -n 0 --require-db` on `test_audit_log.py`, `test_audit_log_rls.py`, `test_audit_domain.py`, `test_feature_guides.py` | `210 passed, 1 warning in 243.32s` |
+| `ruff check`, `ruff format --check` on the lane's Python files | `All checks passed!`, `16 files already formatted` |
+| `mypy` | `Success: no issues found in 259 source files` |
+| `lint-imports` | `Contracts: 8 kept, 0 broken.` |
+| `vitest run` on the feature folder, `client.test.ts`, `a11y-states.test.tsx` | `Tests  365 passed (365)` |
+| `prettier --check`, `eslint --max-warnings=0` on the lane's web files; `tsc --noEmit` | each exit 0 |
+| `node scripts/check-packs.mjs` | `packs: footprint clean (1106 files, 3065 markers)` |
+| `node --test` on `packs`, `compose`, `adopter-agents` | 111 pass, 0 fail |
+| `pnpm check:links` | `Every relative Markdown link and documentation pointer resolves.` |
+
+Run at earlier commits of the branch, for the core tests the lane edited: the row level security, policy plan and schema files (112 passed), and the contract, composition, authorization, write limit, hostile input, capability, platform, security and architecture files (453 passed).
+
+Whether the tests see a defect:
+
+- 18 deliberate defects in the API and the migration, one at a time, each run against the pack's tests: the policy (a member reads; organization rows in a personal context; everyone's personal rows), the permission, the cleaning of strings, the formula guard (none; none after a semicolon), the hourly limit (none; a refused export counted), the role check under the lock, the recording of an export (refused; done), a cursor by time alone, no range limit, no byte bound, no entry bound, no "more" when cut short, and an end nobody gave bounding the query. All are caught. The last survived the first run and got a test.
+- The page plan test, on a copy without the pack's index: the personal pages fail, the organization's pass on the core's index.
+- The web fixes (a stale "next part" offer after new filters; the offer lost when a next part failed): each test fails without its fix.
+- The page's markup rendered in Chromium, not the running application: a long action made a 360 px page overflow by 191 px; after the fix, 0 px at 320 and 360 px. No automated test measures layout.
+
+The full gates:
+
+- `pnpm verify`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- The browser tests (`pnpm verify --only e2e`): `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- `pnpm test:compose --selection no-audit`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+
+Also `NOT RUN`: a signed-in browser run with Clerk; an export opened in a spreadsheet application; a deployment.
 
 ### The `flags` pack
 

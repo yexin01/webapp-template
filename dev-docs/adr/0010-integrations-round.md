@@ -63,7 +63,19 @@ Keys that programs send in place of a session token (the `api-keys` pack, KEY-01
 
 ## G3 — Reading the audit log
 
-*(The `audit` lane fills this section.)*
+Requirements AUD-01 to AUD-08 (specification §10.11); threat T-37. The pack is `audit`.
+
+1. **Two readers, two permissions, both an administrator's in an organization.** `audit_log:read` and `audit_log:export`. A user also reads their own entries of their personal context, those of no organization. A member reads nothing of the organization's log, their own entries in it included.
+2. **The database decides too.** The pack's migration grants the request role the `SELECT` and adds its policy (an organization's rows to a user whose membership there is `admin`; a user's own of no organization), and an index for the personal pages. Without the pack the role keeps the insert alone, and the core's tests assume no more.
+3. **Who is the internal user ID, and "you"; no name.** The log stores no name and nothing new is stored. Only Clerk holds names: showing them would mean publishing Clerk user IDs or asking Clerk on every page, and deciding who may see the name of a member who left. Whether someone acted for the user is a yes or no (ADM-03); who, is not read.
+4. **An export is a `POST` that answers JSON, with the file in `content`.** A `POST` because it writes an entry and spends one of the hour's exports, so it is also counted as a write. JSON because every documented response is JSON and checked against the document: a `text/csv` answer would have needed the contract check and the CORS headers of the core to change. The page makes the download from the content.
+5. **An export is bounded twice:** 10,000 entries and 4,000,000 bytes of content, so that the response stays under the platform's 4.5 MB. With long values a part holds fewer than 10,000 entries; the answer says `more`, and the next request goes on from `next_cursor` with the same `since` and `until`.
+6. **The order of an export:** the request is validated, the permission evaluated, the hour's limit counted, the membership read again under a lock, the entries read, and the export recorded, the last three in one transaction. A refused export (`403`, `404`) is recorded as `denied` and is not counted; a `429` is not recorded, as for every limit. A `GET` is not recorded, refused or not, as no read of the application is.
+7. **A range is `[since, until)`,** the last 31 days when it is not given. Only an `until` that the caller gave bounds the query: the database dates the entries, and its clock may be a little ahead of the application's.
+8. **Every string is cleaned** (one line, no hidden or bidirectional characters, at most 1,000 characters) before it is shown or exported, and in CSV what a spreadsheet would run stands behind a `'`, after a `;` too, since some spreadsheets split a line there.
+9. **No index for the filters.** A page walks its context's entries newest first; a filter on the action, actor, target type or outcome is applied on the way. In a very large log a rare value reads many rows: stated in `docs/limitations.md`, and an adopter's to index.
+
+For the owner: whether names should stand beside IDs (item 3), and how long the log is kept (DEC-004, unchanged).
 
 ## G4 — Feature flags
 
