@@ -10,9 +10,10 @@
  *   ... --dry-run                                        says what it would do and changes nothing
  *   ... --json                                           the same as data, for an agent
  *
- * Exit 0: copied, or shown. Exit 1: the repository or the folder could not be read or written. Exit 2: wrong usage,
- * no such feature, or a target that is refused; nothing was changed. The template's own tooling: init-template removes
- * it from an app.
+ * Exit 0: copied, or shown. Exit 1: the repository or the folder could not be read or written; what was copied by then
+ * stays, and running the command again counts it as the same and copies the rest. Exit 2: wrong usage, no such
+ * feature, or a target that is refused; nothing was changed. The template's own tooling: init-template removes it from
+ * an app.
  */
 import { realpathSync } from "node:fs";
 import path from "node:path";

@@ -380,6 +380,35 @@ function clone(t, change = () => {}) {
   return dir;
 }
 
+test("no link in the clone leads the server out of it: not the catalogue, not the settings, not the folder of guides", async (t) => {
+  const outside = mkdtempSync(path.join(realpathSync.native(tmpdir()), "toolkit-mcp-outside-"));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  // Outside the clone, each where a link of the clone points; under no permission model, which would hide the check.
+  writeFileSync(path.join(outside, "catalog.json"), read("catalog.json"));
+  writeFileSync(path.join(outside, ".env.example"), "# NOT-OF-THIS-CLONE\nWEBSEARCH_API_KEY=\n");
+  mkdirSync(path.join(outside, "features"));
+  writeFileSync(path.join(outside, "features/websearch.md"), "# NOT-OF-THIS-CLONE\n");
+  const call = (root, method, params) => {
+    const found = spawnSync(process.execPath, [path.join(root, "scripts/toolkit-mcp.mjs")], {
+      input: `${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: modern(params) })}\n`,
+      encoding: "utf8",
+    });
+    assert.equal(found.status, 0, found.stderr);
+    assert.ok(!found.stdout.includes("NOT-OF-THIS-CLONE"), found.stdout.slice(0, 300));
+    return JSON.parse(found.stdout);
+  };
+  const linked = (rel, target) =>
+    clone(t, (dir) => {
+      rmSync(path.join(dir, rel), { recursive: true });
+      symlinkSync(path.join(outside, target), path.join(dir, rel));
+    });
+  const tool = (root, name, args) => call(root, "tools/call", { name, arguments: args }).result;
+  assert.equal(tool(linked("catalog.json", "catalog.json"), "search_features", {}).isError, true);
+  assert.equal(tool(linked(".env.example", ".env.example"), "get_feature", { name: "websearch", part: "settings" }).isError, false);
+  assert.deepEqual(call(linked("docs/features", "features"), "resources/list").result.resources, []);
+  assert.deepEqual(call(linked("docs", "."), "resources/list").result.resources, []);
+});
+
 test("a link among the guides is no guide, a clone without its catalogue says so, and what changes is read anew", async (t) => {
   const outside = mkdtempSync(path.join(realpathSync.native(tmpdir()), "toolkit-mcp-outside-"));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
@@ -411,7 +440,7 @@ test("the server's code imports the file system to read and nothing that writes,
       const from = named ?? whole;
       assert.ok(["node:fs", "node:path", "./lib/toolkit-mcp.mjs"].includes(from), `${rel} imports ${from}`);
       if (from === "node:fs") {
-        for (const name of names.split(",")) assert.ok(["readFileSync", "readdirSync"].includes(name.trim()), `${rel} imports ${name.trim()}`);
+        for (const name of names.split(",")) assert.ok(["lstatSync", "readFileSync", "readdirSync"].includes(name.trim()), `${rel} imports ${name.trim()}`);
       }
     }
     assert.ok(!/\b(fetch|WebSocket|require)\s*\(|\bimport\s*\(/.test(source), `${rel} loads or asks for something at run time`);

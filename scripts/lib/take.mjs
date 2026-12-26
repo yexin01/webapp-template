@@ -257,7 +257,8 @@ export function planTake(root, names, { to, apiDir = "api", webDir = "web" }) {
     const { target, found } = placeOf(base, rel);
     if (isWithin(target, root)) throw new Refusal(`${rel} under ${to} is inside this repository: name a folder of your own`);
     if (!found) return { source: entry, path: rel, status: "copy", target };
-    const same = found.isFile() && readFileSync(target).equals(readFileSync(source));
+    // Sizes first: a file of the folder's own that is huge is not read into memory to be found different.
+    const same = found.isFile() && found.size === statSync(source).size && readFileSync(target).equals(readFileSync(source));
     return { source: entry, path: rel, status: same ? "same" : "kept", target };
   });
   const packages = (heading) => [...new Set(guides.flatMap(({ entries }) => entries[heading]))].sort();

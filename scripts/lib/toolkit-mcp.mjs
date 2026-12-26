@@ -14,7 +14,7 @@
  *
  * The template's own tooling: init-template removes it from an app.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 export const PROTOCOL_VERSION = "2026-07-28";
@@ -59,9 +59,21 @@ const isObject = (value) => value !== null && typeof value === "object" && !Arra
 
 // ------------------------------------------------------------------------------------------------ what the clone holds
 
+/** The path of `rel` in the clone; throws where a step of it is a link, so that nothing leads the server elsewhere. */
+function own(root, rel) {
+  let current = root;
+  for (const step of rel.split("/")) {
+    current = path.join(current, step);
+    if (lstatSync(current).isSymbolicLink()) throw new Error(`${rel} is reached by a link`);
+  }
+  return current;
+}
+
+const textOf = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+
 function catalogOf(root) {
   try {
-    const catalog = JSON.parse(readFileSync(path.join(root, "catalog.json"), "utf8"));
+    const catalog = JSON.parse(textOf(own(root, "catalog.json")));
     if (Array.isArray(catalog.packs) && catalog.core) return catalog;
   } catch {
     // Said below: the message is the same for a missing file and a broken one.
@@ -69,10 +81,10 @@ function catalogOf(root) {
   throw new Unanswered("catalog.json cannot be read in this clone: run `pnpm catalog`.");
 }
 
-/** The pages of docs/features/ by name: regular files only, so that no link in that folder leads elsewhere. */
+/** The pages of docs/features/ by name: regular files of the clone only. */
 function guidesOf(root) {
   try {
-    const entries = readdirSync(path.join(root, GUIDES), { withFileTypes: true });
+    const entries = readdirSync(own(root, GUIDES), { withFileTypes: true });
     return new Map(
       entries
         .filter((entry) => entry.isFile() && /^[A-Za-z0-9][A-Za-z0-9_-]*\.md$/.test(entry.name))
@@ -83,8 +95,6 @@ function guidesOf(root) {
     return new Map();
   }
 }
-
-const textOf = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 
 /** A page without its marker comments. */
 const unmarked = (text) =>
@@ -200,7 +210,7 @@ function settingsText(root, settings) {
   let lines = [];
   try {
     // Without the marker comments, which in this file start with `#`.
-    lines = textOf(path.join(root, ".env.example"))
+    lines = textOf(own(root, ".env.example"))
       .split("\n")
       .filter((line) => !/^\s*#\s*pack:[a-z0-9-]+:(?:start|end)\s*$/.test(line))
       .map((line) => line.replace(/\s*#\s*pack:[a-z0-9-]+\s*$/, ""));
