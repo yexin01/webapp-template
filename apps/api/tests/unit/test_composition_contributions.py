@@ -93,6 +93,7 @@ HANDLERS.setdefault("identity.user_deleted", []).append("flags.forget_user")  # 
 HANDLERS["api_keys.created"] = ["api_keys.tell_created"]
 HANDLERS.setdefault("identity.user_deleted", []).append("api_keys.forget_user")
 # pack:api-keys:end
+# A module of your own is built here: what it adds to a type that others handle too goes under this line.
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
 HANDLERS["files.file_deleted"].append("outgoing_webhooks.fan_out")  # pack:files

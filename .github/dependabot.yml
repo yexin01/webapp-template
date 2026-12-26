@@ -48,11 +48,11 @@ updates:
       # pgvector itself waits, by hand too, until Supabase offers it: a migration must run on both.
       - dependency-name: "pgvector/pgvector"
         update-types: ["version-update:semver-major"]
-  # The images in .github/pins/Dockerfile, which only mirrors them for Dependabot: the gitleaks image of the
+  # The images in scripts/pins/Dockerfile, which only mirrors them for Dependabot: the gitleaks image of the
   # pre-commit hook (and the release CI installs) and the Supabase image of `pnpm test:supabase`. A test fails
   # until the pull request also updates the places that use them (the file lists them).
   - package-ecosystem: docker
-    directory: /.github/pins
+    directory: /scripts/pins
     schedule: { interval: monthly }
     ignore:
       # As for postgres above: a major of Supabase's image moves with Supabase, by hand.
@@ -87,7 +87,7 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
   # pack:docker:end
   # The images of the dev container (.devcontainer/Dockerfile). A test holds its versions to the repository's pins,
-  # so uv moves with CI's and gitleaks with .github/pins/Dockerfile, by hand, and Node's major with .nvmrc.
+  # so uv moves with CI's and gitleaks with scripts/pins/Dockerfile, by hand, and Node's major with .nvmrc.
   - package-ecosystem: docker
     directory: /.devcontainer
     schedule: { interval: monthly }

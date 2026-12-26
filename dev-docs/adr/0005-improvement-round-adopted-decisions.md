@@ -223,10 +223,10 @@ Rules for reading it:
 
 - **Owner.** Confirmed by the owner on 2026-12-12.
 - **Context.** The gitleaks image and Supabase's PostgreSQL image were pinned in places Dependabot does not read.
-- **Decision.** One more ecosystem, `docker`, for `.github/pins/Dockerfile`, monthly; majors of the Supabase image are ignored. `apps/api/tests/unit/test_update_pins.py` fails until the same pull request also updates the other pins (the hook's `GITLEAKS_IMAGE`, `GITLEAKS_VERSION` in `ci.yml`, `scripts/test-supabase-image.mjs`).
-- **Consequences.** A few more pull requests a month. `GITLEAKS_SHA256` in `ci.yml` is still taken by hand. That Dependabot opens these pull requests is NOT VERIFIED.
-- **Reversal and cost.** Delete `.github/pins/Dockerfile`, its `dependabot.yml` entry and `test_update_pins.py`. Low.
-- **Carried by.** `.github/pins/Dockerfile`, `.github/dependabot.yml`, `apps/api/tests/unit/test_update_pins.py`.
+- **Decision.** One more ecosystem, `docker`, for `scripts/pins/Dockerfile`, monthly; majors of the Supabase image are ignored. `apps/api/tests/unit/test_update_pins.py` fails until the same pull request also updates the other pins (the hook's `GITLEAKS_IMAGE`, `GITLEAKS_VERSION` in `ci.yml`, `scripts/test-supabase-image.mjs`).
+- **Consequences.** A few more pull requests a month. `GITLEAKS_SHA256` in `ci.yml` is still taken by hand. That Dependabot opens these pull requests is NOT VERIFIED: the file was `.github/pins/Dockerfile` until 2026-12-26, and Dependabot's runs of 2026-12-19 and 2026-12-24 found an update of the Supabase image and could not open its pull request ("The request contains invalid or unauthorized changes"), as other projects report for files under `.github/`.
+- **Reversal and cost.** Delete `scripts/pins/Dockerfile`, its `dependabot.yml` entry and `test_update_pins.py`. Low.
+- **Carried by.** `scripts/pins/Dockerfile`, `.github/dependabot.yml`, `apps/api/tests/unit/test_update_pins.py`.
 
 ## 22. `.github/CODEOWNERS` ships with a placeholder that `pnpm init-template` fills (SEC-12)
 

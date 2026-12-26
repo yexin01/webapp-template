@@ -791,7 +791,7 @@ def test_what_it_returns_is_never_more_than_the_assistant_keeps(
     assert_result_is_kept_whole(the_tool(harness), harness.context("user_alice"), {"limit": 50})
 ```
 
-Some tests list everything the app has, so that nothing is added by accident. Add `("check-watched-pages", "0 6 * * *"),` to `JOBS`, `"page_watches.news": ["page_watches.tell"],` to `HANDLERS`, and `"page_watches.forget_user"` to the handlers of `identity.user_deleted` there (a line of its own when nothing else handles it) in `tests/unit/test_composition_contributions.py`; `"check-watched-pages",` to the job names in `tests/integration/test_outbox_jobs.py`; `"page_watches",` to the modules in `tests/unit/test_doctor.py`; and what the worker reaches to `tests/integration/test_rls.py`:
+Some tests list everything the app has, so that nothing is added by accident. Add `("check-watched-pages", "0 6 * * *"),` to `JOBS`, `"page_watches.news": ["page_watches.tell"],` to `HANDLERS`, and `HANDLERS.setdefault("identity.user_deleted", []).append("page_watches.forget_user")` under the comment there that says where a module of your own is built, all in `tests/unit/test_composition_contributions.py`; `"check-watched-pages",` to the job names in `tests/integration/test_outbox_jobs.py`; `"page_watches",` to the modules in `tests/unit/test_doctor.py`; and what the worker reaches to `tests/integration/test_rls.py`:
 
 ```python
 WORKER_REACHES |= {"page_watches": {"SELECT", "UPDATE", "DELETE"}}

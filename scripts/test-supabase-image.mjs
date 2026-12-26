@@ -27,10 +27,11 @@
  * The container is named after this process (or SUPABASE_TEST_CONTAINER),
  * listens on a free port (or SUPABASE_TEST_PORT) of 127.0.0.1 only, uses a
  * random password, and is removed on PASS, on FAIL, and after SIGINT, SIGTERM,
- * or SIGHUP. An image that is not on this machine is downloaded first, with
- * more tries when the registry refuses. Needs Docker, uv, and Node (some tests
- * run Node scripts); run `pnpm api:sync` first. Exit status: 0 on PASS, 1 on
- * FAIL, 2 when Docker is unavailable.
+ * or SIGHUP. An image that is not on this machine is downloaded first, from the
+ * other registry Supabase publishes it in when the first refuses, with more
+ * tries. Needs Docker, uv, and Node (some tests run Node scripts); run
+ * `pnpm api:sync` first. Exit status: 0 on PASS, 1 on FAIL, 2 when Docker is
+ * unavailable.
  *
  * The image tag is the one the Supabase CLI runs locally, which still has the
  * supautils that crashes on `GRANT ... TO CURRENT_USER`: that is what keeps
@@ -45,7 +46,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { ensureImage } from "./lib/docker-image.mjs";
 
-const IMAGE = process.env.SUPABASE_POSTGRES_IMAGE || "public.ecr.aws/supabase/postgres:17.6.1.106";
+const IMAGE =
+  process.env.SUPABASE_POSTGRES_IMAGE || "ghcr.io/supabase/postgres:17.6.1.106@sha256:21ab971149317ea9cd12a8126fe4ebb34def08c8972956b0958cba0924409dab";
+/** The image's name, then its name in the other registry Supabase publishes it in, which one digest makes the same. */
+const NAMES = [...new Set([IMAGE, IMAGE.replace(/^ghcr\.io\/supabase\//, "public.ecr.aws/supabase/")])];
 const root = path.resolve(import.meta.dirname, "..");
 const api = path.join(root, "apps/api");
 const NAME = process.env.SUPABASE_TEST_CONTAINER || `supabase-image-test-${process.pid}-${randomBytes(3).toString("hex")}`;
@@ -133,6 +137,7 @@ const expect = (label, actual, expected) => {
   if (!ok) failures.push(`${label}\n  expected: ${JSON.stringify(expected)}\n  actual:   ${JSON.stringify(actual)}`);
 };
 
+let image = IMAGE;
 let started = false;
 let pytestSummary = "";
 try {
@@ -142,13 +147,13 @@ try {
     console.error("Docker is not available.");
     process.exit(2);
   }
-  await ensureImage(IMAGE, { run, signal: abort.signal });
+  image = await ensureImage(NAMES, { run, signal: abort.signal });
   const port = Number(process.env.SUPABASE_TEST_PORT) || (await freePort());
-  console.log(`Starting ${IMAGE} as ${NAME} on 127.0.0.1:${port}`);
+  console.log(`Starting ${image} as ${NAME} on 127.0.0.1:${port}`);
   started = true; // set first, so cleanup removes the container even if this step fails after creating it
   await run(
     "docker",
-    ["run", "--detach", "--pull", "never", "--name", NAME, "--env", "POSTGRES_PASSWORD", "--publish", `127.0.0.1:${port}:5432`, IMAGE],
+    ["run", "--detach", "--pull", "never", "--name", NAME, "--env", "POSTGRES_PASSWORD", "--publish", `127.0.0.1:${port}:5432`, image],
     { env: { POSTGRES_PASSWORD: password }, uninterruptible: true },
   );
   await waitUntilReady();
@@ -274,4 +279,4 @@ if (failures.length) {
   console.error(`\nSupabase image check FAILED:\n- ${failures.join("\n- ")}`);
   process.exit(1);
 }
-console.log(`\nSupabase image check passed on ${IMAGE}. Tests: ${pytestSummary}`);
+console.log(`\nSupabase image check passed on ${image}. Tests: ${pytestSummary}`);
