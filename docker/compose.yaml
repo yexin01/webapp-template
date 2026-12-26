@@ -99,7 +99,7 @@ services:
   # restart of the API or the web app does not take the others' network with it.
   app:
     <<: *hardening
-    image: python:3.12.13-slim-trixie@sha256:229a2c5bfa27522db7815ea81f9bed70af17ccb9de9fc7ad142b1877b5830d36
+    image: python:3.12.16-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
     command: ["sleep", "infinity"]
     init: true
     user: "10001:10001"
