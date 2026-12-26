@@ -12,7 +12,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { PACKS } from "../lib/packs.mjs";
-import { LEGACY_VERSIONS, PARTS, PROTOCOL_VERSION, pagesOf, sectionsOf } from "../lib/toolkit-mcp.mjs";
+import { LEGACY_VERSIONS, PARTS, PROTOCOL_VERSION, createServer, pagesOf, sectionsOf } from "../lib/toolkit-mcp.mjs";
 
 const repoRoot = realpathSync(path.resolve(import.meta.dirname, "../.."));
 const read = (rel) => readFileSync(path.join(repoRoot, rel), "utf8");
@@ -141,6 +141,8 @@ test("two tools, listed in order, that say they only read", async (t) => {
   }
   assert.deepEqual(tools[0].inputSchema.required, ["name"]);
   assert.deepEqual(tools[0].inputSchema.properties.part.enum, PARTS);
+  // A list may be kept a while; what a call answers is read anew.
+  assert.equal((await ask("tools/call", { name: "search_features", arguments: {} })).ttlMs, undefined);
 });
 
 test("search_features answers names and a line each, the closest first, and says what every app has", async (t) => {
@@ -155,6 +157,9 @@ test("search_features answers names and a line each, the closest first, and says
       assert.ok([...found.text.matchAll(/^- ([a-z0-9-]+)/gm)].slice(0, 3).some((each) => each[1] === pack.name), `${word} does not find ${pack.name} among the first three`);
     }
   }
+  // Words of every request say nothing about what is wanted, and a word is found by its start, not from its middle.
+  assert.equal((await tool("search_features", { query: "how do I add a feature to my app" })).text, all.text);
+  assert.match((await tool("search_features", { query: "bhooks" })).text, /^No optional feature matches\./);
   // The words of what the core does need not be the core's: "authentication" must not read as something to build.
   for (const query of ["authentication", "login"]) assert.match((await tool("search_features", { query })).text, /Sign-in/, query);
   const nothing = await tool("search_features", { query: "zzzzqqqq" });
@@ -302,6 +307,10 @@ test("two prompts: a new app with features, and features taken into my code, bot
   assert.ok(newApp[0].content.text.includes(`--with ${needing.name}`));
   assert.ok(newApp[0].content.text.includes(`With them come: ${needing.keeps.join(", ")}.`));
   for (const command of catalog.commands.newApp.slice(1)) assert.ok(newApp[0].content.text.includes(`\`${command}\``), command);
+  // Named as secrets and public keys, so no plain setting is among them.
+  const plain = catalog.packs.find((pack) => pack.settings.some((each) => each.kind === "config" && each.need === "mode"));
+  const forPlain = (await ask("prompts/get", { name: "new_app", arguments: { features: plain.name } })).messages[0].content.text;
+  for (const each of plain.settings.filter((setting) => setting.kind === "config")) assert.ok(!forPlain.includes(each.name), each.name);
   // A secret that is asked for is pasted into the conversation: the person writes it into .env themselves.
   assert.ok(!/ask me for the keys/i.test(newApp[0].content.text), "the agent is told to ask for keys");
   assert.match(newApp[0].content.text, /I put them in \.env myself; do not ask me to paste one/);
@@ -371,14 +380,14 @@ test("bytes that are no UTF-8, a line without end and a message in pieces", asyn
 });
 
 test("U+2028 leaves the server escaped, so that a message is one line to any reader", async (t) => {
-  const root = clone(t, (dir) => writeFileSync(path.join(dir, "docs/features/odd.md"), "# Odd\u2028title\n"));
+  const root = clone(t, (dir) => writeFileSync(path.join(dir, "docs/features/odd.md"), "# Odd\u2028title\u2029\n"));
   const child = spawnSync(process.execPath, [...sandbox(root), path.join(root, "scripts/toolkit-mcp.mjs")], {
     input: `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: modern({ uri: "toolkit://guides/odd" }) })}\n`,
     encoding: "utf8",
   });
   assert.equal(child.status, 0, child.stderr);
-  assert.ok(!child.stdout.includes("\u2028"));
-  assert.equal(JSON.parse(child.stdout).result.contents[0].text, "# Odd\u2028title\n");
+  assert.ok(!child.stdout.includes("\u2028") && !child.stdout.includes("\u2029"));
+  assert.equal(JSON.parse(child.stdout).result.contents[0].text, "# Odd\u2028title\u2029\n");
 });
 
 test("an argument is refused", () => {
@@ -480,5 +489,28 @@ test("a page is never longer than its size, and a longer line is cut", () => {
   assert.ok(pages.every((page) => page.length <= 10), JSON.stringify(pages));
   assert.equal(pages.join("").replaceAll("\n", ""), text.replaceAll("\n", ""));
   assert.deepEqual(pagesOf("", 10), [""]);
+  assert.deepEqual(pagesOf("aaaaa\nbbbbb", 10), ["aaaaa", "bbbbb"], "the line break counts");
   assert.deepEqual([...sectionsOf("## Use it\n```sh\n## not a heading\n```\n## Extend it\nx\n").keys()], ["use", "extend"]);
+  // A block is closed by the fence that opened it, not by another kind of fence inside it.
+  assert.deepEqual([...sectionsOf("## Use it\n```md\n~~~\n## not a heading\n~~~\n```\n").keys()], ["use"]);
+});
+
+test("a guide is read without its marker comments, and a feature is found by its name however it is written", async (t) => {
+  const guide = ["# Web search", "", "## What it does", "", "<!-- pack:websearch:start -->", "Searches. <!-- pack:websearch -->", "<!-- pack:websearch:end -->", ""];
+  const root = clone(t, (dir) => writeFileSync(path.join(dir, "docs/features/websearch.md"), guide.join("\n")));
+  const { tool } = client(t, root);
+  const what = await tool("get_feature", { name: " WebSearch ", part: "what" });
+  assert.ok(what.text.endsWith("\n\nSearches."), what.text);
+  assert.equal((await tool("get_feature", { name: " Core " })).failed, false);
+});
+
+test("a fault of the server's own is reported where it runs, and the client is told nothing of it", (t) => {
+  const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), "toolkit-mcp-broken-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(path.join(root, "catalog.json"), JSON.stringify({ core: { features: [] }, packs: [{ name: "half" }] }));
+  const reported = [];
+  const server = createServer(root, { report: (text) => reported.push(text) });
+  const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: modern({ name: "search_features", arguments: {} }) };
+  assert.deepEqual(server.handle(JSON.stringify(call)).error, { code: -32603, message: "Internal error" });
+  assert.match(reported.join("\n"), /^toolkit-mcp: TypeError/);
 });
