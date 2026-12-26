@@ -343,6 +343,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - An organization's administrator sees each key's name, scopes and dates, and whether it is theirs, but not which member made it.
 - Creating a key takes no `Idempotency-Key`: the stored answer would hold the key. A create sent again after a lost answer makes a second key; revoke the one nobody has.
 - A scope is a whole permission. No scope is narrower (one project, read of one kind only), and a key works in one context.
+- The API's reference (`/api-keys/reference`) is prerendered: its text is in the pages the server holds, and the web proxy and the browser's sign-in gate keep it from a signed-out visitor. Where the proxy does not run (NOT VERIFIED for a web app that is a Vercel service, DEC-001), whoever asks for the page is sent the text, though the browser shows the sign-in placeholder. It says nothing that the repository's `openapi.json` does not.
 
 <!-- pack:api-keys:end -->
 <!-- pack:docker:start -->

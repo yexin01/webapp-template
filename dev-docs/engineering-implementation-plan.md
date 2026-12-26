@@ -1224,6 +1224,7 @@ The assistant is the agent inside the application. Agents outside it reach the A
 - **KEY-10** The user is told through the kernel's `Notifier` that a key was made in their name.
 - **KEY-11** `API_KEYS_ENABLED=false` refuses every key at once, and none is made; keys can still be listed and revoked, and the page says so. The default is on: a key exists only once a user makes one. The OpenAPI document says which operations take a key (the security scheme `apiKeyAuth` with the scope, beside `bearerAuth`) and the `401`, `403` and `429` they add, only where something issues keys (API-04).
 - **KEY-12** The page `/api-keys`: the keys of the active tenant (name, context, scopes, made, last used, expires), a form that offers the scopes the caller holds, the new key shown once with a copy button and a `curl` example, and revoking after a confirmation.
+- **KEY-13** The page `/api-keys/reference`, for signed-in users and not indexed: every operation of the committed OpenAPI document that takes a key (`apiKeyAuth`), once and no other, on one page for each tag: method and path, what it does, the scope and the context a key needs, its parameters, the fields of its body and of its answers, the statuses it refuses with, and a `curl` example with `$API_KEY`; and once, how to call the API, the form of an error and its codes, paging and the idempotency key. It is made from that document when the web app is built, with nothing about an operation written by hand. A construct it cannot show fails the build, and the document is not in the browser's bundle.
 
 ### 10.11 Reading the audit log (the `audit` pack, DEC-018)
 
@@ -1961,6 +1962,7 @@ The requirements are in §10.10 to §10.16 and REPO-15 to REPO-20, and the recor
 | KEY-04 | The lookup before a context: one function, its own role, constant-time comparison | `tests/integration/test_api_keys_rls.py`, `test_api_keys.py` (the digest), `test_restore_procedure.py` (a restore hands the function back) | A | DEC-018 (adopted); the restore drill run with a copy of its script on a scratch database (`local`), `pnpm db:restore-drill` itself NOT RUN | PASS |
 | KEY-07 to KEY-11 | Bounds, lifecycle, audit, the notice, turning off and the contract | `tests/integration/test_api_keys.py`, `test_api_keys_document.py`; `pnpm contracts:compat` | A | DEC-018 (adopted) | PASS |
 | KEY-12 | The page | `apps/web/src/features/api-keys/api-keys-panel.test.tsx`, `src/a11y-states.test.tsx`, `src/lib/api/client.test.ts`; the account-free browser tier covers only its sign-in redirect | A | DEC-018 (adopted); a signed-in browser run NOT RUN (DEC-006) | PASS |
+| KEY-13 | The API's reference | `apps/web/src/features/api-reference/model.test.ts`, `sources.test.ts`, `apps/web/src/app/api-keys/reference/pages.test.tsx`, `src/a11y-states.test.tsx`, `src/rendering-baseline.test.ts`; the account-free browser tier covers only its sign-in redirect | A | DEC-018 (adopted); a signed-in browser run NOT RUN (DEC-006) | PASS |
 
 #### Reading the audit log
 

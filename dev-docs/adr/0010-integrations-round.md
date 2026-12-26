@@ -37,7 +37,7 @@ Rules for reading this record:
 
 ## G2 — API keys
 
-Keys that programs send in place of a session token (the `api-keys` pack, KEY-01 to KEY-12). This adds a way to authenticate beside a session; AUTH-01 to AUTH-07 are unchanged for sessions. The guide is [features/api-keys.md](../../docs/features/api-keys.md); threats T-35 and T-36.
+Keys that programs send in place of a session token (the `api-keys` pack, KEY-01 to KEY-13). This adds a way to authenticate beside a session; AUTH-01 to AUTH-07 are unchanged for sessions. The guide is [features/api-keys.md](../../docs/features/api-keys.md); threats T-35 and T-36.
 
 1. **The pack is on once kept** (`API_KEYS_ENABLED=true`): a key exists only once a user makes one, and the setting turns every key off at once. Alternative: off until set. Reversal: one default in `settings.py` and `.env.example`.
 2. **A key is a user's, for one context** (personal, or one organization), with no role of its own: it acts as its user, narrowed by its scopes. No service accounts, and no key for two organizations. Alternative: keys the organization owns, which outlive their maker. Reversal: a new table and policies, and an authorization model for an actor that is no user.
@@ -54,12 +54,18 @@ Keys that programs send in place of a session token (the `api-keys` pack, KEY-01
 13. **A new key stays on screen when its tab is hidden**, unlike a webhook's signing secret, because it cannot be shown again; leaving the page or "Done" drops it. The `curl` example reads the key with `read -rs`, so that it is not typed into a command the shell records.
 14. **The secret-scan rule and its samples are in every app**, not in the pack's marked lines: `.gitleaks.toml` and `scripts/check-secret-scan.mjs` are files the trimming never rewrites, and a rule for a shape no app makes costs nothing. Alternative: let the trimming edit them.
 15. **A run of the assistant that a key starts** is offered only the tools that name a permission the key holds; a tool that names an access kind is withheld.
+16. **The API's reference is made from the committed document when the web app is built** (KEY-13), by a server-only module of a feature of its own (`features/api-reference`). A page describes the commit it was built from. Alternatives: read the running API's document (it publishes none in production, and the page would be dynamic); a generator that writes a file to commit. Reversal: `contract.ts`.
+17. **One page to start on and one for each tag**, since one page with every operation is too long to use. Alternatives: one page; a page for each operation. Reversal: the two route files.
+18. **The document is read strictly:** what the reference cannot show stops the build with the keyword and the place. Alternative: print what it does not know as JSON. Reversal: `schema.ts` and `model.ts`.
+19. **It says what the document says:** each operation lists its statuses, not the error codes each status can carry, which the document does not name (the codes are listed once). An example is a shape filled with placeholders, for the reader to replace, and its address is `$APP_URL`, which the first page sets to the browser's: a prerendered page does not know the address it is served at.
+20. **Signed-in is presentation here, as for every page:** the prerendered HTML holds the reference, and the sign-in gate and the web proxy keep it from a signed-out visitor. It says nothing that the repository's document does not. Alternatives: a page rendered for each request behind a check on the server (against the static rendering of ADR-0004 §6), or one that fetches the document in the browser (which hands out all of it).
 
 **Questions for the owner:**
 
 - Should some permissions never be a scope (billing, webhooks), or should routes opt in (item 4)?
 - A user whom the identity provider locks or bans keeps their keys until they expire: should the Clerk webhook's ban revoke them (not built: the template does not read it)?
 - A member who is removed and later added again finds their keys working: should removal delete them?
+- Should the API's reference be public, for someone who has no account yet (item 20)?
 
 ## G3 — Reading the audit log
 
