@@ -9,7 +9,7 @@ Requirements: AUD-01 to AUD-07 ([specification §10.11](../../dev-docs/engineeri
 - Lists the entries newest first, one page at a time: who (the internal user ID, and "you" for yourself), the action, on what, when, the outcome, the request ID, and whether someone acted for the user.
 - Filters them by action, user, target type, outcome and a range of time.
 - Exports what the filters match as CSV or JSON Lines, at most 31 days and 10,000 entries a time, 10 times an hour. The export is itself an entry of the log.
-- Shows the entries of every module as they are: it knows no action by name. An entry another pack writes (billing, files, outgoing webhooks) is listed like any other.
+- Shows the entries of every module as they are: it knows no action by name. An entry that any other feature writes is listed like the rest.
 
 It stores nothing that was not stored, and deletes nothing: how long entries are kept is your decision ([limitations.md](../limitations.md)).
 

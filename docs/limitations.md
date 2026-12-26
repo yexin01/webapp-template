@@ -123,6 +123,18 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The bell and the page were checked with component tests and a rendering of their states in a browser, not signed in against Clerk (NOT RUN).
 
 <!-- pack:notifications:end -->
+<!-- pack:audit:start -->
+**Reading the audit log**
+
+- Entries show the internal user ID, not a name or an email: the log stores neither, and asking Clerk for names would mean deciding who may see those of members who left. Whose an ID is, the database says (`app.users`, with its Clerk user ID); the page does not.
+- Only what the app records is there: the actions that write an entry. A read is not recorded, a refused one included.
+- A user's own log holds their entries of no organization. If you delete an organization's row (the app marks an organization deleted and never deletes the row), its entries lose their organization and show in each actor's own log.
+- An export is at most 31 days and 10,000 entries or about 4 MB a time, and 10 an hour: a long history takes many, a part at a time.
+- A filter on the action, the user, the target type or the outcome is not indexed: with a rare value in a very large log, a page reads all the rows of its organization or user. Add an index for the filter your administrators use.
+- Nothing deletes entries: retention is your decision (DEC-004).
+- The page was checked with component tests and an accessibility scan, not signed in against Clerk in a browser (NOT RUN).
+
+<!-- pack:audit:end -->
 <!-- pack:mcp:start -->
 **Agent access (MCP)**
 
