@@ -342,6 +342,16 @@ def test_who_may_not_read_the_rows_is_not_offered_their_export_and_is_refused_it
     assert things.asked == []
 
 
+def test_a_module_that_answers_with_more_rows_than_asked_loses_none_to_the_cut() -> None:
+    service = made(Things(["t0", "t1", "t2"], more_than_asked=1), max_export_rows=2)
+
+    first = service.export(personal(), "things", None)
+    assert first.next is not None
+    second = service.export(personal(), "things", first.next)
+
+    assert (names_of(first.content), names_of(second.content), second.next) == (["t0", "t1"], ["t2"], None)
+
+
 # ------------------------------------------------------------------------------------------------------------ limits
 
 
