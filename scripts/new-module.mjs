@@ -48,6 +48,7 @@ const RESERVED = new Set([
   "scrape", // pack:scrape
   "rag", // pack:rag
   "notifications", // pack:notifications
+  "backoffice", // pack:backoffice
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe
   "webhook_deliveries", "webhook_endpoints", // pack:outgoing-webhooks

@@ -12,6 +12,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **Uploads** straight to an S3-compatible store, with each file's text read in the background | `files` | [Files](docs/features/files.md) | <!-- pack:files -->
 | **Notifications** inside the app: a bell, a list, each user's switches | `notifications` | [Notifications](docs/features/notifications.md) | <!-- pack:notifications -->
 | **Outgoing webhooks**: your customers register an address and are sent your app's events, signed | `outgoing-webhooks` | [Outgoing webhooks](docs/features/outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
+| **An operators' console**: the outbox's dead events, how each job last ran and the migrations applied, with no one's data | `backoffice` | [Operators' console](docs/features/backoffice.md) | <!-- pack:backoffice -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
@@ -76,6 +77,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
 | `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
+| `backoffice` | `ops`, `operations`, `admin` | An operators' console: the outbox, the jobs and the migrations | None: the app's own database | - | The backoffice module; `/backoffice`, for operators; the record of each job's last run; the `outbox dead` and `outbox retry` commands; a migration ([guide](docs/features/backoffice.md)) | None |
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -181,6 +183,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `projects`: the example tenant-scoped resource, and the generator's reference
   - `email`: transactional email <!-- pack:resend -->
   - `diagnostics`: the operators' integration report and checks
+  - `backoffice`: the operators' console: what is stuck in the outbox, the jobs and the migrations <!-- pack:backoffice -->
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
   - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
   - `rag`: the knowledge base: documents, search, cited answers <!-- pack:rag -->

@@ -27,6 +27,7 @@ const NAV_LINKS = [
   "Pro feature", // pack:stripe
   "Billing", // pack:stripe
   "Integrations",
+  "Operations", // pack:backoffice
 ];
 
 /** The navigation links (not the brand link) that say they point at the page being shown. */
@@ -57,6 +58,18 @@ describe("site header", () => {
     render(<SiteHeader />);
     expect(screen.getByRole("link", { name: "Integrations" })).toHaveAttribute("href", "/integrations");
   });
+
+  // pack:backoffice:start
+  it("links the operators' console to those the API lets use the diagnostics, and to no one else", () => {
+    access.granted = false;
+    const { unmount } = render(<SiteHeader />);
+    expect(screen.queryByRole("link", { name: "Operations" })).toBeNull();
+    unmount();
+    access.granted = true;
+    render(<SiteHeader />);
+    expect(screen.getByRole("link", { name: "Operations" })).toHaveAttribute("href", "/backoffice");
+  });
+  // pack:backoffice:end
 
   it("marks the page below Dashboard as Dashboard's, and no other link", () => {
     access.granted = true;

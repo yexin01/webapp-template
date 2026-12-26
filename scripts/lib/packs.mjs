@@ -536,7 +536,7 @@ export const PACKS = [
     ],
     // Never the words of the aliases, which the core uses for itself (operators, administrative operations).
     identifiers:
-      /modules[./]backoffice\b|features\/backoffice\b|(?<![\w.-])\/backoffice\b|\bbuild_backoffice\b|\b[Bb]ackoffice(?:[A-Z]\w*|_\w+)|\bBackoffice\b|\btest_backoffice|\bno-backoffice\b|`backoffice`|\bjob_outcomes\b|\bapp_ledger_reader\b|\bapp\.applied_migrations\b|\boutbox_status_age_idx\b|\b(?:outbox_event_retried|outbox_dead_events_listed|job_record_failed)\b/,
+      /modules[./]backoffice\b|features\/backoffice\b|(?<![\w.-])\/backoffice\b|\bbuild_backoffice\b|\b[Bb]ackoffice(?:[A-Z]\w*|_\w+)|\bBackoffice\b|\btest_backoffice|\bno-backoffice\b|`backoffice`|\bjob_outcomes\b|\bapp_ledger_reader\b|\bapp\.applied_migrations\b|\boutbox_status_age_idx\b|\b(?:outbox_event_retried|outbox_dead_events_listed|job_record_failed)\b/i,
   }),
   pack({
     name: TEMPLATE,

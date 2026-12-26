@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "backoffice"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -84,6 +84,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
+      ["backoffice", ["ops", "operations", "admin"], "An operators' console: the outbox, the jobs and the migrations", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -103,6 +104,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None of its own (the llm pack's)",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
+      "None",
       "",
     ],
   );
@@ -467,6 +469,37 @@ test("notifications' identifiers match its module, routes, tables and names, and
     "Chromium reports this benign layout notification as an uncaught error.",
   ]) {
     assert.doesNotMatch(miss, notifications, miss);
+  }
+});
+
+test("backoffice's identifiers match its module, routes, tables, role, log lines and names, and never its aliases", () => {
+  const backoffice = PACKS.find((p) => p.name === "backoffice").identifiers;
+  for (const hit of [
+    "from app.modules.backoffice.module import BackofficeModule, build_backoffice",
+    'import { BackofficePanel } from "@/features/backoffice";',
+    '<NavLink href="/backoffice">Operations</NavLink>',
+    "await api.backofficeDeadEvents(null);",
+    'Schemas["BackofficeOutbox"]',
+    'sweep("GET", f"{api}/backoffice/outbox", 200)',
+    "CREATE TABLE app.job_outcomes (",
+    "CREATE ROLE app_ledger_reader NOLOGIN",
+    "SELECT * FROM app.applied_migrations()",
+    "CREATE INDEX outbox_status_age_idx ON app.outbox",
+    'logger.info("outbox_event_retried")',
+    "uv run pytest tests/integration/test_backoffice_plans.py",
+    "--selection no-backoffice",
+    "the `backoffice` pack",
+  ]) {
+    assert.match(hit, backoffice, hit);
+  }
+  for (const miss of [
+    "the diagnostics operator policy (DEC-014)",
+    "Administrative operations require an explicit role check",
+    "an operator's ops runbook",
+    "def applied_migrations(conn):",
+    "back office work",
+  ]) {
+    assert.doesNotMatch(miss, backoffice, miss);
   }
 });
 

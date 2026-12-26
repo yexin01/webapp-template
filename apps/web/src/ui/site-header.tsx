@@ -37,6 +37,13 @@ export function SiteHeader({ signedIn }: { signedIn?: ReactNode }) {
                 <NavLink href="/integrations">Integrations</NavLink>
               </li>
             </OperatorOnly>
+            {/* pack:backoffice:start */}
+            <OperatorOnly>
+              <li>
+                <NavLink href="/backoffice">Operations</NavLink>
+              </li>
+            </OperatorOnly>
+            {/* pack:backoffice:end */}
           </ul>
         </SignedInOnly>
         <div className="nav-actions">

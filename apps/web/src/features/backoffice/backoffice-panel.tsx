@@ -1,0 +1,269 @@
+"use client";
+
+import { useAuth } from "@clerk/nextjs";
+
+import type { Schemas } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
+import { useApi } from "@/lib/api/use-api";
+import { useResource } from "@/lib/use-resource";
+import { PanelBoundary } from "@/ui/panel-boundary";
+import { ErrorState, LoadingState } from "@/ui/state-views";
+
+import styles from "./backoffice.module.css";
+import { DeadEvents } from "./dead-events";
+import { formatAge, JOB_STATE_NAMES, MIGRATION_STATE_NAMES, STATE_NAMES } from "./format";
+import { Instant } from "./instant";
+
+/**
+ * What an operator looks at when something is stuck: the outbox, the jobs and the migrations. It shows the system
+ * and no one's data, and it changes nothing. The API decides on every request who may read it (FE-05).
+ *
+ * Mounts anew per signed-in user, inside a region boundary (FE-08).
+ */
+export function BackofficePanel() {
+  const { userId } = useAuth();
+  return (
+    <PanelBoundary key={userId ?? "signed-out"}>
+      <Backoffice />
+    </PanelBoundary>
+  );
+}
+
+function Backoffice() {
+  const api = useApi();
+  const outbox = useResource((signal) => api.backofficeOutbox({ signal }), "backoffice-outbox");
+
+  // The API answers 404 to anyone who may not use the console, as for the diagnostics. Nothing else is asked then.
+  if (outbox.error instanceof ApiError && outbox.error.code === "NOT_FOUND") {
+    return (
+      <div className="stack">
+        <h1>Operations</h1>
+        <p className="notice">The console is not available for your account in this environment.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack">
+      <h1>Operations</h1>
+      <p className="muted">
+        What the system is doing: no one’s data, and nothing here changes anything. Reload the page for the
+        latest.
+      </p>
+      {!outbox.data && !outbox.error ? (
+        <LoadingState label="Loading operations…" />
+      ) : (
+        <>
+          <section aria-labelledby="outbox-title">
+            <h2 id="outbox-title">Outbox</h2>
+            {outbox.data ? (
+              <Outbox summary={outbox.data} />
+            ) : (
+              <ErrorState error={outbox.error} onRetry={outbox.reload} />
+            )}
+          </section>
+          <PanelBoundary>
+            <DeadEvents />
+          </PanelBoundary>
+          <PanelBoundary>
+            <Jobs />
+          </PanelBoundary>
+          <PanelBoundary>
+            <Migrations />
+          </PanelBoundary>
+        </>
+      )}
+    </div>
+  );
+}
+
+const count = (events: number, more: boolean) => `${events.toLocaleString()}${more ? " or more" : ""}`;
+
+function Outbox({ summary }: { summary: Schemas["BackofficeOutbox"] }) {
+  const oldest = summary.oldest_pending_at;
+  // Counting stops somewhere: past it, a type's share is at least what is shown.
+  const capped = summary.states.some((state) => state.more);
+  return (
+    <>
+      <dl className={styles.facts}>
+        {summary.states.map((state) => (
+          <div key={state.state} className={styles.fact}>
+            <dt>{STATE_NAMES[state.state]}</dt>
+            <dd>{count(state.events, state.more)}</dd>
+          </div>
+        ))}
+        <dt>Oldest pending event</dt>
+        <dd>
+          {oldest ? (
+            <>
+              {formatAge(summary.oldest_pending_age_seconds ?? 0)} old, from <Instant value={oldest} />
+            </>
+          ) : (
+            "None"
+          )}
+        </dd>
+      </dl>
+      {summary.types.length > 0 && (
+        <table className={styles.table}>
+          <caption className="visually-hidden">Events by type</caption>
+          <thead>
+            <tr>
+              <th scope="col">Event type</th>
+              <th scope="col">Pending</th>
+              <th scope="col">Leased</th>
+              <th scope="col">Processed</th>
+              <th scope="col">Dead</th>
+            </tr>
+          </thead>
+          <tbody>
+            {summary.types.map((type) => (
+              <tr key={type.event_type}>
+                <th scope="row">{type.event_type}</th>
+                <td>{type.pending.toLocaleString()}</td>
+                <td>{type.leased.toLocaleString()}</td>
+                <td>{type.processed.toLocaleString()}</td>
+                <td>{type.dead.toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {capped && (
+        <p className="muted">
+          Counting stops at a limit, so a state with “or more” has more than its types add up to.
+        </p>
+      )}
+    </>
+  );
+}
+
+function Jobs() {
+  const api = useApi();
+  const { data, error, reload } = useResource((signal) => api.backofficeJobs({ signal }), "backoffice-jobs");
+  return (
+    <section aria-labelledby="jobs-title">
+      <h2 id="jobs-title">Jobs</h2>
+      {error ? (
+        <ErrorState error={error} onRetry={reload} />
+      ) : !data ? (
+        <LoadingState label="Loading jobs…" />
+      ) : (
+        <table className={styles.table}>
+          <caption className="visually-hidden">Each job, its schedule, and how its last run ended</caption>
+          <thead>
+            <tr>
+              <th scope="col">Job</th>
+              <th scope="col">Schedule (UTC)</th>
+              <th scope="col">Last run</th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.items.map((job) => (
+              <tr key={job.name}>
+                <th scope="row">
+                  {job.name}
+                  <div className="muted">{job.description}</div>
+                </th>
+                <td>
+                  <code>{job.schedule}</code>
+                </td>
+                <td>
+                  {job.started_at ? (
+                    <>
+                      Started <Instant value={job.started_at} />
+                      {job.ended_at && (
+                        <div>
+                          Ended <Instant value={job.ended_at} />
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    "None"
+                  )}
+                </td>
+                <td>
+                  {JOB_STATE_NAMES[job.state]}
+                  {job.error_type && (
+                    <div className="muted">
+                      {job.error_type}
+                      {job.error_code && ` (${job.error_code})`}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function Migrations() {
+  const api = useApi();
+  const { data, error, reload } = useResource(
+    (signal) => api.backofficeMigrations({ signal }),
+    "backoffice-migrations",
+  );
+  return (
+    <section aria-labelledby="migrations-title">
+      <h2 id="migrations-title">Migrations</h2>
+      {error ? (
+        <ErrorState error={error} onRetry={reload} />
+      ) : !data ? (
+        <LoadingState label="Loading migrations…" />
+      ) : (
+        <MigrationList report={data} />
+      )}
+    </section>
+  );
+}
+
+function MigrationList({ report }: { report: Schemas["BackofficeMigrations"] }) {
+  const applied = report.items.filter((item) => item.applied_at !== null).length;
+  const unusual = report.items.filter((item) => item.state !== "applied");
+  return (
+    <>
+      <p>
+        {applied} applied
+        {report.pending !== null && `, ${report.pending} pending`}.
+      </p>
+      {!report.files_present && (
+        <p className="notice">
+          This deployment holds no migration files, so it cannot tell what is pending. Run{" "}
+          <code>pnpm db:migrate --plan</code> in a checkout of the release.
+        </p>
+      )}
+      {unusual.length > 0 && <MigrationTable caption="Migrations that need a look" items={unusual} />}
+      <details>
+        <summary>All migrations</summary>
+        <MigrationTable caption="All migrations, the newest first" items={report.items} />
+      </details>
+    </>
+  );
+}
+
+function MigrationTable({ caption, items }: { caption: string; items: Schemas["BackofficeMigration"][] }) {
+  return (
+    <table className={styles.table}>
+      <caption className="visually-hidden">{caption}</caption>
+      <thead>
+        <tr>
+          <th scope="col">Version</th>
+          <th scope="col">State</th>
+          <th scope="col">Applied</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item) => (
+          <tr key={item.version}>
+            <th scope="row">{item.version}</th>
+            <td>{MIGRATION_STATE_NAMES[item.state]}</td>
+            <td>{item.applied_at ? <Instant value={item.applied_at} /> : "Not yet"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
