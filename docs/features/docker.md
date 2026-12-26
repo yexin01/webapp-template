@@ -26,6 +26,7 @@ Copy `docker/.env.example` to `docker/.env` (git ignores it) and set:
 | `POSTGRES_PASSWORD`, `API_DB_PASSWORD`, `CRON_SECRET` | Secrets you make: `openssl rand -hex 32` for each. `POSTGRES_PASSWORD` is set when the database is first made; changing it later does not change it in the database |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | From the Clerk Dashboard: a development instance with `APP_ENV=preview`, a production instance with `production` |
 | the `*_MODE` variables | One for each integration the app keeps, as on any deployment (ENV-03): [deployment.md](../deployment.md#containers) |
+| `DIAGNOSTICS_OPERATOR_IDS` | Optional: your Clerk user ID, to use `/integrations` and the operators' pages. A container is a deployment, so nobody is an operator until you list one (in `production` also set `DIAGNOSTICS_ENABLED=true`) |
 | `COMPOSE_PROJECT_NAME` | Optional: the stack's name. Set it for a second copy on one host (below) |
 
 Every other variable of the root `.env.example` may be added to `docker/.env`, and reaches the API. The web app's variables that are fixed at build time are build arguments ([deployment.md](../deployment.md#containers)): after changing one, build again.
@@ -37,7 +38,7 @@ cp docker/.env.example docker/.env     # then set the secrets and the Clerk keys
 docker compose -f docker/compose.yaml up --build --wait
 ```
 
-Open `http://localhost:3000` and `http://localhost:3000/integrations`. Stop it with `docker compose -f docker/compose.yaml down`; `down -v` also deletes the database.
+Open `http://localhost:3000`, and `http://localhost:3000/integrations` once your user ID is in `DIAGNOSTICS_OPERATOR_IDS`. Stop it with `docker compose -f docker/compose.yaml down`; `down -v` also deletes the database.
 
 **Update** to a new version with the same command, after `git pull`: it builds, applies the migrations and replaces the containers. It replaces the changed containers before the migrations run, so the API is down while they do. Should one fail, the API stays down until you fix it, or check out the previous commit and run the command again: migrations are backward compatible, so the old code runs on the newer schema.
 
