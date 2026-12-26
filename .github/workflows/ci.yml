@@ -24,7 +24,8 @@ jobs:
   api:
     name: API — lint, types, tests, audit
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Ten minutes for 10,800 tests on 2026-12-26, and runners differ by half: 17,400 tests can need 25.
+    timeout-minutes: 40
     services:
       postgres:
         # Keep in step with docker-compose.yml. Dependabot updates that file
