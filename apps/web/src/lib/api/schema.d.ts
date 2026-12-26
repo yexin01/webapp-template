@@ -4803,7 +4803,10 @@ export interface operations {
     };
     delete_flag_override: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description The `revision` of the rule to delete. A rule that changed since then is answered 409 and kept */
+                replaces: string;
+            };
             header?: never;
             path: {
                 /** @description `<module>.<name>` */
@@ -4842,6 +4845,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

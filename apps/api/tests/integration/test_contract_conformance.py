@@ -156,11 +156,14 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     rule = {"everyone": None, "percentage": 50, "users": [], "organizations": [], "replaces": None}
     sweep("PUT", f"{rules}/flags.preview", 200, json=rule, headers=a)
     sweep("PUT", f"{rules}/flags.preview", 409, json=rule, headers=a)  # not made from what is stored now
-    sweep("GET", rules, 200, headers=a)
-    sweep("DELETE", f"{rules}/flags.preview", 204, headers=a)
+    listed = sweep("GET", rules, 200, headers=a).json()["flags"]
+    [revision] = [flag["override"]["revision"] for flag in listed if flag["key"] == "flags.preview"]
+    stale, current = {"replaces": UNKNOWN}, {"replaces": revision}
+    sweep("DELETE", f"{rules}/flags.preview", 409, params=stale, headers=a)
+    sweep("DELETE", f"{rules}/flags.preview", 204, params=current, headers=a)
     sweep("GET", rules, 404, headers=b)  # no operator
     sweep("PUT", f"{rules}/tests.nobody", 404, json=rule, headers=a)
-    sweep("DELETE", f"{rules}/tests.nobody", 404, headers=a)
+    sweep("DELETE", f"{rules}/tests.nobody", 404, params=stale, headers=a)
     unreadable = {**a, "Content-Type": "application/json"}
     sweep("PUT", f"{rules}/flags.preview", 400, content=b'{"everyone": "\xff"}', headers=unreadable)
     # pack:flags:end

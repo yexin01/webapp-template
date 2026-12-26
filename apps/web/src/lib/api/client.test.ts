@@ -346,12 +346,12 @@ describe("api client", () => {
     const rule = { everyone: false, percentage: null, users: [], organizations: [], replaces: null };
     await client.listFlagOverrides();
     await client.setFlagOverride("tests/a b", rule);
-    await client.deleteFlagOverride("tests.a");
+    await client.deleteFlagOverride("tests.a", "3f0e4b7b");
 
     expect(requestedUrls).toEqual([
       "/api/v1/flags/overrides",
       "/api/v1/flags/overrides/tests%2Fa%20b",
-      "/api/v1/flags/overrides/tests.a",
+      "/api/v1/flags/overrides/tests.a?replaces=3f0e4b7b",
     ]);
     const sent = requestedUrls.map((_url, index) => sentRequest(fetchMock, index));
     expect(sent.map((request) => request.method).join(" ")).toBe("GET PUT DELETE");

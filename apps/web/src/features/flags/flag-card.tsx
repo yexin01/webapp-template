@@ -37,6 +37,8 @@ export function FlagCard({
   // Counts the times the open form was filled anew.
   const [filled, setFilled] = useState(0);
   const [failure, setFailure] = useState<unknown>(undefined);
+  // Why a deletion did nothing.
+  const [notice, setNotice] = useState("");
   const act = useAction((run: () => Promise<void>) => run());
   const focusAfterRender = useFocusAfterRender();
   const editButton = useRef<HTMLButtonElement>(null);
@@ -51,6 +53,7 @@ export function FlagCard({
   async function save(rule: Schemas["FlagRule"]) {
     const origin = focusIn(panel.current);
     announce("");
+    setNotice("");
     const saved = await api.setFlagOverride(flag.key, rule);
     onChange(saved);
     announce(saved.override ? `Saved the rule of ${flag.key}.` : `${flag.key} now has no rule.`);
@@ -60,18 +63,30 @@ export function FlagCard({
   }
 
   const remove = () => {
-    if (!window.confirm(`Delete the rule of ${flag.key}? It then answers its default.`)) return;
+    const replaces = flag.override?.revision;
+    if (!replaces || !window.confirm(`Delete the rule of ${flag.key}? It then answers its default.`)) return;
     const origin = document.activeElement;
     announce("");
     setFailure(undefined);
+    setNotice("");
+    let deleted = false;
     void act
       .run(async () => {
         try {
-          await api.deleteFlagOverride(flag.key);
+          await api.deleteFlagOverride(flag.key, replaces);
         } catch (error) {
+          const code = error instanceof ApiError ? error.code : null;
+          if (code === "CONFLICT") {
+            await refresh();
+            const why = `Somebody else changed the rule of ${flag.key}, so nothing was deleted. It is shown as it is now.`;
+            setNotice(why);
+            announce(why);
+            return;
+          }
           // Already gone, from another tab or operator: what was asked for is done.
-          if (!(error instanceof ApiError && error.code === "NOT_FOUND")) throw error;
+          if (code !== "NOT_FOUND") throw error;
         }
+        deleted = true;
         announce(`Deleted the rule of ${flag.key}.`);
         refreshFlags();
         if (flag.declared) {
@@ -86,7 +101,7 @@ export function FlagCard({
         if (!result) return;
         if (!result.ok) return setFailure(result.error);
         // After the action, when the button that gets the focus is enabled again.
-        if (flag.declared && origin) close(origin);
+        if (deleted && flag.declared && origin) close(origin);
       });
   };
 
@@ -94,6 +109,7 @@ export function FlagCard({
   const loadAgain = () => {
     const origin = document.activeElement;
     setFailure(undefined);
+    setNotice("");
     void act
       .run(async () => {
         const current = (await refresh()).find((item) => item.key === flag.key);
@@ -144,6 +160,7 @@ export function FlagCard({
         )}
       </div>
       {failure !== undefined && <ErrorState error={failure} />}
+      {notice && <p className="notice notice-warning">{notice}</p>}
       {open && (
         <div ref={panel} className={styles.form}>
           <RuleForm

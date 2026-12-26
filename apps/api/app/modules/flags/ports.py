@@ -32,9 +32,9 @@ class FlagRepository(Protocol):
         no longer what is stored."""
         ...
 
-    def delete(self, key: str, replaces: UUID | None = None) -> bool:
-        """Delete the rule of ``key``, only the one of revision ``replaces`` when it is given. False when there was no
-        such rule."""
+    def delete(self, key: str, replaces: UUID) -> bool:
+        """Delete the rule of ``key`` of revision ``replaces``. False, and nothing changed, when that is not what is
+        stored."""
         ...
 
     def forget_user(self, user_id: UUID, now: datetime) -> None:

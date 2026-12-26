@@ -59,6 +59,13 @@ def stored(h: Harness, key: str = "tests.shown", **said: Any) -> None:
     assert put(h, key, **said).status_code == 200
 
 
+def delete(h: Harness, key: str = "tests.shown", user: str = OPERATOR, replaces: str | None = None) -> Any:
+    """A deletion of what is stored now, unless ``replaces`` says what it was made from. Where nothing is stored it
+    names some revision, as a page loaded while there was a rule would."""
+    replaces = replaces or revision(h, key) or str(uuid4())
+    return h.client.delete(f"{RULES}/{key}", params={"replaces": replaces}, headers=h.login(user))
+
+
 def value(h: Harness, user: str = "user_a", org: str | None = None, key: str = "tests.shown") -> bool:
     path = "/api/v1/flags" if org is None else f"/api/v1/orgs/{org}/flags"
     response = h.client.get(path, headers=h.login(user))
@@ -104,7 +111,7 @@ def test_an_operator_turns_a_flag_on_and_off_for_everyone_and_deleting_the_rule_
     assert (value(h), value(h, org=ORG), value(h, "user_b")) == (True, True, True)
     stored(h, everyone=False, percentage=100, users=[user_id(h, "user_a")])
     assert (value(h), value(h, org=ORG)) == (False, False)
-    assert h.client.delete(f"{RULES}/tests.shown", headers=h.login(OPERATOR)).status_code == 204
+    assert delete(h).status_code == 204
     assert (value(h), rows(h)) == (False, [])
 
 
@@ -276,6 +283,8 @@ def test_the_operator_routes_answer_404_to_everyone_else_before_anything_sent_is
         h.client.delete(f"{RULES}/{HIDDEN.key}", headers=b),
         h.client.delete(f"{RULES}/tests.nobody", headers=b),
         h.client.delete(f"{RULES}/{'x' * 200}", headers=b),
+        h.client.delete(f"{RULES}/tests.shown?replaces={uuid4()}", headers=b),
+        h.client.delete(f"{RULES}/tests.shown?replaces=yesterday", headers=b),
     ]
     # The answer every operator route gives anyone else.
     expected = shape(h.client.get("/api/v1/diagnostics/integrations", headers=b))
@@ -302,7 +311,7 @@ def test_every_change_and_every_refusal_is_audited_with_its_request(make_harness
     a = h.login(OPERATOR)
     tagged = {**a, "X-Request-ID": "req-flag-change-1"}
     assert h.client.put(f"{RULES}/tests.shown", json=rule(everyone=True), headers=tagged).status_code == 200
-    assert h.client.delete(f"{RULES}/tests.shown", headers=a).status_code == 204
+    assert delete(h).status_code == 204
     assert h.client.put(f"{RULES}/tests.shown", json=rule(), headers=h.login("user_b")).status_code == 404
     assert h.client.delete(f"{RULES}/tests.nobody%00", headers=h.login("user_b")).status_code == 404
     assert audit(h) == [
@@ -333,7 +342,7 @@ def test_an_operators_write_counts_against_their_write_limit_after_the_policy(ma
     refused = put(h, everyone=True)
     assert (refused.status_code, refused.json()["code"]) == (429, "RATE_LIMITED")
     assert int(refused.headers["retry-after"]) >= 1
-    assert h.client.delete(f"{RULES}/tests.shown", headers=h.login(OPERATOR)).status_code == 429
+    assert delete(h).status_code == 429
     assert rows(h) == []
 
 
@@ -382,9 +391,25 @@ def test_a_rule_deleted_since_it_was_loaded_is_not_brought_back(make_harness: Ma
     h = world(make_harness)
     stored(h, percentage=50)
     loaded = revision(h)
-    assert h.client.delete(f"{RULES}/tests.shown", headers=h.login(OPERATOR)).status_code == 204
+    assert delete(h).status_code == 204
     assert put(h, percentage=60, replaces=loaded).status_code == 409
     assert rows(h) == []
+
+
+def test_a_deletion_made_from_a_rule_that_has_changed_since_is_refused(make_harness: Make) -> None:
+    """Deleting from an old page would undo what was done since: here, the flag turned off for everyone."""
+    h = world(make_harness)
+    stored(h, percentage=50)
+    loaded = revision(h)
+    stored(h, everyone=False)
+    kept = (rows(h), audit(h))
+    refused = delete(h, replaces=loaded)
+    assert (refused.status_code, refused.json()["code"]) == (409, "CONFLICT")
+    assert (rows(h), audit(h)) == kept
+    assert delete(h).status_code == 204
+    assert rows(h) == []
+    # Deleted already, by this operator or another: what was asked for is so.
+    assert delete(h, replaces=loaded).status_code == 204
 
 
 def test_each_change_gets_a_new_revision_that_the_answer_and_the_report_name(make_harness: Make) -> None:
@@ -461,15 +486,16 @@ def test_a_rule_of_a_flag_declared_no_more_is_listed_says_nothing_to_anyone_and_
     assert (removed["declared"], removed["description"], removed["override"]["everyone"]) == (False, None, True)
     assert "tests.removed" not in h.client.get("/api/v1/flags", headers=h.login("user_a")).text
     assert put(h, "tests.removed", everyone=False).status_code == 404
-    assert h.client.delete(f"{RULES}/tests.removed", headers=a).status_code == 204
+    assert delete(h, "tests.removed", replaces=str(uuid4())).status_code == 409
+    assert delete(h, "tests.removed").status_code == 204
     assert rows(h) == []
-    assert h.client.delete(f"{RULES}/tests.removed", headers=a).status_code == 404
+    assert delete(h, "tests.removed").status_code == 404
 
 
 def test_an_operator_gets_404_for_a_flag_no_module_declares(make_harness: Make) -> None:
     h = world(make_harness)
     assert put(h, "tests.nobody", everyone=True).status_code == 404
-    assert h.client.delete(f"{RULES}/tests.nobody", headers=h.login(OPERATOR)).status_code == 404
+    assert delete(h, "tests.nobody").status_code == 404
     assert (rows(h), audit(h)) == ([], [])
 
 
@@ -500,7 +526,16 @@ def test_input_that_is_not_a_whole_rule_is_422_and_stores_nothing(make_harness: 
 def test_a_key_that_is_not_one_is_422_for_an_operator(make_harness: Make, key: str) -> None:
     h = world(make_harness)
     assert put(h, key).status_code == 422
-    assert h.client.delete(f"{RULES}/{key}", headers=h.login(OPERATOR)).status_code == 422
+    assert delete(h, key).status_code == 422
+
+
+@pytest.mark.parametrize("query", ["", "?replaces=", "?replaces=yesterday"])
+def test_a_deletion_that_names_no_revision_is_422_and_deletes_nothing(make_harness: Make, query: str) -> None:
+    h = world(make_harness)
+    stored(h, everyone=False)
+    response = h.client.delete(f"{RULES}/tests.shown{query}", headers=h.login(OPERATOR))
+    assert (response.status_code, response.json()["code"]) == (422, "VALIDATION_FAILED")
+    assert [row[0] for row in rows(h)] == ["tests.shown"]
 
 
 def test_a_rule_at_the_bounds_is_stored(make_harness: Make) -> None:

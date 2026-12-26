@@ -737,8 +737,11 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
     /** Replaces the whole rule of a flag, naming the revision it was made from: 409 when that has changed. */
     setFlagOverride: (key: string, body: Schemas["FlagRule"]) =>
       send(client.PUT("/api/v1/flags/overrides/{key}", { params: { path: { key } }, body })),
-    deleteFlagOverride: (key: string): Promise<void> =>
-      send(client.DELETE("/api/v1/flags/overrides/{key}", { params: { path: { key } } })),
+    /** Deletes the rule of revision `replaces`: 409 when another one is stored now. */
+    deleteFlagOverride: (key: string, replaces: string): Promise<void> =>
+      send(
+        client.DELETE("/api/v1/flags/overrides/{key}", { params: { path: { key }, query: { replaces } } }),
+      ),
     // pack:flags:end
     // new:module:client (pnpm new:module adds methods above this line)
   };

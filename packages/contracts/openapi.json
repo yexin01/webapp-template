@@ -5846,6 +5846,18 @@
               "title": "Key",
               "type": "string"
             }
+          },
+          {
+            "description": "The `revision` of the rule to delete. A rule that changed since then is answered 409 and kept",
+            "in": "query",
+            "name": "replaces",
+            "required": true,
+            "schema": {
+              "description": "The `revision` of the rule to delete. A rule that changed since then is answered 409 and kept",
+              "format": "uuid",
+              "title": "Replaces",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5890,6 +5902,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {

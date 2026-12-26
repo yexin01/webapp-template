@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Annotated, ClassVar, Self
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import BaseModel, Field
 
 from app.kernel.authorization import Access
@@ -29,6 +29,12 @@ from app.modules.flags.service import DELETE_ACTION, UPDATE_ACTION, FlagService,
 Key = Annotated[
     str,
     Path(max_length=81, pattern=r"^[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,39}$", description="`<module>.<name>`"),
+]
+
+
+Replaces = Annotated[
+    UUID,
+    Query(description="The `revision` of the rule to delete. A rule that changed since then is answered 409 and kept"),
 ]
 
 
@@ -149,11 +155,11 @@ def build_router(service: FlagService, auth: AuthDeps) -> APIRouter:
     @router.delete(
         "/flags/overrides/{key}",
         status_code=204,
-        responses=errors(401, 403, 404, 429, 503),
+        responses=errors(401, 403, 404, 409, 429, 503),
         dependencies=[requires(Access.OPERATOR)],
     )
-    def delete_flag_override(key: Key, ctx: Deleter) -> None:
+    def delete_flag_override(key: Key, replaces: Replaces, ctx: Deleter) -> None:
         """Delete the rule of a flag, which then answers its default. Operators only: 404 for others."""
-        service.clear(ctx, key, request_id_var.get())
+        service.clear(ctx, key, replaces, request_id_var.get())
 
     return router

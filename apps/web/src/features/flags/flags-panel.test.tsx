@@ -287,7 +287,7 @@ describe("deleting a rule", () => {
     expect(api.deleteFlagOverride).not.toHaveBeenCalled();
     await userEvent.click(remove);
 
-    expect(api.deleteFlagOverride).toHaveBeenCalledExactlyOnceWith("tests.a");
+    expect(api.deleteFlagOverride).toHaveBeenCalledExactlyOnceWith("tests.a", "rev-1");
     expect((await card("tests.a")).getByText("No rule: it answers its default.")).toBeInTheDocument();
     expect(screen.getByText("Deleted the rule of tests.a.")).toBeInTheDocument();
     await waitFor(() =>
@@ -319,6 +319,32 @@ describe("deleting a rule", () => {
 
     await waitFor(() => expect(screen.queryByText("tests.old")).not.toBeInTheDocument());
     expect(screen.getByRole("heading", { level: 1, name: "Feature flags" })).toHaveFocus();
+  });
+
+  it("deletes nothing when somebody else changed the rule, and shows the rule as it is now", async () => {
+    api.listFlagOverrides
+      .mockResolvedValueOnce(report(flag("tests.a", { override: rule({ percentage: 10 }) })))
+      .mockResolvedValue(report(flag("tests.a", { override: rule({ everyone: false, revision: "rev-2" }) })));
+    api.deleteFlagOverride.mockRejectedValueOnce(
+      new ApiError(409, "CONFLICT", "The flag's rule was changed since you loaded it.", null),
+    );
+    render(<FlagsPanel />);
+    const remove = (await card("tests.a")).getByRole("button", { name: "Delete the rule of tests.a" });
+
+    await userEvent.click(remove);
+
+    const shown = await card("tests.a");
+    expect(await shown.findByText("Off for everyone.")).toBeInTheDocument();
+    expect(shown.getByText(/so nothing was deleted/)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("so nothing was deleted");
+    await waitFor(() => expect(remove).toHaveFocus());
+
+    // Asked again of the rule now shown, it is that one's revision that goes.
+    await userEvent.click(remove);
+
+    expect(api.deleteFlagOverride).toHaveBeenLastCalledWith("tests.a", "rev-2");
+    expect(await shown.findByText("No rule: it answers its default.")).toBeInTheDocument();
+    expect(shown.queryByText(/so nothing was deleted/)).not.toBeInTheDocument();
   });
 
   it("keeps the rule and says why when the delete fails", async () => {

@@ -132,13 +132,18 @@ class FlagService:
         )
         return FlagState(key, flag, stored)
 
-    def clear(self, ctx: TenantContext, key: str, request_id: str | None) -> None:
-        """Delete a flag's rule, also one whose flag is declared no more. ``NotFoundError`` for a key that is neither
-        declared nor stored."""
+    def clear(self, ctx: TenantContext, key: str, replaces: UUID, request_id: str | None) -> None:
+        """Delete a flag's rule of revision ``replaces``, also one whose flag is declared no more.
+        ``ConflictError``, and nothing changed, when another rule is stored: a deletion made from an old page would
+        undo what was done since, such as turning the flag off. A declared flag that has no rule is left as it is,
+        which is what was asked. ``NotFoundError`` for a key that is neither declared nor stored."""
         self._require_operator(ctx)
         with self._tx.as_system() as t:
-            if not t.repo.delete(key) and self._declared.get(key) is None:
-                raise NotFoundError()
+            if not t.repo.delete(key, replaces):
+                if t.repo.revision(key) is not None:
+                    raise ConflictError(_CHANGED)
+                if self._declared.get(key) is None:
+                    raise NotFoundError()
             t.audit(AuditEntry(ctx.user_id, None, DELETE_ACTION, "flag", key, "succeeded", request_id))
         logger.info("flag_override_cleared", extra={"flag": key})
 

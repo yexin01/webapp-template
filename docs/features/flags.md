@@ -52,7 +52,7 @@ const weekly = useFlag("digests.weekly");
 
 ### Settings
 
-None of its own. Operators are the diagnostics operators: `DIAGNOSTICS_OPERATOR_IDS`, and in production also `DIAGNOSTICS_ENABLED=true` (DEC-014, [operations.md](../operations.md#diagnostics-access)). With diagnostics off, no one can change a rule; the rules already stored still apply. A change counts against the operator's write limit (`WRITES_PER_USER_PER_MINUTE`).
+None of its own. Operators are the diagnostics operators: `DIAGNOSTICS_OPERATOR_IDS`, and in production also `DIAGNOSTICS_ENABLED=true` (DEC-014, [operations.md](../operations.md#integration-diagnostics)). With diagnostics off, no one can change a rule; the rules already stored still apply. A change counts against the operator's write limit (`WRITES_PER_USER_PER_MINUTE`).
 
 ### Operate
 
@@ -68,7 +68,7 @@ The OpenAPI document (`packages/contracts/openapi.json`) has the schemas. Every 
 | `GET /api/v1/orgs/{org_id}/flags` | a member | The same, in an organization |
 | `GET /api/v1/flags/overrides` | an operator | Every declared flag with its rule |
 | `PUT /api/v1/flags/overrides/{key}` | an operator | Replaces the whole rule of a flag |
-| `DELETE /api/v1/flags/overrides/{key}` | an operator | Deletes the rule |
+| `DELETE /api/v1/flags/overrides/{key}?replaces=<revision>` | an operator | Deletes the rule of that revision |
 
 The first two are core routes, in an app without the pack too. The other three answer `404` with code `NOT_FOUND` to everyone who is not an operator.
 
@@ -92,7 +92,7 @@ PUT /api/v1/flags/overrides/flags.preview
               "changed_at": "2026-06-01T12:00:00Z", "revision": "7c1d0a52-3f0e-4b7b-9a55-2a1f5f1c9d10"}}
 ```
 
-A rule that changed since it was read is answered `409` with code `CONFLICT` and kept. A rule that says nothing (`everyone` and `percentage` null, both lists empty) deletes the override.
+A rule that changed since it was read is answered `409` with code `CONFLICT` and kept, on a change and on a deletion alike. Deleting the rule of a flag that has none answers `204`. A rule that says nothing (`everyone` and `percentage` null, both lists empty) deletes the override.
 
 ## Take it elsewhere
 
@@ -130,7 +130,7 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `supabase/migrations/20261226000300_flags.sql` | The roles `app_worker` and row-level security | The table, readable and writable by the role that evaluates flags and by no other |
-| `modules/flags/service.py` | `Transactions`, the rate limiter, the audit log and the event `UserDeleted` | A class that answers `is_on` and `values` with `repo.match` and `decide`, catching whatever the read raises and answering each default; for operators, `set_rule` with the revision as a precondition |
+| `modules/flags/service.py` | `Transactions`, the rate limiter, the audit log and the event `UserDeleted` | A class that answers `is_on` and `values` with `repo.match` and `decide`, catching whatever the read raises and answering each default; for operators, `set_rule` and `clear` with the revision as a precondition |
 | `modules/flags/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your operator gate, run before the request's input is validated, so that a bad input tells a stranger nothing |
 | `modules/flags/module.py` | `Kernel`, `Contribution`, `Subscription` | Build the service and give it to whatever asks |
 | `app/kernel/http/flags.py` | `AuthDeps` and the permission vocabulary | A route that answers the caller's values of the browser-visible flags only |
@@ -163,7 +163,7 @@ Around the files, do what the index lists under [What the template does around e
 1. A module's flags are collected at startup into the kernel's registry. `Kernel.flags` is an outlet: it answers defaults until this pack connects its service.
 2. An evaluation reads the rules of the keys asked for in one statement, by primary key, as `app_worker`, on a connection of its own. There is no cache between requests. A read that fails answers each default and logs `flag_read_failed` with the error's type, never its message.
 3. The percentage is `bucket(key, subject) < percentage`, where the bucket is the first eight bytes of SHA-256 of `<key>:<subject>`, modulo 100. The subject is the organization's internal ID in an organization's context and the user's in the personal one, so that everyone in an organization sees the same, and two flags at the same percentage do not pick the same people.
-4. An operator's change is gated by the diagnostics policy before its key or fields are validated, counted against the write limit after it, stored in one statement that also compares the revision, and audited (`flag:update`, `flag:clear`, also a refusal).
+4. An operator's change is gated by the diagnostics policy before its key or fields are validated, counted against the write limit after it, stored or deleted in one statement that also compares the revision, and audited (`flag:update`, `flag:clear`, also a refusal).
 5. A deleted user is taken out of every rule's users by a handler of `identity.user_deleted`; a rule that then says nothing is deleted.
 6. The request roles have no grant on the table: a request reads a flag only through the service.
 
@@ -186,6 +186,7 @@ Tests are under `apps/api/tests/`: `rules` is `unit/test_flag_rules.py`, `port` 
 | Someone who is no operator tries many times | Always `404`, never `429`, and the audit log keeps at most one user's write limit of refusals a minute | api: `test_a_refused_read_writes_nothing_and_refused_changes_are_bounded` |
 | A session someone else started (impersonation) | No operator | api: `test_a_session_someone_else_started_is_no_operator` |
 | Two operators change one flag | The second, made from the rule that is gone, is answered `409` and changes nothing | api: `test_a_change_made_from_a_rule_that_has_changed_since_is_refused`; panel: "offers the rule as it is now when somebody else changed it" |
+| A rule is deleted from a page loaded before it changed | `409`, and the new rule stays: a flag turned off meanwhile stays off | api: `test_a_deletion_made_from_a_rule_that_has_changed_since_is_refused`, `test_a_deletion_that_names_no_revision_is_422_and_deletes_nothing`; panel: "deletes nothing when somebody else changed the rule, and shows the rule as it is now" |
 | A target that does not exist | Stored and answered like one that does | api: `test_targets_that_do_not_exist_are_stored_and_answered_like_those_that_do` |
 | A deleted user | Taken out of every rule, and a form loaded before cannot put them back | api: `test_a_deleted_user_is_taken_out_of_every_rule` |
 | A rule of a flag that no module declares any more | Affects nothing; operators see it and can delete it | api: `test_a_rule_of_a_flag_declared_no_more_is_listed_says_nothing_to_anyone_and_can_be_deleted` |

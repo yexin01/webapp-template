@@ -89,12 +89,8 @@ class PgFlagRepository:
         )
         return replaced.rowcount == 1
 
-    def delete(self, key: str, replaces: UUID | None = None) -> bool:
-        deleted = self._conn.execute(
-            "DELETE FROM app.flag_overrides WHERE key = %(key)s"
-            " AND (%(replaces)s::uuid IS NULL OR revision = %(replaces)s)",
-            {"key": key, "replaces": replaces},
-        )
+    def delete(self, key: str, replaces: UUID) -> bool:
+        deleted = self._conn.execute("DELETE FROM app.flag_overrides WHERE key = %s AND revision = %s", (key, replaces))
         return deleted.rowcount == 1
 
     def forget_user(self, user_id: UUID, now: datetime) -> None:
