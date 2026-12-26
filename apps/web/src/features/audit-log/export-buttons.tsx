@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { ErrorState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
@@ -77,6 +78,10 @@ export function ExportButtons({ orgId, filters }: { orgId: string | null; filter
               (done.answer.more ? " The range holds more: download the next part." : "")}
       </p>
       {failure && <ErrorState error={failure.error} />}
+      {/* A range that is refused: the API's words name its parameters, not the filters on this page. */}
+      {failure?.error instanceof ApiError && failure.error.code === "INVALID_REQUEST" && (
+        <p>Set “From” and “To” above to a range of at most 31 days, apply them, and export again.</p>
+      )}
     </div>
   );
 }

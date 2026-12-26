@@ -332,6 +332,10 @@ describe("an export", () => {
     await user.click(await screen.findByRole("button", { name: "Export CSV" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("An export covers at most 31 days.");
+    // The API names its range since and until; what a reader can change is called "From" and "To" here.
+    expect(screen.getByText(/Set “From” and “To” above/)).toHaveTextContent(
+      "Set “From” and “To” above to a range of at most 31 days, apply them, and export again.",
+    );
     expect(downloads).toEqual([]);
   });
 });
