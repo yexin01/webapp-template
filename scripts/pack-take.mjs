@@ -23,7 +23,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { PACKS, packChoices, packNamed } from "./lib/packs.mjs";
+import { PACKS, packChoices, packNamed, packsMeantBy } from "./lib/packs.mjs";
 import { Refusal, applyTake, guidePath, leftToWrite, planTake } from "./lib/take.mjs";
 
 export const USAGE = `Usage: pnpm pack:take <name ...> --to <folder> [--api-dir <dir>] [--web-dir <dir>] [--dry-run] [--json]
@@ -50,7 +50,10 @@ function packNames(words, packs) {
   if (!asked.length) throw new Refusal(`name at least one feature: ${packChoices(packs)}`);
   const names = asked.map((word) => packNamed(word, packs)?.name);
   // The word is not repeated back: what is no name may be anything.
-  if (names.includes(undefined)) throw new Refusal(`a name given is not a feature's: choose from ${packChoices(packs)}`);
+  if (names.includes(undefined)) {
+    const meant = packsMeantBy(asked[names.indexOf(undefined)], packs).map((each) => each.name);
+    throw new Refusal(`a name given is not a feature's${meant.length ? `. By what it does: ${meant.join(", ")}. Or` : ":"} choose from ${packChoices(packs)}`);
+  }
   return [...new Set(names)];
 }
 

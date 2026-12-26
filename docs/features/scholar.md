@@ -2,6 +2,10 @@
 
 Find scholarly works (articles, preprints, books, data sets) from a page or from your own code, through OpenAlex, Crossref or Semantic Scholar, look one up by its DOI, and write citations as BibTeX, RIS, CSL-JSON or APA, with a mock for a laptop without an account. Pack `scholar` (aliases `references`, `papers`, `citations`), requirements SCH-01 to SCH-06 (§10.10 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this to find articles, preprints and books, and to cite them.
+For pages of the public web, take [Web search](websearch.md). <!-- pack:websearch -->
+For answers from documents that you uploaded, take [A knowledge base](rag.md). <!-- pack:rag -->
+
 **The scholarly index receives every query and every DOI that is looked up**, and can read them. Tell your users so if a query can be about a person. Crossref is also sent the operator's contact address, when one is set.
 
 ## What it does
@@ -263,8 +267,8 @@ Write or adapt these:
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
 | `tests/architecture/test_http_clients.py`, with an empty `tests/architecture/__init__.py` (optional; without that file: `No module named 'app'`) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else. Put your source folders and your files in the lists at its top; `modules/scholar/adapters/http.py` builds one |
-| `modules/scholar/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
-| `modules/scholar/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
+| `modules/scholar/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Leave it out if you have no integration check |
+| `modules/scholar/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Leave it out if no model calls tools | <!-- pack:assistant -->
 
 The web part is under `apps/web/src/`, and every file of it uses the template's web kit:
 

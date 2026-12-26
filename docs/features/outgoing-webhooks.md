@@ -2,6 +2,10 @@
 
 Your customers register an address of their own, choose events, and the app sends each event to it: signed as the [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) describes, retried with growing waits until it arrives or is given up, and the address turned off when it keeps failing. Pack `outgoing-webhooks` (alias `webhooks`), requirements HOOK-01 to HOOK-08 (§10.9 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this to send your app's events to servers that your customers run.
+To tell a person something inside the app, take [Notifications](notifications.md). <!-- pack:notifications -->
+For the assistant to read from another system, take [Tools of other systems](connectors.md). <!-- pack:connectors -->
+
 In this repository "webhook" alone means one that comes in, from a provider such as Clerk. This feature is the other direction, and says "outgoing webhook" and `webhook_endpoint`.
 
 **What an event holds leaves your application for a server that a customer chose.** Send identifiers and small facts, never personal data.
@@ -331,7 +335,7 @@ Write or adapt these:
 | The transactions and `supabase/migrations/20261222000600_outgoing_webhooks.sql` | `adapters.py` asks a psycopg connection, and reads whether an endpoint's owner is marked deleted (`deleted_at` of `app.organizations` and `app.users`, in `_OWNER_DELETED`); the migration names the template's users, organizations, roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgWebhookRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: keep `FORCE ROW LEVEL SECURITY` and the narrow grants |
 | The limiter | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)`, or `rate_limit.py` with a store of counters your instances share, and `prune(60)` of it once a day (60 seconds of work at most), or the counts pile up |
 | The events you offer | `public_events.py`, which is in the list | `PublicEvent("project.created", "A project was created.", ProjectCreated, data=("project_id",))`, where `ProjectCreated` is a `DomainEvent` with both a `user_id` and an `org_id` field, each a UUID or `UUID \| None` |
-| `modules/outgoing_webhooks/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
+| `modules/outgoing_webhooks/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Leave it out if no model calls tools | <!-- pack:assistant -->
 
 The web part is under `apps/web/src/`, and every file of it uses the template's web kit:
 

@@ -5,6 +5,8 @@ How to combine features, for a coding agent that has never seen this repository.
 - [Chat with your documents](#chat-with-your-documents): `--with assistant,rag`
 - [An assistant that searches the web and reads pages](#an-assistant-that-searches-the-web-and-reads-pages): `--with assistant,websearch,scrape`
 - [Web pages in a knowledge base](#web-pages-in-a-knowledge-base): `--with rag,scrape`
+- [A research assistant](#a-research-assistant): `--with assistant,scholar,rag,rerank`
+- [Fields out of scanned documents](#fields-out-of-scanned-documents): `--with ocr,nlp`
 - [Tell me when this page changes](#tell-me-when-this-page-changes): `--with scrape,notifications`
 
 Each recipe can be read alone, together with [Before a recipe](#before-a-recipe).
@@ -104,6 +106,41 @@ def test_the_assistant_searches_and_then_reads_a_page_it_found(make_harness: Cal
 **Left to write:** a whole site. `ScrapeService.list_pages(ctx, url)` gives the addresses a site names, and `KnowledgeService.add_page(ctx, url)` adds one. Each waits for the site and counts against the user's pages a minute, so add them from a job or a `slow=True` outbox handler, a few at a time, never in the request. That works for a person's own knowledge base, whose context a job can build from the user alone. For an organization's it needs the member's role as it is now, read from the membership, and nothing offers that outside a request today ([Assistant](assistant.md#from-another-module-or-a-job), "From another module, or a job"): never build an organization's context with a role you chose yourself, as that passes the permission checks for somebody who may have been removed. A page added again with the same text is found, not added twice; a changed page is added as a new document, so delete the old one. Nothing reads a page again by itself: to do it on a schedule, start from [the worked example](worked-example.md).
 
 **Test it.** `apps/api/tests/integration/test_rag_*.py` hold the cases of a page added by its address. By hand with the mocks: add `https://example.com/article` on `/knowledge`, then search for a word of the article.
+
+## A research assistant
+
+**The user gets** a chat that looks up articles and preprints, searches the papers they uploaded and answers from both; a page to search works and copy their citations (`/scholar`); and the knowledge base (`/knowledge`).
+
+**Keep** `--with assistant,scholar,rag,rerank`. `rag` brings `llm` and `files`.
+
+**Wired already:**
+
+- The assistant has the tools `search_papers` (title, first authors, year, venue, address, the start of the abstract, and whether the index marks the work as retracted), `search_knowledge`, `list_files` and `read_file` ([Scholarly works](scholar.md), [Knowledge base](rag.md)).
+- With a reranker set up, the passages a knowledge search found come in the order of how well they answer, for the chat's searches and for `/knowledge` ([Reranking](rerank.md#in-the-knowledge-base)). The mock never reorders them.
+- `/scholar`, `POST /api/v1/scholar/citations` and `citations(works, style)` write BibTeX, RIS, CSL-JSON and APA.
+
+**Left to write:** your instructions in `ASSISTANT_INSTRUCTIONS`, such as to give the address of each work it cites. The index gives no full text: to answer from a paper itself, its PDF is uploaded on `/files` and added on `/knowledge`. The chat has no tool that writes a citation or looks up one DOI ([how to add a tool](scholar.md#extend-it)).
+
+**For real use:** `SCHOLAR_MODE=live` with the index you chose ([Scholarly works](scholar.md#use-it)), `RERANK_MODE=live` with a provider or a server of your own ([Reranking](rerank.md#settings)), and a chat and an embedding model ([Knowledge base](rag.md#settings)). **The assistant keeps what its tools returned in the conversation: read your index's terms first** ([what was not read](scholar.md#limits-and-cost)). Tell your users that their searches reach the index.
+
+**Test it.** By hand with the mocks: "Search for papers about passkeys" calls `search_papers`, and "Search the knowledge base for passkeys" calls `search_knowledge`. The packs bring their tests (`apps/api/tests/*/test_scholar_*.py`, `test_rag_*.py`, `test_rerank_*.py`, `test_assistant_*.py`).
+
+## Fields out of scanned documents
+
+**The user gets** to upload a scan or a photo of a document, such as an invoice, and have its number, date and total read out of it.
+
+**Keep** `--with ocr,nlp`. `ocr` brings `files`, `nlp` brings `llm`.
+
+**Wired already:**
+
+- A picture, or a PDF without a text layer, uploaded on `/files` is read in the background, page by page ([Reading scans](ocr.md), [Files](files.md)).
+- `TextService.extract_as(ctx, text, YourModel)` reads a text into a Pydantic model of your own, validated, and counted against the caller's limits ([Text tools](nlp.md#from-another-module)). `/text-tools` does the same by hand with a pasted text.
+
+**Left to write:** a module of your own (`pnpm new:module`) with a route that takes a file's id. It reads the text with `FileService.text(ctx, file_id, after, limit)`, which checks the caller's right to the file, joins the parts, at most 20,000 characters of them, calls `extract_as`, and stores what you keep. Its `build_<name>` gets both services from `app/bootstrap.py`. A file that is not read yet has no text.
+
+**For real use:** `OCR_MODE=live` with `OCR_API_KEY`, a file store ([Files](files.md#set-up-a-store)), and a model (`LLM_MODE=live`). The recognition provider receives the whole file, and the model's provider its text: tell your users so.
+
+**Test it.** By hand with the mocks: upload a picture on `/files` and open its text, which says that no provider read it; `/text-tools` answers for the fields you name with stand-ins, such as `mock` and `0`. The packs bring their tests (`apps/api/tests/*/test_ocr_*.py`, `test_nlp_*.py`, `test_files_*.py`).
 
 ## Tell me when this page changes
 

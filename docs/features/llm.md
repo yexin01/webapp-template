@@ -2,6 +2,10 @@
 
 Ask a language model for text, a tool call or a filled-in object, make vectors for search, and know what each user spent. The pack is `llm`. The provider is a setting: Anthropic, OpenAI, Gemini, Mistral, or any server that speaks OpenAI's chat completions, such as a model on your own machine or a gateway. With `LLM_MODE=mock`, the default, a mock answers and no key is needed.
 
+Take this to call a model from your own code. It has no chat page.
+For a ready chat with tools, take the [Assistant](assistant.md). <!-- pack:assistant -->
+For a summary, labels, fields or a translation of a text, take [Text tools](nlp.md). <!-- pack:nlp -->
+
 Requirements: LLM-01 to LLM-17 ([specification §10](../../dev-docs/engineering-implementation-plan.md)).
 
 ## What it does

@@ -2,6 +2,9 @@
 
 A scanned PDF and a picture (PNG, JPEG, WebP, TIFF) made into text, page by page, through Mistral OCR, with a mock for a laptop without an account. Pack `ocr` (aliases `text-recognition`, `scans`), which requires `files`; requirements OCR-01 to OCR-06 (§10.19 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this for pictures of text: scans and photos. A PDF with a text layer needs [Files](files.md) alone.
+To read fields out of the recognized text, add [Text tools](nlp.md). <!-- pack:nlp -->
+
 **The recognition provider receives the whole file**, every page of a PDF included, and can read it. Tell your users so if a file can be about a person. A PDF with a text layer is never sent.
 
 ## What it does
@@ -157,8 +160,8 @@ Write or adapt these:
 | `modules/ocr/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, and a `GET` that answers `OcrService.usage(ctx)` |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError`, or every refusal is a `500`: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo` has `add_to_counter(bucket_key, window_start, amount, limit) -> int \| None` (one statement, all or nothing), `read_counter(bucket_key, window_start) -> int` and `increment_counter` over a store all your instances share; or a class of your own with `take`, `settle`, `used` and `hit` |
-| `modules/ocr/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
-| The lines marked `pack:ocr` in the files pack (`service.py`, `domain.py`, `module.py`, `ports.py` and `adapters/extraction/`) | The pack `files` ([its guide](files.md#take-it-elsewhere)) | Nothing, with that pack. Under an upload path of your own: after your reader, hand a picture, or a PDF with no text, to `ocr.read(data, page_count=…, charged_to=…)` and end the file as `_read_scan` of the files service does |
+| `modules/ocr/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Leave it out if you have no integration check |
+| The lines marked `pack:ocr` in the files pack (`service.py`, `domain.py`, `module.py`, `ports.py` and `adapters/extraction/`) | The pack `files` ([its guide](files.md#take-it-elsewhere)) | Nothing, with that pack. Under an upload path of your own: after your reader, hand a picture, or a PDF with no text, to `ocr.recognize(ctx, data, page_count=…)` in a request, or to `ocr.read(data, page_count=…, charged_to=…)` in a worker, and end the file as `_read_scan` of `apps/api/app/modules/files/service.py` does |
 
 The web part is under `apps/web/src/`, and every file of it uses the template's web kit:
 

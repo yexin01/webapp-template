@@ -2,6 +2,9 @@
 
 A search engine is shown the public pages of the web app and asked to leave the rest alone, and a link to one of them shows as a card. Pack `seo` (aliases `sitemap`, `robots`, `open-graph`), requirements SEO-01 to SEO-05 (§10.15 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this to be found by search engines and shown as a card when shared. It writes no page of its own.
+For sections on the home page and pages for terms and privacy, take [Public site](site.md). <!-- pack:site -->
+
 **`robots.txt` and `noindex` ask a crawler to stay out; they keep nobody out.** What is behind the sign-in is kept there by the sign-in, which this pack does not change.
 
 ## What it does
@@ -138,13 +141,14 @@ web tests:
   apps/web/src/features/seo/structured-data.test.tsx
 web packages:
   @testing-library/react@16.3.3
+  jsdom@30.1.3
   next@16.5.1
   react@19.3.1
   react-dom@19.3.1
   vitest@5.1.2
 ```
 
-The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data need a DOM: add `jsdom` (30.1.3 here) as a development dependency. The list leaves it out, because no file imports it.
+The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data run in `jsdom`, as their first line says, so it is a development dependency.
 
 Write or adapt these:
 

@@ -2,6 +2,9 @@
 
 The rows of a list go out to a CSV file and come in from one: **Export CSV** and **Import CSV** on the list, for every module that says what its columns are. The pack is `import-export` (aliases `csv`, `import`, `export`). It has no provider, no key, no mode, no table and no migration: a module says what its file holds, and the pack reads the rows with the module's list and makes them with the module's create.
 
+Take this to move the rows of a list as a CSV file. It stores no file.
+To keep uploaded files and read their text, take [Files](files.md). <!-- pack:files -->
+
 Requirements: CSV-01 to CSV-07 ([specification §10.17](../../dev-docs/engineering-implementation-plan.md)).
 
 ## What it does

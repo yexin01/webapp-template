@@ -2,6 +2,11 @@
 
 A chat inside the app: a language model answers from what the signed-in user may read, with tools that only read, in a bounded loop, and the answer arrives as it is written. Pack `assistant` (aliases `ai-agent`, `chat`), needs the `llm` pack; requirements AST-01 to AST-10 (§10.7 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
+Take this for a chat whose model reads what the signed-in user may read.
+For one operation on one text (summarize, classify, translate), take [Text tools](nlp.md). <!-- pack:nlp -->
+For tools that another system offers, add [Tools of other systems](connectors.md). <!-- pack:connectors -->
+For an agent outside the app that reads it, take the `mcp` pack ([MCP clients](../integrations.md#mcp-clients-optional)). <!-- pack:mcp -->
+
 **The model provider receives the conversation, the instructions and everything a tool returns**, which includes what other members wrote (a project's name, for one). Tell your users so.
 
 ## What it does

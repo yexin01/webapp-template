@@ -293,6 +293,8 @@ test("a name that is not a feature's, a path as a name, and a feature without a 
   }
   const { err } = it.take("$(rm -rf /)", "--to", it.host);
   assert.ok(!err.includes("$("), "the name given is repeated back");
+  // Words of what a feature does are answered with the feature, and not said back either.
+  assert.match(run(["command palette", "--to", it.host]).err, /By what it does: app-search\. Or choose from /);
   refused(it, ["bare", "--to", it.host], /bare has no take list \(docs\/features\/bare\.md\)/);
   refused(it, ["alpha", "bare", "--to", it.host], /bare has no take list/);
   refused(it, ["alpha", "--to", it.host, "--force"], /Unknown option '--force'/);

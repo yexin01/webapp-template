@@ -2,6 +2,12 @@
 
 Documents go in, a text or a file, and out come the passages nearest a query, or an answer that cites the passages it rests on, from a page or from your own code. Pack `rag` (aliases `knowledge`, `knowledge-base`), requirements RAG-01 to RAG-08 ([specification](../../dev-docs/engineering-implementation-plan.md)). It uses the models of the pack `llm` and the files of the pack `files`, which both come with it.
 
+Take this to search the text inside documents, and to answer from it with citations.
+To find a row of the app by its title, take [Search over the app's rows](app-search.md). <!-- pack:app-search -->
+To search the public web, take [Web search](websearch.md). <!-- pack:websearch -->
+For a chat over the documents, add the [Assistant](assistant.md). <!-- pack:assistant -->
+For scanned PDFs and pictures, add [Reading scans](ocr.md). <!-- pack:ocr -->
+
 **With a real embedding model, the text of every document, with its title (often the name of a file), and every query go to its provider. With a real language model, a question and the passages nearest it go to that one.** Tell your users so.
 With the pack `rerank` and a reranker set up, every query and the passages a search found first, each under its document's title and its label, go to the reranking provider too ([Reranking](rerank.md#in-the-knowledge-base)). <!-- pack:rerank -->
 
@@ -219,7 +225,7 @@ Write or adapt these:
 | The queue | `tx.record(event)` and `Subscription` | A queue that records in the same transaction, runs a handler again until it succeeds and can put one off to a given time (`PutOffError`). It calls `ingestion.cut(delivered)` for `DocumentAdded`, `ingestion.embed(delivered)` for `PassagesStored`, `ingestion.file_ready(delivered)` for the files' `FileReady`, `ingestion.file_failed(delivered)` for their `FileFailed` (without it a document waits days for a file nothing will read), `notices.tell_ready(delivered)` for `DocumentReady` and `notices.tell_failed(delivered)` for `DocumentFailed`. The first two take seconds or wait for a provider: give them workers of their own |
 | The transactions and `supabase/migrations/20261222000400_rag.sql` | `adapters/repository.py` asks a psycopg connection and the policies of the migration | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgKnowledgeRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: the owner filters every query |
 | The limiter | `RateLimiter(tx, clock)` | As for the files: your own `hit(bucket, limit, window_seconds)`, or `rate_limit.py` with a store of counters your instances share, and `prune(60)` of it once a day, or the counts pile up |
-| `modules/rag/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, delete it, its test `tests/integration/test_rag_model_tools.py` and the lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
+| `modules/rag/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Leave it out if no model calls tools, and with it the lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
 
 The web part is under `apps/web/src/`:
 

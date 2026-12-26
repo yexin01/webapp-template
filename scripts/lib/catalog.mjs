@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { describePack, envVariables } from "../show-pack.mjs";
 import { linePacks } from "./pack-markers.mjs";
-import { CORE_NAMES, PACKS, dependentsOf, ownedBy, requirements, sourceFiles } from "./packs.mjs";
+import { CORE_KEYWORDS, CORE_NAMES, PACKS, dependentsOf, ownedBy, requirements, sourceFiles } from "./packs.mjs";
 import { GUIDES, guidePath, listsNoFile, readGuide, takeOf } from "./take.mjs";
 
 export const CATALOG_FILE = "catalog.json";
@@ -268,6 +268,7 @@ function packEntry(root, pack, context) {
     job: pack.job,
     provider: pack.provider,
     keys: pack.keys,
+    keywords: sorted(pack.keywords ?? []),
     requires: sorted(pack.requires ?? []),
     keeps,
     requiredBy: sorted(dependentsOf(pack.name, packs).filter((name) => name !== TEMPLATE)),
@@ -337,6 +338,7 @@ export function buildCatalog(root, packs = PACKS) {
     },
     core: {
       names: [...CORE_NAMES].sort(byText),
+      keywords: sorted(CORE_KEYWORDS),
       features: described(rows.filter((row) => row.pack === null)),
       pages: sorted(unowned.map(webPath).filter(Boolean)),
       api: api.get("core"),

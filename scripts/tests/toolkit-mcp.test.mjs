@@ -176,6 +176,91 @@ test("search_features answers names and a line each, the closest first, and says
   assert.ok(!nothing.text.includes("zzzzqqqq"), "the words asked come back");
 });
 
+// What a person who never read the repository would type, and the feature that should come first for it. Neighbours
+// that are easy to take for each other (web search, scholarly works, search over the app's rows, a knowledge base,
+// reranking; files, CSV, scans; the two kinds of MCP) each have a word of their own here.
+const FINDS = {
+  "ocr": "ocr",
+  "read a scanned PDF": "ocr",
+  "extract text from an image": "ocr",
+  "roll a feature out to some users": "feature-flags",
+  "percentage rollout": "feature-flags",
+  "canary release": "feature-flags",
+  "robots.txt": "seo",
+  "social cards for shared links": "seo",
+  "CSV upload": "import-export",
+  "import a spreadsheet": "import-export",
+  "command palette": "app-search",
+  "a search box for my own data": "app-search",
+  "onboarding checklist": "first-steps",
+  "personal access token": "api-keys",
+  "programmatic access to my API": "api-keys",
+  "translate": "nlp",
+  "translation": "nlp",
+  "anonymize customer messages": "nlp",
+  "citations": "scholar",
+  "find a paper": "scholar",
+  "literature review research": "scholar",
+  "sort search results better": "rerank",
+  "search the web": "websearch",
+  "google search results": "websearch",
+  "crawl a website": "scrape",
+  "turn a web page into markdown": "scrape",
+  "upload files to S3": "files",
+  "retrieval augmented generation": "rag",
+  "vector search over my documents": "rag",
+  "a knowledge base over PDFs": "rag",
+  "read invoices": "ocr",
+  "something like ChatGPT for my users": "assistant",
+  "use Claude in my app": "llm",
+  "openai": "llm",
+  "chat with PDF": "rag",
+  "subscription plans": "stripe",
+  "an AI chatbot": "assistant",
+  "let the assistant use external tools": "connectors",
+  "connect to other MCP servers": "connectors",
+  "an MCP server for my app": "mcp",
+  "webhooks to my customers": "outgoing-webhooks",
+  "a bell with unread messages": "notifications",
+  "send email": "resend",
+  "take payments": "stripe",
+  "a paywall": "stripe",
+  "crash reporting": "sentry",
+  "product analytics events": "posthog",
+  "who did what in my organization": "audit",
+  "stuck background jobs": "backoffice",
+  "dead letter queue": "backoffice",
+  "a landing page": "site",
+  "terms and privacy policy": "site",
+  "self-host without Vercel": "docker",
+  "token budget for model calls": "llm",
+};
+
+test("search_features puts the feature a person means first, in the words they would use", async (t) => {
+  const { tool } = client(t);
+  const missed = [];
+  for (const [query, wanted] of Object.entries(FINDS)) {
+    const [first] = [...(await tool("search_features", { query })).text.matchAll(/^- ([a-z0-9-]+)/gm)];
+    if (first?.[1] !== wanted) missed.push(`"${query}": ${first?.[1] ?? "nothing"}, not ${wanted}`);
+  }
+  assert.deepEqual(missed, []);
+});
+
+test("search_features says what only mentions the words apart, and does not list the whole catalogue for a word of the core", async (t) => {
+  const { tool } = client(t);
+  const lines = (text) => [...text.matchAll(/^- ([a-z0-9-]+)/gm)].map((found) => found[1]);
+  // "data" is in most guides: the ones that are about it come first, and the answer stays short.
+  const found = await tool("search_features", { query: "percentage rollout of new data" });
+  assert.ok(lines(found.text).length < PACK_NAMES.length / 2, found.text);
+  assert.equal(lines(found.text)[0], "feature-flags");
+  // Words of the core are answered by the core, not by twenty-eight lines of packs.
+  for (const query of ["authentication", "login", "sign in", "multi-tenant organizations", "rate limiting", "clerk", "supabase"]) {
+    const core = await tool("search_features", { query });
+    assert.match(core.text, /Already in every app/, query);
+    assert.ok(lines(core.text).length < PACK_NAMES.length / 2, `${query}: ${core.text}`);
+  }
+});
+
 test("search_features names a recipe when the words are those of one", async (t) => {
   const { tool } = client(t);
   const [recipe] = [...sectionsOf(read("docs/features/recipes.md")).values()].filter((section) => section.title !== "Before a recipe");
@@ -236,6 +321,17 @@ test("get_feature's overview says what a combination keeps and loses, how to tak
   const settings = await tool("get_feature", { name: needing.name, part: "settings" });
   for (const setting of needing.settings) assert.ok(settings.text.includes(setting.name), setting.name);
   assert.ok(!/pack:[a-z]+:(start|end)/.test(settings.text));
+});
+
+test("get_feature's overview gives the guide's first lines, which say when a neighbour is the one to take", async (t) => {
+  const { tool } = client(t);
+  // Words that two features share: each guide says before its sections which one is meant.
+  const neighbours = [["websearch", ["scholar", "app-search", "rag", "rerank"]], ["llm", ["nlp", "assistant"]], ["files", ["import-export", "ocr"]],
+    ["notifications", ["outgoing-webhooks"]], ["site", ["seo"]], ["connectors", ["outgoing-webhooks", "api-keys"]]];
+  for (const [name, others] of neighbours) {
+    const { text } = await tool("get_feature", { name });
+    for (const other of others) assert.ok(text.includes(`(${other}.md)`), `${name}'s overview does not name ${other}:\n${text}`);
+  }
 });
 
 test("a feature whose take list is empty is never said to be copied by pack:take", async (t) => {
