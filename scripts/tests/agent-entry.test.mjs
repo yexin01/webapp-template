@@ -176,6 +176,18 @@ test("llms.txt names the commands that take a feature, and every command it name
 
 // ------------------------------------------------------------------------------------------------ skills
 
+test("whoever is told to run the copy command is told where the copy lands", () => {
+  // `--to ~/my-project` writes my-project/api/app/... beside its app/: the layout is said where the command is named.
+  for (const file of ["llms.txt", ".agents/skills/take-feature/SKILL.md"]) {
+    const [line] = read(file).split("\n").filter((each) => each.includes("pack:take <names> --to"));
+    assert.ok(line, `${file} does not name the copy command`);
+    for (const said of ["new, empty folder", "<folder>/api", "<folder>/web", "--api-dir"]) assert.ok(line.includes(said), `${file}: ${said}`);
+  }
+  // The rename of `app` in the index is written for a folder that holds `app`: with the command that is <folder>/api.
+  const rename = read("docs/features/README.md").split("**The package's name.**")[1]?.split("The database's schema")[0];
+  assert.match(rename ?? "", /pack:take[^\n]*<folder>\/api/);
+});
+
 test("the template has the three skills, in both folders", () => {
   for (const folder of [".agents/skills", ".claude/skills"]) {
     for (const skill of ["add-module", "new-app", "take-feature"]) assert.ok(exists(`${folder}/${skill}/SKILL.md`), `${folder}/${skill}/SKILL.md is missing`);
