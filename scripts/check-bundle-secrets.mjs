@@ -46,6 +46,7 @@ const SERVER_ONLY_NAMES = [
   "LLM_EMBEDDING_API_KEY", // pack:llm
   "WEBSEARCH_API_KEY", // pack:websearch
   "SCRAPE_API_KEY", // pack:scrape
+  "CONNECTORS_TOKENS", // pack:connectors
   "RESEND_API_KEY", // pack:resend
   "OUTGOING_WEBHOOKS_SIGNING_KEY", // pack:outgoing-webhooks
   "SENTRY_AUTH_TOKEN", // pack:sentry
@@ -72,6 +73,9 @@ const SECRET_PATTERNS = [
   /\bsbp_[0-9a-fA-F]{40}\b/, // database platform access tokens in the sbp_ form
   /\btvly-(?:[a-z]+-)?[A-Za-z0-9]{24,}\b/, // API keys in the tvly- form
   /\bfc-[0-9a-f]{32}\b/, // API keys in the fc- form
+  // pack:api-keys:start
+  /\buak_[A-Za-z0-9]{49}\b/, // the keys this application gives its users
+  // pack:api-keys:end
   /postgres(?:ql)?:\/\/[^\s"']+:[^\s"'@]+@/, // database URLs with a password
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
@@ -280,6 +284,7 @@ function selfTest() {
       sbp_: `${"sbp"}_${token(40)}`,
       "tvly-": `${"tvly"}-dev-${token(32)}`,
       "fc-": `${"fc"}-${token(32)}`,
+      uak_: `${"uak"}_${token(49)}`, // pack:api-keys
       whsec_: `${"whsec"}_${token(24)}`,
       "postgres": `postgresql://app:${token(16)}@db.example.internal/app`,
     };

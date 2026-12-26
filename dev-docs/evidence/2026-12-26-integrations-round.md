@@ -25,39 +25,245 @@ Each lane records the commands it ran on its own branch, with their last lines. 
 
 ### The `api-keys` pack
 
-*(The `keys` lane fills this section.)*
+Lane `lane/keys`. Every result is `local`, with Clerk `mocked`: no provider was called. Each command ran on the lane's tree, single test files and quick checks only.
+
+**The full gates.** `pnpm verify --skip e2e --keep-going`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs). `pnpm verify --only e2e`: `NOT RUN` on the lane's own tree; run on the merged tree, see The final runs. `mypy` over the pack's module: `NOT RUN` on the lane's own tree (its one run was before the module was written); run on the merged tree, see The final runs. `pnpm test:compose --selection no-api-keys`: `NOT RUN` on the lane's own tree; run on the merged tree, see The final runs. The two `verify` runs that waited in the queue were stopped before they started, at the orchestrator's direction.
+
+| Command (from the worktree) | Last lines | Label |
+|---|---|---|
+| `uv run pytest --require-db -n 0` on the two API key files for RLS and the document, the two domain files, `test_restore_procedure.py`, `test_document_metadata.py`, both `test_diagnostics_access.py`, `test_assistant_gate.py`, `test_feature_guides.py`, `test_env_example.py` | `301 passed` | local |
+| `uv run pytest --require-db -n 0` on `test_api_keys.py`, `test_api_keys_sweep.py`, `test_access_keys_contract.py`, `test_contract_conformance.py`, with a scratch plugin that lists the declared (operation, status) pairs of the lane that nothing answered | `85 passed`; unanswered: `POST /api/v1/orgs/{org_id}/api-keys` 404 and 409 | local |
+| The same plugin after the two requests were added: `test_api_keys.py`, `test_api_keys_sweep.py`, `test_api_keys_document.py` | `56 passed`; neither pair is listed any more | local |
+| `pnpm exec vitest run` on the panel and the API client | `Tests 184 passed (184)` | local, mocked |
+| `pnpm exec vitest run src/a11y-states.test.tsx -t "API keys panel"` | `10 passed, 172 skipped` | local, mocked |
+| `tsc --noEmit`, `eslint .` and `vitest run` on the whole web app (on the web app as committed in `5e66327`; one test line was added after it) | `Test Files 103 passed (103)`, `Tests 3053 passed (3053)` | local, mocked |
+| `uv run lint-imports` | `8 kept, 0 broken` | local |
+| `ruff check app tests`, `ruff format --check app tests` | `All checks passed!`, `572 files already formatted` | local |
+| `prettier --check` and `eslint` on the lane's web files | `All matched files use Prettier code style!`, exit 0 | local |
+| `pnpm check:packs` | `packs: footprint clean (1110 files, 3107 markers)` | local |
+| `pnpm check:links` | `Every relative Markdown link and documentation pointer resolves.` | local |
+| `pnpm contracts:compat` | no breaking change (112 notices), `API_VERSION` stays 0.2.0 | local |
+| `node scripts/check-secret-scan.mjs --self-test`, `node scripts/check-bundle-secrets.mjs --self-test` | both passed (80 secret and 108 quiet samples) | local |
+| `node --test scripts/tests/packs.test.mjs` | 80 pass | local |
+| `gitleaks git --config .gitleaks.toml --full-history HEAD` in the pinned image, no network | `246 commits scanned`, `no leaks found` | local |
+| `scripts/restore-drill.mjs`, a copy with only the database name and the dump path changed, on a scratch database holding one user and one key | `"result": "PASS"`; with the pack's step taken out of `post-restore.sql`: `"result": "FAIL"`, mismatches `_privileges`, `_owners` | local |
+
+The controls were proven by taking them away: without the refusal of `admit_key` three tests of the sweep fail; an attacker given the victim's own keys is reported by the sweep; without the lock, two keys made at once pass the limit of ten; without the pattern in the web's redaction, a key stays in the text.
+
+`NOT RUN`: `pnpm db:restore-drill` itself (it dumps the shared `app` database, which this lane does not migrate); a signed-in browser run (DEC-006); the `curl` example under zsh (not installed).
 
 ### The `audit` pack
 
-*(The `audit` lane fills this section.)*
+Branch `lane/audit`, on the base `b54ebf5`. All `local`; the pack calls no provider.
+
+Run on the branch's last code commit (`7e51438`):
+
+| Command | Last line |
+|---|---|
+| `pytest -n 0 --require-db` on `test_audit_log.py`, `test_audit_log_rls.py`, `test_audit_domain.py`, `test_feature_guides.py` | `210 passed, 1 warning in 243.32s` |
+| `ruff check`, `ruff format --check` on the lane's Python files | `All checks passed!`, `16 files already formatted` |
+| `mypy` | `Success: no issues found in 259 source files` |
+| `lint-imports` | `Contracts: 8 kept, 0 broken.` |
+| `vitest run` on the feature folder, `client.test.ts`, `a11y-states.test.tsx` | `Tests  365 passed (365)` |
+| `prettier --check`, `eslint --max-warnings=0` on the lane's web files; `tsc --noEmit` | each exit 0 |
+| `node scripts/check-packs.mjs` | `packs: footprint clean (1106 files, 3065 markers)` |
+| `node --test` on `packs`, `compose`, `adopter-agents` | 111 pass, 0 fail |
+| `pnpm check:links` | `Every relative Markdown link and documentation pointer resolves.` |
+
+Run at earlier commits of the branch, for the core tests the lane edited: the row level security, policy plan and schema files (112 passed), and the contract, composition, authorization, write limit, hostile input, capability, platform, security and architecture files (453 passed).
+
+Whether the tests see a defect:
+
+- 18 deliberate defects in the API and the migration, one at a time, each run against the pack's tests: the policy (a member reads; organization rows in a personal context; everyone's personal rows), the permission, the cleaning of strings, the formula guard (none; none after a semicolon), the hourly limit (none; a refused export counted), the role check under the lock, the recording of an export (refused; done), a cursor by time alone, no range limit, no byte bound, no entry bound, no "more" when cut short, and an end nobody gave bounding the query. All are caught. The last survived the first run and got a test.
+- The page plan test, on a copy without the pack's index: the personal pages fail, the organization's pass on the core's index.
+- The web fixes (a stale "next part" offer after new filters; the offer lost when a next part failed): each test fails without its fix.
+- The page's markup rendered in Chromium, not the running application: a long action made a 360 px page overflow by 191 px; after the fix, 0 px at 320 and 360 px. No automated test measures layout.
+
+The full gates:
+
+- `pnpm verify`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- The browser tests (`pnpm verify --only e2e`): `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- `pnpm test:compose --selection no-audit`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+
+Also `NOT RUN`: a signed-in browser run with Clerk; an export opened in a spreadsheet application; a deployment.
 
 ### The `flags` pack
 
-*(The `flags` lane fills this section.)*
+All `local`, on branch `lane/flags`; no provider exists to call, and sign-in is `mocked`. The full gates were stopped before they ran, at the orchestrator's instruction, so that they run once on the merged tree.
+
+| Command | Last lines |
+|---|---|
+| `cd apps/api && uv run pytest --require-db -q tests/unit/test_flag_port.py tests/unit/test_flag_rules.py tests/integration/test_flags_api.py tests/integration/test_flag_values.py tests/architecture/test_flag_keys.py` | `100 passed, 1 warning in 49.03s` |
+| `pnpm --filter web exec vitest run src/features/flags src/lib/flags.test.tsx src/lib/api/client.test.ts src/ui/site-header.test.tsx` (run in `apps/web`) | `Test Files 4 passed (4)`, `Tests 220 passed (220)` |
+| `npx vitest run src/a11y-states.test.tsx -t "feature flags\|every feature"` | `Tests 12 passed \| 170 skipped (182)` |
+| `node --test scripts/tests/check-packs.test.mjs scripts/tests/compose.test.mjs scripts/tests/new-module.test.mjs scripts/tests/show-pack.test.mjs` | `tests 112`, `pass 112`, `fail 0` |
+| `uv run ruff check app tests`, `ruff format --check app tests`, `lint-imports`, `squawk` on the migration (in `apps/api`) | `All checks passed!`; `570 files already formatted`; `Contracts: 8 kept, 0 broken.`; `Found 0 issues in 1 file` |
+| ESLint on the lane's web files; `prettier --check .` (in `apps/web`) | no finding; `All matched files use Prettier code style!` |
+| `pnpm check:packs`, `pnpm check:links`, `pnpm contracts:check`, `pnpm check:placeholders` | `packs: footprint clean (1112 files, 3067 markers)`; `Every relative Markdown link and documentation pointer resolves.`; `API contracts are up to date.`; template mode, placeholders expected |
+
+Each of seven claims was also tried against a copy of the branch with its code removed, and its test then failed: the flag's key in the percentage's digest, the operator gate on changes, the revision in a deletion, the catch around the read, the browser-visibility filter, the refusal of an undeclared key, and the handling of a deleted user.
+
+- `pnpm verify` (its API tests, type checks and build among its steps): `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- `pnpm verify --only e2e`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- `pnpm test:compose --selection no-flags`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- The `/flags` page signed in against Clerk, in a browser: `NOT RUN`.
 
 ### The `backoffice` pack
 
-*(The `backoffice` lane fills this section.)*
+On the lane's branch, `local` PostgreSQL 17 with a mocked identity provider. No provider was called and nothing was deployed.
+
+**Full gates.** `pnpm verify` (its `api-tests`, web, type and build steps among them), the browser tests and `pnpm test:compose --selection no-backoffice`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+
+Run by the lane, on its final code:
+
+- The console's tests with the contract conformance and job route tests (`uv run pytest --require-db -n 0` on `test_backoffice.py`, `test_backoffice_cli.py`, `test_backoffice_plans.py`, `test_backoffice_domain.py`, `test_backoffice_release.py`, `test_job_registry.py`, `test_contract_conformance.py`, `test_outbox_jobs.py`): `180 passed`.
+- Web (`vitest run` on the API client, the console's panel, the site header and the accessibility states): `393 passed` in 4 files; Prettier and ESLint on the lane's web files: clean.
+- Ruff check and format, `lint-imports` (`8 kept, 0 broken`), `squawk` on the migration (`Found 0 issues`).
+- `pnpm check:packs` (`footprint clean`), `check:links`, `check:placeholders`, `contracts:check` (up to date), the contract compatibility check against `b707dea9` (no breaking change), and `node --test` on the pack, composition, `show-pack`, adopter-guide and documentation link tests: `206` passed.
+
+Run by the lane before its last change, which renamed one route:
+
+- Tests of shared behavior the console touches (the tenancy, operator, outbox, job, rate limit, idempotency, hostile input, capability, schema, restore, composition and guide tests): passed. Their two failures were the console's route name, `/backoffice/jobs`, against the check that keeps the job trigger routes out of the public contract, and the conformance sweep of that path; the route is now `/backoffice/job-runs`.
+- `pnpm test:supabase` on the console's tests, the schema invariants and the restore procedure (image `supabase/postgres:17.6.1.106` in a local container, where `postgres` is no superuser): the migrations applied twice, `109 passed`.
+- The restore drill (`scripts/restore-drill.mjs`, a copy of the script pointed at a database of the lane's own): `"result": "PASS"`, no mismatch.
+- The plan tests were seen to fail with `outbox_status_age_idx` taken out of the migration.
+
+Not verified: the page in a signed-in browser with a real identity provider, and the console on a hosted database.
 
 ### The `site` pack
 
-*(The `site` lane fills this section.)*
+On branch `lane/site`, on the machine of the lanes. `local`; where a browser or a component test stands in front of the app, the providers are `mocked`. No provider takes part in the pack.
+
+| Command | On commit | Result |
+|---|---|---|
+| `pnpm build:check` | `964a853` | passed; 22 of 22 static pages generated, `/robots.txt`, `/sitemap.xml`, `/manifest.webmanifest`, `/opengraph-image.png`, `/terms` and `/privacy` among the prerendered |
+| `playwright test site.spec.ts` (desktop and mobile) | `313bf97` | `14 passed (14.9s)`, on the Chromium build below. The spec changed in `b985b19`: that version is `NOT RUN` |
+| `pnpm verify --skip e2e --keep-going` | `c751885` | **FAIL**, 3 steps (`web-tests`, `init-template`, `new-module`) in 35m42s; `e2e` and the secret scan (no `gitleaks`) `SKIPPED`. Causes: no accessibility scan counted the pack's feature folder; a test of the pack held the product's name; `test:init-template` wrote the site's text before it read the run's timestamps. Repaired in `b985b19` |
+| `vitest run src/features/site src/app/public-pages.test.tsx src/a11y-states.test.tsx` | `b985b19` | `7 passed` files, `202 passed` tests; the same with the site's text written and one home page section deleted, then restored |
+| `node --test` of `site-template`, `site-placeholders`, `packs`, `check-packs`, `compose`, `quick-start`, `show-pack`, `adopter-agents` | `b985b19` | `207` passed, `0` failed, `0` skipped |
+| `pytest -n 0 tests/unit/test_feature_guides.py` | `b985b19` | `83 passed` |
+| `pnpm check:packs`, `node scripts/check-doc-links.mjs` | `b985b19` | `footprint clean (1108 files, 3071 markers)`; every link resolves |
+| Prettier and ESLint on the lane's web files; `tsc` on them alone (a temporary config with them and `vitest.setup.ts`) | `b985b19` | clean, clean, exit 0. A whole-tree ESLint and `tsc` of this commit: `NOT RUN` |
+
+The full gates:
+
+- `pnpm verify`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs). Its one run here, on an earlier commit, is in the table.
+- `pnpm verify --only e2e`: `NOT RUN` on the lane's own tree; run on the merged tree, see The final runs.
+- `pnpm test:compose --selection no-site`: `NOT RUN` on the lane's own tree; run on the merged tree, see The final runs.
+- `pnpm test:init-template` since its repair: `NOT RUN` on the lane's own tree; run on the merged tree, see The final runs.
+
+**The browser used.** Playwright 1.64.1 pins Chromium build 1248. The machine has 1243, and the session's network refuses `cdn.playwright.dev`. The browser tests ran on 1243, named to Playwright by symlinks outside the repository (`PLAYWRIGHT_BROWSERS_PATH`). Nothing was downloaded, and this is no evidence for 1248.
+
+**Each check fails without its code** (planted, seen to fail, restored): the root layout without the pack's metadata; a new signed-in page, and a nested layout, that ask to be indexed; a legal page without `indexedPage`; `next.config.ts` without the public origin; a sitemap that keeps the sign-in flows; the home page without its sections; `check-placeholders` as at `b54ebf5`; a fragment left on the home page outside the markers; a real sentence in a legal page of the template.
+
+**Without the pack.** Every web file and `.env.example` that carries the pack's marker is, with the marked lines taken out and formatted, byte for byte what it is at `b54ebf5`, the home page included. Of the other such files, `README.md` and `llms.txt` keep the pack's catalogue line (they go with the template), `check-placeholders.mjs` differs in one line (`process.exit(1)` is now `process.exitCode = 1`), and `test-init-template.mjs` has one check in a later place.
+
+`NOT RUN`: a search engine or a link preview service reading the pages (it needs a deployment).
 
 ### The `connectors` pack
 
-*(The `connectors` lane fills this section.)*
+All `mocked` or `local`, on the lanes' machine. No server outside it was called, and no provider.
+
+Proof that the tests notice (`local`, the guard taken out and then restored): without the bounded stream the slow-answer test does not end; with `teaches_addresses=True` the service's test fails; without the fingerprint comparison 8 tests fail; with a weaker read-only check 4 fail. The disclosure's two tests fail without the line.
+
+A run by hand (`local`): `python -m app.cli diagnose`, with `CONNECTORS_MODE=sandbox` and one server on 127.0.0.1:4601 that speaks the revision 2025-06-18 and has a token, three tools listed. The connectors line of the output:
+
+```
+FAIL     Tools of other systems sandbox   tickets answers and offers search. Not offered: purge, as the server does not declare it read-only; missing, as the server does not offer it.
+```
+
+The server saw `tools/list`, `initialize`, `notifications/initialized`, `tools/list`, and no call of a tool.
+
+The footprint check against copies of the tree (`local`): with `connectors` removed, and with `mcp` removed and `connectors` kept, `check-packs.mjs --root <copy> --pack <name> --absent <name>` printed "footprint clean" for each.
+
+On the lane's own tree:
+
+| Command (`local`; API tests against the shared PostgreSQL, every integration `mocked`) | Result |
+|---|---|
+| `pnpm verify --only api-tests`, through the queue, at `c8c754e` | `FAIL`: `1 failed, 11129 passed, 9 skipped, 79 warnings in 1635.06s` (the failure is below) |
+| `pytest -n 0 tests/unit/test_environment_isolation.py`, after the fix | `2 passed, 1 warning` |
+| `pytest -n 0` on `test_connectors_assistant.py` and `test_connectors_settings.py`, after the fix, with `CONNECTORS_*` variables exported | `82 passed, 1 warning` |
+| `node --test` on the `manual-steps`, `new-module`, `local-env`, `clerk-env`, `preflight`, `adopter-agents`, `doc-links`, `show-pack`, `quick-start` and `selection-record` tests | `pass 71`, `fail 0` |
+| `pytest -n 0 tests/architecture`, at `b2efa88` | `193 passed, 1 warning` |
+| `lint-imports`, at `b2efa88` | `Contracts: 8 kept, 0 broken.` |
+| `ruff check` and `ruff format --check` on `app tests ../../perf` | `All checks passed!`, `577 files already formatted` |
+| `vitest run src/features/assistant` | `Tests  238 passed (238)` |
+| ESLint and Prettier on the web files the lane changed | no finding |
+| `node --test` on the `check-packs`, `packs` and `verify-sandbox` tests | `pass 172`, `fail 0` |
+| `pnpm check:packs` | `packs: footprint clean (1104 files, 3115 markers)` |
+| `pnpm check:links`, `pnpm contracts:check`, `pnpm check:placeholders` | passed (placeholders are expected in template mode) |
+
+The one failure of the whole API run was a fault of this lane, repaired in the commit after it: `tests/conftest.py` did not remove exported `CONNECTORS_*` variables, so a developer's own settings, tokens among them, would have reached the tests (`test_environment_isolation.py` said so). The whole suite was not run again on the lane's tree, so its check that every declared status is answered by a test did not run there either.
+
+`lint-imports` failed on the branch before `b2efa88`: the layers contract named `routes` as a layer of every module, and this module has no endpoints. The layer is optional now, and a test holds that a router is made only in `routes.py` (it fails with one made in `connectors/module.py`).
+
+The whole API suite after that repair, the rest of `pnpm verify` (`mypy`, `tsc`, the whole ESLint and web tests, the build and the other steps), the browser tests and `pnpm test:compose --selection no-connectors`: `NOT RUN` on the lane's own tree; run on the merged tree, see The final runs.
+
+`NOT RUN` too: a real server of the protocol, a real model using these tools, a provider's check of the schema rules, a signed-in browser run.
 
 ### The `docker` pack
 
-*(The `docker` lane fills this section.)*
+Branch `lane/docker`, on the machine of the lanes. The builds reached the registries through this machine's proxy, with the variables the guide documents (`DOCKER_BUILD_NETWORK`, `DOCKER_BUILD_CA_FILE`). All `local`: no provider was called, no image was published.
+
+- **The stack** (`pnpm test:docker`, on the tree of `960e985`): 58 checks `ok`, none `FAIL`, last line `test:docker PASSED: the stack was built, started and checked on this machine, and removed.` It built the images, started the stack, applied the migrations, ran `drain-outbox` over HTTP, sent a signed webhook through the web app, refused the development values of `APP_ENV`, restarted the API and the service that holds the network, searched the four images' layers, settings and history for planted secrets, environment files, a certificate and proxy values, and left no container, volume, network or image of its project.
+- **Found by running it, and repaired:** `docker restart` of the service that holds the shared network left the published port dead while every other service still reported healthy. Their health checks now end a process that has no route left, and the restart policy brings it back (`test_a_container_cut_off_from_the_network_ends_itself`; `test:docker` restarts the holder).
+- **Single test files, after the last change:** `node --test` of `check-packs`, `compose`, `manual-steps`, `selection-record`, `show-pack`, `verify`, `verify-sandbox`, `packs`, `docker-stack` and `adopter-agents`: 303 tests, 303 passed. `pytest -n 0` of `test_docker_stack`, `test_docker_scheduler`, `test_env_example`, `test_feature_guides`, `test_ci_workflows`, `test_update_pins` and `test_pnpm_release`: 238 passed. Ruff check and format on the lane's Python files, `pnpm check:packs` (`footprint clean`) and `pnpm check:links`: clean.
+- **An app that keeps this pack alone** (`init-template --with docker --no-install` on a copy): `docker compose config` accepts the trimmed file, and the two docker test files with `test_env_example.py` pass (100), as does `docker-stack.test.mjs` (10). The first try failed one test, which assumed at least one integration mode; repaired. The selection matrix does not have this case.
+- **Image sizes**, seen on an earlier build of this lane: web 1.17 GB, API 366 MB, migrations 362 MB.
+- `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs): `pnpm verify` (with its full API and web suites), the browser tests, `pnpm test:compose --selection no-docker`, and `pnpm test:docker` on the last commits (after `960e985` they change the marker lines of `docker/.env.example`, the manifest's footprint pattern and tests).
+- `NOT RUN`: the CI job `docker` (nothing was pushed), and a reading of the Dependabot entries by Dependabot. `NOT VERIFIED`: any hosting platform, a TLS proxy in front, a real Clerk instance, a reboot of the host, arm64.
 
 ### The catalogue, `pack:take` and the toolkit's MCP server
 
-*(The `agent-kit` lane fills this section.)*
+REPO-15 to REPO-17 and a start from an archive without git ([ADR-0010](../adr/0010-integrations-round.md), G9). Integration mode: `local`; nothing contacts a provider.
+
+| Check | Result |
+|---|---|
+| `node --test scripts/tests/pack-take.test.mjs` | 17 passed (`local`) |
+| `node --test scripts/tests/catalog.test.mjs` | 15 passed (`local`) |
+| `node --test scripts/tests/toolkit-mcp.test.mjs` | 20 passed (`local`) |
+| `node --test scripts/tests/tarball.test.mjs` | 4 passed; with `init-template.mjs` as it was, 2 failed: the record named no commit, and in a repository made in the unpacked folder it named that repository's commit and remote (`local`) |
+| Every guide's `take` list copied by `pnpm pack:take` into one empty folder, then `pytest -q tests/unit` there | 3,854 passed in 167.07s (`local`) |
+| The protocol's Python client library (package `mcp` 2.4.1, installed into a throwaway folder) against `node scripts/toolkit-mcp.mjs` over stdio: tools, a search, a part, an unknown name, the resources, both prompts, a missing resource | Every call answered as meant, opening with `server/discover` (2026-07-28), with `initialize` (2025-11-25) and pinned to 2026-07-28 (`local`, one run, no test in the repository) |
+| `node --test "scripts/tests/*.test.mjs"`, the command of `pnpm test:scripts`, two files at a time, outside the queue | 739 passed in 141s (`local`). A run of thirteen of its files before it failed two tests of `quick-start.test.mjs`: the README's start without git had added a second `pnpm init-template` line, and now points to the quick start's |
+| `pytest -q -n 0` of the unit tests that read the documents and settings (the feature guides and their code, CI, the pnpm release, the Vercel file, the webhooks guide, the contract's statuses, `.env.example`) | 248 passed (`local`) |
+| `node scripts/check-packs.mjs`, `node scripts/check-doc-links.mjs`, `node scripts/catalog.mjs --check` | footprint clean (1099 files, 3023 markers); every link resolves; current (`local`) |
+| Safety checks removed one at a time: the refusal of a target in the repository, of a link that leads out, the two that keep a file from being written over, the refusal of a link among the guides and on the way to any file the server reads | A test failed for each (`local`). A larger page passed at first, because the test took its bound from the server: the bound is now a number in the test |
+
+The full gates were stopped while they waited for a place in the queue, at the orchestrator's word:
+
+- `pnpm verify --skip e2e --keep-going`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- `pnpm test:init-template`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- `pnpm test:compose --selection core`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+
+NOT RUN: a session of a coding agent that uses the server; a download from a repository's host (the test makes its archive with `git archive`, which is what writes the commit).
 
 ### Skills, entry files and a dev container
 
-*(The `agent-entry` lane fills this section.)*
+Run on branch `lane/agent-entry`, on the machine of the lanes. Integration mode: `local`; nothing is `sandbox` or `live`, and no provider was called.
+
+**Formats**, read on 2026-12-26 in each project's own repository: `.gemini/settings.json` (`context.fileName`: the configuration reference and the source that sets the name; the folder-trust page); `.aider.conf.yml` (the argument definitions and the documentation: `read` takes a path from the folder the tool runs in); the Agent Skills format (`docs/specification.mdx` of `agentskills/agentskills`, and the source of its validator); `llms.txt` (revision 2.1 of `AnswerDotAI/llms-txt`); dev containers (the `docker-in-docker` feature at tag 4.1.4, its manifest in the registry, and how the dev containers CLI starts a container).
+
+**Tests** (`local`): `node --test` of `scripts/tests/agent-entry.test.mjs`, `agent-files.test.mjs`, `adopter-agents.test.mjs` and `dev-container.test.mjs`. On this branch two fail, because `llms.txt` names what the `agent-kit` lane delivers (`catalog.json`, `pnpm catalog`, `pnpm pack:take`, `scripts/toolkit-mcp.mjs`); on a trial merge with that lane's branch (`902b3b8`, its conflicts in two documents aside) all 35 passed. Each of these, made in a scratch copy, failed a test: a changed skill copy; a start script without the wait; drifting Node, pnpm and uv versions; a server entry in the settings of `.gemini/`; a tracked `CLAUDE.md`; a second command after the bootstrap; another scanner image in the setup notes.
+
+**The dev container** (`local`). `.devcontainer/Dockerfile` built, from a scratch copy that added only this machine's proxy certificate for npm; inside, as the container's user: Node 24.24.0, npm 11.21.3, pnpm 10.34.9, uv 0.11.1, gitleaks 8.30.1. The feature was not pulled from its registry: its install script of the same tag ran on that image (the engine it installed that day was 29.10.2; Compose came from the same package source, not from the release downloads), and a privileged container was started with the feature's entrypoint. In it:
+
+- `pnpm bootstrap` exit 0 (Python was mounted from this machine, not downloaded). Over a `node_modules` of another store it stopped with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`, and `CI=true pnpm bootstrap` passed.
+- `sh .devcontainer/database.sh`, run while the daemon did not answer yet, waited and ended with PostgreSQL healthy (5.5 s, the image loaded beforehand); again after a restart of the container.
+- `pnpm db:migrate` applied every migration, and `pnpm check:setup` passed PostgreSQL (`local`).
+
+**The gates**, on ``bef39e5` (the commit that adds this record changes documents only)`, each through the queue:
+
+| Command | Result |
+|---|---|
+| `pnpm test:scripts` | **FAIL**, 712 tests, 710 pass: the two named above |
+| `pnpm test:init-template` | PASS |
+| `pnpm verify --skip e2e --keep-going` | **FAIL** in one step, `scripts-tests` (the same two). Every other step that ran passed: API 10,785 passed, 9 skipped; web 3,023 passed. SKIPPED: `e2e` (left out), `secrets` (gitleaks is not installed here; the commit hook scanned each commit with the pinned image) |
+| `pnpm test:compose --selection core` | PASS (without the browser tests, not asked for) |
+
+On `1c63199` and the commit after it, which change documents only, the full gates are `NOT RUN` on the lane's own tree; run on the merged tree, see The final runs. On `1c63199`, `pnpm check:packs` and `pnpm check:links` passed, and the test files of this section with `packs`, `manual-steps` and `quick-start` ran 120 tests: 118 passed, and the two named above failed.
+
+**NOT RUN**: `devcontainer build` or `up` with the feature from its registry (this machine is refused the registry's downloads and the release downloads); uv's download of Python inside the container; `pnpm dev` and the forwarded ports in it; the reference validator of the skills format (the harness this lane ran in refused to install and run it; the tests follow its rules as read in its source); the sandbox notes' start of a daemon on a machine that has none. That each agent loads these files is `NOT VERIFIED`: it was read, not tried.
 
 ### The dependency refresh
 
@@ -135,7 +341,72 @@ Observed on the way:
 
 ### Optimizations that a measurement justified
 
-*(The `perf` lane fills this section.)*
+The decisions, and what was left alone, are in [ADR-0010, G12](../adr/0010-integrations-round.md#g12--optimizations-that-a-measurement-justified). Every number is `local`. Eleven lanes shared the machine (4 CPUs, load average 7 to 9 during the timed runs), so counts (modules, response fields, round trips, bytes) are exact and a time is the least of many repetitions, with the median beside it. A platform's cold start was not measured: `NOT VERIFIED`.
+
+**The API's cold start.** Production dependencies only, a fresh process each time, the base commit of the lane (`b54ebf5`, a copy made with `git archive`) and each change in turn, one after the other in every round so that all see the same load. `cold.py`, run from `apps/api`:
+
+```python
+import asyncio, sys, time
+sys.path.insert(0, ".")
+t0 = time.perf_counter()
+import index
+t1, modules = time.perf_counter(), len(sys.modules)
+
+
+async def first_answer():  # to a route that is matched last, so every route before it is walked
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http",
+             "path": "/api/v1/nope", "raw_path": b"/api/v1/nope", "query_string": b"", "root_path": "",
+             "headers": [], "client": ("127.0.0.1", 1), "server": ("127.0.0.1", 8000)}
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        pass
+
+    start = time.perf_counter()
+    await index.app(scope, receive, send)
+    return 1000 * (time.perf_counter() - start)
+
+
+print("RESULT", modules, round(1000 * (t1 - t0)), round(asyncio.run(first_answer())))
+```
+
+```bash
+cd apps/api
+UV_PROJECT_ENVIRONMENT=/tmp/prodvenv uv sync --locked --no-dev
+export APP_ENV=test DATABASE_URL=postgresql://unused@127.0.0.1:1/unused \
+  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_$(printf 'placeholder.clerk.accounts.dev$' | base64) \
+  CLERK_SECRET_KEY=sk_test_$(printf '%032d' 0)
+/tmp/prodvenv/bin/python -m compileall -q app index.py
+for i in $(seq 25); do /tmp/prodvenv/bin/python /tmp/cold.py | grep RESULT; done
+```
+
+| 25 starts each (ms: least / median) | Base | `svix` on demand | and PostHog on demand | and `errors()` |
+|---|---|---|---|---|
+| Modules at the start | 1,497 | 1,155 | 1,112 | 1,112 |
+| Response fields built at the start | 567 | 567 | 567 | 87 |
+| Start | 844 / 966 | 704 / 820 | 690 / 795 | 636 / 744 |
+| First answer | 110 / 132 | 112 / 128 | 116 / 125 | 65 / 76 |
+
+The same loop run again, while the load rose from 0.3 to 10, was slower throughout and in the same order: the start's least 991, 828, 809 and 767 ms, the first answer's 119, 118, 129 and 70 ms. The costs came from `/tmp/prodvenv/bin/python -X importtime -c "import index"`. The response fields were counted with a wrapper around `fastapi.routing.create_model_field`, set before `import index`; the first request builds as many again. The generated contract (`pnpm contracts`) is unchanged by all three.
+
+**The tests that hold the changes**, each seen to fail with its change taken out: `apps/api/tests/unit/test_startup_imports.py` (in a fresh interpreter, `svix` is not loaded by the start and is loaded by the first delivery, which verifies; the PostHog SDK is loaded at the start only with analytics on) and `apps/api/tests/unit/test_error_response_models.py` (no route builds a response model for a `Problem`; the document still describes each error with that schema).
+
+**Round trips of a request** (measured, nothing changed): `psycopg.Cursor.execute` and `psycopg.Connection._exec_command` counted around one request of the test harness. `/me` 4; a personal list 6, an organization's 8, the notifications 7; an entitlement, the conversations and the token usage 6; a delete 10 (an organization's 14). A create with an `Idempotency-Key` 35, of which the rate limit 4, its own transaction about 10, and the rest the dispatch after the response; its replay 11. A profile of 300 list requests showed the time in waiting for PostgreSQL and in passing work between threads. The unread count over 100,000 notifications reads 11 buffers through `notifications_unread_idx` (`EXPLAIN (ANALYZE, BUFFERS)`).
+
+**The web app's first load** (measured, nothing changed): after `pnpm build:check`, for each prerendered page of `apps/web/.next/server/app/*.html`, the `/_next/` scripts its HTML names (not the `noModule` one), raw and with `gzip -9`. All pages share 6 files, 457,918 bytes (137,795 gzipped). `/` loads 781,851 (232,664), a panel page 797 to 826 kB (233 to 249 kB gzipped), and every page 2,809 bytes of CSS, gzipped. With `catchError` taken from `next/dist/client/components/catch-error` in `ui/panel-boundary.tsx`, for one build, each page with a boundary lost 5,676 bytes (1,842 gzipped).
+
+**The suites' time.** Web: `pnpm exec vitest run --reporter=json`: 102 files, 128 s of file time; the longest are the accessibility states (14 s), the import boundaries, which run ESLint (12 s), and the assistant and knowledge panels (11 s each). Seven files that need no DOM, `--no-file-parallelism`, three runs each: 5.8 to 8.2 s with `--environment jsdom`, 2.3 to 4.2 s with `--environment node`. API: of 10,798 tests collected, 2,260 use the database fixture; on a database migrated as theirs are (27 tables), the `TRUNCATE ... RESTART IDENTITY CASCADE` after each took 25.6 to 27.2 ms (least of 40), a `DELETE` from each table with `session_replication_role = replica` 2.3 to 2.5 ms. The slowest tests of the whole API suite were not measured. Of the 789 tests run for this change (below), on the loaded machine, the slowest each took 5 to 15 s: the write limit (61 writes), the three sweeps of hostile input over every route and list, and the signed-in walk of every operation. Each does that much on purpose; left.
+
+**What the lane ran on its final code** (`local`):
+
+- The test files that cover the changed code (webhooks, identity, the document, errors, the app factory, PostHog, the two new files; `pytest -n 0 --require-db`, 27 files): `789 passed, 1 warning in 406.74s (0:06:46)`.
+- `ruff check` and `ruff format --check` on the six changed Python files: `All checks passed!`, `6 files already formatted`. `lint-imports`: `Contracts: 8 kept, 0 broken.`
+- `pnpm check:packs`: `packs: footprint clean (1087 files, 3020 markers)`. `pnpm check:links`: `Every relative Markdown link and documentation pointer resolves.`
+- The web suite, once, on the unchanged web code: 3,022 passed and 1 failed of 3,023 (`llm/usage-panel.test.tsx`, "reads when a tab is shown after the end although no timer has run"), at a load average near 12; its file alone then passed three times (15 of 15).
+
+**The full gates**, `pnpm verify --skip e2e`, `pnpm verify --only e2e` and `pnpm test:compose --selection core`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
 
 ## The reviews
 

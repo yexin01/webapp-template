@@ -32,7 +32,9 @@ def may_use(
         app_env=app_env, diagnostics_enabled=enabled, diagnostics_operator_ids=list(operators)
     )
     kernel = SimpleNamespace(rate_limiter=None, store=None)
-    auth = AuthDeps(authenticate=lambda: None, personal=lambda: None, organization=lambda: None)
+    auth = AuthDeps(
+        authenticate=lambda: None, personal=lambda: None, organization=lambda: None, key_context=lambda: None
+    )
     service = build_diagnostics(settings, settings, kernel, auth, []).service  # type: ignore[arg-type]
     ctx = (
         TenantContext(uuid.uuid4(), user, ContextKind.ORGANIZATION, uuid.uuid4(), "org_1", Role.ADMIN)

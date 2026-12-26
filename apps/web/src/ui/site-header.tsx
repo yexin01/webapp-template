@@ -32,11 +32,25 @@ export function SiteHeader({ signedIn }: { signedIn?: ReactNode }) {
             </li>
             {/* pack:stripe:end */}
             <ToolsMenu />
+            {/* pack:flags:start */}
+            <OperatorOnly>
+              <li>
+                <NavLink href="/flags">Feature flags</NavLink>
+              </li>
+            </OperatorOnly>
+            {/* pack:flags:end */}
             <OperatorOnly>
               <li>
                 <NavLink href="/integrations">Integrations</NavLink>
               </li>
             </OperatorOnly>
+            {/* pack:backoffice:start */}
+            <OperatorOnly>
+              <li>
+                <NavLink href="/backoffice">Operations</NavLink>
+              </li>
+            </OperatorOnly>
+            {/* pack:backoffice:end */}
           </ul>
         </SignedInOnly>
         <div className="nav-actions">

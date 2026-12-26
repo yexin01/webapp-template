@@ -66,6 +66,7 @@ def test_a_probe_contributed_by_any_module_is_listed(
         "files",  # pack:files
         "web_search",  # pack:websearch
         "scrape",  # pack:scrape
+        "connectors",  # pack:connectors
         "analytics",  # pack:posthog
         "error_reporting",  # pack:sentry
     }

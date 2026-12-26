@@ -132,3 +132,10 @@ regex = '''\b(fc-[0-9a-f]{32})\b'''
 secretGroup = 1
 entropy = 3.0
 keywords = ["fc-"]
+[[rules]]
+id = "template-user-api-key"
+description = "An API key of the application itself, made by a user: uak_, then 43 random characters and a checksum of 6"
+regex = '''\b(uak_[A-Za-z0-9]{49})\b'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["uak_"]

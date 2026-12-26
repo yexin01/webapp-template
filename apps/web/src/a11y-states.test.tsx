@@ -4,9 +4,12 @@ import path from "node:path";
 import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { ApiKeysPanel } from "@/features/api-keys"; // pack:api-keys
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
+import { AuditLogPanel } from "@/features/audit-log"; // pack:audit
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { FilesPanel } from "@/features/files"; // pack:files
+import { FlagsPanel } from "@/features/flags"; // pack:flags
 import { IntegrationsPanel } from "@/features/integrations";
 import { KnowledgePanel } from "@/features/knowledge"; // pack:rag
 import { LlmCheck, UsagePanel } from "@/features/llm"; // pack:llm
@@ -18,6 +21,7 @@ import { ScrapePanel } from "@/features/scrape"; // pack:scrape
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { forgetFlags } from "@/lib/flags"; // pack:flags
 import { accessibilityFindings } from "@/ui/axe.testing";
 
 /**
@@ -74,6 +78,10 @@ const api = vi.hoisted(() => ({
   notificationPreferences: vi.fn(),
   setNotificationPreference: vi.fn(),
   // pack:notifications:end
+  // pack:audit:start
+  listAuditLog: vi.fn(),
+  exportAuditLog: vi.fn(),
+  // pack:audit:end
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -95,6 +103,17 @@ const api = vi.hoisted(() => ({
   listWebhookDeliveries: vi.fn(),
   startWebhookRedelivery: vi.fn(),
   // pack:outgoing-webhooks:end
+  // pack:api-keys:start
+  listApiKeys: vi.fn(),
+  createApiKey: vi.fn(),
+  deleteApiKey: vi.fn(),
+  // pack:api-keys:end
+  // pack:flags:start
+  flags: vi.fn(),
+  listFlagOverrides: vi.fn(),
+  setFlagOverride: vi.fn(),
+  deleteFlagOverride: vi.fn(),
+  // pack:flags:end
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -456,6 +475,59 @@ const failedDelivery: Schemas["WebhookDelivery"] = {
 };
 
 // pack:outgoing-webhooks:end
+// pack:api-keys:start
+const apiKey = (over: Partial<Schemas["ApiKeyView"]> = {}): Schemas["ApiKeyView"] => ({
+  id: "k1",
+  name: "Nightly export",
+  scopes: ["project:read"],
+  organization_scoped: false,
+  start: "uak_abcd",
+  last_four: "wxyz",
+  created_at: "2026-12-01T10:00:00Z",
+  expires_at: "2027-03-01T10:00:00Z",
+  last_used_at: null,
+  expired: false,
+  mine: true,
+  ...over,
+});
+const apiKeys = (
+  items: Schemas["ApiKeyView"][],
+  over: Partial<Schemas["ApiKeyPage"]> = {},
+): Schemas["ApiKeyPage"] => ({
+  items,
+  next_cursor: null,
+  can: { create: true, manage_all: false },
+  scopes: ["project:create", "project:read"],
+  enabled: true,
+  ...over,
+});
+// pack:api-keys:end
+// pack:audit:start
+const auditEntries: Schemas["AuditLogEntry"][] = (["succeeded", "denied", "failed", "allowed"] as const).map(
+  (outcome, n) => ({
+    id: String(10 - n),
+    occurred_at: "2026-12-02T10:00:00Z",
+    actor_user_id: n === 2 ? null : "00000000-0000-4000-8000-000000000001",
+    you: n === 0,
+    action: "project:delete",
+    target_type: n === 3 ? null : "project",
+    target_id: n === 3 ? null : "p1",
+    outcome,
+    request_id: "req_123456",
+    impersonated: n === 1,
+  }),
+);
+const auditExport: Schemas["AuditLogExport"] = {
+  format: "csv",
+  filename: "audit-log-2026-11-01-2026-12-02.csv",
+  content: "",
+  entries: 10000,
+  more: true,
+  next_cursor: "c2",
+  since: "2026-11-01T10:00:00Z",
+  until: "2026-12-02T10:00:00Z",
+};
+// pack:audit:end
 
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
@@ -525,6 +597,12 @@ beforeEach(() => {
   api.notificationPreferences.mockReset().mockResolvedValue({ items: [choice] });
   api.setNotificationPreference.mockReset().mockResolvedValue({ ...choice, enabled: false });
   // pack:notifications:end
+  // pack:audit:start
+  api.listAuditLog.mockReset().mockResolvedValue({ items: auditEntries, next_cursor: "c2" });
+  api.exportAuditLog.mockReset().mockResolvedValue(auditExport);
+  // jsdom navigates nowhere: the download of an export is a click of its link.
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  // pack:audit:end
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -550,6 +628,13 @@ beforeEach(() => {
     previous_secret_valid_until: null,
   });
   // pack:outgoing-webhooks:end
+  // pack:api-keys:start
+  api.listApiKeys.mockReset().mockResolvedValue(apiKeys([apiKey()], { next_cursor: "c2" }));
+  api.createApiKey
+    .mockReset()
+    .mockResolvedValue({ key: ["uak", "a".repeat(49)].join("_"), api_key: apiKey({ id: "k2", name: "ci" }) });
+  api.deleteApiKey.mockReset().mockResolvedValue(undefined);
+  // pack:api-keys:end
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
@@ -1690,6 +1775,98 @@ describe("notifications panel", () => {
   ]);
 });
 // pack:notifications:end
+// pack:audit:start
+describe("audit log panel", () => {
+  const listed = async () => {
+    const { container } = render(<AuditLogPanel />);
+    await screen.findByRole("button", { name: "Load more" });
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listAuditLog.mockReturnValue(never());
+        const { container } = render(<AuditLogPanel />);
+        await screen.findByText("Loading entries…");
+        return container;
+      },
+    ],
+    [
+      "no entries yet",
+      async () => {
+        api.listAuditLog.mockResolvedValue({ items: [], next_cursor: null });
+        const { container } = render(<AuditLogPanel />);
+        await screen.findByText("No entries yet");
+        return container;
+      },
+    ],
+    ["entries of every outcome, and more to load", listed],
+    [
+      "filters that match nothing",
+      async () => {
+        const container = await listed();
+        api.listAuditLog.mockResolvedValue({ items: [], next_cursor: null });
+        await user().type(screen.getByLabelText("Action"), "nothing");
+        await user().click(screen.getByRole("button", { name: "Apply filters" }));
+        await screen.findByText("No entries match these filters");
+        return container;
+      },
+    ],
+    [
+      "a filter that cannot be read",
+      async () => {
+        const container = await listed();
+        await user().type(screen.getByLabelText("User ID"), "not-an-id");
+        await user().click(screen.getByRole("button", { name: "Apply filters" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "a member of an organization",
+      async () => {
+        world.organization = { id: "org_1", name: "Acme" };
+        api.listAuditLog.mockRejectedValue(new ApiError(403, "FORBIDDEN", "Not permitted.", "req_403"));
+        const { container } = render(<AuditLogPanel />);
+        await screen.findByText("Only administrators read the audit log");
+        return container;
+      },
+    ],
+    [
+      "the log could not be loaded",
+      async () => {
+        api.listAuditLog.mockRejectedValue(serverError);
+        const { container } = render(<AuditLogPanel />);
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "an export with another part to download",
+      async () => {
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Export CSV" }));
+        await screen.findByRole("button", { name: "Download the next part" });
+        return container;
+      },
+    ],
+    [
+      "an export refused for the hour",
+      async () => {
+        api.exportAuditLog.mockRejectedValue(
+          new ApiError(429, "RATE_LIMITED", "Too many requests.", "req_429", { retryAfterSeconds: 3600 }),
+        );
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Export JSON Lines" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+  ]);
+});
+// pack:audit:end
 // pack:outgoing-webhooks:start
 describe("webhooks panel", () => {
   const shown = async (name: string | RegExp = "https://example.com/hooks") => {
@@ -1820,6 +1997,238 @@ describe("webhooks panel", () => {
 });
 
 // pack:outgoing-webhooks:end
+// pack:api-keys:start
+describe("API keys panel", () => {
+  const shown = async () => {
+    const { container } = render(<ApiKeysPanel />);
+    await screen.findByText("Nightly export");
+    return container;
+  };
+  const made = async () => {
+    const container = await shown();
+    await user().type(screen.getByLabelText("Name of the new key"), "ci");
+    await user().click(screen.getByRole("checkbox", { name: "project:read" }));
+    await user().click(screen.getByRole("button", { name: "Make key" }));
+    await screen.findByRole("button", { name: "Copy key" });
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listApiKeys.mockReturnValue(never());
+        return render(<ApiKeysPanel />).container;
+      },
+    ],
+    ["a list, with more to load", () => shown()],
+    [
+      "an expired key of a member, keys turned off",
+      async () => {
+        api.listApiKeys.mockResolvedValue(
+          apiKeys([apiKey({ expired: true, mine: false })], {
+            enabled: false,
+            can: { create: false, manage_all: true },
+          }),
+        );
+        return shown();
+      },
+    ],
+    [
+      "empty",
+      async () => {
+        api.listApiKeys.mockResolvedValue(apiKeys([]));
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("No keys yet");
+        return container;
+      },
+    ],
+    [
+      "the list failed",
+      async () => {
+        api.listApiKeys.mockRejectedValue(serverError);
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("Reference: req_500");
+        return container;
+      },
+    ],
+    [
+      "a form with nothing in it sent",
+      async () => {
+        const container = await shown();
+        await user().click(screen.getByRole("button", { name: "Make key" }));
+        await screen.findByText("Choose at least one scope.");
+        return container;
+      },
+    ],
+    [
+      "making a key",
+      async () => {
+        api.createApiKey.mockReturnValue(never());
+        const container = await shown();
+        await user().type(screen.getByLabelText("Name of the new key"), "ci");
+        await user().click(screen.getByRole("checkbox", { name: "project:read" }));
+        await user().click(screen.getByRole("button", { name: "Make key" }));
+        await screen.findByRole("button", { name: "Making…" });
+        return container;
+      },
+    ],
+    ["a new key shown", () => made()],
+    [
+      "making a key failed",
+      async () => {
+        api.createApiKey.mockRejectedValue(unavailable);
+        const container = await shown();
+        await user().type(screen.getByLabelText("Name of the new key"), "ci");
+        await user().click(screen.getByRole("checkbox", { name: "project:read" }));
+        await user().click(screen.getByRole("button", { name: "Make key" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "a revocation that failed",
+      async () => {
+        api.deleteApiKey.mockRejectedValue(unavailable);
+        const container = await shown();
+        await user().click(screen.getByRole("button", { name: "Revoke Nightly export" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:api-keys:end
+// pack:flags:start
+describe("feature flags", () => {
+  const rule = (over: Partial<Schemas["StoredFlagRule"]> = {}): Schemas["StoredFlagRule"] => ({
+    everyone: null,
+    percentage: 25,
+    users: [],
+    organizations: [],
+    changed_at: "2026-12-01T10:00:00Z",
+    revision: "rev-1",
+    ...over,
+  });
+  const operated = (key: string, over: Partial<Schemas["OperatedFlag"]> = {}): Schemas["OperatedFlag"] => ({
+    key,
+    declared: true,
+    description: "Shows a note.",
+    default: false,
+    browser_visible: true,
+    override: null,
+    ...over,
+  });
+  const listed: Schemas["FlagReport"] = {
+    flags: [
+      operated("flags.preview"),
+      operated("tests.ruled", { browser_visible: false, override: rule() }),
+      operated("tests.gone", { declared: false, description: null, default: null, override: rule() }),
+    ],
+  };
+  beforeEach(() => {
+    forgetFlags();
+    api.flags.mockReset().mockResolvedValue({ flags: { "flags.preview": false } });
+    api.listFlagOverrides.mockReset().mockResolvedValue(listed);
+    api.setFlagOverride.mockReset().mockReturnValue(never());
+    api.deleteFlagOverride.mockReset().mockReturnValue(never());
+  });
+  const shows = async () => {
+    const { container } = render(<FlagsPanel />);
+    await screen.findByRole("heading", { name: "tests.ruled", level: 2 });
+    return container;
+  };
+  const opened = async () => {
+    const container = await shows();
+    await user().click(screen.getByRole("button", { name: "Change the rule of tests.ruled" }));
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listFlagOverrides.mockReturnValue(never());
+        const { container } = render(<FlagsPanel />);
+        await screen.findByText("Loading flags…");
+        return container;
+      },
+    ],
+    ["flags with and without a rule, and one declared no more", shows],
+    [
+      "the pack's own flag on",
+      async () => {
+        api.flags.mockResolvedValue({ flags: { "flags.preview": true } });
+        const container = await shows();
+        await screen.findByText(/You see this note/);
+        return container;
+      },
+    ],
+    [
+      "not available for the account",
+      async () => {
+        api.listFlagOverrides.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
+        const { container } = render(<FlagsPanel />);
+        await screen.findByText(/not available for your account/);
+        return container;
+      },
+    ],
+    [
+      "the flags failed to load",
+      async () => {
+        api.listFlagOverrides.mockRejectedValue(unavailable);
+        const { container } = render(<FlagsPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    ["a rule being changed", opened],
+    [
+      "a rule that is not one",
+      async () => {
+        const container = await opened();
+        await user().type(screen.getByRole("textbox", { name: /Users who get it/ }), "ada");
+        await user().type(screen.getByRole("textbox", { name: /Percentage/ }), "0");
+        await user().click(screen.getByRole("button", { name: "Save the rule" }));
+        await screen.findByText(/is not an ID/);
+        return container;
+      },
+    ],
+    [
+      "saving",
+      async () => {
+        const container = await opened();
+        await user().click(screen.getByRole("button", { name: "Save the rule" }));
+        await screen.findByRole("button", { name: "Saving…" });
+        return container;
+      },
+    ],
+    [
+      "a rule somebody else changed",
+      async () => {
+        api.setFlagOverride.mockRejectedValue(new ApiError(409, "CONFLICT", "It was changed.", null));
+        const container = await opened();
+        await user().click(screen.getByRole("button", { name: "Save the rule" }));
+        await screen.findByRole("button", { name: "Load it again" });
+        return container;
+      },
+    ],
+    [
+      "a delete that failed",
+      async () => {
+        vi.spyOn(window, "confirm").mockReturnValue(true);
+        api.deleteFlagOverride.mockRejectedValue(unavailable);
+        const container = await shows();
+        await user().click(screen.getByRole("button", { name: "Delete the rule of tests.ruled" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:flags:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

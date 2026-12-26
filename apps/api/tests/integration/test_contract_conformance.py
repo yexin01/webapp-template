@@ -93,6 +93,9 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/health", 200)
     sweep("GET", f"{api}/ready", 200)
     sweep("GET", f"{api}/me", 200, headers=a)
+    sweep("GET", f"{api}/flags", 200, headers=a)
+    sweep("GET", f"{api}/orgs/{ORG}/flags", 200, headers=a)
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/flags", 404, headers=a)
     sweep("GET", f"{api}/entitlement", 200, headers=a)  # pack:stripe
     sweep("GET", f"{api}/orgs/{ORG}/entitlement", 200, headers=a)  # pack:stripe
 
@@ -148,6 +151,31 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/notifications/read-all", 404, json={"up_to": UNKNOWN}, headers=a)
     sweep("PUT", f"{api}/notifications/preferences/tests.nobody", 404, json={"enabled": True}, headers=a)
     # pack:notifications:end
+    # pack:audit:start
+    backwards = {"format": "csv", "since": "2026-02-01T00:00:00Z", "until": "2026-01-01T00:00:00Z"}
+    for log in (f"{api}/audit-log", f"{api}/orgs/{ORG}/audit-log"):
+        sweep("GET", f"{log}?limit=1", 200, headers=a)
+        sweep("POST", f"{log}/export", 200, json={"format": "jsonl"}, headers=a)
+        sweep("POST", f"{log}/export", 400, json=backwards, headers=a)
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/audit-log", 404, headers=a)
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/audit-log/export", 404, json={"format": "csv"}, headers=a)
+    # pack:audit:end
+    # pack:flags:start
+    rules = f"{api}/flags/overrides"
+    rule = {"everyone": None, "percentage": 50, "users": [], "organizations": [], "replaces": None}
+    sweep("PUT", f"{rules}/flags.preview", 200, json=rule, headers=a)
+    sweep("PUT", f"{rules}/flags.preview", 409, json=rule, headers=a)  # not made from what is stored now
+    listed = sweep("GET", rules, 200, headers=a).json()["flags"]
+    [revision] = [flag["override"]["revision"] for flag in listed if flag["key"] == "flags.preview"]
+    stale, current = {"replaces": UNKNOWN}, {"replaces": revision}
+    sweep("DELETE", f"{rules}/flags.preview", 409, params=stale, headers=a)
+    sweep("DELETE", f"{rules}/flags.preview", 204, params=current, headers=a)
+    sweep("GET", rules, 404, headers=b)  # no operator
+    sweep("PUT", f"{rules}/tests.nobody", 404, json=rule, headers=a)
+    sweep("DELETE", f"{rules}/tests.nobody", 404, params=stale, headers=a)
+    unreadable = {**a, "Content-Type": "application/json"}
+    sweep("PUT", f"{rules}/flags.preview", 400, content=b'{"everyone": "\xff"}', headers=unreadable)
+    # pack:flags:end
     # pack:outgoing-webhooks:start
     # The default mode is mock: a delivery is recorded and nothing is sent.
     subscription = {"url": "https://example.com/hooks", "events": ["project.created"]}
@@ -170,6 +198,10 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
+    # pack:backoffice:start
+    for path in ("outbox", "outbox/dead-events", "job-runs", "migrations"):
+        sweep("GET", f"{api}/backoffice/{path}", 200, headers=a)
+    # pack:backoffice:end
 
     # pack:files:start
     for base in (api, f"{api}/orgs/{ORG}"):
@@ -221,6 +253,14 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", f"{base}/{conversation}/messages", 404, json=question, headers=headers)
 
     # pack:assistant:end
+    # pack:api-keys:start
+    key_request = {"name": "ci", "scopes": ["project:read"], "expires_in_days": 30}
+    for keys in (f"{api}/api-keys", f"{api}/orgs/{ORG}/api-keys"):
+        made = sweep("POST", keys, 201, json=key_request, headers=a).json()
+        sweep("GET", keys, 200, headers=a)
+        sweep("GET", f"{api}/api-keys/current", 200, headers={"Authorization": f"Bearer {made['key']}"})
+        sweep("DELETE", f"{keys}/{made['api_key']['id']}", 204, headers=a)
+    # pack:api-keys:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -277,6 +317,12 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:scrape:end
     sweep("GET", f"{api}/diagnostics/integrations", 404, headers=b)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 404, headers=b)
+    # pack:backoffice:start
+    for path in ("outbox", "outbox/dead-events", "job-runs", "migrations"):
+        sweep("GET", f"{api}/backoffice/{path}", 404, headers=b)
+    sweep("GET", f"{api}/backoffice/outbox/dead-events?cursor=!!!", 400, headers=a)
+    sweep("GET", f"{api}/backoffice/outbox/dead-events?limit=0", 422, headers=a)
+    # pack:backoffice:end
     sweep("GET", f"{api}/projects?cursor=!!!", 400, headers=a)
     sweep("POST", f"{api}/projects", 422, json={}, headers=a)
     sweep("GET", f"{api}/projects?limit=0", 422, headers=a)

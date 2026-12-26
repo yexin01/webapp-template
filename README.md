@@ -6,18 +6,25 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 |---|---|---|
 | Sign-in, organizations and roles with **Clerk**; each user's and organization's data kept apart by the database (**Supabase/PostgreSQL**, forced row-level security) | core | [Clerk](docs/integrations.md#clerk), [architecture](docs/architecture.md) |
 | **A chat with an AI assistant**: it calls your app's tools and answers as it writes | `assistant` | [Assistant](docs/features/assistant.md) | <!-- pack:assistant -->
+| **Tools of other systems** for the assistant: the servers you name, only the tools you list, read-only | `connectors` | [Tools of other systems](docs/features/connectors.md) | <!-- pack:connectors -->
 | **A knowledge base**: documents in, and passages and answers that cite them out | `rag` | [Knowledge base](docs/features/rag.md) | <!-- pack:rag -->
 | **Web search** through Tavily, Brave or Exa | `websearch` | [Web search](docs/features/websearch.md) | <!-- pack:websearch -->
 | **Reading a web page**, or a site's pages, as Markdown, without reaching your own network | `scrape` | [Reading web pages](docs/features/scrape.md) | <!-- pack:scrape -->
 | **Uploads** straight to an S3-compatible store, with each file's text read in the background | `files` | [Files](docs/features/files.md) | <!-- pack:files -->
 | **Notifications** inside the app: a bell, a list, each user's switches | `notifications` | [Notifications](docs/features/notifications.md) | <!-- pack:notifications -->
+| **An audit log** that an organization's administrators read and export | `audit` | [Audit log](docs/features/audit.md) | <!-- pack:audit -->
+| **A public side**: sections on the home page and legal pages to write, and what search engines and link previews read | `site` | [Public site](docs/features/site.md) | <!-- pack:site -->
 | **Outgoing webhooks**: your customers register an address and are sent your app's events, signed | `outgoing-webhooks` | [Outgoing webhooks](docs/features/outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
+| **Feature flags**: on or off, a percentage, or chosen users, overridden by your operators | `flags` | [Feature flags](docs/features/flags.md) | <!-- pack:flags -->
+| **An operators' console**: the outbox's dead events, how each job last ran and the migrations applied, with no one's data | `backoffice` | [Operators' console](docs/features/backoffice.md) | <!-- pack:backoffice -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
 | Read-only access for AI agents outside the app, over **MCP** | `mcp` | [MCP clients](docs/integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
+| **API keys** your users make, so that a program can call the API in their name: scopes and an expiry each | `api-keys` | [API keys](docs/features/api-keys.md) | <!-- pack:api-keys -->
 | Error monitoring with **Sentry** | `sentry` | [Sentry](docs/integrations.md#sentry) | <!-- pack:sentry -->
 | Product analytics with **PostHog** | `posthog` | [PostHog](docs/integrations.md#posthog) | <!-- pack:posthog -->
+| **Containers**: the whole app without Vercel, from two images and a compose file that runs the database, the migrations, the API, the web app and the jobs | `docker` | [Containers](docs/features/docker.md) | <!-- pack:docker -->
 
 <!-- pack:template:start -->
 Keep only what you want with [`--with`](#choose-your-integrations). Combine features with [the recipes](docs/features/recipes.md), or take one into your own code with [the index](docs/features/README.md).
@@ -51,6 +58,16 @@ pnpm check:setup           # validate the configuration; no account needed
 pnpm dev                   # API on :8000, web on :3000
 ```
 
+<!-- pack:template:start -->
+**Without git.** A download of the repository is enough to start, in two commands. This one takes the place of the `git clone` line above; the second is the `pnpm init-template` command above, with `--with <names>` added to keep only the integrations you name ([Choose your integrations](#choose-your-integrations)).
+
+```bash
+mkdir your-product && curl -fsSL https://codeload.github.com/<owner>/<repository>/tar.gz/refs/heads/main | tar -xz -C your-product --strip-components=1 && cd your-product
+```
+
+`<owner>/<repository>` is this repository's address; the archive of a private one needs your GitHub sign-in. Then go on from `pnpm bootstrap`. The new app's `AGENTS.md` records the commit the archive was made from. Before `pnpm verify` and `pnpm hooks:install`, which need a repository, run `git init && git add -A`.
+<!-- pack:template:end -->
+
 Everything up to `pnpm check:setup` needs no account and no key. `pnpm dev` needs the two keys of a free Clerk development instance, with Organizations enabled and **Membership optional**: until you paste them it stops with a message, because the web app cannot show a page without a Clerk instance. Then open http://localhost:3000 and http://localhost:3000/integrations.
 
 The full guide is [docs/setup.md](docs/setup.md). It starts with one checklist of the steps only a person can do (accounts, keys, dashboard-only settings, authorizations); everything else is a command.
@@ -74,8 +91,15 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
 | `websearch` | `search`, `web-search` | Search the web | Tavily, Brave or Exa | - | The websearch module (its port, the three adapters and the mock), the `/web-search` page, the `web_search` tool and the check | `WEBSEARCH_PROVIDER`, `WEBSEARCH_API_KEY` |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
+| `connectors` | `mcp-client`, `remote-tools` | Tools of other systems for the assistant | None: the servers you name | `assistant` | The connectors module: the client of the Model Context Protocol, which listed tool is offered and which is not, the check, and two made-up tools in mock mode ([guide](docs/features/connectors.md)) | `CONNECTORS_TOKENS` |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
+| `audit` | `audit-log`, `activity` | Administrators read their organization's audit log and export it | None: the app's own database | - | The audit module; `/audit-log`; reading the log that the app already writes, filtered and exported as CSV or JSON Lines; the grant and policy that let the request role read it ([guide](docs/features/audit.md)) | None |
+| `site` | `marketing`, `landing`, `seo` | The public side: landing sections, legal pages, search engines and link previews | None: static pages | - | Sections on the home page, `/terms` and `/privacy` as placeholders to write, a footer, `robots.txt`, `sitemap.xml`, a web manifest and a preview image; every other page is marked `noindex` ([guide](docs/features/site.md)) | None (built from `APP_BASE_URL`) |
 | `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
+| `api-keys` | `keys`, `personal-access-tokens` | Programs call the API in a user's name, with a key the user made | None | - | The api_keys module; `/api-keys`; keys with scopes, an expiry and one context each, taken by every route that declares a permission; the `prune-api-keys` job and its cron; the table and its lookup role | `API_KEYS_ENABLED` (no account) | <!-- pack:api-keys -->
+| `flags` | `feature-flags`, `toggles` | Feature flags: on or off, a percentage, or chosen users | None: the app's own database | - | The flags module and its table; `/flags` for operators; the rules they set for the flags that modules declare in code. The port that answers each default, the values routes and `useFlag` stay in every app ([guide](docs/features/flags.md)) | None |
+| `backoffice` | `ops`, `operations`, `admin` | An operators' console: the outbox, the jobs and the migrations | None: the app's own database | - | The backoffice module; `/backoffice`, for operators; the record of each job's last run; the `outbox dead` and `outbox retry` commands; a migration ([guide](docs/features/backoffice.md)) | None |
+| `docker` | `self-host`, `container` | Run the app in containers, without Vercel | None: Docker on your own host | - | The API and web images, the compose file with the database, the migrations and the job scheduler, `test:docker`, its CI job and the [guide](docs/features/docker.md) | None | <!-- pack:docker -->
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -88,6 +112,16 @@ How packs work, and how to change or add one: [docs/architecture.md](docs/archit
 **Coding agents:** asked to build an app from this repository with some of these tools, run the quick start with `--with` and their names, then set up only the chosen integrations as [docs/setup.md](docs/setup.md) describes.
 Asked to bring one of them, or a later fix of the template, into an app that was made from this template, follow "Take a feature" in [docs/features/README.md](docs/features/README.md): what the template did since the app was made comes in as one commit, with what the core has gained. `pnpm --silent pack:show <name> --summary`, run in a clone of this repository, lists what a pack consists of (`--json` for data).
 Asked to build one feature with this repository as the reference, start at [docs/features/README.md](docs/features/README.md): it lists every feature with its guide, and says how to take one into a new app, into an app made from this template, or into any other codebase.
+
+**Point an agent at one tool or a combination.** Without a clone, [`catalog.json`](catalog.json), readable at the repository's raw address, says what each pack is, what it keeps and what needs it, its settings, pages, API paths, guide, migrations, dependencies and commands, and what every app has ([its schema](catalog.schema.json)). For a codebase of your own, `pnpm pack:take <names> --to <folder>` copies the files of the named features and of what they need, leaves and names what is already there, and says what is left to write (`--dry-run`; `--json` for data, run as `pnpm --silent pack:take`).
+
+**As tools of your agent.** `node scripts/toolkit-mcp.mjs` is an MCP server over stdio, with no dependency and nothing to install: `search_features`, `get_feature` (one part at a time), the guides as resources, and two prompts, for a new app and for taking features into your code. It reads the clone it runs in and nothing else, and it is not your app's MCP endpoint. Add it with your agent's command for a local server, where the server's command is `node <absolute path of this clone>/scripts/toolkit-mcp.mjs`, for example:
+
+```bash
+<agent> mcp add toolkit -- node <absolute path of this clone>/scripts/toolkit-mcp.mjs
+```
+
+An agent that reads its servers from a settings file of yours takes `{"mcpServers": {"toolkit": {"command": "node", "args": ["<clone>/scripts/toolkit-mcp.mjs"]}}}`. No file of this repository starts it ([why](docs/limitations.md#what-the-template-deliberately-does-not-do)).
 <!-- pack:template:end -->
 
 ## Commands
@@ -158,6 +192,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 |---|---|
 | `pnpm test:vercel-build` | Build the root `vercel.json` with the pinned Vercel CLI and assert the output; deploys nothing |
 | `pnpm test:supabase` | Run the API tests on Supabase's PostgreSQL image (needs Docker) |
+| `pnpm test:docker` | Build the container images, run the stack and check it (needs Docker and the network); publishes nothing | <!-- pack:docker -->
 | `pnpm security:audit` | Dependency vulnerability audit: the web production tree and the API lockfile fail on any advisory; every other package version in `pnpm-lock.yaml` (the development tools) fails on an advisory filed as malware (CWE-506) and reports its other advisories |
 | `pnpm security:licenses` | Fail if a production dependency's license is not on the allowlist in `scripts/check-licenses.mjs` |
 
@@ -168,9 +203,13 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm init-template` | Rename the template, fill in the community contacts and the code owners, create `.env`, and keep only the integrations `--with` names (`--list` prints them; see [docs/setup.md](docs/setup.md#steps)) |
 | `pnpm test:init-template` | Check that `init-template` leaves no original identifiers (runs on temporary copies of the tracked files; `git add` new files to include them) |
 | `pnpm check:packs` | Fail if an integration's code or text appears outside the files and marked regions the manifest gives it (`--pack <name>` for one); a step of `pnpm verify` ([docs/architecture.md](docs/architecture.md#packs)) | <!-- pack:template -->
+| `pnpm catalog` | Write `catalog.json`, the features as data, from the manifest, the guides and the code; run it after you change a pack or a guide (`git add -A` first). `--check` writes nothing and fails when it is stale, as a test does | <!-- pack:template -->
+| `pnpm pack:take <names> --to <folder>` | Copy the named features, and what they need, into another codebase, and say what is left to write; `--dry-run`, `--json`, `--api-dir`, `--web-dir` | <!-- pack:template -->
+| `node scripts/toolkit-mcp.mjs` | The toolkit's MCP server over stdio, for your agent to start: find and read features | <!-- pack:template -->
 | `pnpm test:compose --selection <preset>` | Run every gate on a copy that `init-template --with` trimmed to a selection, as init delivers it, then generate a module and check it (`--with <names>` for any other selection; `--help` lists the presets); CI's compose job runs each preset | <!-- pack:template -->
 | `pnpm test:new-module` | Check that freshly generated modules pass every gate, their own tests included (same copy rule, but it stops at any file git does not track yet: `git add -A` first, as after `pnpm new:module`) |
 | `pnpm check:placeholders` | Fail if `SECURITY.md`, `CODE_OF_CONDUCT.md` or `.github/CODEOWNERS` still has a placeholder after the project was renamed |
+| `pnpm check:placeholders`, the public site | It also fails while the home page's sections, the description or a legal page is still a placeholder | <!-- pack:site -->
 
 ## Repository map
 
@@ -181,15 +220,20 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `projects`: the example tenant-scoped resource, and the generator's reference
   - `email`: transactional email <!-- pack:resend -->
   - `diagnostics`: the operators' integration report and checks
+  - `backoffice`: the operators' console: what is stuck in the outbox, the jobs and the migrations <!-- pack:backoffice -->
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
+  - `api_keys`: keys a user makes, so that a program can call the API in their name <!-- pack:api-keys -->
   - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
   - `rag`: the knowledge base: documents, search, cited answers <!-- pack:rag -->
   - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->
+  - `connectors`: the tools of other systems the assistant may use, from servers you name <!-- pack:connectors -->
   - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
   - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->
   - `files`: file uploads to a store, and the text of each file <!-- pack:files -->
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->
+  - `audit`: the audit log, read and exported <!-- pack:audit -->
   - `outgoing_webhooks`: your customers' addresses, and the signed events sent to them <!-- pack:outgoing-webhooks -->
+  - `flags`: what operators override of the flags the modules declare <!-- pack:flags -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.
@@ -199,7 +243,9 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 - `proofs/`, `docs-notes/`: the template maintainers' records. `tools/factory/`: the factory's code, the command line of the autonomous development system ([specification §24](dev-docs/engineering-implementation-plan.md#24-developer-system-factory), [its README](tools/factory/README.md)). `pnpm init-template` removes them from your copy, and `tools/` as well when nothing else is left in it.
 <!-- template-only:end -->
 - `.github/`: CI, CodeQL, the **Database migrate** workflow, and the issue and pull request templates.
+- `.devcontainer/`: the quick start's toolchain and a database, for an editor or a hosted workspace that opens dev containers. `.agents/skills/` and `.claude/skills/`: short instructions for coding agents. `.gemini/settings.json` and `.aider.conf.yml`: pointers to `AGENTS.md` ([setup.md](docs/setup.md#an-agent-on-a-new-machine-or-in-a-sandbox)).
 - `vercel.json`: one Vercel project with Services (web and API together, and the crons). `docker-compose.yml`: the local database. `.env.example`: every setting, in tiers.
+- `docker/`: the images and the compose file that run the app without Vercel ([guide](docs/features/docker.md)). <!-- pack:docker -->
 
 ## Documentation
 

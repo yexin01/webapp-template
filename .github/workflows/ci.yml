@@ -221,6 +221,25 @@ jobs:
       - name: Scan the full history reachable from this commit
         run: gitleaks git --config .gitleaks.toml --log-opts="--full-history HEAD" --redact --no-banner .
 
+  # pack:docker:start
+  docker:
+    # Spec §10.16 (HOST-07): builds the images of docker/compose.yaml, starts the stack with random secrets and checks
+    # it (scripts/test-docker.mjs, `pnpm test:docker`). No account and no deployment: `local` evidence.
+    name: Containers — build the images and run the stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # The script itself, with Node alone: it installs nothing on the runner.
+      - run: node scripts/test-docker.mjs
+  # pack:docker:end
+
   # pack:template:start
   compose:
     # Each supported selection of integrations (SELECTIONS in scripts/lib/packs.mjs) on a copy that init-template
@@ -232,7 +251,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        selection: [core, no-stripe, no-sentry, no-posthog, no-resend, no-llm, no-scrape, no-files, no-rag, no-mcp, no-websearch, no-assistant, no-notifications, no-outgoing-webhooks, readme-example]
+        selection: [core, no-stripe, no-sentry, no-posthog, no-resend, no-llm, no-scrape, no-files, no-rag, no-mcp, no-websearch, no-assistant, no-connectors, no-notifications, no-audit, no-site, no-outgoing-webhooks, no-api-keys, no-flags, no-backoffice, no-docker, readme-example]
     services:
       postgres:
         # As the api job's: keep in step with docker-compose.yml.

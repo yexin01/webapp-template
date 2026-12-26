@@ -15,9 +15,11 @@ import argparse
 import dataclasses  # pack:stripe
 import getpass
 import json
+import logging  # pack:backoffice
 import os
 import re  # pack:stripe
 import sys
+import uuid  # pack:backoffice
 from pathlib import Path
 from uuid import UUID  # pack:stripe
 
@@ -34,6 +36,8 @@ from app.kernel.infrastructure.config import (
     secret,  # pack:stripe
 )
 from app.kernel.infrastructure.db import DATABASE_UNAVAILABLE
+from app.kernel.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE  # pack:backoffice
+from app.modules.backoffice.domain import MAX_RETRIED_AT_ONCE, DeadEvent  # pack:backoffice
 from app.settings import load_settings
 
 
@@ -197,6 +201,59 @@ def cmd_job(args: argparse.Namespace) -> int:
     return 0
 
 
+# pack:backoffice:start
+logger = logging.getLogger("app.cli")  # by name: run with ``-m``, this module is ``__main__``
+
+
+def _outbox_limit(value: str) -> int:
+    if not value.isdigit() or not 1 <= int(value) <= MAX_PAGE_SIZE:
+        raise argparse.ArgumentTypeError(f"must be a whole number from 1 to {MAX_PAGE_SIZE}")
+    return int(value)
+
+
+def cmd_outbox(args: argparse.Namespace) -> int:
+    """List the outbox's dead events, or put dead ones back (docs/operations.md, "Outbox"), as the worker role of the
+    API's own database (DATABASE_URL). Neither reads or prints a payload, or the text of a failure."""
+    from app.bootstrap import bootstrap
+
+    if not migrations.is_local_database(load_database_url()) and not args.allow_remote:
+        raise migrations.UnsafeTargetError(
+            "The database is not local. Re-run with --allow-remote only with explicit owner authorization."
+        )
+    if args.action == "retry" and len(args.ids) > MAX_RETRIED_AT_ONCE:
+        print(f"At most {MAX_RETRIED_AT_ONCE} events at once.", file=sys.stderr)
+        return 2
+    container = bootstrap()
+    try:
+        service = container.backoffice.service
+        if args.action == "dead":
+            events = service.dead_events(args.limit + 1, None)  # one more, to say whether there are more
+            listed = [_dead_event(e) for e in events[: args.limit]]
+            logger.info("outbox_dead_events_listed", extra={"events": len(listed)})
+            print(json.dumps({"events": listed, "more": len(events) > args.limit}))
+            return 0
+        result = service.retry(args.ids)
+    finally:
+        container.close()
+    retried = [str(event.id) for event in result.retried]
+    not_dead = [str(event_id) for event_id in result.not_dead]
+    print(json.dumps({"retried": retried, "not_dead": not_dead}))
+    return 1 if not_dead else 0
+
+
+def _dead_event(event: DeadEvent) -> dict[str, object]:
+    return {
+        "id": str(event.id),
+        "event_type": event.event_type,
+        "attempts": event.attempts,
+        "occurred_at": event.occurred_at.isoformat(),
+        "due_at": event.due_at.isoformat(),
+        "failure": event.failure.kind if event.failure else None,
+        "handlers": list(event.failure.handlers) if event.failure else [],
+    }
+
+
+# pack:backoffice:end
 def cmd_openapi(args: argparse.Namespace) -> int:
     """Export the OpenAPI document without connecting to any service."""
     from app.bootstrap import build_container, create_app
@@ -225,6 +282,7 @@ def cmd_openapi(args: argparse.Namespace) -> int:
 # goes with the pack.
 _RUNTIME_COMMANDS = ["job"]
 _RUNTIME_COMMANDS.append("reconcile")  # pack:stripe
+_RUNTIME_COMMANDS.append("outbox")  # pack:backoffice
 
 
 def _database_down(command: str) -> str:
@@ -324,6 +382,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("name", nargs="?")
     p.set_defaults(func=cmd_job)
 
+    # pack:backoffice:start
+    p = sub.add_parser("outbox", help="List the outbox's dead events, or put dead events back")
+    actions = p.add_subparsers(dest="action", required=True)
+    dead = actions.add_parser("dead", help="List dead events, the most recent first, without their payloads")
+    dead.add_argument("--limit", type=_outbox_limit, default=DEFAULT_PAGE_SIZE, help="At most this many (default 20)")
+    retry = actions.add_parser("retry", help="Make dead events pending again, with all their attempts")
+    retry.add_argument("ids", nargs="+", type=uuid.UUID, metavar="ID", help="The IDs of dead events (at most 100)")
+    for action in (dead, retry):
+        action.add_argument(
+            "--allow-remote", action="store_true", help="Permit a non-local DATABASE_URL (requires authorization)"
+        )
+        action.set_defaults(func=cmd_outbox)
+
+    # pack:backoffice:end
     p = sub.add_parser("openapi", help="Write the OpenAPI document")
     p.add_argument("--output", required=True)
     p.set_defaults(func=cmd_openapi)

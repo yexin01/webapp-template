@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 import { NotificationBell } from "@/features/notifications"; // pack:notifications
+import { SiteFooter, siteMetadata } from "@/features/site"; // pack:site
 import { AnalyticsProvider } from "@/lib/analytics-provider"; // pack:posthog
 import { clerkRedirectOrigins } from "@/lib/clerk-redirects";
 import { DiagnosticsAccessProvider } from "@/lib/diagnostics-access";
@@ -18,6 +19,7 @@ export const metadata: Metadata = {
     "billing,", // pack:stripe
     "and observability.",
   ].join(" "),
+  ...siteMetadata, // pack:site
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -43,6 +45,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <main id="main" className="container" tabIndex={-1}>
               <PageGate>{children}</PageGate>
             </main>
+            {/* pack:site:start */}
+            <SiteFooter />
+            {/* pack:site:end */}
           </DiagnosticsAccessProvider>
           {/* pack:posthog:start */}
           <AnalyticsProvider />

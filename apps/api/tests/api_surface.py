@@ -14,19 +14,35 @@ from __future__ import annotations
 from collections import Counter
 
 SURFACE = Counter(
-    operations=14,  # the operations of the document (a method on a path)
-    secured=10,  # the operations that ask for the bearer token
-    declares_401=10,  # the operations that declare a 401
-    pairs=75,  # the (operation, status) pairs the document declares
-    declares_422=7,  # the operations that declare the validation problem
+    operations=16,  # the operations of the document (a method on a path)
+    secured=12,  # the operations that ask for the bearer token
+    declares_401=12,  # the operations that declare a 401
+    pairs=85,  # the (operation, status) pairs the document declares
+    declares_422=8,  # the operations that declare the validation problem
     permissions=3,  # the distinct permissions that the routes declare, as startup reads them
-    served=15,  # the routes the app serves, one per method
-    organization_routes=3,  # the routes that call for an organization context
-    personal_routes=5,  # the routes that call for a personal context
+    served=17,  # the routes the app serves, one per method
+    organization_routes=4,  # the routes that call for an organization context
+    personal_routes=6,  # the routes that call for a personal context
 )
 # pack:notifications:start
 SURFACE += Counter(operations=5, secured=5, declares_401=5, pairs=33, declares_422=4, served=5)
 # pack:notifications:end
+# pack:audit:start
+SURFACE += Counter(
+    operations=4,
+    secured=4,
+    declares_401=4,
+    pairs=28,
+    declares_422=4,
+    permissions=2,
+    served=4,
+    organization_routes=2,
+    personal_routes=2,
+)
+# pack:audit:end
+# pack:flags:start
+SURFACE += Counter(operations=3, secured=3, declares_401=3, pairs=20, declares_422=2, served=3, personal_routes=3)
+# pack:flags:end
 # pack:stripe:start
 SURFACE += Counter(
     operations=9,
@@ -69,6 +85,9 @@ SURFACE += Counter(
 # pack:llm:start
 SURFACE += Counter(operations=2, secured=2, declares_401=2, pairs=10, permissions=1, served=2, personal_routes=2)
 # pack:llm:end
+# pack:backoffice:start
+SURFACE += Counter(operations=4, secured=4, declares_401=4, pairs=22, declares_422=1, served=4, personal_routes=4)
+# pack:backoffice:end
 # pack:scrape:start
 SURFACE += Counter(
     operations=4,
@@ -134,3 +153,6 @@ SURFACE += Counter(
     personal_routes=9,
 )
 # pack:outgoing-webhooks:end
+# pack:api-keys:start
+SURFACE += Counter(operations=7, secured=7, declares_401=7, pairs=50, declares_422=6, served=7, organization_routes=3)
+# pack:api-keys:end

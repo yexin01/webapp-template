@@ -11,6 +11,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | Rate limits, daily budgets, creates that can be repeated safely | core | | `kernel.rate_limiter.hit(...)`, `kernel.limit_writes(auth)`, `kernel.idempotent_creates` | [API conventions](../architecture.md#api-conventions) |
 | Requests to an address that a user, a model or a document named, kept off your own network | core | | `PublicHttp(user_agent).get(url, ...)` | [Requesting an address somebody else named](../architecture.md#requesting-an-address-somebody-else-named) |
 | A page that shows every integration's state and tests it live | core | `/integrations` | an `IntegrationProbe` in the module's `Contribution` | [Checking an integration](../integrations.md#checking-an-integration) |
+| What is stuck: the outbox's dead events, each job's last run and the migrations, for operators | pack `backoffice` | `/backoffice`, `GET /api/v1/backoffice/outbox` | `python -m app.cli outbox dead` and `outbox retry` | [Operators' console](backoffice.md) | <!-- pack:backoffice -->
 | Subscriptions, a customer portal and a paywall, with Stripe | pack `stripe` | `/billing`, `/pro` | `BillingService.require_feature(ctx, feature)` (`app.modules.billing.api`), `<Paywall>` | [Stripe](../integrations.md#stripe) | <!-- pack:stripe -->
 | Error monitoring, with Sentry | pack `sentry` | | the `ErrorReporter` port, `reportError()` | [Sentry](../integrations.md#sentry) | <!-- pack:sentry -->
 | Product analytics, with PostHog | pack `posthog` | | the `Analytics` port, `track()` | [PostHog](../integrations.md#posthog) | <!-- pack:posthog -->
@@ -21,9 +22,15 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | A web page a user names, as Markdown, and the pages of a site, with `direct` fetching or Firecrawl | pack `scrape` | `/scrape` | `ScrapeService.read(ctx, url)` | [Reading web pages](scrape.md) | <!-- pack:scrape -->
 | File uploads to an S3-compatible store, and each file's text | pack `files` | `/files`, `POST /api/v1/files` | `FileService.get(ctx, file_id)` for a caller's file; `read_text(file_id)` checks no rights, so compare the owner it returns; the events `FileReady`, `FileFailed` and `FileDeleted` | [Files](files.md) | <!-- pack:files -->
 | Read-only access for AI agents outside the app, over MCP | pack `mcp` | `POST /api/v1/mcp` | an `AgentTool` in the module's `Contribution` | [MCP clients](../integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
+| Keys a user makes, so that a program can call the API in their name: scopes, an expiry, one context each | pack `api-keys` | `/api-keys`, `/api/v1/api-keys` | `requires(PERMISSION)` on a route takes a key that names it | [API keys](api-keys.md) | <!-- pack:api-keys -->
 | A chat that answers from what the user may read, with read-only tools, as the answer is written | pack `assistant` | `/assistant`, `/api/v1/assistant/conversations` | `RunService.prepare` and `events`; a `ModelTool` in the module's `Contribution` | [Assistant](assistant.md) | <!-- pack:assistant -->
+| Read-only tools of other systems, for the assistant: the servers an operator names, over the Model Context Protocol | pack `connectors` | the assistant's runs (no route of its own) | a `ModelToolSource` in the module's `Contribution` | [Tools of other systems](connectors.md) | <!-- pack:connectors -->
 | Notifications inside the app: a bell, a list, read and unread, preferences | pack `notifications` | the header bell, `/notifications` | `kernel.notifier.notify(Notice(...))` from a handler or a job | [Notifications](notifications.md) | <!-- pack:notifications -->
+| The audit log, read by an organization's administrators and exported | pack `audit` | `/audit-log` | your `t.audit(...)` and `guarded_write` entries show in it | [Audit log](audit.md) | <!-- pack:audit -->
+| Sections on the home page and legal pages to write, a preview image, `robots.txt`, a sitemap of the public pages and a web manifest; every other page is `noindex` | pack `site` | `/`, `/terms`, `/privacy` | `indexedPage(path)` in a public page's metadata | [Public site](site.md) | <!-- pack:site -->
 | Your app's events sent to your customers' servers, signed as Standard Webhooks describes | pack `outgoing-webhooks` | `/webhooks` | `Contribution.public_events` | [Outgoing webhooks](outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
+| Feature flags: on or off, a percentage, or chosen users and organizations, overridden by operators | pack `flags` | `/flags` | `Contribution.flags`, `kernel.flags.is_on(ctx, key)`, `useFlag(key)` (both answer a flag's default without the pack) | [Feature flags](flags.md) | <!-- pack:flags -->
+| Running the whole app in containers, without Vercel: two images, the database, the migrations and the scheduled jobs | pack `docker` | | `docker compose -f docker/compose.yaml up --build --wait` | [Containers](docker.md) | <!-- pack:docker -->
 
 A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
 
@@ -31,6 +38,8 @@ A **core** feature is in every app. A **pack** can be left out, and its lines in
 ## Combine features
 
 Asked for a product that needs more than one of them, such as a chat with your documents? [The recipes](recipes.md) say which to keep, what already works together, what is left to write and how to test it; [one worked example](worked-example.md) has all its code.
+
+This table as data, with each feature's settings, pages, API paths and commands: [`catalog.json`](../../catalog.json) at the repository's root, readable without a clone. As tools of a coding agent, `search_features` and `get_feature`, which reads a guide one part at a time: [the toolkit's MCP server](../../README.md#choose-your-integrations).
 <!-- pack:template:end -->
 
 <!-- pack:template:start -->
@@ -200,7 +209,15 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm format`, `(cd apps/api && uv run ruff check --fix app tests)` (merged imports may not be in order), `pnpm contracts` and `pnpm verify`.
 
-3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. These commands copy a block's files from a clone of this repository:
+3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import.
+
+   From a clone of this repository, one command takes them, with what each block needs:
+
+   ```bash
+   pnpm pack:take <name ...> --to <folder> --dry-run   # what it would copy; then without --dry-run
+   ```
+
+   API files go to `<folder>/api/` and web files to `<folder>/web/` (`--api-dir` and `--web-dir` name other folders inside `<folder>`). A file that is already there is left and named; nothing is written outside `<folder>`, or inside this repository. It ends with the packages to install and what the guides say is left to write (`--json` for data, run as `pnpm --silent pack:take`, so that pnpm adds no lines of its own). A relative `<folder>` is meant from where you run the command. Without Node, these commands copy one guide's block:
 
    ```bash
    take() {  # take <api|web> <your folder>
@@ -236,7 +253,7 @@ Whichever way you take, keep what makes the feature safe: its limits, its row-le
 
 ## Write a guide
 
-A new feature's guide is `docs/features/<pack>.md`, written for a coding agent that has never seen this repository, with these sections: **What it does**; **Use it** (settings, HTTP, from another module, in the UI); **Take it elsewhere**; **How it works**; **Edge cases handled**, each with its test; **Extend it**; **Limits and cost**; **What it does not do**; **Evidence**. The pack owns the file, and adds its row to the table above. **Take it elsewhere** has one block marked `take`, with the headings `needs`, `files`, `tests`, `packages`, `web files`, `web tests` and `web packages`; `apps/api/tests/unit/test_feature_guides.py` says what it holds them to. How to make the pack: [Keeping the packs honest](../architecture.md#keeping-the-packs-honest).
+A new feature's guide is `docs/features/<pack>.md`, written for a coding agent that has never seen this repository, with these sections: **What it does**; **Use it** (settings, HTTP, from another module, in the UI); **Take it elsewhere**; **How it works**; **Edge cases handled**, each with its test; **Extend it**; **Limits and cost**; **What it does not do**; **Evidence**. The pack owns the file, and adds its row to the table above. **Take it elsewhere** has one block marked `take`, with the headings `needs`, `files`, `tests`, `packages`, `web files`, `web tests` and `web packages`; `apps/api/tests/unit/test_feature_guides.py` says what it holds them to. After a change to a guide or a pack, `pnpm catalog` writes [`catalog.json`](../../catalog.json) again; a test fails when it is stale. How to make the pack: [Keeping the packs honest](../architecture.md#keeping-the-packs-honest).
 <!-- pack:template:end -->
 
 ## What the template does around every feature

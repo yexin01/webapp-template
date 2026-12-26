@@ -26,3 +26,27 @@ BEGIN
 END
 $$;
 -- pack:files:end
+-- pack:api-keys:start
+-- 20261226000100_api_keys.sql. A dump taken before that migration has no such function.
+DO $$
+BEGIN
+  IF to_regprocedure('app.find_api_key(bytea)') IS NOT NULL THEN
+    GRANT CREATE ON SCHEMA app TO app_api_key_lookup;
+    ALTER FUNCTION app.find_api_key(bytea) OWNER TO app_api_key_lookup;
+    REVOKE CREATE ON SCHEMA app FROM app_api_key_lookup;
+  END IF;
+END
+$$;
+-- pack:api-keys:end
+-- pack:backoffice:start
+-- 20261226000400_backoffice.sql. A dump taken before that migration has no such function.
+DO $$
+BEGIN
+  IF to_regprocedure('app.applied_migrations()') IS NOT NULL THEN
+    GRANT CREATE ON SCHEMA app TO app_ledger_reader;
+    ALTER FUNCTION app.applied_migrations() OWNER TO app_ledger_reader;
+    REVOKE CREATE ON SCHEMA app FROM app_ledger_reader;
+  END IF;
+END
+$$;
+-- pack:backoffice:end

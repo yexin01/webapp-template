@@ -271,7 +271,7 @@ class PublicHttp:
         parts = urlsplit(current)
         try:
             self._addresses(parts.hostname or "", self._ports[parts.scheme], time.monotonic() + deadline_seconds)
-        except _OutOfTimeError:
+        except OutOfTimeError:
             raise TooSlowError(_TOO_SLOW) from None
         return current
 
@@ -295,14 +295,14 @@ class PublicHttp:
         try:
             for _ in range(MAX_REDIRECTS + 1):
                 if before_request is not None:
-                    before_request(current, _left(deadline))
+                    before_request(current, time_left(deadline))
                 request = self._request(b"GET", current, [(b"Accept", accept.encode("ascii"))])
                 page = self._exchange(current, request, max_bytes, deadline)
                 location = page.headers.get("location")
                 if page.status not in _REDIRECTS or location is None:
                     return page
                 current = self._redirected(current, location)
-        except _OutOfTimeError:
+        except OutOfTimeError:
             raise TooSlowError(_TOO_SLOW) from None
         raise InvalidRequestError("The address redirects too many times.")
 
@@ -328,7 +328,7 @@ class PublicHttp:
         try:
             with self._answer(self._request(b"POST", target, [*given, length], body), deadline) as response:
                 return response.status
-        except _OutOfTimeError:
+        except OutOfTimeError:
             raise TooSlowError(_TOO_SLOW) from None
 
     def _redirected(self, current: str, location: str) -> str:
@@ -404,7 +404,7 @@ class PublicHttp:
         )
         try:
             yield connection.handle_request(request)
-        except (DomainError, _OutOfTimeError):
+        except (DomainError, OutOfTimeError):
             raise
         except httpcore.TimeoutException:
             raise TooSlowError(_TOO_SLOW) from None
@@ -430,20 +430,22 @@ class PublicHttp:
             return Page(url, response.status, answered, body, truncated)
 
 
-class _OutOfTimeError(Exception):
+# This error, ``time_left`` and ``BoundedStream`` are also for a client of a host that the configuration fixes and
+# that has one deadline to keep too: none of the three requests anything.
+class OutOfTimeError(Exception):
     """The deadline of the whole exchange has passed."""
 
 
-def _left(deadline: float) -> float:
+def time_left(deadline: float) -> float:
     left = deadline - time.monotonic()
     if left <= 0:
-        raise _OutOfTimeError
+        raise OutOfTimeError
     return left
 
 
 def _within(deadline: float, look_up: Callable[[], list[str]]) -> list[str]:
-    if not _LOOKUPS.acquire(timeout=_left(deadline)):
-        raise _OutOfTimeError
+    if not _LOOKUPS.acquire(timeout=time_left(deadline)):
+        raise OutOfTimeError
     answer: Future[list[str]] = Future()
 
     def run() -> None:
@@ -460,15 +462,15 @@ def _within(deadline: float, look_up: Callable[[], list[str]]) -> list[str]:
         _LOOKUPS.release()
         raise
     try:
-        return answer.result(timeout=_left(deadline))
+        return answer.result(timeout=time_left(deadline))
     except TimeoutError:
-        raise _OutOfTimeError from None
+        raise OutOfTimeError from None
 
 
 _PIECE = 2_048  # bytes, which a socket that is ready takes at once on Linux and on macOS
 
 
-class _BoundedStream(httpcore.NetworkStream):
+class BoundedStream(httpcore.NetworkStream):
     """A connection on which no operation can outlast the deadline, however often a few bytes arrive (SCR-02)."""
 
     def __init__(self, stream: httpcore.NetworkStream, deadline: float) -> None:
@@ -476,13 +478,13 @@ class _BoundedStream(httpcore.NetworkStream):
         self._deadline = deadline
 
     def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        return self._stream.read(max_bytes, _left(self._deadline))
+        return self._stream.read(max_bytes, time_left(self._deadline))
 
     def write(self, buffer: bytes, timeout: float | None = None) -> None:
         # In pieces: httpcore gives every part that a socket takes the whole timeout again, so a site that takes a
         # large body a little at a time would hold it past the deadline.
         for start in range(0, len(buffer), _PIECE):
-            self._stream.write(buffer[start : start + _PIECE], _left(self._deadline))
+            self._stream.write(buffer[start : start + _PIECE], time_left(self._deadline))
 
     def close(self) -> None:
         self._stream.close()
@@ -490,8 +492,8 @@ class _BoundedStream(httpcore.NetworkStream):
     def start_tls(
         self, ssl_context: ssl.SSLContext, server_hostname: str | None = None, timeout: float | None = None
     ) -> httpcore.NetworkStream:
-        secured = self._stream.start_tls(ssl_context, server_hostname, _left(self._deadline))
-        return _BoundedStream(secured, self._deadline)
+        secured = self._stream.start_tls(ssl_context, server_hostname, time_left(self._deadline))
+        return BoundedStream(secured, self._deadline)
 
     def get_extra_info(self, info: str) -> object:
         return self._stream.get_extra_info(info)
@@ -516,7 +518,7 @@ class _CheckedBackend(httpcore.NetworkBackend):
         direct = httpcore.SyncBackend()
         while True:
             address, *addresses = addresses
-            left = _left(self._deadline)
+            left = time_left(self._deadline)
             try:
                 # ``address`` is a literal: the system parses it and looks nothing up, so this is the address that
                 # was checked. Half the time is kept back while there is another address to try.
@@ -525,7 +527,7 @@ class _CheckedBackend(httpcore.NetworkBackend):
                 if not addresses:
                     raise
                 continue
-            return _BoundedStream(stream, self._deadline)
+            return BoundedStream(stream, self._deadline)
 
 
 def _read(pieces: Iterable[bytes], encoding: str, max_bytes: int) -> tuple[bytes, bool]:

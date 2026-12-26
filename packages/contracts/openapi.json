@@ -53,6 +53,189 @@
         "title": "AnswerRequest",
         "type": "object"
       },
+      "ApiKeyAbilities": {
+        "properties": {
+          "create": {
+            "title": "Create",
+            "type": "boolean"
+          },
+          "manage_all": {
+            "title": "Manage All",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "create",
+          "manage_all"
+        ],
+        "title": "ApiKeyAbilities",
+        "type": "object"
+      },
+      "ApiKeyCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_in_days": {
+            "maximum": 366.0,
+            "minimum": 1.0,
+            "title": "Expires In Days",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "Permissions the caller holds, such as project:read",
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes",
+          "expires_in_days"
+        ],
+        "title": "ApiKeyCreate",
+        "type": "object"
+      },
+      "ApiKeyPage": {
+        "properties": {
+          "can": {
+            "$ref": "#/components/schemas/ApiKeyAbilities"
+          },
+          "enabled": {
+            "description": "False while this server refuses every key (API_KEYS_ENABLED)",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApiKeyView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "scopes": {
+            "description": "The permissions a key made now, here, may name",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "can",
+          "scopes",
+          "enabled"
+        ],
+        "title": "ApiKeyPage",
+        "type": "object"
+      },
+      "ApiKeyView": {
+        "description": "One key as it is listed. The key itself is told once, when it is made.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_four": {
+            "description": "The last four characters of the key",
+            "title": "Last Four",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Written at most once in five minutes",
+            "title": "Last Used At"
+          },
+          "mine": {
+            "description": "Whether the caller made it",
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "organization_scoped": {
+            "title": "Organization Scoped",
+            "type": "boolean"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "start": {
+            "description": "The first characters of the key",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "organization_scoped",
+          "start",
+          "last_four",
+          "created_at",
+          "expires_at",
+          "last_used_at",
+          "expired",
+          "mine"
+        ],
+        "title": "ApiKeyView",
+        "type": "object"
+      },
       "AssistantEvent": {
         "anyOf": [
           {
@@ -76,6 +259,645 @@
         ],
         "description": "The JSON of one event of an answer's stream: the last is always ``completed`` or ``failed``.",
         "title": "AssistantEvent"
+      },
+      "AuditExportFormat": {
+        "enum": [
+          "csv",
+          "jsonl"
+        ],
+        "title": "AuditExportFormat",
+        "type": "string"
+      },
+      "AuditLogEntry": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor User Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "impersonated": {
+            "title": "Impersonated",
+            "type": "boolean"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AuditOutcome"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "you": {
+            "title": "You",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "occurred_at",
+          "actor_user_id",
+          "you",
+          "action",
+          "target_type",
+          "target_id",
+          "outcome",
+          "request_id",
+          "impersonated"
+        ],
+        "title": "AuditLogEntry",
+        "type": "object"
+      },
+      "AuditLogExport": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "entries": {
+            "title": "Entries",
+            "type": "integer"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/AuditExportFormat"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "filename",
+          "content",
+          "entries",
+          "more",
+          "next_cursor",
+          "since",
+          "until"
+        ],
+        "title": "AuditLogExport",
+        "type": "object"
+      },
+      "AuditLogExportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "format": {
+            "$ref": "#/components/schemas/AuditExportFormat"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "required": [
+          "format"
+        ],
+        "title": "AuditLogExportRequest",
+        "type": "object"
+      },
+      "AuditLogPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditLogEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AuditLogPage",
+        "type": "object"
+      },
+      "AuditOutcome": {
+        "enum": [
+          "allowed",
+          "denied",
+          "succeeded",
+          "failed"
+        ],
+        "title": "AuditOutcome",
+        "type": "string"
+      },
+      "BackofficeDeadEvent": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "due_at": {
+            "description": "When its last attempt fell due",
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureClass"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The class of its last failure, never the failure's text"
+          },
+          "handlers": {
+            "description": "The handlers that failed, by the names this release registers",
+            "items": {
+              "type": "string"
+            },
+            "title": "Handlers",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "event_type",
+          "attempts",
+          "occurred_at",
+          "due_at",
+          "failure",
+          "handlers"
+        ],
+        "title": "BackofficeDeadEvent",
+        "type": "object"
+      },
+      "BackofficeDeadEventPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeDeadEvent"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "BackofficeDeadEventPage",
+        "type": "object"
+      },
+      "BackofficeJob": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The class of what the last run raised, never its message",
+            "title": "Error Type"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "Five-field cron expression, UTC",
+            "title": "Schedule",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState",
+            "description": "How its last run ended, or that there is none"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "schedule",
+          "state",
+          "started_at",
+          "ended_at",
+          "error_type",
+          "error_code"
+        ],
+        "title": "BackofficeJob",
+        "type": "object"
+      },
+      "BackofficeJobs": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeJob"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BackofficeJobs",
+        "type": "object"
+      },
+      "BackofficeMigration": {
+        "properties": {
+          "applied_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MigrationState"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "state",
+          "applied_at"
+        ],
+        "title": "BackofficeMigration",
+        "type": "object"
+      },
+      "BackofficeMigrations": {
+        "properties": {
+          "files_present": {
+            "description": "Whether this deployment carries the migration files",
+            "title": "Files Present",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeMigration"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Migrations not applied yet; null where the files are not there",
+            "title": "Pending"
+          }
+        },
+        "required": [
+          "files_present",
+          "pending",
+          "items"
+        ],
+        "title": "BackofficeMigrations",
+        "type": "object"
+      },
+      "BackofficeOutbox": {
+        "properties": {
+          "oldest_pending_age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Pending Age Seconds"
+          },
+          "oldest_pending_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the oldest pending event occurred",
+            "title": "Oldest Pending At"
+          },
+          "states": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeStateCount"
+            },
+            "title": "States",
+            "type": "array"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/BackofficeTypeCount"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "states",
+          "types",
+          "oldest_pending_at",
+          "oldest_pending_age_seconds"
+        ],
+        "title": "BackofficeOutbox",
+        "type": "object"
+      },
+      "BackofficeStateCount": {
+        "properties": {
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "more": {
+            "description": "Counting stopped there: there are this many events or more",
+            "title": "More",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/EventState"
+          }
+        },
+        "required": [
+          "state",
+          "events",
+          "more"
+        ],
+        "title": "BackofficeStateCount",
+        "type": "object"
+      },
+      "BackofficeTypeCount": {
+        "properties": {
+          "dead": {
+            "title": "Dead",
+            "type": "integer"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "leased": {
+            "title": "Leased",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event_type",
+          "pending",
+          "leased",
+          "processed",
+          "dead"
+        ],
+        "title": "BackofficeTypeCount",
+        "type": "object"
       },
       "BillingState": {
         "description": "What the UI shows. Derived here so every surface agrees (BILL-20).",
@@ -315,6 +1137,24 @@
         "title": "ConversationPage",
         "type": "object"
       },
+      "CreatedApiKey": {
+        "properties": {
+          "api_key": {
+            "$ref": "#/components/schemas/ApiKeyView"
+          },
+          "key": {
+            "description": "The key itself, told only in this response",
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "api_key"
+        ],
+        "title": "CreatedApiKey",
+        "type": "object"
+      },
       "CreatedDocument": {
         "properties": {
           "already_added": {
@@ -351,6 +1191,68 @@
           "upload"
         ],
         "title": "CreatedFile",
+        "type": "object"
+      },
+      "CurrentApiKey": {
+        "description": "What a key is told about itself.",
+        "properties": {
+          "context": {
+            "enum": [
+              "personal",
+              "organization"
+            ],
+            "title": "Context",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "organization_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Clerk organization ID; null for a personal key",
+            "title": "Organization Id"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "context",
+          "organization_id",
+          "scopes",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "CurrentApiKey",
         "type": "object"
       },
       "DeliveryStatus": {
@@ -637,6 +1539,16 @@
         "title": "ErrorCode",
         "type": "string"
       },
+      "EventState": {
+        "enum": [
+          "pending",
+          "leased",
+          "processed",
+          "dead"
+        ],
+        "title": "EventState",
+        "type": "string"
+      },
       "FailedEvent": {
         "properties": {
           "code": {
@@ -676,6 +1588,17 @@
           "sending_off"
         ],
         "title": "Failure",
+        "type": "string"
+      },
+      "FailureClass": {
+        "enum": [
+          "handler_failed",
+          "lease_expired",
+          "unknown_event_type",
+          "attempts_exhausted",
+          "other"
+        ],
+        "title": "FailureClass",
         "type": "string"
       },
       "FieldError": {
@@ -923,6 +1846,113 @@
         "title": "FileTextPart",
         "type": "object"
       },
+      "FlagReport": {
+        "properties": {
+          "flags": {
+            "items": {
+              "$ref": "#/components/schemas/OperatedFlag"
+            },
+            "title": "Flags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "flags"
+        ],
+        "title": "FlagReport",
+        "type": "object"
+      },
+      "FlagRule": {
+        "additionalProperties": false,
+        "description": "What an operator says about a flag, all of it: nothing is left over from the rule before.",
+        "properties": {
+          "everyone": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On or off for everyone, or null to leave it to what follows",
+            "title": "Everyone"
+          },
+          "organizations": {
+            "description": "Organizations that get it, by their internal IDs",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Organizations",
+            "type": "array"
+          },
+          "percentage": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The share that gets it, of organizations in an organization's context and of users in the personal one, or null",
+            "title": "Percentage"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `revision` of the rule this one replaces, or null when the flag has none. A rule that changed since then is answered 409 and kept",
+            "title": "Replaces"
+          },
+          "users": {
+            "description": "Users who get it, by their internal IDs",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "everyone",
+          "percentage",
+          "users",
+          "organizations",
+          "replaces"
+        ],
+        "title": "FlagRule",
+        "type": "object"
+      },
+      "FlagValues": {
+        "properties": {
+          "flags": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Each flag the browser may see, by its key, and whether it is on for the caller",
+            "title": "Flags",
+            "type": "object"
+          }
+        },
+        "required": [
+          "flags"
+        ],
+        "title": "FlagValues",
+        "type": "object"
+      },
       "Freshness": {
         "description": "How recent a page must be. Each provider has its own words for these.",
         "enum": [
@@ -1013,6 +2043,7 @@
           "llm",
           "files",
           "web_search",
+          "connectors",
           "scrape",
           "analytics",
           "error_reporting"
@@ -1086,6 +2117,17 @@
         ],
         "title": "IntegrationsReport",
         "type": "object"
+      },
+      "JobState": {
+        "enum": [
+          "never",
+          "running",
+          "unfinished",
+          "succeeded",
+          "failed"
+        ],
+        "title": "JobState",
+        "type": "string"
       },
       "KnowledgeCapabilities": {
         "properties": {
@@ -1368,6 +2410,15 @@
         "title": "MessageSend",
         "type": "object"
       },
+      "MigrationState": {
+        "enum": [
+          "applied",
+          "pending",
+          "not_in_release"
+        ],
+        "title": "MigrationState",
+        "type": "string"
+      },
       "NewDocumentRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1628,6 +2679,72 @@
           "description"
         ],
         "title": "OfferedEvent",
+        "type": "object"
+      },
+      "OperatedFlag": {
+        "properties": {
+          "browser_visible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Visible"
+          },
+          "declared": {
+            "description": "False for a rule whose flag no module declares any more",
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "override": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoredFlagRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "declared",
+          "description",
+          "default",
+          "browser_visible",
+          "override"
+        ],
+        "title": "OperatedFlag",
         "type": "object"
       },
       "Outcome": {
@@ -2080,6 +3197,69 @@
           "message_id"
         ],
         "title": "StartedEvent",
+        "type": "object"
+      },
+      "StoredFlagRule": {
+        "properties": {
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "everyone": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone"
+          },
+          "organizations": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Organizations",
+            "type": "array"
+          },
+          "percentage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentage"
+          },
+          "revision": {
+            "description": "What a change sends as `replaces`",
+            "format": "uuid",
+            "title": "Revision",
+            "type": "string"
+          },
+          "users": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "everyone",
+          "percentage",
+          "users",
+          "organizations",
+          "changed_at",
+          "revision"
+        ],
+        "title": "StoredFlagRule",
         "type": "object"
       },
       "TextEvent": {
@@ -2992,6 +4172,11 @@
       }
     },
     "securitySchemes": {
+      "apiKeyAuth": {
+        "description": "An API key in the Authorization header. Each requirement names the scope the key needs.",
+        "scheme": "bearer",
+        "type": "http"
+      },
       "bearerAuth": {
         "bearerFormat": "JWT",
         "description": "A Clerk session token in the Authorization header. Cookies are not accepted.",
@@ -3001,7 +4186,7 @@
     }
   },
   "info": {
-    "description": "Every operation lives under `/api/v1`, and every request and response body is JSON.\n\n**Authentication.** An operation with the `bearerAuth` requirement needs `Authorization: Bearer <token>`, where the token is a Clerk session token; cookies are not accepted. Without a valid token it answers 401 with `WWW-Authenticate: Bearer`, except that a body it cannot read is refused first, before the token is checked: 413 when it is larger than the limit, 400 when it is not UTF-8, 422 when its JSON does not parse. The two webhooks are authenticated by their provider's signature on the raw body instead.\n\n**Errors** are problem details (RFC 9457) sent as `application/problem+json`: a stable `code` from `ErrorCode`, a `detail` written for people, and the `request_id`. A 422 also lists the invalid fields in `errors` (at most 20; `errors_truncated` is then true). Codes may be added within `/api/v1`: treat a code you do not know by the status.\n\n**Request IDs.** Every response carries `X-Request-ID`. A request may send its own (8 to 64 letters, digits, `.`, `_` or `-`); otherwise the API assigns one. Quote it when you report a problem.\n\n**Pages.** An operation that pages its results answers `items` and `next_cursor`: send that value as `cursor` for the next page, until it is null. `limit` is 1 to 100.\n\n**Limits.** A 429 carries `Retry-After`, in seconds. Any operation may answer 413 for a body larger than the configured limit (1,000,000 bytes by default) and 500 for an unexpected failure, both as problems. A body holds at most 1,000 list items and object members in all, unless its operation says more: past that the answer is one 422.\n\n**Versioning.** `info.version` raises its leading non-zero component when a change breaks a client of the previous version. Operations, optional inputs, and response fields may be added within `/api/v1`.",
+    "description": "Every operation lives under `/api/v1`, and every request and response body is JSON.\n\n**Authentication.** An operation with the `bearerAuth` requirement needs `Authorization: Bearer <token>`, where the token is a Clerk session token; cookies are not accepted. Without a valid token it answers 401 with `WWW-Authenticate: Bearer`, except that a body it cannot read is refused first, before the token is checked: 413 when it is larger than the limit, 400 when it is not UTF-8, 422 when its JSON does not parse. The two webhooks are authenticated by their provider's signature on the raw body instead.\n\n**Errors** are problem details (RFC 9457) sent as `application/problem+json`: a stable `code` from `ErrorCode`, a `detail` written for people, and the `request_id`. A 422 also lists the invalid fields in `errors` (at most 20; `errors_truncated` is then true). Codes may be added within `/api/v1`: treat a code you do not know by the status.\n\n**Request IDs.** Every response carries `X-Request-ID`. A request may send its own (8 to 64 letters, digits, `.`, `_` or `-`); otherwise the API assigns one. Quote it when you report a problem.\n\n**Pages.** An operation that pages its results answers `items` and `next_cursor`: send that value as `cursor` for the next page, until it is null. `limit` is 1 to 100.\n\n**Limits.** A 429 carries `Retry-After`, in seconds. Any operation may answer 413 for a body larger than the configured limit (1,000,000 bytes by default) and 500 for an unexpected failure, both as problems. A body holds at most 1,000 list items and object members in all, unless its operation says more: past that the answer is one 422.\n\n**Versioning.** `info.version` raises its leading non-zero component when a change breaks a client of the previous version. Operations, optional inputs, and response fields may be added within `/api/v1`.\n**API keys.** An operation that also lists `apiKeyAuth` takes a key of the application as `Authorization: Bearer <key>`, within the key's scopes and the context it was made for: its requirement names the scope (none: any key). Every other operation refuses a key with 403. A key that asks too often gets 429 with `Retry-After`.\n",
     "license": {
       "identifier": "Apache-2.0",
       "name": "Apache-2.0"
@@ -3011,6 +4196,457 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/api-keys": {
+      "get": {
+        "description": "List the caller's personal API keys, newest first, one page at a time.",
+        "operationId": "list_api_keys",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Api Keys",
+        "tags": [
+          "api-keys"
+        ]
+      },
+      "post": {
+        "description": "Make a key for the caller's personal context. The response is the only place the key is told.",
+        "operationId": "create_api_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create Api Key",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/api/v1/api-keys/current": {
+      "get": {
+        "description": "What the key this request is made with is: its name, context, scopes and expiry.",
+        "operationId": "get_current_api_key",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentApiKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "summary": "Get Current Api Key",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/api/v1/api-keys/{key_id}": {
+      "delete": {
+        "description": "Revoke one of the caller's personal keys: it is refused from then on.",
+        "operationId": "delete_api_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete Api Key",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
     "/api/v1/assistant/conversations": {
       "get": {
         "description": "List the caller's personal conversations with the assistant, newest first, one page at a time.",
@@ -3106,6 +4742,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -3120,6 +4776,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "List Conversations",
@@ -3257,6 +4918,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "Create Conversation",
@@ -3368,6 +5034,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "Delete Conversation",
@@ -3450,6 +5121,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -3464,6 +5155,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "Get Conversation",
@@ -3587,6 +5283,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -3601,6 +5317,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "List Messages",
@@ -3747,11 +5468,745 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "Create Message",
         "tags": [
           "assistant"
+        ]
+      }
+    },
+    "/api/v1/audit-log": {
+      "get": {
+        "description": "Your own entries of your personal context, newest first, one page at a time.",
+        "operationId": "list_audit_log",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "description": "The internal ID of the user who did it",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The internal ID of the user who did it",
+              "title": "Actor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AuditOutcome"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "From this time on",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "From this time on",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Up to this time, itself left out",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Up to this time, itself left out",
+              "title": "Until"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "audit_log:read"
+            ]
+          }
+        ],
+        "summary": "List Audit Log",
+        "tags": [
+          "audit log"
+        ]
+      }
+    },
+    "/api/v1/audit-log/export": {
+      "post": {
+        "description": "Export your own entries of your personal context as CSV or JSON Lines: at most 31 days and 10,000 entries a\ntime, at most 10 times an hour. The export is recorded in the log.",
+        "operationId": "export_audit_log",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuditLogExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogExport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "audit_log:export"
+            ]
+          }
+        ],
+        "summary": "Export Audit Log",
+        "tags": [
+          "audit log"
+        ]
+      }
+    },
+    "/api/v1/backoffice/job-runs": {
+      "get": {
+        "description": "Each registered job, with its schedule and how its last run ended. Operators only.",
+        "operationId": "list_job_outcomes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeJobs"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Job Outcomes",
+        "tags": [
+          "backoffice"
+        ]
+      }
+    },
+    "/api/v1/backoffice/migrations": {
+      "get": {
+        "description": "The migrations the database applied against those this deployment carries. Operators only.",
+        "operationId": "list_migrations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeMigrations"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Migrations",
+        "tags": [
+          "backoffice"
+        ]
+      }
+    },
+    "/api/v1/backoffice/outbox": {
+      "get": {
+        "description": "The outbox's events by state and type, and how old the oldest pending one is. Operators only.",
+        "operationId": "get_outbox_counts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeOutbox"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Outbox Counts",
+        "tags": [
+          "backoffice"
+        ]
+      }
+    },
+    "/api/v1/backoffice/outbox/dead-events": {
+      "get": {
+        "description": "The outbox's dead events, the most recent first, without their payloads. Operators only.",
+        "operationId": "list_dead_events",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeDeadEventPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Dead Events",
+        "tags": [
+          "backoffice"
         ]
       }
     },
@@ -3886,6 +6341,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "billing:manage"
+            ]
           }
         ],
         "summary": "Start Checkout",
@@ -3992,6 +6452,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "billing:manage"
+            ]
           }
         ],
         "summary": "Open Billing Portal",
@@ -4044,6 +6509,26 @@
             },
             "description": "Forbidden"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -4058,6 +6543,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "billing:manage"
+            ]
           }
         ],
         "summary": "Get Billing Status",
@@ -4144,6 +6634,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "billing:manage"
+            ]
           }
         ],
         "summary": "Sync Billing",
@@ -4672,6 +7167,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -4686,6 +7201,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:read"
+            ]
           }
         ],
         "summary": "List Files",
@@ -4843,6 +7363,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:create"
+            ]
           }
         ],
         "summary": "Create File",
@@ -4954,6 +7479,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:delete"
+            ]
           }
         ],
         "summary": "Delete File",
@@ -5036,6 +7566,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -5050,6 +7600,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:read"
+            ]
           }
         ],
         "summary": "Get File",
@@ -5178,6 +7733,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:create"
+            ]
           }
         ],
         "summary": "Complete File",
@@ -5306,6 +7866,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:read"
+            ]
           }
         ],
         "summary": "Start File Download",
@@ -5429,6 +7994,97 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:read"
+            ]
+          }
+        ],
+        "summary": "Get File Text",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/flags": {
+      "get": {
+        "description": "The flags of the signed-in user's personal context that their browser may see.",
+        "operationId": "get_flags",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagValues"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -5445,9 +8101,370 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Get File Text",
+        "summary": "Get Flags",
         "tags": [
-          "files"
+          "flags"
+        ]
+      }
+    },
+    "/api/v1/flags/overrides": {
+      "get": {
+        "description": "Every declared flag with what operators override of it. Operators only: 404 for others.",
+        "operationId": "list_flag_overrides",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Flag Overrides",
+        "tags": [
+          "flags"
+        ]
+      }
+    },
+    "/api/v1/flags/overrides/{key}": {
+      "delete": {
+        "description": "Delete the rule of a flag, which then answers its default. Operators only: 404 for others.",
+        "operationId": "delete_flag_override",
+        "parameters": [
+          {
+            "description": "`<module>.<name>`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`<module>.<name>`",
+              "maxLength": 81,
+              "pattern": "^[a-z][a-z0-9_]{0,39}\\.[a-z][a-z0-9_]{0,39}$",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `revision` of the rule to delete. A rule that changed since then is answered 409 and kept",
+            "in": "query",
+            "name": "replaces",
+            "required": true,
+            "schema": {
+              "description": "The `revision` of the rule to delete. A rule that changed since then is answered 409 and kept",
+              "format": "uuid",
+              "title": "Replaces",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete Flag Override",
+        "tags": [
+          "flags"
+        ]
+      },
+      "put": {
+        "description": "Set the whole rule of a flag. Operators only: 404 for others, and for a flag no module declares.",
+        "operationId": "set_flag_override",
+        "parameters": [
+          {
+            "description": "`<module>.<name>`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`<module>.<name>`",
+              "maxLength": 81,
+              "pattern": "^[a-z][a-z0-9_]{0,39}\\.[a-z][a-z0-9_]{0,39}$",
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatedFlag"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Set Flag Override",
+        "tags": [
+          "flags"
         ]
       }
     },
@@ -5562,6 +8579,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "llm:check"
+            ]
           }
         ],
         "summary": "Run LLM Check",
@@ -6269,6 +9291,419 @@
         ]
       }
     },
+    "/api/v1/orgs/{org_id}/api-keys": {
+      "get": {
+        "description": "List the caller's API keys of the organization, or every member's for an administrator.",
+        "operationId": "list_org_api_keys",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Org Api Keys",
+        "tags": [
+          "api-keys"
+        ]
+      },
+      "post": {
+        "description": "Make a key for the organization. The response is the only place the key is told.",
+        "operationId": "create_org_api_key",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create Org Api Key",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/api-keys/{key_id}": {
+      "delete": {
+        "description": "Revoke a key of the organization: the caller's own, or anyone's for an administrator.",
+        "operationId": "delete_org_api_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete Org Api Key",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
     "/api/v1/orgs/{org_id}/assistant/conversations": {
       "get": {
         "description": "List the caller's own conversations in the organization, newest first, one page at a time.",
@@ -6387,6 +9822,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -6401,6 +9856,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "List Org Conversations",
@@ -6561,6 +10021,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "Create Org Conversation",
@@ -6685,6 +10150,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "Delete Org Conversation",
@@ -6780,6 +10250,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -6794,6 +10284,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "Get Org Conversation",
@@ -6930,6 +10425,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -6944,6 +10459,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "List Org Messages",
@@ -7103,11 +10623,438 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "assistant:use"
+            ]
           }
         ],
         "summary": "Create Org Message",
         "tags": [
           "assistant"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/audit-log": {
+      "get": {
+        "description": "The organization's entries, newest first, one page at a time. Administrators only.",
+        "operationId": "list_org_audit_log",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "description": "The internal ID of the user who did it",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The internal ID of the user who did it",
+              "title": "Actor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AuditOutcome"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "description": "From this time on",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "From this time on",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Up to this time, itself left out",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Up to this time, itself left out",
+              "title": "Until"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "audit_log:read"
+            ]
+          }
+        ],
+        "summary": "List Org Audit Log",
+        "tags": [
+          "audit log"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/audit-log/export": {
+      "post": {
+        "description": "Export the organization's entries as CSV or JSON Lines: at most 31 days and 10,000 entries a time, at most\n10 times an hour. Administrators only. The export is recorded in the log.",
+        "operationId": "export_org_audit_log",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuditLogExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogExport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "audit_log:export"
+            ]
+          }
+        ],
+        "summary": "Export Org Audit Log",
+        "tags": [
+          "audit log"
         ]
       }
     },
@@ -7330,6 +11277,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -7344,6 +11311,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:read"
+            ]
           }
         ],
         "summary": "List Org Files",
@@ -7524,6 +11496,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:create"
+            ]
           }
         ],
         "summary": "Create Org File",
@@ -7648,6 +11625,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:delete"
+            ]
           }
         ],
         "summary": "Delete Org File",
@@ -7743,6 +11725,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -7757,6 +11759,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:read"
+            ]
           }
         ],
         "summary": "Get Org File",
@@ -7898,6 +11905,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:create"
+            ]
           }
         ],
         "summary": "Complete Org File",
@@ -8039,6 +12051,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:read"
+            ]
           }
         ],
         "summary": "Start Org File Download",
@@ -8175,6 +12192,132 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "file:read"
+            ]
+          }
+        ],
+        "summary": "Get Org File Text",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/orgs/{org_id}/flags": {
+      "get": {
+        "description": "The flags of an organization's context that a member's browser may see.",
+        "operationId": "get_org_flags",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagValues"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -8191,9 +12334,9 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Get Org File Text",
+        "summary": "Get Org Flags",
         "tags": [
-          "files"
+          "flags"
         ]
       }
     },
@@ -8276,6 +12419,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -8290,6 +12453,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "pro_feature:use"
+            ]
           }
         ],
         "summary": "Get Org Pro Insight",
@@ -8416,6 +12584,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -8430,6 +12618,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "project:read"
+            ]
           }
         ],
         "summary": "List Org Projects",
@@ -8610,6 +12803,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "project:create"
+            ]
           }
         ],
         "summary": "Create Org Project",
@@ -8734,6 +12932,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "project:delete"
+            ]
           }
         ],
         "summary": "Delete Org Project",
@@ -8875,6 +13078,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:read"
+            ]
           }
         ],
         "summary": "Run Org Answer",
@@ -9001,6 +13209,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -9015,6 +13243,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:read"
+            ]
           }
         ],
         "summary": "List Org Documents",
@@ -9195,6 +13428,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:add"
+            ]
           }
         ],
         "summary": "Create Org Document",
@@ -9319,6 +13557,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:delete"
+            ]
           }
         ],
         "summary": "Delete Org Document",
@@ -9414,6 +13657,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -9428,6 +13691,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:read"
+            ]
           }
         ],
         "summary": "Get Org Document",
@@ -9569,6 +13837,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:add"
+            ]
           }
         ],
         "summary": "Start Org Document Retry",
@@ -9720,6 +13993,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:add"
+            ]
           }
         ],
         "summary": "Create Org Page Document",
@@ -9861,6 +14139,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:read"
+            ]
           }
         ],
         "summary": "Run Org Search",
@@ -10002,6 +14285,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "scrape:run"
+            ]
           }
         ],
         "summary": "Read A Web Page For An Organization",
@@ -10143,6 +14431,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "scrape:run"
+            ]
           }
         ],
         "summary": "List A Site's Pages For An Organization",
@@ -10230,6 +14523,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -10244,6 +14557,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "List Org Webhook Endpoints",
@@ -10424,6 +14742,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Create Org Webhook Endpoint",
@@ -10548,6 +14871,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Delete Org Webhook Endpoint",
@@ -10707,6 +15035,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Set Org Webhook Endpoint",
@@ -10843,6 +15176,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -10857,6 +15210,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "List Org Webhook Deliveries",
@@ -10998,6 +15356,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Start Org Webhook Redelivery",
@@ -11159,6 +15522,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Start Org Webhook Secret Rotation",
@@ -11290,6 +15658,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Open Org Webhook Secret",
@@ -11421,6 +15794,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Start Org Webhook Test",
@@ -11562,6 +15940,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "websearch:run"
+            ]
           }
         ],
         "summary": "Run Org Web Search",
@@ -11614,6 +15997,26 @@
             },
             "description": "Forbidden"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -11628,6 +16031,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "pro_feature:use"
+            ]
           }
         ],
         "summary": "Get Pro Insight",
@@ -11731,6 +16139,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -11745,6 +16173,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "project:read"
+            ]
           }
         ],
         "summary": "List Projects",
@@ -11902,6 +16335,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "project:create"
+            ]
           }
         ],
         "summary": "Create Project",
@@ -12013,6 +16451,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "project:delete"
+            ]
           }
         ],
         "summary": "Delete Project",
@@ -12129,6 +16572,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:read"
+            ]
           }
         ],
         "summary": "Run Answer",
@@ -12232,6 +16680,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -12246,6 +16714,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:read"
+            ]
           }
         ],
         "summary": "List Documents",
@@ -12413,6 +16886,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:add"
+            ]
           }
         ],
         "summary": "Create Document",
@@ -12524,6 +17002,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:delete"
+            ]
           }
         ],
         "summary": "Delete Document",
@@ -12606,6 +17089,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -12620,6 +17123,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:read"
+            ]
           }
         ],
         "summary": "Get Document",
@@ -12748,6 +17256,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:add"
+            ]
           }
         ],
         "summary": "Start Document Retry",
@@ -12874,6 +17387,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:add"
+            ]
           }
         ],
         "summary": "Create Page Document",
@@ -12990,6 +17508,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "knowledge:read"
+            ]
           }
         ],
         "summary": "Run Search",
@@ -13139,6 +17662,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "scrape:run"
+            ]
           }
         ],
         "summary": "Read A Web Page",
@@ -13255,6 +17783,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "scrape:run"
+            ]
           }
         ],
         "summary": "List A Site's Pages",
@@ -13307,6 +17840,26 @@
             },
             "description": "Forbidden"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -13321,6 +17874,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "List Webhook Endpoints",
@@ -13478,6 +18036,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Create Webhook Endpoint",
@@ -13589,6 +18152,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Delete Webhook Endpoint",
@@ -13735,6 +18303,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Set Webhook Endpoint",
@@ -13858,6 +18431,26 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -13872,6 +18465,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "List Webhook Deliveries",
@@ -14000,6 +18598,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Start Webhook Redelivery",
@@ -14148,6 +18751,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Start Webhook Secret Rotation",
@@ -14266,6 +18874,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Open Webhook Secret",
@@ -14384,6 +18997,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "webhook:manage"
+            ]
           }
         ],
         "summary": "Start Webhook Test",
@@ -14610,6 +19228,11 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": [
+              "websearch:run"
+            ]
           }
         ],
         "summary": "Run Web Search",

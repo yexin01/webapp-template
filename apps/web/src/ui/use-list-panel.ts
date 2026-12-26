@@ -89,11 +89,11 @@ export function useListPanel<P extends Page & { items: readonly Named[] }>(
   }
 
   /** Takes a deleted item off the list, moving focus to its neighbor if its button had it. */
-  function removeItem(item: ItemOf<P>, origin: Element | null) {
+  function removeItem(item: ItemOf<P>, origin: Element | null, done: string) {
     const index = list.items.findIndex((i) => i.id === item.id);
     const neighbor = index === -1 ? undefined : (list.items[index + 1] ?? list.items[index - 1]);
     list.remove(item.id);
-    setAnnouncement(`Deleted “${item.name}”.`);
+    setAnnouncement(done);
     if (origin) {
       focusAfterRender(
         () => (neighbor && deleteButtons.current.get(neighbor.id)) || headingRef.current,
@@ -102,8 +102,15 @@ export function useListPanel<P extends Page & { items: readonly Named[] }>(
     }
   }
 
-  /** `question`: what the confirmation asks, for a panel whose items are not told apart by their name alone. */
-  async function deleteItem(item: ItemOf<P>, question = `Delete “${item.name}”? This cannot be undone.`) {
+  /**
+   * `question`: what the confirmation asks, for a panel whose items are not told apart by their name alone.
+   * `done`: what is announced, for a panel whose button says something else than Delete.
+   */
+  async function deleteItem(
+    item: ItemOf<P>,
+    question = `Delete “${item.name}”? This cannot be undone.`,
+    done = `Deleted “${item.name}”.`,
+  ) {
     if (deletesRunning.current.has(item.id)) return;
     if (!window.confirm(question)) return;
     deletesRunning.current.add(item.id);
@@ -114,11 +121,11 @@ export function useListPanel<P extends Page & { items: readonly Named[] }>(
     setAnnouncement("");
     try {
       await remove(item);
-      removeItem(item, origin);
+      removeItem(item, origin, done);
     } catch (error) {
       // Already gone (another tab or member deleted it): what the user asked for is done.
       if (error instanceof ApiError && error.code === "NOT_FOUND") {
-        removeItem(item, origin);
+        removeItem(item, origin, done);
       } else {
         setFailure({ error });
         if (origin) focusAfterRender(() => deleteButtons.current.get(item.id), origin);

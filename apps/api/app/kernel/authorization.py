@@ -205,6 +205,8 @@ def is_allowed(ctx: TenantContext, permission: Permission) -> bool:
         granted = permission.personal
     else:
         granted = ctx.role is not None and ctx.role in permission.org_roles
+    # A key narrows what its user may do to the permissions it names, wherever the question is asked (KeyGrant).
+    granted = granted and (ctx.scopes is None or permission.name in ctx.scopes)
     record = _record.get()
     if record is not None:
         record.add(permission.name)

@@ -46,11 +46,16 @@ const RESERVED = new Set([
   "files", // pack:files
   "websearch", // pack:websearch
   "scrape", // pack:scrape
+  "connectors", // pack:connectors
   "rag", // pack:rag
   "notifications", // pack:notifications
+  "flags", // Every app answers GET /api/v1/flags.
+  "backoffice", // pack:backoffice
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe
   "webhook_deliveries", "webhook_endpoints", // pack:outgoing-webhooks
+  "api_keys", // pack:api-keys
+  "flag_overrides", // pack:flags
   // The alias of app.organization_memberships in the generated row-level security policy.
   "membership",
 ]);

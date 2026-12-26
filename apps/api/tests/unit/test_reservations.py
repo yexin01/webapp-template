@@ -42,6 +42,7 @@ DEFAULT_RESERVATIONS = {
     # pack:rag:end
     "ASSISTANT_MAX_CONCURRENT_RUNS": 0,  # pack:assistant
     "LLM_MAX_CONCURRENT_CALLS": 0,  # pack:llm
+    "CONNECTORS_MAX_CONCURRENT_CALLS": 0,  # pack:connectors
 }
 
 

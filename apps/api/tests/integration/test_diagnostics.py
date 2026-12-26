@@ -20,6 +20,7 @@ from app.kernel.ports import ConnectionDescription
 from app.kernel.tenancy import Role
 from app.modules.billing.domain import PortalConfiguration  # pack:stripe
 from app.modules.billing.ports import PriceDescription  # pack:stripe
+from app.modules.connectors.adapters import BuiltInServer  # pack:connectors
 from app.modules.files.adapters.local import LocalFileStore  # pack:files
 from app.modules.identity.domain import ExternalMembership
 from app.settings import Settings
@@ -49,6 +50,7 @@ SECRETS = {
     "files_s3_secret_access_key": "s3-" + "f" * 37,  # pack:files
     "websearch_api_key": "search-" + "k" * 30,  # pack:websearch
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
+    "connectors_tokens": '{"tickets": "tools-' + "k" * 30 + '"}',  # pack:connectors
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
 }
 OPERATORS = {"diagnostics_operator_ids": "user_a,user_b"}
@@ -66,6 +68,8 @@ SANDBOX = {
     "files_s3_bucket": "test-bucket",  # pack:files
     "websearch_mode": "sandbox",  # pack:websearch
     "scrape_mode": "sandbox",  # pack:scrape
+    "connectors_mode": "sandbox",  # pack:connectors
+    "connectors_servers": '[{"name": "tickets", "url": "https://tools.invalid/", "tools": ["office_hours"]}]',  # pack:connectors
     "analytics_mode": "sandbox",  # pack:posthog
     "posthog_project_api_key": "phc_test_only",  # pack:posthog
     "error_reporting_mode": "sandbox",  # pack:sentry
@@ -140,6 +144,7 @@ def sandbox_fixture(make_harness: Callable[..., Harness]) -> Callable[..., Harne
         overrides.setdefault("error_reporter", FakeErrorReporter())
         overrides.setdefault("email_sender", FakeEmailSender())  # pack:resend
         overrides.setdefault("file_store", file_store())  # pack:files
+        overrides.setdefault("tool_servers", [BuiltInServer()])  # pack:connectors
         h = make_harness({**SANDBOX, **(settings or {})}, **overrides)
         for configure in CONFIGURED:
             configure(h)
@@ -181,6 +186,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "files": "sandbox",  # pack:files
         "web_search": "sandbox",  # pack:websearch
         "scrape": "sandbox",  # pack:scrape
+        "connectors": "sandbox",  # pack:connectors
         "analytics": "sandbox",  # pack:posthog
         "error_reporting": "sandbox",  # pack:sentry
     }
@@ -213,6 +219,7 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
     skipped.append("llm")  # pack:llm
     skipped.append("web_search")  # pack:websearch
     skipped.append("scrape")  # pack:scrape
+    skipped.append("connectors")  # pack:connectors
     skipped.append("analytics")  # pack:posthog
     skipped.append("error_reporting")  # pack:sentry
     for key in skipped:

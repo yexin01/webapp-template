@@ -87,6 +87,7 @@ import {
   isValidName,
   isValidSlug,
 } from "./lib/template.mjs";
+import { SITE_PLACEHOLDERS } from "./lib/template.mjs"; // pack:site
 import { copyTrackedFiles as copyTracked, requireGitRepository } from "./lib/tracked-copy.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
@@ -123,6 +124,25 @@ function checkPlaceholders(dir) {
     encoding: "utf8",
   }).status;
 }
+// pack:site:start
+
+/**
+ * Writes the public site's text in the renamed copy `dir`, as its owner would, after check-placeholders has refused the
+ * copy and named every file that still holds a placeholder (SITE-10): no option of init-template writes that text.
+ */
+function writeSiteText(dir, when) {
+  const refused = spawnSync(process.execPath, [path.join(dir, "scripts/check-placeholders.mjs")], {
+    env: { PATH: process.env.PATH, TEMPLATE_ROOT: dir },
+    encoding: "utf8",
+  });
+  check(refused.status === 1, `check-placeholders passed ${when} with the public site's placeholders`);
+  for (const { file, token } of SITE_PLACEHOLDERS) {
+    check(refused.stderr.includes(file), `check-placeholders did not name ${file} ${when}`);
+    const target = path.join(dir, file);
+    writeFileSync(target, readFileSync(target, "utf8").replaceAll(token, "[Written:"));
+  }
+}
+// pack:site:end
 
 function walk(dir, base = dir) {
   return readdirSync(dir).flatMap((entry) => {
@@ -267,8 +287,6 @@ try {
   for (const [target] of rules.map((line) => line.split(" "))) {
     check(existsSync(path.join(dir, target)), `.github/CODEOWNERS has a rule for ${target}, which does not exist`);
   }
-  check(checkPlaceholders(dir) === 0, "check-placeholders failed after init");
-
   // 1a. The adopter policy: the template's own records are gone, its rules for agents are neutral, links hold.
   for (const gone of ["proofs", "docs-notes", "tools/factory", ".claude-plugin"]) {
     check(!existsSync(path.join(dir, gone)), `${gone} was not removed`);
@@ -330,6 +348,21 @@ try {
     for (const key of edit.keys) check(!Object.hasOwn(target ?? {}, key), `${edit.file} keeps ${[...edit.at, key].join(".")}, the template's own`);
   }
   check(agents.split("\n").includes(`<!-- packs: ${PUBLIC.join(",")} -->`), "AGENTS.md does not record that every integration was kept");
+  // REPO-18 to REPO-20: an app keeps the entry files, the dev container and the one skill that still works there; the
+  // two that need the template are gone from both folders. The tests an app keeps for these files pass in it.
+  for (const folder of [".agents/skills", ".claude/skills"]) {
+    const skills = existsSync(path.join(dir, folder)) ? readdirSync(path.join(dir, folder)).join() : "";
+    check(skills === "add-module", `${folder} of the app should hold add-module alone, not: ${skills || "nothing"}`);
+  }
+  for (const kept of [".gemini/settings.json", ".aider.conf.yml", ".devcontainer/devcontainer.json", ".devcontainer/database.sh"]) {
+    check(existsSync(path.join(dir, kept)), `the app lost ${kept}`);
+  }
+  const keptTests = spawnSync(process.execPath, ["--test", ...["agent-files", "dev-container", "adopter-agents"].map((name) => `scripts/tests/${name}.test.mjs`)], {
+    cwd: dir,
+    env: { PATH: process.env.PATH },
+    encoding: "utf8",
+  });
+  check(keptTests.status === 0, `the app's tests of its agent files and dev container fail:\n${keptTests.stdout}${keptTests.stderr}`);
   const broken = brokenLinks(dir);
   check(
     broken.length === 0,
@@ -362,6 +395,10 @@ try {
     written.every((rel) => times[rel] >= times["apps/api/app/bootstrap.py"] && times[rel] <= times["package.json"]),
     "init did not write bootstrap.py first and package.json last",
   );
+
+  // Once the run's timestamps are read (1b): writing what only the owner can write changes them.
+  writeSiteText(dir, "after init"); // pack:site
+  check(checkPlaceholders(dir) === 0, "check-placeholders failed after init");
 
   // 2. Re-running is a no-op, with or without the contact options once they are filled in.
   const before = snapshot(dir);
@@ -585,6 +622,7 @@ try {
     "--keep-template-material added the inherited-reference banner",
   );
   check(brokenLinks(kept).length === 0, "links do not resolve with --keep-template-material");
+  writeSiteText(kept, "with --keep-template-material"); // pack:site
   check(checkPlaceholders(kept) === 0, "check-placeholders failed with --keep-template-material");
 
   // 6. A renamed copy that still has placeholders fails check-placeholders.
@@ -592,6 +630,7 @@ try {
   dirs.push(unfilled);
   const pkgPath = path.join(unfilled, "package.json");
   writeFileSync(pkgPath, JSON.stringify({ ...JSON.parse(readFileSync(pkgPath, "utf8")), name: SLUG }));
+  writeSiteText(unfilled, "in a renamed copy"); // pack:site
   check(checkPlaceholders(unfilled) === 1, "check-placeholders passed for a renamed copy with placeholders");
 
   // 6b. The code owners placeholder counts on its own: in a renamed copy whose contacts are filled in (5d), a leftover

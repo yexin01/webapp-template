@@ -1,0 +1,111 @@
+"""What an export makes of a value, and where a page ends (AUD-04, AUD-05, AUD-07): the rules alone, no database."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+
+from app.kernel.errors import InvalidRequestError
+from app.modules.audit import domain
+from app.modules.audit.domain import (
+    AuditExportFormat,
+    AuditOutcome,
+    Entry,
+    Position,
+    csv_cell,
+    decode_position,
+    encode_position,
+    render,
+)
+
+
+@pytest.mark.parametrize(
+    ("value", "cell"),
+    [
+        ("=1", "'=1"),
+        ("+1", "'+1"),
+        ("-1", "'-1"),
+        ("@a", "'@a"),
+        ("\t=1", "'\t=1"),
+        ("\r", "'\r"),
+        ("\n@a", "'\n@a"),
+        (" =1", "' =1"),
+        ("\uff1d1", "'\uff1d1"),
+        ("a;=1", "a;'=1"),
+        ("a;  -1;+2", "a;'  -1;'+2"),
+        (";=1", ";'=1"),
+        ("a=1", "a=1"),
+        ("project:create", "project:create"),
+        ("", ""),
+    ],
+)
+def test_a_quote_stands_before_what_a_spreadsheet_would_run(value: str, cell: str) -> None:
+    assert csv_cell(value) == cell
+
+
+def entry(number: int, **values: object) -> Entry:
+    given = {
+        "id": number,
+        "occurred_at": datetime(2026, 6, 1, tzinfo=UTC),
+        "actor_user_id": uuid.UUID(int=1),
+        "action": "thing:done",
+        "target_type": None,
+        "target_id": None,
+        "outcome": AuditOutcome.SUCCEEDED,
+        "request_id": None,
+        "impersonated": False,
+    }
+    return Entry(**{**given, **values})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("export_format", AuditExportFormat)
+def test_an_export_ends_before_it_grows_past_its_bytes(
+    export_format: AuditExportFormat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entries = [entry(number) for number in range(50, 0, -1)]
+    whole, everything = render(export_format, entries)
+    monkeypatch.setattr(domain, "EXPORT_MAX_BYTES", len(json.dumps(whole).encode()) // 2)
+
+    part, count = render(export_format, entries)
+
+    assert everything == 50
+    assert 0 < count < 50
+    assert len(json.dumps(part, ensure_ascii=False).encode()) - 2 <= domain.EXPORT_MAX_BYTES
+    assert whole.startswith(part)
+
+
+@pytest.mark.parametrize("export_format", AuditExportFormat)
+def test_an_export_holds_at_least_one_entry_however_little_it_may_hold(
+    export_format: AuditExportFormat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A part of nothing would be followed by the same part again, for good."""
+    monkeypatch.setattr(domain, "EXPORT_MAX_BYTES", 1)
+
+    assert render(export_format, [entry(2), entry(1)])[1] == 1
+    assert render(export_format, [])[1] == 0
+
+
+def test_an_export_holds_at_most_its_number_of_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(domain, "EXPORT_MAX_ENTRIES", 3)
+
+    content, count = render(AuditExportFormat.JSONL, [entry(number) for number in range(5, 0, -1)])
+
+    assert count == 3
+    assert [json.loads(line)["id"] for line in content.splitlines()] == [5, 4, 3]
+
+
+def test_a_position_is_read_back_as_it_was_written() -> None:
+    position = Position(datetime(2026, 6, 1, 12, 0, 0, 1, tzinfo=UTC), 2**63 - 1)
+
+    assert decode_position(encode_position(position)) == position
+    assert decode_position(None) is None
+    assert decode_position("") is None
+
+
+@pytest.mark.parametrize("cursor", ["!", "bm90aGluZw", "____", "MjAyNi0wNi0wMXwx"])
+def test_text_that_is_no_position_is_refused(cursor: str) -> None:
+    with pytest.raises(InvalidRequestError):
+        decode_position(cursor)

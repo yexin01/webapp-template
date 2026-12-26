@@ -205,8 +205,11 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
 # pack:assistant:start
 _ANSWERS = "its own limit: ASSISTANT_RUNS_PER_USER_PER_MINUTE"
 # pack:assistant:end
+_FLAG_CHANGE = "WRITES_PER_USER_PER_MINUTE, after the operator policy, so that no 429 reveals it"  # pack:flags
 # Write routes that do not use the router dependency, and why. A new write route is limited unless it is listed here.
 NOT_COUNTED = {
+    ("PUT", "/api/v1/flags/overrides/{key}"): _FLAG_CHANGE,  # pack:flags
+    ("DELETE", "/api/v1/flags/overrides/{key}"): _FLAG_CHANGE,  # pack:flags
     # pack:assistant:start
     ("POST", "/api/v1/assistant/conversations/{conversation_id}/messages"): _ANSWERS,
     ("POST", "/api/v1/orgs/{org_id}/assistant/conversations/{conversation_id}/messages"): _ANSWERS,

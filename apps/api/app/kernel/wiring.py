@@ -15,10 +15,12 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter
 
+from app.kernel.access_keys import AccessKeyOutlet
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
+from app.kernel.flags import Flag, FlagRegistry, Flags
 from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
 from app.kernel.http.idempotency import IdempotentCreates
@@ -26,7 +28,7 @@ from app.kernel.http.write_limit import limit_writes
 from app.kernel.infrastructure.db import Database, PgTransactions
 from app.kernel.infrastructure.observability import AnalyticsEvents
 from app.kernel.jobs import Job, JobRegistry
-from app.kernel.model_tools import ModelTool  # pack:assistant
+from app.kernel.model_tools import ModelTool, ModelToolSource  # pack:assistant
 from app.kernel.notices import NoticeKind, NoticeKinds, Notifier
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
@@ -46,6 +48,9 @@ class Kernel:
     # Telling a user that something happened (NTF-02): the kinds the modules declare, and where their notices go.
     notice_kinds: NoticeKinds
     notifier: Notifier
+    # Feature flags (FLAG-01): the flags the modules declare, and the port they ask through.
+    flag_registry: FlagRegistry
+    flags: Flags
     rate_limiter: RateLimiter
     store: PgTransactions[KernelStore]
     handlers: EventHandlers
@@ -56,6 +61,8 @@ class Kernel:
     request_transaction: Any
     # POST, PUT, PATCH and DELETE requests per user per minute (WRITES_PER_USER_PER_MINUTE).
     writes_per_user_per_minute: int
+    # Signing in with a key (``app.kernel.access_keys``): none is recognized until a module that issues keys connects.
+    access_keys: AccessKeyOutlet = field(default_factory=AccessKeyOutlet)
 
     def limit_writes(self, auth: AuthDeps) -> Any:
         """The router dependency that counts a user's writes (SEC-09): list it after ``auth.authenticate``
@@ -110,6 +117,8 @@ class Contribution:
     # The kinds of the notices the module sends through ``Kernel.notifier``, so that a user can turn each off
     # (NTF-03). A kind that two declare stops startup.
     notice_kinds: list[NoticeKind] = field(default_factory=list)
+    # The flags the module asks about through ``Kernel.flags`` (FLAG-01). A key that two declare stops startup.
+    flags: list[Flag] = field(default_factory=list)
     # pack:mcp:start
     # Read-only operations offered to AI agents (DEC-016). The MCP module checks them at startup even while
     # MCP_ENABLED is false, and serves them only while it is true.
@@ -119,6 +128,8 @@ class Contribution:
     # Read-only operations the assistant's model may call for the user it answers. Startup checks them
     # (``app.kernel.model_tools``).
     model_tools: list[ModelTool] = field(default_factory=list)
+    # Those of them that are known only when a run starts, asked for at the start of each one.
+    model_tool_sources: list[ModelToolSource] = field(default_factory=list)
     # pack:assistant:end
     # pack:files:start
     # Routes, without the API's prefix, whose PUT takes a body larger than MAX_REQUEST_BODY_BYTES, and the most

@@ -265,6 +265,7 @@ def test_a_run_whose_release_fails_still_answers_with_its_outcome(
 def test_the_shipped_jobs_answer_through_the_guard(cron: Harness) -> None:
     shipped = [
         "drain-outbox",
+        "prune-api-keys",  # pack:api-keys
         "prune-expired",
         "prune-llm-usage",  # pack:llm
         "prune-notifications",  # pack:notifications
