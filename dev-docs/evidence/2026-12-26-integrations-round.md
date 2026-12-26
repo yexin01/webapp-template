@@ -52,6 +52,41 @@ The controls were proven by taking them away: without the refusal of `admit_key`
 
 `NOT RUN`: `pnpm db:restore-drill` itself (it dumps the shared `app` database, which this lane does not migrate); a signed-in browser run (DEC-006); the `curl` example under zsh (not installed).
 
+### The API's reference
+
+Branch `lane/api-docs`, part of the `api-keys` pack. Every result is `local`; Clerk is `mocked` wherever a server or a test needs it (placeholder values that answer nothing), and no provider was called.
+
+**The full gates.** `pnpm verify`, `pnpm test:e2e`, `pnpm test:compose`, `pnpm test:vercel-build`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+
+Run on `a927bf4`:
+
+| Command (from the worktree) | Last lines | Label |
+|---|---|---|
+| `pnpm --filter web test` | `Test Files 118 passed (118)`, `Tests 3327 passed (3327)` | local, mocked |
+| `pnpm --filter web typecheck`, `lint`, `format:check` | each exit 0 | local |
+| `node scripts/build-check.mjs` (`next build` with placeholder values, the prerender check, the bundle scan) | `build:check: passed` | local, mocked |
+| `vitest run` on the reference's folder and pages, with the document cut to the tags `projects` and `api-keys` (13 operations), as an app with no integration but the keys has it | `Tests 106 passed (106)` | local, mocked |
+| The same, with three routes of an app's own added to the document: a union with a discriminator in and a tuple out; an upload that answers CSV, with two tags; a cookie and `patternProperties`, with no tag | `105 passed`, 1 failed: the test that holds the template's own document to the page's words, which stays in the template | local, mocked |
+| A client component that imports the document's module, then `next build` | exit status 1, `You're importing a module that depends on "server-only"` | local |
+| `node scripts/check-packs.mjs` | `packs: footprint clean (1286 files, 3551 markers)` | local |
+| `node scripts/check-doc-links.mjs`, `node scripts/catalog.mjs --check` | `Every relative Markdown link and documentation pointer resolves.`, exit 0 | local |
+| `node --test` on `packs`, `compose`, `show-pack` | 124 pass, 0 fail | local |
+| `uv run pytest -n 0` on `test_feature_guides.py`, `test_docker_stack.py`, `test_docker_scheduler.py` | `191 passed` | local |
+
+**Sizes**, measured in the output of that build (Next.js 16.5.1; 1 kB is 1000 bytes, gzip in brackets):
+
+| Page | HTML | JavaScript it loads |
+|---|---|---|
+| `/api-keys`, to compare | 17.3 kB (4.0) | 920.5 kB (283.7) |
+| `/api-keys/reference` | 67.4 kB (9.8) | 899.0 kB (276.1) |
+| `/api-keys/reference/<tag>`, 10 pages | 26.2 to 215.2 kB (5.2 to 13.0) | 898.3 kB (275.8) |
+
+Scripts that `/api-keys` does not load: 940 B on the first page of the reference, 305 B on the others. None of the 41 static JavaScript files holds an operation ID of the document or `apiKeyAuth` (117 strings searched). The document is 528,351 bytes, 116 operations, 83 of which take a key, in 10 groups.
+
+**In Chromium** (local, mocked), with a script of the lane that is not kept in the repository: a production build with the reference's pages made public for the run, every page (11; 13 with the three routes above) at 320 and 1280 px, light and dark, with every folded answer open. No page scrolls sideways, nothing reaches outside the window, and axe reports no violation in `main`, colour contrast included. A link from the first page scrolls to its operation, the example shows the browser's address, and `next dev` serves a group's page. The browser is build 1243, which the machine has: Playwright 1.64.1 pins 1248, which the network refuses, so this is no evidence for 1248.
+
+`NOT RUN`: a signed-in browser run (DEC-006); a build of the web container image with the document in it (a test holds the two lines that bring it in); the Vercel build; whether the web proxy runs where the web app is a Vercel service; an example of the reference against a running API, or under zsh (not installed); Firefox and WebKit.
+
 ### The `audit` pack
 
 Branch `lane/audit`, on the base `b54ebf5`. All `local`; the pack calls no provider.
