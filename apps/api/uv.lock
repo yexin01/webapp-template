@@ -76,9 +76,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastapi", specifier = ">=0.162,<0.163" },
+    { name = "fastapi", specifier = ">=0.167,<0.168" },
     { name = "httpcore", specifier = ">=1.0.9,<2" },
-    { name = "httpx", specifier = ">=0.28,<0.29" },
+    { name = "httpx", specifier = ">=0.29,<0.30" },
     { name = "idna", specifier = ">=3.20,<4" },
     { name = "posthog", specifier = ">=7.68,<8" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<3.4" },
@@ -102,8 +102,8 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8,<3.9" },
     { name = "pyyaml", specifier = ">=6,<7" },
     { name = "ruff", specifier = ">=0.17,<0.18" },
-    { name = "squawk-cli", specifier = "==2.70.0" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.54,<0.55" },
+    { name = "squawk-cli", specifier = "==2.75.0" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.56,<0.57" },
 ]
 
 [[package]]
@@ -425,7 +425,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.162.7"
+version = "0.167.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -436,9 +436,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ea/82/6b9764e52f89a8aaf68a5005093bcb8fdcadcb6ba30571def786c0d3bfc0/fastapi-0.162.7.tar.gz", hash = "sha256:b7503029c8ef2d2d5fea9049294cf8d0f2805c6621f4677ede269fce19f01efb", size = 535511, upload-time = "2026-11-13T17:47:18.517Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/49/30/9373e95567a79f52586378b4465414ff3bd0459345e96040df6ae83552f2/fastapi-0.167.0.tar.gz", hash = "sha256:824ab1a0aaed21e2bfea98c9e4b77e673d5d75a26e7e2d61c599319b822cd432", size = 563190, upload-time = "2026-12-10T18:07:19.052Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a0/49/2d76050f652082f1435f34a8ac9af6207b9aed8b81cde42e0bb121fa7c5a/fastapi-0.162.7-py3-none-any.whl", hash = "sha256:fa3be857122ec8d91d4d234e86ac19acf4ef23f5c6c3dfcce78ec0c27c0c5ab4", size = 152411, upload-time = "2026-11-13T17:47:16.598Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/fa/540a57fbe350fd72845ba9a037643ae7d99152a8dbf62d31904a5b802d7e/fastapi-0.167.0-py3-none-any.whl", hash = "sha256:22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da", size = 161793, upload-time = "2026-12-10T18:07:17.745Z" },
 ]
 
 [[package]]
@@ -518,7 +518,7 @@ wheels = [
 
 [[package]]
 name = "httpx"
-version = "0.28.1"
+version = "0.29.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -526,9 +526,9 @@ dependencies = [
     { name = "httpcore" },
     { name = "idna" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/df/48c586a5fe32a0f01324ee087459e112ebb7224f646c0b5023f5e79e9956/httpx-0.28.1.tar.gz", hash = "sha256:75e98c5f16b0f35b567856f597f06ff2270a374470a5c2392242528e3e3e42fc", size = 141406, upload-time = "2024-12-06T15:37:23.222Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/d5/b4d2c4d397b7c0222635cd069098f232fb5cba31f6749e77b339e263b52c/httpx-0.29.0.tar.gz", hash = "sha256:700928ee6c1f4213795e67c47eba8f8553639069fea89199f71d654e38edc593", size = 141642, upload-time = "2026-11-26T15:58:37.028Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl", hash = "sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad", size = 73517, upload-time = "2024-12-06T15:37:21.509Z" },
+    { url = "https://files.pythonhosted.org/packages/82/c6/dddba524648da23345e446e6413530474e19e44122dba752d34ae7c4ae57/httpx-0.29.0-py3-none-any.whl", hash = "sha256:6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1", size = 73532, upload-time = "2026-11-26T15:58:35.703Z" },
 ]
 
 [[package]]
@@ -1133,16 +1133,16 @@ wheels = [
 
 [[package]]
 name = "squawk-cli"
-version = "2.70.0"
+version = "2.75.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/38/4b/2762ef5fec8c8a86097efbb748d5c16b47794cbbfc99af6b2d6aac9e6969/squawk_cli-2.70.0.tar.gz", hash = "sha256:a2d10a22cafd400e1eec78d487e662aaff996825788f99418e0c7ba85c749c32", size = 1563051, upload-time = "2026-10-15T13:56:36.222Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/da/e6/8296dbf8f1da89d32d25a942bf77c57c4ee6fe7f943dc05bb41d4bd0d6b3/squawk_cli-2.75.0.tar.gz", hash = "sha256:8face4cb7edc8a60661690dd73d42f9db022a8b26f518631fc284e44323b7094", size = 2202705, upload-time = "2026-12-07T05:09:20.871Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/65/8f/cf560c4cdc327b000dc2777e2cd8d96a969910908d4e7eabe17bc46ffd74/squawk_cli-2.70.0-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:699021805add4ec82274796081c0bc64ea2516ffd48be7690e3a3b6d60211411", size = 5811287, upload-time = "2026-10-15T13:56:34.691Z" },
-    { url = "https://files.pythonhosted.org/packages/22/11/69f1c85a4bd6a66a1c945a4d3e11d2dbf39b1610ecd4564432392e7d7c9f/squawk_cli-2.70.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:c6164a083f8bee368fc7c9c1cd7de4704c0775aa75767eefb371c0bd37d3bf08", size = 5557999, upload-time = "2026-10-15T13:56:33.046Z" },
-    { url = "https://files.pythonhosted.org/packages/df/a6/a6e7de920f0b4b77a3a1640e086ace8523372fb415f881b5f080aa43a042/squawk_cli-2.70.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:1c352fd18443d808d8ce48f5d4efa43646e210fc951437f6c3c25e51394f4a8f", size = 8412962, upload-time = "2026-10-15T13:56:29.178Z" },
-    { url = "https://files.pythonhosted.org/packages/04/03/6391948bd32c77ae33362f16d1e480de9fc026c7ba8e4a94196b9c302718/squawk_cli-2.70.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:e67651bb984b01276752ca685f870b281cf493d5d7bd318607148b657c359b52", size = 7983779, upload-time = "2026-10-15T13:56:31.336Z" },
-    { url = "https://files.pythonhosted.org/packages/e8/91/3177d6412da706e93bb3459886bb44151afe8399661fff8c35bf0a2dd861/squawk_cli-2.70.0-py3-none-win32.whl", hash = "sha256:1bdaf04df63c21c60171377608875773bfdd326f693d727ab4270c9ce7121e4a", size = 4917555, upload-time = "2026-10-15T13:56:39.081Z" },
-    { url = "https://files.pythonhosted.org/packages/34/7d/a64493a67b35f6730179a82e3ff52b827c2887230327350e0474a00abb75/squawk_cli-2.70.0-py3-none-win_amd64.whl", hash = "sha256:7da1629aee5855f6b12eed127b8dac518d71fcbd120559fd4facfce925967dfe", size = 5691673, upload-time = "2026-10-15T13:56:37.685Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/5d/baa807a51017e861c831e1091d8537f3e9e31094ecd71959d7b4521a6db3/squawk_cli-2.75.0-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:54873fdfac3a56a1585fbb7a66f2c781d98574637a2413516d7cb0f634dff600", size = 6540513, upload-time = "2026-12-07T05:09:19.317Z" },
+    { url = "https://files.pythonhosted.org/packages/29/59/7cd695f3ba12f66c41c0e061d82e29665885141351ebc940fccd47cad166/squawk_cli-2.75.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:0353e73fa6290ae9dc73ac42819b9204035e57d0bc9edcefbb8e15e03225bd55", size = 6152976, upload-time = "2026-12-07T05:09:17.428Z" },
+    { url = "https://files.pythonhosted.org/packages/16/bb/1d3b74b8e9c63e6e57c7355310be35ec0ae9f20fc3c44a20515a210ee3aa/squawk_cli-2.75.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:6d820113aa31c68f2e08f75de425647df62a2d855caf215819c15c923aef1b58", size = 8629060, upload-time = "2026-12-07T05:09:12.799Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/f4/7b03d75ef89db1902572d74ebc1969aa2fb27da32cf95e1bac23a583a0c7/squawk_cli-2.75.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:267ac78b8e05848338948dc0d73818d870cf2f43d86e802d422dad30f0642710", size = 8638812, upload-time = "2026-12-07T05:09:15.099Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/50/de36f8deaf688fde586dd8a3efbaa9b0863aa6c51441ae7c38dd259a762a/squawk_cli-2.75.0-py3-none-win32.whl", hash = "sha256:29098c54135deb7fa77d61952e4817cf23a800bedc91b05633ad0b576348e6ab", size = 5977814, upload-time = "2026-12-07T05:09:24.315Z" },
+    { url = "https://files.pythonhosted.org/packages/22/0c/3c12fee94ad9d11851ecfe7bdfd2be12822f77afc0106d404368614183f1/squawk_cli-2.75.0-py3-none-win_amd64.whl", hash = "sha256:dfd9a11264b694db7755ae09a4e6b973747d2f51cffa63d37c905329dae5b25e", size = 6838738, upload-time = "2026-12-07T05:09:22.613Z" },
 ]
 
 [[package]]
@@ -1265,15 +1265,15 @@ wheels = [
 
 [[package]]
 name = "uvicorn"
-version = "0.54.0"
+version = "0.56.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "h11" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/da/34/30e9280707135d2cfc589dfff3cb796bd07a3aeb1a3e415ba09dd89d7bb4/uvicorn-0.54.0.tar.gz", hash = "sha256:a2e33cbfaa0306f8e6b0c13e0cb89d7d7a2da3e62b90c66e18c33d9807b28620", size = 112283, upload-time = "2026-09-25T06:52:37.601Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b5/ed/e5edf642fd8ce51f4695d71ce6ac8a3396bf04ddc0c58fa1e88979096117/uvicorn-0.56.0.tar.gz", hash = "sha256:060a22a20146effda0dc29a84b500504a5645f357b796f2e53c075b39c3ca440", size = 116944, upload-time = "2026-12-07T13:56:52.882Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/38/0c/b54a4fdd7f90a3af8b02ebc9ce6712c2c208b7926a2f7bad95c33ebbe943/uvicorn-0.54.0-py3-none-any.whl", hash = "sha256:505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf", size = 87427, upload-time = "2026-09-25T06:52:35.829Z" },
+    { url = "https://files.pythonhosted.org/packages/89/03/e02c59c64b5e225d7a277e10586ac3e60ddb3c9ee839ce201313520d914a/uvicorn-0.56.0-py3-none-any.whl", hash = "sha256:978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d", size = 88595, upload-time = "2026-12-07T13:56:51.747Z" },
 ]
 
 [package.optional-dependencies]
