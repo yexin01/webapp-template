@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { FilesPanel } from "@/features/files"; // pack:files
+import { FlagsPanel } from "@/features/flags"; // pack:flags
 import { IntegrationsPanel } from "@/features/integrations";
 import { KnowledgePanel } from "@/features/knowledge"; // pack:rag
 import { LlmCheck, UsagePanel } from "@/features/llm"; // pack:llm
@@ -18,6 +19,7 @@ import { ScrapePanel } from "@/features/scrape"; // pack:scrape
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { forgetFlags } from "@/lib/flags"; // pack:flags
 import { accessibilityFindings } from "@/ui/axe.testing";
 
 /**
@@ -95,6 +97,12 @@ const api = vi.hoisted(() => ({
   listWebhookDeliveries: vi.fn(),
   startWebhookRedelivery: vi.fn(),
   // pack:outgoing-webhooks:end
+  // pack:flags:start
+  flags: vi.fn(),
+  listFlagOverrides: vi.fn(),
+  setFlagOverride: vi.fn(),
+  deleteFlagOverride: vi.fn(),
+  // pack:flags:end
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -1820,6 +1828,135 @@ describe("webhooks panel", () => {
 });
 
 // pack:outgoing-webhooks:end
+// pack:flags:start
+describe("feature flags", () => {
+  const rule = (over: Partial<Schemas["StoredFlagRule"]> = {}): Schemas["StoredFlagRule"] => ({
+    everyone: null,
+    percentage: 25,
+    users: [],
+    organizations: [],
+    changed_at: "2026-12-01T10:00:00Z",
+    revision: "rev-1",
+    ...over,
+  });
+  const operated = (key: string, over: Partial<Schemas["OperatedFlag"]> = {}): Schemas["OperatedFlag"] => ({
+    key,
+    declared: true,
+    description: "Shows a note.",
+    default: false,
+    browser_visible: true,
+    override: null,
+    ...over,
+  });
+  const listed: Schemas["FlagReport"] = {
+    flags: [
+      operated("flags.preview"),
+      operated("tests.ruled", { browser_visible: false, override: rule() }),
+      operated("tests.gone", { declared: false, description: null, default: null, override: rule() }),
+    ],
+  };
+  beforeEach(() => {
+    forgetFlags();
+    api.flags.mockReset().mockResolvedValue({ flags: { "flags.preview": false } });
+    api.listFlagOverrides.mockReset().mockResolvedValue(listed);
+    api.setFlagOverride.mockReset().mockReturnValue(never());
+    api.deleteFlagOverride.mockReset().mockReturnValue(never());
+  });
+  const shows = async () => {
+    const { container } = render(<FlagsPanel />);
+    await screen.findByRole("heading", { name: "tests.ruled", level: 2 });
+    return container;
+  };
+  const opened = async () => {
+    const container = await shows();
+    await user().click(screen.getByRole("button", { name: "Change the rule of tests.ruled" }));
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listFlagOverrides.mockReturnValue(never());
+        const { container } = render(<FlagsPanel />);
+        await screen.findByText("Loading flags…");
+        return container;
+      },
+    ],
+    ["flags with and without a rule, and one declared no more", shows],
+    [
+      "the pack's own flag on",
+      async () => {
+        api.flags.mockResolvedValue({ flags: { "flags.preview": true } });
+        const container = await shows();
+        await screen.findByText(/You see this note/);
+        return container;
+      },
+    ],
+    [
+      "not available for the account",
+      async () => {
+        api.listFlagOverrides.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
+        const { container } = render(<FlagsPanel />);
+        await screen.findByText(/not available for your account/);
+        return container;
+      },
+    ],
+    [
+      "the flags failed to load",
+      async () => {
+        api.listFlagOverrides.mockRejectedValue(unavailable);
+        const { container } = render(<FlagsPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    ["a rule being changed", opened],
+    [
+      "a rule that is not one",
+      async () => {
+        const container = await opened();
+        await user().type(screen.getByRole("textbox", { name: /Users who get it/ }), "ada");
+        await user().type(screen.getByRole("textbox", { name: /Percentage/ }), "0");
+        await user().click(screen.getByRole("button", { name: "Save the rule" }));
+        await screen.findByText(/is not an ID/);
+        return container;
+      },
+    ],
+    [
+      "saving",
+      async () => {
+        const container = await opened();
+        await user().click(screen.getByRole("button", { name: "Save the rule" }));
+        await screen.findByRole("button", { name: "Saving…" });
+        return container;
+      },
+    ],
+    [
+      "a rule somebody else changed",
+      async () => {
+        api.setFlagOverride.mockRejectedValue(new ApiError(409, "CONFLICT", "It was changed.", null));
+        const container = await opened();
+        await user().click(screen.getByRole("button", { name: "Save the rule" }));
+        await screen.findByRole("button", { name: "Load it again" });
+        return container;
+      },
+    ],
+    [
+      "a delete that failed",
+      async () => {
+        vi.spyOn(window, "confirm").mockReturnValue(true);
+        api.deleteFlagOverride.mockRejectedValue(unavailable);
+        const container = await shows();
+        await user().click(screen.getByRole("button", { name: "Delete the rule of tests.ruled" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:flags:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

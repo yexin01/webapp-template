@@ -1,4 +1,4 @@
-"""The flags pack against the database (FLAG-02 to FLAG-08): what operators override, who sees it, who may change
+"""The flags pack against the database (FLAG-02 to FLAG-07): what operators override, who sees it, who may change
 it, and what happens when the store cannot be read."""
 
 # No ``from __future__ import annotations`` here: FastAPI evaluates the dependencies of the probe route below.
@@ -72,7 +72,9 @@ def user_id(h: Harness, user: str) -> str:
 
 def org_id(h: Harness, org: str = ORG) -> str:
     value(h, org=org)  # the app knows an organization from the first request made in it
-    return str(superuser_query(h.database_url, "SELECT id FROM app.organizations WHERE clerk_org_id = %s", (org,))[0][0])
+    return str(
+        superuser_query(h.database_url, "SELECT id FROM app.organizations WHERE clerk_org_id = %s", (org,))[0][0]
+    )
 
 
 def rows(h: Harness) -> list[tuple[Any, ...]]:
@@ -123,7 +125,12 @@ def test_a_percentage_is_of_the_organization_in_its_context_and_of_the_user_in_t
 ) -> None:
     h = world(make_harness)
     person, organization = UUID(user_id(h, "user_a")), UUID(org_id(h))
-    for percentage in (0, bucket(SHOWN.key, person), bucket(SHOWN.key, person) + 1, bucket(SHOWN.key, organization) + 1):
+    for percentage in (
+        0,
+        bucket(SHOWN.key, person),
+        bucket(SHOWN.key, person) + 1,
+        bucket(SHOWN.key, organization) + 1,
+    ):
         percentage = min(percentage, 100)
         stored(h, percentage=percentage)
         assert value(h, "user_a") is (bucket(SHOWN.key, person) < percentage)
@@ -338,7 +345,7 @@ def test_with_diagnostics_off_no_one_manages_flags_and_stored_rules_still_apply(
     assert value(h) is True
 
 
-# -- What an operator may store (FLAG-02, FLAG-04, FLAG-08) ----------------------------------------------------------
+# -- What an operator may store (FLAG-02, FLAG-04) ----------------------------------------------------------
 
 
 @pytest.mark.parametrize("said", [{"everyone": True}, {}], ids=["changes", "empties"])
@@ -388,7 +395,9 @@ def test_targets_that_do_not_exist_are_stored_and_answered_like_those_that_do(ma
 
     def without_ids(response: Any) -> Any:
         body = response.json()
-        body["override"].update(users=len(body["override"]["users"]), organizations=len(body["override"]["organizations"]))
+        body["override"].update(
+            users=len(body["override"]["users"]), organizations=len(body["override"]["organizations"])
+        )
         body["override"].pop("changed_at")
         body["override"].pop("revision")
         return body

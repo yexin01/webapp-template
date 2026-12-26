@@ -62,7 +62,7 @@ class Recording:
 
     def values(self, ctx: TenantContext, keys: Collection[str]) -> dict[str, bool]:
         self.asked.append((ctx.kind, list(keys)))
-        return {key: ctx.kind is ContextKind.ORGANIZATION for key in keys}
+        return dict.fromkeys(keys, ctx.kind is ContextKind.ORGANIZATION)
 
 
 def test_each_route_asks_once_for_all_keys_in_the_context_of_its_path(make_harness: Any) -> None:
@@ -90,7 +90,7 @@ def test_a_key_that_two_modules_declare_stops_startup(monkeypatch: pytest.Monkey
         return module
 
     monkeypatch.setattr(bootstrap, "build_projects", declaring_twice)
-    with pytest.raises(ValueError, match="flag 'tests.shown_on' is declared twice"):
+    with pytest.raises(ValueError, match=r"flag 'tests\.shown_on' is declared twice"):
         build_container(make_settings())
 
 
@@ -110,5 +110,5 @@ def test_a_module_asks_about_its_flag_through_the_kernel(monkeypatch: pytest.Mon
     h: Harness = make_harness()
     ctx = h.context("user_a")
     assert h.container.kernel.flags.is_on(ctx, "tests.shown_on") is True
-    with pytest.raises(ValueError, match="no module declared the flag 'tests.nobody'"):
+    with pytest.raises(ValueError, match=r"no module declared the flag 'tests\.nobody'"):
         h.container.kernel.flags.is_on(ctx, "tests.nobody")

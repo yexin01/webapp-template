@@ -26,6 +26,7 @@ const NAV_LINKS = [
   "Dashboard",
   "Pro feature", // pack:stripe
   "Billing", // pack:stripe
+  "Feature flags", // pack:flags
   "Integrations",
 ];
 
@@ -50,6 +51,7 @@ describe("site header", () => {
       expect(screen.getByRole("link", { name })).toBeInTheDocument();
     }
     expect(screen.queryByRole("link", { name: "Integrations" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Feature flags" })).toBeNull(); // pack:flags
   });
 
   it("links Integrations when the API lets the user use the diagnostics", () => {
@@ -57,6 +59,14 @@ describe("site header", () => {
     render(<SiteHeader />);
     expect(screen.getByRole("link", { name: "Integrations" })).toHaveAttribute("href", "/integrations");
   });
+
+  // pack:flags:start
+  it("links the flags page to operators", () => {
+    access.granted = true;
+    render(<SiteHeader />);
+    expect(screen.getByRole("link", { name: "Feature flags" })).toHaveAttribute("href", "/flags");
+  });
+  // pack:flags:end
 
   it("marks the page below Dashboard as Dashboard's, and no other link", () => {
     access.granted = true;
@@ -92,6 +102,7 @@ describe("site header", () => {
     ["/billing", ["Billing"]], // pack:stripe
     ["/billing/success", ["Billing"]], // pack:stripe
     ["/integrations", ["Integrations"]],
+    ["/flags", ["Feature flags"]], // pack:flags
     // A path that only starts with the same letters is another page.
     ["/billing-history", []], // pack:stripe
     ["/dashboards", []],

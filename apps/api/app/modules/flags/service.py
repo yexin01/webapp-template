@@ -76,9 +76,7 @@ class FlagService:
                 "flag_read_failed", extra={"error_type": type(error).__name__, "flags": [f.key for f in flags]}
             )
             return {flag.key: flag.default for flag in flags}
-        return {
-            flag.key: decide(flag, matches.get(flag.key), user_id=ctx.user_id, org_id=ctx.org_id) for flag in flags
-        }
+        return {flag.key: decide(flag, matches.get(flag.key), user_id=ctx.user_id, org_id=ctx.org_id) for flag in flags}
 
     # -- Operators ----------------------------------------------------------------------------------------------
 

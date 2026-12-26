@@ -32,13 +32,13 @@ def test_a_flag_is_off_and_hidden_from_the_browser_unless_it_says_otherwise() ->
     "key", ["", "tests", "Tests.off", "tests.Off", "tests.off.again", "tests.", ".off", "tests.off ", "tests/off"]
 )
 def test_a_key_that_is_not_module_and_name_is_refused(key: str) -> None:
-    with pytest.raises(ValueError, match="<module>.<name>"):
+    with pytest.raises(ValueError, match=r"<module>\.<name>"):
         Flag(key, "Something.")
 
 
 def test_a_key_of_the_longest_parts_is_accepted() -> None:
     assert Flag(f"{'m' * 40}.{'n' * 40}", "Something.").key.count(".") == 1
-    with pytest.raises(ValueError, match="<module>.<name>"):
+    with pytest.raises(ValueError, match=r"<module>\.<name>"):
         Flag(f"{'m' * 41}.name", "Something.")
 
 
@@ -69,16 +69,16 @@ def test_a_key_no_module_declared_is_refused_whatever_answers() -> None:
             return True
 
         def values(self, ctx: TenantContext, keys: Collection[str]) -> dict[str, bool]:
-            return {key: True for key in keys}
+            return dict.fromkeys(keys, True)
 
     registry = declared(OFF)
     outlet = FlagsOutlet(registry)
     for connected in (None, Anything()):
         if connected is not None:
             outlet.connect(connected)
-        with pytest.raises(ValueError, match="no module declared the flag 'tests.unknown'"):
+        with pytest.raises(ValueError, match=r"no module declared the flag 'tests\.unknown'"):
             outlet.is_on(CTX, "tests.unknown")
-        with pytest.raises(ValueError, match="no module declared the flag 'tests.unknown'"):
+        with pytest.raises(ValueError, match=r"no module declared the flag 'tests\.unknown'"):
             outlet.values(CTX, ["tests.off", "tests.unknown"])
 
 
@@ -88,7 +88,7 @@ def test_the_outlet_answers_defaults_until_a_store_connects_and_then_what_it_say
             return True
 
         def values(self, ctx: TenantContext, keys: Collection[str]) -> dict[str, bool]:
-            return {key: True for key in keys}
+            return dict.fromkeys(keys, True)
 
     outlet = FlagsOutlet(declared(OFF))
     assert outlet.is_on(CTX, "tests.off") is False

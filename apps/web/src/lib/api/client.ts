@@ -730,6 +730,16 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
             }),
       ),
     // pack:outgoing-webhooks:end
+    // pack:flags:start
+    /** Every flag with what operators override of it. 404 for anyone who is not an operator. */
+    listFlagOverrides: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/flags/overrides", readInit(readOptions))),
+    /** Replaces the whole rule of a flag, naming the revision it was made from: 409 when that has changed. */
+    setFlagOverride: (key: string, body: Schemas["FlagRule"]) =>
+      send(client.PUT("/api/v1/flags/overrides/{key}", { params: { path: { key } }, body })),
+    deleteFlagOverride: (key: string): Promise<void> =>
+      send(client.DELETE("/api/v1/flags/overrides/{key}", { params: { path: { key } } })),
+    // pack:flags:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

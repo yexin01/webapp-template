@@ -30,6 +30,7 @@ for (const path of [
   "/webhooks", // pack:outgoing-webhooks
   "/integrations",
   "/files", // pack:files
+  "/flags", // pack:flags
 ]) {
   test(`protected page ${path} redirects signed-out visitors to sign-in`, async ({ request, baseURL }) => {
     const response = await request.get(path, { maxRedirects: 0, headers: { Accept: "application/json" } });
