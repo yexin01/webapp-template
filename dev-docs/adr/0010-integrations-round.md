@@ -66,7 +66,7 @@ Keys that programs send in place of a session token (the `api-keys` pack, KEY-01
 - Should some permissions never be a scope (billing, webhooks), or should routes opt in (item 4)?
 - A user whom the identity provider locks or bans keeps their keys until an operator [revokes them from the command line](../../docs/features/api-keys.md#stop-a-users-keys-at-once). Should a ban revoke them by itself? It would take subscribing to Clerk's `user.updated` event, which carries names and addresses the application does not receive today (not built).
 - A member who is removed and later added again finds their keys working: should removal delete them?
-- Should the API's reference be public, for someone who has no account yet (item 20)?
+- Should the API's reference be public, for someone who has no account yet (item 21)?
 
 ## G3 — Reading the audit log
 
