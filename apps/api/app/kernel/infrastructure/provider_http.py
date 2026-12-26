@@ -72,16 +72,11 @@ def attempt_timeout(left: float) -> httpx.Timeout:
 
 
 def parsed(content: bytes) -> Any:
-    """The JSON of ``content``, or ``None``: not JSON (``NaN`` and ``Infinity`` are not), a number too long to read, or
-    nested too deep."""
+    """The JSON of ``content``, or ``None``: not JSON, a number too long to read, or nested too deep."""
     try:
-        return json.loads(content, parse_constant=_not_json)
+        return json.loads(content)
     except (ValueError, RecursionError):
         return None
-
-
-def _not_json(constant: str) -> float:
-    raise ValueError(constant)
 
 
 def encoded(body: Mapping[str, Any]) -> bytes:

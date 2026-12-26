@@ -77,18 +77,7 @@ class TestTheBody:
 
 @pytest.mark.parametrize(
     ("content", "found"),
-    [
-        (b'{"a": 1}', {"a": 1}),
-        (b"[1]", [1]),
-        (b"", None),
-        (b"{", None),
-        (b"\xff", None),
-        (b"9" * 5_000, None),
-        # Not JSON, whatever Python reads: a number that is none would be written back as none either.
-        (b'{"a": NaN}', None),
-        (b"[Infinity]", None),
-        (b"-Infinity", None),
-    ],
+    [(b'{"a": 1}', {"a": 1}), (b"[1]", [1]), (b"", None), (b"{", None), (b"\xff", None), (b"9" * 5_000, None)],
 )
 def test_the_json_of_an_answer_or_none(content: bytes, found: object) -> None:
     assert parsed(content) == found

@@ -36,7 +36,6 @@ from urllib.parse import urlsplit
 import httpcore
 
 from app.kernel.infrastructure.provider_address import may_be_sent
-from app.kernel.infrastructure.provider_http import parsed
 from app.kernel.infrastructure.public_http import BoundedStream, OutOfTimeError, look_up, time_left
 from app.modules.connectors.ports import Failure, ServerError
 
@@ -362,13 +361,13 @@ def _read(response: httpcore.Response, request_id: int | None) -> _Answer:
         # The answer is one of the events; a notification or a request of the server's before it is passed over, and
         # nothing is read past it.
         for data in events(body):
-            message = parsed(data)
+            message = _parsed(data)
             if _answers(message, request_id):
                 return _Answer(status, message, headers)
         return _Answer(status, None, headers)
     if kind != "application/json":
         return _Answer(status, None, headers)
-    message = parsed(b"".join(body))
+    message = _parsed(b"".join(body))
     # A refusal names no request when the server could not read one.
     of_refusal = status != 200 and isinstance(message, dict) and "error" in message
     return _Answer(status, message if of_refusal or _answers(message, request_id) else None, headers)
@@ -404,6 +403,20 @@ def events(chunks: Iterable[bytes]) -> Iterator[bytes]:
                 data = []
             elif ended.startswith(b"data:"):
                 data.append(ended[6:] if ended[5:6] == b" " else ended[5:])
+
+
+def _parsed(data: bytes) -> Any:
+    """The JSON of ``data``, or ``None``. Stricter than ``provider_http.parsed``, which takes ``NaN`` and ``Infinity``
+    for the sake of an answer of which only some fields are read: a server's schema and result are written into the
+    JSON of a request to a model, where these are no numbers."""
+    try:
+        return json.loads(data, parse_constant=_not_json)
+    except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
+        return None
+
+
+def _not_json(constant: str) -> float:
+    raise ValueError(constant)
 
 
 def _answers(message: object, request_id: int) -> bool:
