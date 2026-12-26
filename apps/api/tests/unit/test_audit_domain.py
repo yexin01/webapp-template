@@ -17,43 +17,12 @@ from app.modules.audit.domain import (
     AuditOutcome,
     Entry,
     Position,
-    csv_cell,
     decode_position,
     encode_position,
     render,
     shown,
 )
 from tests.cpu_budget import within
-
-
-@pytest.mark.parametrize(
-    ("value", "cell"),
-    [
-        ("=1", "'=1"),
-        ("+1", "'+1"),
-        ("-1", "'-1"),
-        ("@a", "'@a"),
-        ("\t=1", "'\t=1"),
-        ("\r", "'\r"),
-        ("\n@a", "'\n@a"),
-        (" =1", "' =1"),
-        ("\uff1d1", "'\uff1d1"),
-        ("\uff0b1", "'\uff0b1"),
-        ("\uff0d1", "'\uff0d1"),
-        ("\uff20a", "'\uff20a"),
-        ("a;=1", "a;'=1"),
-        ("a;  -1;+2", "a;'  -1;'+2"),
-        (";=1", ";'=1"),
-        # A quote after a ";" opens a cell of its own where a line is split there: what follows it is what would run.
-        ('a;"=1', "a;'\"=1"),
-        ('a; " -1', "a;' \" -1"),
-        ("a=1", "a=1"),
-        ("project:create", "project:create"),
-        ("", ""),
-    ],
-)
-def test_a_quote_stands_before_what_a_spreadsheet_would_run(value: str, cell: str) -> None:
-    assert csv_cell(value) == cell
 
 
 @pytest.mark.parametrize("separator", [",", ";"])

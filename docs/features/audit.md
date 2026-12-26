@@ -87,6 +87,7 @@ files:
   apps/api/app/kernel/errors.py
   apps/api/app/kernel/events.py
   apps/api/app/kernel/ports.py
+  apps/api/app/kernel/spreadsheet.py
   apps/api/app/kernel/tenancy.py
   apps/api/app/kernel/text.py
   apps/api/app/modules/__init__.py
@@ -98,8 +99,10 @@ files:
 tests:
   apps/api/tests/__init__.py
   apps/api/tests/cpu_budget.py
+  apps/api/tests/spreadsheet_values.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_audit_domain.py
+  apps/api/tests/unit/test_spreadsheet.py
 packages:
   psycopg[binary]>=3.3,<3.4
   pytest>=9.1,<10
@@ -120,7 +123,7 @@ Write or adapt these:
 
 | Web files, under `apps/web/src/` | Needs | In their place |
 |---|---|---|
-| `features/audit-log/`, `app/audit-log/page.tsx` | React and Next.js; the typed API client (two methods in `lib/api/client.ts`); `useApi`, `usePagedList`, `useListPanel`, `useAction`; `ApiError`, `TenantScope`, `PanelBoundary`, `TextField`, the state views and the classes of `globals.css` | Your own data loading, list and form |
+| `features/audit-log/`, `app/audit-log/page.tsx` | React and Next.js; `lib/save-file.ts`; the typed API client (two methods in `lib/api/client.ts`); `useApi`, `usePagedList`, `useListPanel`, `useAction`; `ApiError`, `TenantScope`, `PanelBoundary`, `TextField`, the state views and the classes of `globals.css` | Your own data loading, list and form |
 
 Tests that stay behind, and what to test in their place:
 

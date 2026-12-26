@@ -227,6 +227,7 @@ files:
   apps/api/app/kernel/pagination.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/row_formats.py
+  apps/api/app/kernel/spreadsheet.py
   apps/api/app/kernel/tenancy.py
   apps/api/app/kernel/text.py
   apps/api/app/modules/__init__.py
@@ -237,10 +238,12 @@ files:
 tests:
   apps/api/tests/__init__.py
   apps/api/tests/cpu_budget.py
+  apps/api/tests/spreadsheet_values.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_import_export_domain.py
   apps/api/tests/unit/test_import_export_row_formats.py
   apps/api/tests/unit/test_import_export_service.py
+  apps/api/tests/unit/test_spreadsheet.py
 packages:
   pytest>=9.1,<10
 web files:

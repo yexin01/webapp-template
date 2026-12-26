@@ -6,7 +6,7 @@
 
 The owner asked on 2026-12-25 for "every possible integration and optimization", "all the integrations and functions any webapp should be able to provide", inspiration from other toolkits and MCP servers, and a repository that any coding agent can be pointed to and take from: one tool or a combination. Two surveys (other SaaS toolkits; agent-facing conventions and distribution) chose the lanes below. What a standing decision of the owner excludes is not built: [What is not built](#what-is-not-built).
 
-**Read with ADR-0011, G13.** This is the plan as it was carried out, up to `72d98bef`. The packs of the lanes `keys` and `flags`, and what search engines read of the lane `site`, gave way to those of the owner's second round of toolkit features when the two rounds were joined: their KEY-, FLAG- and SITE- numbers, and T-35, T-36 and T-38, are this round's own here. The other numbers are the merged tree's.
+**Read with ADR-0011, G13.** This is the plan as it was carried out, up to `50728e05`. The packs of the lanes `keys` and `flags`, and what search engines read of the lane `site`, gave way to those of the owner's second round of toolkit features when the two rounds were joined: their KEY-, FLAG- and SITE- numbers, and T-35, T-36 and T-38, are this round's own here. The other numbers are the merged tree's.
 
 | Lane | Branch | Delivers | IDs it owns |
 |---|---|---|---|

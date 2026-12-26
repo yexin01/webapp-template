@@ -79,16 +79,9 @@ export function fileName(answer: Pick<Schemas["AuditLogExport"], "since" | "unti
   return `audit-log-${days.join("-")}.${answer.format}`;
 }
 
-/** Saves `content` as a file of the reader's own computer: the answer of an export, made here into a download. */
-export function download(filename: string, content: string, format: Schemas["AuditExportFormat"]) {
-  const type = format === "csv" ? "text/csv;charset=utf-8" : "application/x-ndjson";
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  // After the click has been taken: a browser may read the address only then.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+/** The content of an export as the file the reader saves. */
+export function fileOf({ content, format }: Pick<Schemas["AuditLogExport"], "content" | "format">): Blob {
+  return new Blob([content], {
+    type: format === "csv" ? "text/csv;charset=utf-8" : "application/x-ndjson",
+  });
 }

@@ -55,21 +55,19 @@ function answer(over: Partial<Schemas["AuditLogExport"]> = {}): Schemas["AuditLo
 
 /** The downloads made: each the name the link gave and what the file held. */
 let downloads: { name: string; blob: Blob }[];
-let revoked: string[];
 
 beforeEach(() => {
   clerk.organization = null;
   api.listAuditLog.mockReset().mockResolvedValue(page([entry()]));
   api.exportAuditLog.mockReset().mockResolvedValue(answer());
   downloads = [];
-  revoked = [];
   const blobs = new Map<string, Blob>();
   vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
     const url = `blob:${blobs.size}`;
     blobs.set(url, blob as Blob);
     return url;
   });
-  vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => void revoked.push(url));
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
     downloads.push({ name: this.download, blob: blobs.get(this.getAttribute("href") ?? "") as Blob });
   });
@@ -331,7 +329,6 @@ describe("an export", () => {
     expect(api.exportAuditLog).toHaveBeenCalledWith("org_1", { format });
     expect(downloads.map((made) => [made.name, made.blob.type])).toEqual([[name, type]]);
     expect(await downloads[0]?.blob.text()).toBe("the content");
-    await waitFor(() => expect(revoked).toHaveLength(1));
     expect(document.querySelector("a[download]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Download the next part" })).toBeNull();
   });

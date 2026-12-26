@@ -5,10 +5,11 @@ import { useState } from "react";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
+import { saveFile } from "@/lib/save-file";
 import { ErrorState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
 
-import { daysOf, download, fileName, type Filters } from "./words";
+import { daysOf, fileName, fileOf, type Filters } from "./words";
 
 type Wanted = Schemas["AuditLogExportRequest"];
 
@@ -34,7 +35,7 @@ export function ExportButtons({ orgId, filters }: { orgId: string | null; filter
     const result = await exporting.run(asked);
     if (!result) return;
     if (!result.ok) return setFailure({ error: result.error });
-    download(fileName(result.value), result.value.content, result.value.format);
+    saveFile(fileOf(result.value), fileName(result.value));
     setDone({ answer: result.value, asked });
   }
 

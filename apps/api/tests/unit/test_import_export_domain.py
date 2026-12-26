@@ -1,11 +1,11 @@
-"""The file itself (CSV-03, CSV-04, CSV-07): how rows are written and read back, and what a spreadsheet must not
-evaluate. ``app/modules/import_export/domain.py``; the use cases are in test_import_export_service.py."""
+"""The file itself (CSV-03, CSV-04, CSV-07): how rows are written and read back, with nothing in it that a spreadsheet
+evaluates (the rule alone is in test_spreadsheet.py). ``app/modules/import_export/domain.py``; the use cases are in
+test_import_export_service.py."""
 
 from __future__ import annotations
 
 import csv
 import io
-import random
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -21,11 +21,10 @@ from app.modules.import_export.domain import (
     FileWriter,
     Problem,
     Reading,
-    escaped,
     read,
-    unescaped,
 )
 from tests.cpu_budget import within
+from tests.spreadsheet_values import ALPHABET, FORMULA_STARTS, HIDDEN, random_values
 
 # A column of every type, and one that is only written.
 COLUMNS = (
@@ -40,9 +39,6 @@ COLUMNS = (
 NAME = (Column("name", "string", required=True),)
 TWO = (Column("name", "string"), Column("note", "string"))
 TWO_TYPES = (Column("name", "string"), Column("count", "integer"))
-
-# What a spreadsheet may take for the start of a formula (OWASP, "CSV Injection"), full-width forms included.
-FORMULA_STARTS = ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")
 
 
 def written(columns: tuple[Column, ...], *rows: Mapping[str, Any], max_bytes: int = 4_000_000) -> str:
@@ -173,107 +169,6 @@ def test_the_file_stops_before_the_byte_limit_but_always_holds_a_first_row() -> 
 
 
 # ------------------------------------------------------------------------------------------ nothing is evaluated (CSV-04)
-
-
-@pytest.mark.parametrize(
-    ("value", "stored"),
-    [
-        ("=1+1", "'=1+1"),
-        ("+44 20", "'+44 20"),
-        ("-5", "'-5"),
-        ("@SUM(A1)", "'@SUM(A1)"),
-        *[(f"{start}1", f"'{start}1") for start in FORMULA_STARTS],
-        ("\tx", "'\tx"),
-        ("\rx", "'\rx"),
-        ("\nx", "'\nx"),
-        # Spaces and characters that show nothing do not hide a formula: a spreadsheet may trim them.
-        (" =1", "' =1"),
-        ("\u00a0\u3000=1", "'\u00a0\u3000=1"),
-        ("\u200b=1", "'\u200b=1"),
-        ("\x0b=1", "'\x0b=1"),
-        ("\u3164=1", "'\u3164=1"),  # a Hangul filler
-        ("\u200e=1", "'\u200e=1"),  # a mark of direction
-        ("\u0301=1", "'\u0301=1"),  # an accent with no letter before it
-        ("a;\u3164=1", "a;'\u3164=1"),
-        # An apostrophe that was there keeps the value apart from the escaped form of another.
-        ("'=1", "''=1"),
-        ("''=1", "'''=1"),
-        ("' =1", "'' =1"),
-        ("'\tx", "''\tx"),
-        # A spreadsheet set to another separator, and a line break, start a cell inside the text.
-        ("a;=1", "a;'=1"),
-        ('a;"=1', "a;'\"=1"),
-        ("a\t@x", "a\t'@x"),
-        ("list:\n- milk\n- eggs", "list:\n'- milk\n'- eggs"),
-        ("a\r\n=x", "a\r\n'=x"),
-        ("a;\t\t=x", "a;\t\t'=x"),
-        (";=", ";'="),
-        (";;;'=", ";;;''="),
-    ],
-    ids=repr,
-)
-def test_a_cell_a_spreadsheet_would_evaluate_gets_an_apostrophe(value: str, stored: str) -> None:
-    assert escaped(value) == stored
-    assert unescaped(stored) == value
-
-
-@pytest.mark.parametrize(
-    "value",
-    ["", "a=1", "a,=1", "hello", "'", "''", "'hello", '"=1', ' "=1', ";", "a;b", "1-2", "x\ny", "e\u00ad-mail"],
-    ids=repr,
-)
-def test_any_other_text_is_written_as_it_is(value: str) -> None:
-    assert escaped(value) == value
-    assert unescaped(value) == value
-
-
-def test_import_takes_away_one_apostrophe_before_a_formula_and_nothing_else() -> None:
-    assert unescaped("'=1") == "=1"  # written by hand: it reads as export writes it
-    assert unescaped("'''=1") == "''=1"
-    assert unescaped("'word") == "'word"
-    assert unescaped("a'=1") == "a'=1"
-    assert unescaped("'x;'y") == "'x;'y"
-
-
-# Every trigger, what hides or trims, the apostrophe, quotes, the separators and the line breaks: every pair and every
-# position of them appears many times in a few thousand random values.
-ALPHABET = (
-    "=",
-    "+",
-    "-",
-    "@",
-    "\uff1d",
-    "\uff0b",
-    "\uff0d",
-    "\uff20",
-    "\t",
-    "\r",
-    "\n",
-    "'",
-    '"',
-    ";",
-    ",",
-    " ",
-    "a",
-    "1",
-    "\u200b",
-    "\ufeff",
-    "\u00a0",
-    "\u3000",
-    "\u200e",
-    "\u3164",
-)
-HIDDEN = ("\u200b", "\ufeff", "\u200e", "\u3164")
-
-
-def random_values(seed: int, count: int, alphabet: tuple[str, ...] = ALPHABET) -> list[str]:
-    chosen = random.Random(seed)
-    return ["".join(chosen.choice(alphabet) for _ in range(chosen.randrange(0, 12))) for _ in range(count)]
-
-
-def test_the_apostrophes_are_taken_away_exactly_as_they_were_put() -> None:
-    for value in random_values(20_261_225, 20_000):
-        assert unescaped(escaped(value)) == value, repr(value)
 
 
 def as_a_spreadsheet_might_read_it(text: str) -> list[str]:

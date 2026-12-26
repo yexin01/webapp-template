@@ -1,7 +1,8 @@
 """Reading the audit log (AUD-01 to AUD-08): who may, where a page ends, and what an entry shows and exports.
 
 The kernel and other modules write the entries (ADM-01); this module only reads them, and knows no action by name.
-Every string of a row is treated as text from outside when it is shown or exported (``app.kernel.text``).
+Every string of a row is treated as text from outside when it is shown or exported (``app.kernel.text``), and in a CSV
+file as one that a spreadsheet could run (``app.kernel.spreadsheet``, AUD-07).
 """
 
 from __future__ import annotations
@@ -11,7 +12,6 @@ import binascii
 import csv
 import io
 import json
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -20,6 +20,7 @@ from uuid import UUID
 
 from app.kernel.authorization import ADMIN_ONLY, Permission
 from app.kernel.errors import InvalidRequestError
+from app.kernel.spreadsheet import escaped
 from app.kernel.text import one_line
 
 # A user reads their own entries of their personal context; an organization's are its administrators' (AUD-01, AUD-02).
@@ -144,15 +145,6 @@ COLUMNS = (
     "request_id",
     "impersonated",
 )
-# Where a spreadsheet would read a formula: at the start of a cell, or after a ";" (where some split a line), past any
-# space and any double quote. A quote there opens a cell of its own, whose formula starts after it. The signs are those
-# of OWASP's note on CSV injection, their full-width forms included.
-_FORMULA = re.compile(r'(^|;)(?=[\s"]*[=+\-@\t\r\n\uff1d\uff0b\uff0d\uff20])')
-
-
-def csv_cell(value: str) -> str:
-    """``value`` as a CSV cell that no spreadsheet runs: a quote stands before what would start a formula (AUD-07)."""
-    return _FORMULA.sub(r"\1'", value)
 
 
 def render(export_format: AuditExportFormat, entries: Sequence[Entry]) -> tuple[str, int]:
@@ -164,7 +156,7 @@ def render(export_format: AuditExportFormat, entries: Sequence[Entry]) -> tuple[
     for entry in entries[:EXPORT_MAX_ENTRIES]:
         record = _record(entry)
         if export_format is AuditExportFormat.CSV:
-            piece = _csv_line([csv_cell(_cell(value)) for value in record.values()])
+            piece = _csv_line([escaped(_cell(value)) for value in record.values()])
         else:
             piece = json.dumps(record, ensure_ascii=False) + "\n"
         size += _size_in_answer(piece)
