@@ -16,20 +16,6 @@ const read = (rel) => readFileSync(path.join(repo, rel), "utf8");
 const exists = (rel) => existsSync(path.join(repo, rel));
 const scripts = JSON.parse(read("package.json")).scripts;
 
-// What the `agent-kit` lane of 2026-12-26 delivers beside this one: llms.txt names it under these names. Until it
-// is merged none of the four is here; the first that is brings the whole set under the checks below.
-const KIT_FILES = ["catalog.json", "scripts/toolkit-mcp.mjs"];
-const KIT_SCRIPTS = ["catalog", "pack:take"];
-const kitArrived = KIT_FILES.some(exists) || KIT_SCRIPTS.some((name) => name in scripts);
-const pendingFile = (rel) => !kitArrived && KIT_FILES.includes(rel);
-const pendingScript = (name) => !kitArrived && KIT_SCRIPTS.includes(name);
-
-test("the catalogue, pack:take and the toolkit's server exist under the names llms.txt gives them", (t) => {
-  if (!kitArrived) return t.skip("not merged yet: catalog.json, `pnpm catalog`, `pnpm pack:take`, scripts/toolkit-mcp.mjs");
-  for (const file of KIT_FILES) assert.ok(exists(file), `${file} is missing`);
-  for (const name of KIT_SCRIPTS) assert.ok(name in scripts, `package.json has no script "${name}"`);
-});
-
 // ------------------------------------------------------------------------------------------------ entry files
 
 test("the settings of the agent that looks for GEMINI.md name AGENTS.md and nothing else", () => {
@@ -158,10 +144,10 @@ test("a file that breaks the format is refused", () => {
 });
 
 test("every link of llms.txt is a file of this repository, with a heading where it names one", () => {
-  const broken = brokenLinks(repo, ["llms.txt"]).filter(({ target }) => !pendingFile(target));
+  const broken = brokenLinks(repo, ["llms.txt"]);
   assert.deepEqual(broken, []);
   for (const url of links()) {
-    if (/^https?:/.test(url) || pendingFile(url)) continue;
+    if (/^https?:/.test(url)) continue;
     const file = resolveTarget(url, repo, repo);
     // A folder has no content to fetch from a raw address.
     assert.ok(file && statSync(file).isFile(), `${url} is not a file`);
@@ -183,8 +169,8 @@ test("llms.txt names the commands that take a feature, and every command it name
   for (const name of ["init-template", "pack:show", "pack:take", "catalog", "new:module"]) assert.ok(commands.includes(name), `pnpm ${name} is not named`);
   assert.ok(files.includes("scripts/toolkit-mcp.mjs"), "the toolkit's server is not named");
   assert.ok(text.includes(".devcontainer/"), "the dev container is not named");
-  for (const name of commands) assert.ok(name in scripts || pendingScript(name), `package.json has no script "${name}"`);
-  for (const file of files) assert.ok(exists(file) || pendingFile(file), `${file} is missing`);
+  for (const name of commands) assert.ok(name in scripts, `package.json has no script "${name}"`);
+  for (const file of files) assert.ok(exists(file), `${file} is missing`);
 });
 
 // ------------------------------------------------------------------------------------------------ skills
