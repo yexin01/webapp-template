@@ -1232,7 +1232,18 @@ The assistant is the agent inside the application. Agents outside it reach the A
 
 ### 10.15 Connectors (the `connectors` pack, DEC-018)
 
-*(Requirements CONN-01 onward: the `connectors` lane.)*
+The assistant uses tools that other systems offer through the Model Context Protocol ([ADR-0010 G7](adr/0010-integrations-round.md)). This application is the client; the surface of §7.5, where it is the server, is apart and unchanged. Two requirements of §10.7 are read with these: the tools of AST-03 also come from sources that are asked at each run, and "an earlier result" of AST-05 is never a result of these tools (CONN-04).
+
+- **CONN-01** An operator names the servers and, for each, the tools the assistant may use. The assistant is offered no other tool of a server, and nothing a user types adds a server or a tool.
+- **CONN-02** A listed tool is offered only if its server declares it read-only (`annotations.readOnlyHint` true). The declaration comes from the server, so it only narrows the operator's list. A listed tool that is not offered is reported, never offered.
+- **CONN-03** What a server says of a tool is text from outside. Its name begins with a prefix no tool of the application has; two names that would be one are both left out. Its description is cleaned, cut and marked as the server's words. A schema a model cannot be given as it is (a reference, too deep, too large, hidden characters, malformed) keeps the tool from being offered. A tool is listed again in the call's own session, and one that changed since it was offered is not called.
+- **CONN-04** A result is untrusted text for the model (AST-04), cleaned and cut to the assistant's limits. The assistant takes no address from it, since such a tool can repeat what the model sent it (AST-05). The arguments are bounded in size and depth before they are sent.
+- **CONN-05** The transport is Streamable HTTP, to the addresses of the configuration alone, `https` outside local use, with a static token in a header or none. No redirect is followed. A listing of all servers, and a call with its check, each have one deadline; a slow server takes its share of it and no more. No answer is read past its bound.
+- **CONN-06** Servers, tools and tokens are settings, never rows. Startup refuses a configuration that breaks CONN-05 or is malformed, naming the variable and never its value; a token is a server secret.
+- **CONN-07** The mode follows ENV-02. `mock`, the default, has a built-in server in the API's process with two harmless tools, which repeat no argument, and opens no connection, so the feature works on the first run.
+- **CONN-08** Using the tools takes the permission `connector:use`. Calls are bounded per user per minute and per day, and in flight per instance. A call holds no request thread of its own.
+- **CONN-09** A server is sent the requests of the protocol, its token and the arguments the model wrote: nothing else about the user or the application. No argument, result, token or address is in a log line.
+- **CONN-10** A check on `/integrations` says which servers answer, which listed tools they offer, and why the others are not offered. It calls no tool.
 
 ### 10.16 Containers (the `docker` pack, DEC-018)
 
@@ -1400,8 +1411,8 @@ A successful scan is evidence only of the checks it performed. It is never a gua
 | T-38 | *(the `flags` lane)* | | | |
 | T-39 | *(the `backoffice` lane)* | | | |
 | T-40 | *(the `site` lane)* | | | |
-| T-41 | *(the `connectors` lane)* | | | |
-| T-42 | *(the `connectors` lane)* | | | |
+| T-41 | A server named for the assistant's tools misleads it: it declares as read-only a tool that changes things, changes a tool after it was offered, writes instructions for the model into a description, a schema or a result, or names a tool like one of the application's own | 3, 9 | CONN-01 (the operator's list is the control: the server's declaration only narrows it, CONN-02), CONN-03, AST-04. Residual: what a tool does on its own server cannot be seen, so a server that lies about a listed tool changes things there; and text that reads as instructions still reaches the model, which can be misled (T-28) | The rows of CONN-01 to CONN-04 in §21 |
+| T-42 | Calls to a server leak or tie up: the model sends it what the conversation holds, an address in its result carries data away, its answer is endless or huge, or its token goes elsewhere | 3, 9 | CONN-04 (no address is taken from a result), CONN-05 (configured addresses only, `https`, no redirect, one deadline, a bound on bytes), CONN-08, CONN-09. Residual: the arguments can repeat anything said in the conversation, what other members wrote included, so the operator's choice of server is a choice of who reads it; one person can hold every place for calls of an instance for a while; and looking a name up is bounded by the resolver alone | The rows of CONN-04, CONN-05, CONN-08 and CONN-09 in §21 |
 | T-43 | *(the `docker` lane)* | | | |
 
 Update this model whenever an endpoint, integration, data category, trust boundary, or deployment component is added.
@@ -1923,7 +1934,11 @@ The requirements are in §10.10 to §10.16 and REPO-15 to REPO-20, and the recor
 
 | Requirements | Summary | Verification | Gate | Blocked by | Status |
 |---|---|---|---|---|---|
-| *(the `connectors` lane)* | | | | | |
+| CONN-01 to CONN-03 | The operator's list, the read-only declaration, and what a server says of its tools | `tests/unit/test_connectors_domain.py` (only a listed tool; every other declaration of read-only refused; collisions; descriptions; each refused schema; CPU time of the largest), `test_connectors_service.py` (a changed tool is not called), `tests/integration/test_connectors_assistant.py` (only listed, read-only tools reach the model; no name of the application's can be taken) | B, C | — | PASS (`local`: servers played by the tests). A real server NOT RUN |
+| CONN-04 | Results as untrusted text, no address learned, bounded arguments | `test_connectors_assistant.py` (an address in a result is never one the assistant may open, nor a source), `test_connectors_domain.py`, `test_connectors_service.py`; `tests/unit/test_model_tools.py`, `test_assistant_gate.py` (`ModelTool.teaches_addresses`) | B, C | — | PASS (`local`) |
+| CONN-05 | Streamable HTTP, both eras of the protocol, configured addresses, one deadline, bounds | `tests/unit/test_connectors_client.py` (against HTTP and HTTPS servers on the loopback address: headers, streams, the handshake, redirects, certificates, a slow and a huge answer), `test_connectors_service.py` (shares of the deadline), `tests/architecture/test_http_clients.py` | B, C | DEC-006 (a real server) | PASS (mocked; local). No real server (`NOT RUN`) |
+| CONN-06, CONN-07 | Settings and their refusals; the mock server and ENV-02 | `tests/unit/test_connectors_settings.py`, `test_env_example.py`, `tests/integration/test_connectors_assistant.py` (a first run calls a built-in tool; no socket), `test_composition.py` | B, C | — | PASS (`local`) |
+| CONN-08 to CONN-10 | Permission, limits, what is sent and logged, the check | `test_connectors_service.py` (limits, places, permission, no argument or result in a log line), `test_connectors_client.py` (the headers of a request and no other), `test_connectors_assistant.py` (past a limit), `tests/integration/test_diagnostics.py` | B, C | — | PASS (`local`) |
 
 #### Containers
 
