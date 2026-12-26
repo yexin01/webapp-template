@@ -27,6 +27,7 @@ from tests.conftest import Harness, superuser_query
 from tests.integration.test_contract_conformance import _clerk_signed
 from tests.integration.test_platform import SVIX_SECRET
 from tests.lock_waits import wait_for_lock_wait
+from tests.membership_races import DOWNGRADE, REMOVE, change_after_resolution
 
 pytestmark = pytest.mark.db
 
@@ -430,6 +431,20 @@ def test_two_keys_made_at_once_do_not_pass_the_limit(harness: Harness, monkeypat
         sender.join(2 * GIVE_UP_SECONDS)
     assert queued == [True]
     assert (sorted(answers), counted) == ([201, 409], [9, 10])
+
+
+@pytest.mark.parametrize(("change", "answer"), [(DOWNGRADE, 400), (REMOVE, 404)], ids=["downgraded", "removed"])
+def test_the_role_is_read_again_as_a_key_is_made(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, change: str, answer: int
+) -> None:
+    """KEY-03, TEN-07: what commits after the request's context was resolved names no scope and makes no key."""
+    alice, _ = world(harness)
+    listed(harness, alice, IN_ACME)  # Alice is known to be Acme's administrator
+    change_after_resolution(harness, monkeypatch, change)
+
+    body = {"name": "late", "scopes": [DELETE], "expires_in_days": 1}  # project:delete is an administrator's alone
+    assert status(harness, "POST", IN_ACME, alice, json=body) == answer
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.api_keys") == [(0,)]
 
 
 def test_requests_per_key_per_minute_are_bounded(make_harness: Make) -> None:
