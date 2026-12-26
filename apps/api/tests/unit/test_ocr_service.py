@@ -186,6 +186,14 @@ def test_who_may_not_run_it_is_refused_before_anything_is_counted(monkeypatch: p
     assert (recognizer.calls, limiter.counts) == ([], {})
 
 
+def test_a_file_exactly_as_large_as_the_recognizer_takes_is_read() -> None:
+    recognizer = Recognizer()
+    largest = png() + b"\x00" * (recognizer.max_document_bytes - len(png()))
+    assert len(service(recognizer).recognize(person(), largest).pages) == 1
+    most_pages = service(recognizer).recognize(person(), PDF, page_count=recognizer.max_document_pages)
+    assert (len(most_pages.pages), most_pages.cut) == (50, True)
+
+
 def test_a_disabled_reader_counts_nothing() -> None:
     limiter = Limiter()
     built = service(None, limiter)
