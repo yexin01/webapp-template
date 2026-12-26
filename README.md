@@ -6,6 +6,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 |---|---|---|
 | Sign-in, organizations and roles with **Clerk**; each user's and organization's data kept apart by the database (**Supabase/PostgreSQL**, forced row-level security) | core | [Clerk](docs/integrations.md#clerk), [architecture](docs/architecture.md) |
 | **A chat with an AI assistant**: it calls your app's tools and answers as it writes | `assistant` | [Assistant](docs/features/assistant.md) | <!-- pack:assistant -->
+| **Tools of other systems** for the assistant: the servers you name, only the tools you list, read-only | `connectors` | [Tools of other systems](docs/features/connectors.md) | <!-- pack:connectors -->
 | **A knowledge base**: documents in, and passages and answers that cite them out | `rag` | [Knowledge base](docs/features/rag.md) | <!-- pack:rag -->
 | **Web search** through Tavily, Brave or Exa | `websearch` | [Web search](docs/features/websearch.md) | <!-- pack:websearch -->
 | **Reading a web page**, or a site's pages, as Markdown, without reaching your own network | `scrape` | [Reading web pages](docs/features/scrape.md) | <!-- pack:scrape -->
@@ -74,6 +75,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
 | `websearch` | `search`, `web-search` | Search the web | Tavily, Brave or Exa | - | The websearch module (its port, the three adapters and the mock), the `/web-search` page, the `web_search` tool and the check | `WEBSEARCH_PROVIDER`, `WEBSEARCH_API_KEY` |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
+| `connectors` | `mcp-client`, `remote-tools` | Tools of other systems for the assistant | None: the servers you name | `assistant` | The connectors module: the client of the Model Context Protocol, which listed tool is offered and which is not, the check, and two made-up tools in mock mode ([guide](docs/features/connectors.md)) | `CONNECTORS_TOKENS` |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
 | `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
 
@@ -185,6 +187,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
   - `rag`: the knowledge base: documents, search, cited answers <!-- pack:rag -->
   - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->
+  - `connectors`: the tools of other systems the assistant may use, from servers you name <!-- pack:connectors -->
   - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
   - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->
   - `files`: file uploads to a store, and the text of each file <!-- pack:files -->

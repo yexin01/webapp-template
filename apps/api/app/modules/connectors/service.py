@@ -1,4 +1,4 @@
-"""The tools of other systems for one caller: which are offered now, and one call of one (CONN-01 to CONN-08).
+"""The tools of other systems for one caller: which are offered now, and one call of one (CONN-01 to CONN-04, CONN-08).
 
 Nothing is kept between two requests: the tools are listed at the start of each run, and listed again in the
 operation that calls one, so that a tool that changed since it was offered is not called. What a server offers,

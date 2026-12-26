@@ -69,7 +69,7 @@ SANDBOX = {
     "websearch_mode": "sandbox",  # pack:websearch
     "scrape_mode": "sandbox",  # pack:scrape
     "connectors_mode": "sandbox",  # pack:connectors
-    "connectors_servers": '[{"name": "tickets", "url": "https://tools.invalid/mcp", "tools": ["office_hours"]}]',  # pack:connectors
+    "connectors_servers": '[{"name": "tickets", "url": "https://tools.invalid/", "tools": ["office_hours"]}]',  # pack:connectors
     "analytics_mode": "sandbox",  # pack:posthog
     "posthog_project_api_key": "phc_test_only",  # pack:posthog
     "error_reporting_mode": "sandbox",  # pack:sentry

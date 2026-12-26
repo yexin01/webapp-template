@@ -1,4 +1,4 @@
-"""The diagnostics check of the connectors (CONN-09): which servers answer, and which of the listed tools they offer.
+"""The diagnostics check of the connectors (CONN-10): which servers answer, and which of the listed tools they offer.
 
 It is made only when an operator runs the check (the /integrations page, ``pnpm check:setup``). It lists tools and
 calls none.

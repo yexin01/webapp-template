@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "outgoing-webhooks"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -82,6 +82,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
+      ["connectors", ["mcp-client", "remote-tools"], "Tools of other systems for the assistant", "None: the servers you name"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["template", [], "Template tooling", "none"],
@@ -101,6 +102,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
+      "CONNECTORS_TOKENS",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "",

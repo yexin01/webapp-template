@@ -10,6 +10,7 @@ What is verified, what is only assumed, what was deferred, and what the template
 | AI agent access (MCP, off by default) | **Mocked only.** Tested with access tokens signed locally; no Clerk OAuth token and no MCP client has been seen (DEC-006) | <!-- pack:mcp -->
 | The external providers and hosted Supabase | **Mocked only.** No provider account has been contacted. The per-provider table, the tests behind it, and the command that upgrades each row: [integrations.md](integrations.md#status-of-each-integration) |
 | The assistant | **Mocked and local only:** scripted models and the mock against local PostgreSQL, and the page with its test tools. No provider's model has answered (`NOT RUN`) | <!-- pack:assistant -->
+| Tools of other systems | **Mocked and local only:** servers on the loopback address that this repository's tests play. No server outside this machine has been called (`NOT RUN`) | <!-- pack:connectors -->
 | Vercel deployment | **Not deployed and not verified.** Packaging, routing and the function bundle are built with the pinned Vercel CLI and checked locally (`pnpm test:vercel-build`), which is not platform evidence |
 | Sandbox end-to-end tests (signed-in browser flows) | Written and not run: they need a Clerk development instance |
 | Stripe sandbox suite | Written and not run: it needs your sandbox key | <!-- pack:stripe -->
@@ -148,6 +149,19 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - On Vercel, that an answer arrives as it is written and may stay open for `ASSISTANT_RUN_SECONDS` is not observed.
 
 <!-- pack:assistant:end -->
+<!-- pack:connectors:start -->
+**Tools of other systems**
+
+- No server outside this machine has been called. The client is written from the protocol's specification (revision 2026-07-28, and the handshake of 2025-11-25 and 2025-06-18, read 2026-12-26) and tested against servers that the tests play.
+- That a tool only reads is its server's word and the operator's list: the application cannot see what a tool does on its own server.
+- A server's description of a tool is text that the model reads. It is marked as the server's words and cleaned, and can still try to steer the model (T-41).
+- No result of these tools teaches the assistant an address, so it cannot open a page one of them found unless the person writes the address.
+- Looking a server's name up is bounded by the machine's resolver, not by the call's deadline, and no proxy of the environment is used.
+- Nothing is kept between operations: a server of the older revisions costs a refused request, a handshake and the end of the session each time.
+- A token is fixed and never refreshed; there is no OAuth. A tool whose schema refers to another schema (`$ref`) is not offered.
+- The places for calls at once are counted per API instance, and no person has a share of them. No limit counts everyone's calls together.
+
+<!-- pack:connectors:end -->
 **Names**
 
 - A project name, and the name field of a module made with `pnpm new:module`, loses its surrounding whitespace. Through the API:

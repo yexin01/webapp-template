@@ -131,6 +131,17 @@ The migration installs the PostgreSQL extension `vector` where it is missing ([f
 An answer is one request that stays open while it is written, for up to `ASSISTANT_RUN_SECONDS`: keep that under the API function's maximum duration (the root `vercel.json` sets none, so the platform's default, 300 s). That Vercel passes the stream on as it is written is NOT VERIFIED.
 
 <!-- pack:assistant:end -->
+<!-- pack:connectors:start -->
+**Tools of other systems**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `CONNECTORS_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `CONNECTORS_SERVERS` | api | config | With `sandbox` | With `live` |
+| `CONNECTORS_TOKENS` | api | secret | Where a server wants a token | Where a server wants a token |
+| `CONNECTORS_TIMEOUT_SECONDS`, `CONNECTORS_CALLS_PER_USER_PER_MINUTE`, `CONNECTORS_CALLS_PER_USER_PER_DAY`, `CONNECTORS_MAX_CONCURRENT_CALLS` | api | config | Optional | Optional |
+
+<!-- pack:connectors:end -->
 <!-- pack:websearch:start -->
 **Web search**
 
@@ -411,6 +422,12 @@ A knowledge base also needs an embedding model, or it can neither add nor search
 **[YOU D22]** If the app searches the web, create a key for Production at the provider, with a spending limit where it has one, and set `WEBSEARCH_MODE=live`, `WEBSEARCH_PROVIDER` and `WEBSEARCH_API_KEY` in the Production scope ([settings](features/websearch.md#settings)). Else set `WEBSEARCH_MODE=disabled`.
 
 <!-- pack:websearch:end -->
+<!-- pack:connectors:start -->
+### Tools of other systems in production
+
+**[YOU D24]** If the assistant uses tools of other systems, set `CONNECTORS_SERVERS` to the production servers (each `url` is `https`), `CONNECTORS_TOKENS` to tokens made for this deployment that can do no more than the listed tools need, and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled`. Then run the check of "Tools of other systems" on `/integrations`.
+
+<!-- pack:connectors:end -->
 <!-- pack:scrape:start -->
 ### Web page reading production
 
