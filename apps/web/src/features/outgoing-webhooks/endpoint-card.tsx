@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
+import { Instant } from "@/ui/instant";
 import { ErrorState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
 import { useFocusAfterRender } from "@/ui/use-focus-after-render";
@@ -283,7 +284,7 @@ export function EndpointCard({
       </div>
       {previousUntil && (
         <p className="muted">
-          The secret before this one also signs until {new Date(previousUntil).toLocaleString()}.
+          The secret before this one also signs until <Instant value={previousUntil} />.
         </p>
       )}
       {failure !== undefined && <ErrorState error={failure} />}

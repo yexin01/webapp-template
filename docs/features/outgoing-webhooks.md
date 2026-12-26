@@ -338,7 +338,7 @@ The web part is under `apps/web/src/`, and every file of it uses the template's 
 | File or lines | Needs | In its place |
 |---|---|---|
 | `features/outgoing-webhooks/words.ts` | The generated types of `lib/api/client` | Your own types: it puts a state or a failure into a sentence |
-| The rest of `features/outgoing-webhooks/` | React; `useApi`, `submissionKeys` and `ApiError` of `lib/api`; `useResource`, `usePagedList`; `useAction`, `useListPanel`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField` with `inputErrors`, the state views and the shared classes `card`, `button`, `button-row`, `notice` | Your own list, form and calls; the rules to keep are [below](#edge-cases-handled) |
+| The rest of `features/outgoing-webhooks/` | React; `useApi`, `submissionKeys` and `ApiError` of `lib/api`; `useResource`, `usePagedList`; `useAction`, `useListPanel`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField` with `inputErrors`, `Instant`, the state views and the shared classes `card`, `button`, `button-row`, `notice` | Your own list, form and calls; the rules to keep are [below](#edge-cases-handled) |
 | `lib/api/use-processing-refresh.ts`, a hook of the core that `/webhooks` asks with | `useApi` and `hasCode` | Your own asking again while a delivery waits to be sent |
 | `app/webhooks/page.tsx` | The Next.js App Router | A route that renders the panel |
 | The nine webhook calls in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | Your own calls to your routes |

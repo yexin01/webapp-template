@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { useActiveTenant } from "@/lib/use-active-tenant";
 import { useResource } from "@/lib/use-resource";
+import { Instant } from "@/ui/instant";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 
 import { Paywall } from "./paywall";
@@ -45,7 +46,9 @@ export function ProFeature() {
     <ProPage heading={heading}>
       <div className="card">
         <p>{data.message}</p>
-        <p className="muted">Generated {new Date(data.generated_at).toLocaleString()}</p>
+        <p className="muted">
+          Generated <Instant value={data.generated_at} />
+        </p>
       </div>
     </ProPage>
   );

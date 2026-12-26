@@ -11,7 +11,8 @@ import { ErrorState, LoadingState } from "@/ui/state-views";
 
 import styles from "./usage-panel.module.css";
 
-const number = new Intl.NumberFormat();
+/** In English, as the words around the numbers are, whatever the browser's language. */
+const number = new Intl.NumberFormat("en-US");
 const RENEWAL: Intl.DateTimeFormatOptions = {
   weekday: "long",
   hour: "numeric",

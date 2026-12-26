@@ -6,6 +6,7 @@ import type { Schemas } from "@/lib/api/client";
 import { ApiError, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { CopyButton } from "@/ui/copy-button";
+import { Instant } from "@/ui/instant";
 import { isWebAddress, OutsideLink } from "@/ui/outside-link";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { ErrorState, LoadingState } from "@/ui/state-views";
@@ -229,7 +230,7 @@ function PageRead({ page, headingRef }: { page: Schemas["WebPage"]; headingRef: 
       </h2>
       <p className="muted">
         <ExternalLink url={page.final_url} /> · {count(page.words, "word")}
-        {page.language && ` · ${page.language}`} · read {new Date(page.fetched_at).toLocaleString()}
+        {page.language && ` · ${page.language}`} · read <Instant value={page.fetched_at} />
       </p>
       {page.description && (
         <p className={styles.external} dir="auto">

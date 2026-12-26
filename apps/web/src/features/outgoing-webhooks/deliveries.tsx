@@ -6,6 +6,7 @@ import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
 import { useProcessingRefresh } from "@/lib/api/use-processing-refresh";
 import { usePagedList } from "@/lib/use-paged-list";
+import { Instant } from "@/ui/instant";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
 import { useListPanel } from "@/ui/use-list-panel";
@@ -184,7 +185,7 @@ export function Deliveries({
               className={styles.delivery}
             >
               <span id={`${id}-row-${index}`}>
-                <code>{delivery.event}</code> {new Date(delivery.created_at).toLocaleString()}
+                <code>{delivery.event}</code> <Instant value={delivery.created_at} />
               </span>
               <strong>{deliveryStatus(delivery)}</strong>
               <span className="muted">
