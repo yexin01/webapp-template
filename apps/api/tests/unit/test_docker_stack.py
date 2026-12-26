@@ -304,10 +304,12 @@ def test_the_web_app_gets_clerks_secret_key_only_when_it_runs() -> None:
 def test_the_stacks_settings_file_names_every_integration_mode() -> None:
     """A deployment names each *_MODE (ENV-03), so a mode the root example gains must be in this one too, under
     the same pack, so that removing the pack removes it here."""
-    root = tagged_variables((REPO_ROOT / ".env.example").read_text())
+    text = (REPO_ROOT / ".env.example").read_text()
+    root = tagged_variables(text)
     stack = tagged_variables((DOCKER / ".env.example").read_text())
-    modes = {name for name in root if name.endswith("_MODE") and name != "NEXT_DEV_MCP_ENABLED"}
-    assert modes
+    modes = {name for name in root if name.endswith("_MODE")}
+    # An app that kept no integration has none: what is held is that no line of the root example is overlooked.
+    assert modes == set(re.findall(r"(?m)^(?:# ?)?([A-Z][A-Z0-9_]*_MODE)=", text))
     assert modes <= set(stack), f"missing from docker/.env.example: {sorted(modes - set(stack))}"
     for name in modes:
         wanted = re.search(r"pack=(\S+)", root[name])
