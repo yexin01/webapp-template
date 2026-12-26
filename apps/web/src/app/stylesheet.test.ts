@@ -110,6 +110,14 @@ describe("the stylesheet, beyond color (FE-01)", () => {
     },
   );
 
+  // Chromium draws a select at 13.33px in its own family: the lifetime of an API key stood out that way.
+  it.each(["select", "textarea"])(
+    "draws a %s in the page's font, not in the browser's small one",
+    (selector) => {
+      expect(values(always, selector, "font")).toEqual(["inherit"]);
+    },
+  );
+
   it("sets the link to the current page in bold, so that its color is not all that marks it (WCAG 1.4.1)", () => {
     expect(values(always, '.nav-links a[aria-current="page"]', "font-weight").at(-1)).toBe("700");
   });

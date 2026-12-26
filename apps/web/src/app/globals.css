@@ -304,6 +304,12 @@ a:has(> .new-tab-words) {
 }
 /* pack:stripe:end */
 
+/* A browser draws these in a small font of its own unless told otherwise, whatever the form around them says. */
+select,
+textarea {
+  font: inherit;
+}
+
 .inline-form label {
   display: block;
   font-weight: 600;
