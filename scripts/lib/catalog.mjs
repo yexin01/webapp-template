@@ -119,18 +119,21 @@ function pathOf(text, written, rel) {
   return value;
 }
 
-/** The routes of a file that the contract leaves out (`include_in_schema=False`, on the route or on its router). */
+/**
+ * The routes of a file that the contract leaves out (`include_in_schema=False`, on the route or on its router), each
+ * with the line it is declared on (from 0).
+ */
 export function hiddenRoutes(text, rel) {
-  const routers = new Map();
-  for (const found of text.matchAll(/^\s*(\w+)\s*=\s*APIRouter\(/gm)) {
+  const routers = [...text.matchAll(/^\s*(\w+)\s*=\s*APIRouter\(/gm)].map((found) => {
     const call = callAt(text, found.index + found[0].length - 1);
-    routers.set(found[1], { hidden: /include_in_schema=False/.test(call), prefix: /\bprefix="([^"]*)"/.exec(call)?.[1] ?? "" });
-  }
+    return { variable: found[1], at: found.index, hidden: /include_in_schema=False/.test(call), prefix: /\bprefix="([^"]*)"/.exec(call)?.[1] ?? "" };
+  });
   const routes = [];
   const declared = new RegExp(`(\\w+)\\.(add_api_route|${METHODS})\\(`, "g");
   for (const found of text.matchAll(declared)) {
     const [, variable, kind] = found;
-    const router = routers.get(variable);
+    // Two functions of a file may each call their router `router`: the one made last before this line.
+    const router = routers.findLast((each) => each.variable === variable && each.at < found.index);
     if (!router) continue;
     const call = callAt(text, found.index + found[0].length - 1);
     if (!router.hidden && !/include_in_schema=False/.test(call)) continue;
@@ -138,8 +141,9 @@ export function hiddenRoutes(text, rel) {
     if (written === undefined) throw new CatalogError(`${rel}: a route left out of the contract whose path cannot be read`);
     const listed = /methods=\[([^\]]*)\]/.exec(call)?.[1];
     const methods = listed ? [...listed.matchAll(/"(\w+)"/g)].map((each) => each[1]) : [kind === "add_api_route" || kind === "api_route" ? "GET" : kind];
+    const line = text.slice(0, found.index).split("\n").length - 1;
     for (const method of methods) {
-      routes.push({ method: method.toUpperCase(), path: `${API_PREFIX}${router.prefix}${pathOf(text, written, rel)}`, contract: false });
+      routes.push({ method: method.toUpperCase(), path: `${API_PREFIX}${router.prefix}${pathOf(text, written, rel)}`, contract: false, line });
     }
   }
   return routes;
@@ -157,15 +161,17 @@ function apiPaths(root, files, packs, names) {
   );
   const found = new Map([["core", []], ...packs.map((pack) => [pack.name, []])]);
   const marked = new Map();
-  for (const { method, path: route, rel, line } of answering(code, operations)) {
+  // A route is of the packs that own its file or mark its line, and of the core when none does.
+  const list = (rel, line, route) => {
     if (!marked.has(rel)) marked.set(rel, linePacks(sources.get(rel), rel, names));
     const owners = sorted([...packs.filter((pack) => ownedBy(rel, pack.owns)).map((pack) => pack.name), ...marked.get(rel)[line]]);
-    for (const owner of owners.length ? owners : ["core"]) found.get(owner)?.push({ method, path: route, contract: true });
+    for (const owner of owners.length ? owners : ["core"]) found.get(owner)?.push(route);
+  };
+  for (const { method, path: route, rel, line } of answering(code, operations)) list(rel, line, { method, path: route, contract: true });
+  for (const [rel, text] of code) {
+    for (const { line, ...route } of hiddenRoutes(text, rel)) list(rel, line, route);
   }
-  for (const pack of packs) {
-    for (const [rel, text] of code) if (ownedBy(rel, pack.owns)) found.get(pack.name).push(...hiddenRoutes(text, rel));
-  }
-  for (const list of found.values()) list.sort(byPath);
+  for (const routes of found.values()) routes.sort(byPath);
   return found;
 }
 

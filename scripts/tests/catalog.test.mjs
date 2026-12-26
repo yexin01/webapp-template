@@ -40,10 +40,8 @@ test("catalog.json holds no path of this machine and lists everything in order, 
     inOrder(pack.pages);
     inOrder(pack.settings.map((setting) => setting.name));
     inOrder(pack.migrations);
-    assert.deepEqual(
-      pack.api.map((each) => `${each.path} ${each.method}`),
-      pack.api.map((each) => `${each.path} ${each.method}`).sort(),
-    );
+    const routes = pack.api.map((each) => `${each.path} ${each.method}`);
+    assert.deepEqual(routes, [...new Set(routes)].sort(), "a route out of order, or listed twice");
   }
 });
 
@@ -202,6 +200,7 @@ const FILES = {
   "packages/contracts/openapi.json": json({
     paths: {
       "/api/v1/things": { get: { operationId: "list_things" } },
+      "/api/v1/health": { get: { operationId: "read_health" } },
       "/api/v1/alpha/run": { post: { operationId: "run_alpha" } },
       "/api/v1/shared": { get: { operationId: "read_zeta" } },
     },
@@ -222,6 +221,27 @@ const FILES = {
     "def read_zeta():",
     "    pass",
     "# pack:zeta:end",
+    "",
+  ]),
+  // Two routers of one file under one name, the second left out of the contract, with a line that a pack marks.
+  "apps/api/app/kernel/routes.py": join([
+    "def health():",
+    '    router = APIRouter(tags=["health"])',
+    "",
+    '    @router.get("/health")',
+    "    def read_health():",
+    "        pass",
+    "",
+    "def jobs():",
+    "    router = APIRouter(include_in_schema=False)",
+    "",
+    '    @router.get("/jobs/{name}")',
+    "    def run_job():",
+    "        pass",
+    "",
+    '    @router.post("/jobs/zeta")  # pack:zeta',
+    "    def run_zeta():",
+    "        pass",
     "",
   ]),
   "apps/api/app/modules/alpha/routes.py": join([
@@ -301,8 +321,12 @@ test("each fact of a pack comes from the tree: paths, pages, settings, migration
     { method: "PUT", path: "/api/v1/alpha/callback", contract: false },
     { method: "POST", path: "/api/v1/alpha/run", contract: true },
   ]);
-  assert.deepEqual(zeta.api, [{ method: "GET", path: "/api/v1/shared", contract: true }]);
-  assert.deepEqual(found.core.api, [{ method: "GET", path: "/api/v1/things", contract: true }]);
+  assert.deepEqual(zeta.api, [{ method: "POST", path: "/api/v1/jobs/zeta", contract: false }, { method: "GET", path: "/api/v1/shared", contract: true }]);
+  assert.deepEqual(found.core.api, [
+    { method: "GET", path: "/api/v1/health", contract: true },
+    { method: "GET", path: "/api/v1/jobs/{name}", contract: false },
+    { method: "GET", path: "/api/v1/things", contract: true },
+  ]);
   assert.deepEqual([alpha.pages, found.core.pages], [["/alpha/[id]"], ["/"]]);
   assert.deepEqual(alpha.settings, [
     { name: "ALPHA_KEY", kind: "secret", need: "mode", apps: "api", commentedOut: false },
