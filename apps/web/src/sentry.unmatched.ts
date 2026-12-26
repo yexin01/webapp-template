@@ -13,10 +13,12 @@
  *   request's target again. Whether a route matched is not known yet when they end, so they never keep it: the
  *   segment holds it once.
  * - The proxy's own segment: `next start` runs the proxy as a request of its own, before routing, in the same trace,
- *   and the SDK names it `middleware GET`. When it ends, whether a route will match is not known, and a request the
- *   proxy passes on looks the same as one it answers itself (status 200, the same attributes). So it keeps its URL's
- *   origin only, for every request, and its name; a request a route matched keeps its path in its route's segment. A
- *   request the proxy answers itself (the redirect to sign-in) never reaches routing, so it is not named `unmatched`.
+ *   and the SDK names it `middleware GET`, with the pattern of the app's route the path matches, if one does
+ *   (`middleware GET /sign-in/[[...sign-in]]`, since 11.27). When it ends, whether a route will match is not known,
+ *   and a request the proxy passes on looks the same as one it answers itself (status 200, the same attributes). So it
+ *   keeps its URL's origin only, for every request, and its name; a request a route matched keeps its path in its
+ *   route's segment. A request the proxy answers itself (the redirect to sign-in) never reaches routing, so it is not
+ *   named `unmatched`.
  * - An error event of such a request is renamed too, and its request URL keeps the origin only.
  * - The trace context that names the segment in envelope headers says `unmatched` as well.
  *
@@ -42,12 +44,13 @@ const PATH_ATTRIBUTES = ["http.target", "url.path"];
 /** Next.js's spans of a request below its segment: the proxy's run, and the page's own handling. */
 const REQUEST_SPANS = new Set(["BaseServer.handleRequest", "Middleware.execute"]);
 /**
- * The SDK's marks of the proxy's own segment: its operation, its name (`middleware GET`), and, where the proxy's run
- * is the segment itself (the edge runtime), its span type.
+ * The marks of the proxy's own segment: the SDK's operation, the SDK's name (`middleware GET`, with or without a
+ * route), and the type of Next.js's span: the proxy's run, where that is the segment itself (the edge runtime), or the
+ * request Next.js puts around it where the proxy runs apart from the page and nothing traced it before (Vercel).
  */
 const PROXY_OPERATION = "middleware";
-const PROXY_NAME = /^middleware(?: [A-Z]+)?$/;
-const PROXY_SPAN = "Middleware.execute";
+const PROXY_NAME = /^middleware(?: [A-Z]+(?: \/.*)?)?$/;
+const PROXY_SPANS = new Set(["Middleware.execute", "Next.request"]);
 /** The scheme and host of an absolute URL. */
 const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s]*/i;
 /** What a span that could not be read is sent as (the SDK would send it unmodified if this hook threw). */
@@ -90,7 +93,7 @@ function keepOrigin(attributes: Record<string, unknown>): void {
 function isProxySegment(span: SpanJSON, attributes: Record<string, unknown>): boolean {
   return (
     valueOf(attributes["sentry.op"]) === PROXY_OPERATION ||
-    valueOf(attributes["next.span_type"]) === PROXY_SPAN ||
+    PROXY_SPANS.has(String(valueOf(attributes["next.span_type"]))) ||
     PROXY_NAME.test(String(span.name))
   );
 }

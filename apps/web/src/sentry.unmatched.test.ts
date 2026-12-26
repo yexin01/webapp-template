@@ -179,7 +179,15 @@ describe("unmatchedSpan", () => {
       "a segment known by its span type only (the edge runtime's proxy run)",
       proxySegment({ ...routeLike, "next.span_type": "Middleware.execute" }, "GET"),
     ],
+    [
+      "the request Next.js puts around a proxy that runs apart from the page (Vercel), by its span type only",
+      proxySegment({ ...routeLike, "next.span_type": "Next.request" }, "GET"),
+    ],
     ["a segment known by its name only", proxySegment(routeLike, "middleware GET")],
+    [
+      "a segment known by its name only, which says the route the path matches",
+      proxySegment(routeLike, "middleware GET /nope/[[...rest]]"),
+    ],
     [
       "attributes held as { value, type }",
       proxySegment(
@@ -201,11 +209,14 @@ describe("unmatchedSpan", () => {
     expect(JSON.stringify(sent)).not.toContain(PROBE);
   });
 
-  it("leaves a segment with none of the proxy's marks as it is", () => {
-    const segment = proxySegment(routeLike, "GET");
-    const before = structuredClone(segment);
-    expect(unmatchedSpan(segment)).toEqual(before);
-  });
+  it.each(["GET", "GET /middleware/[id]"])(
+    "leaves a segment with none of the proxy's marks as it is: %s",
+    (name) => {
+      const segment = proxySegment(routeLike, name);
+      const before = structuredClone(segment);
+      expect(unmatchedSpan(segment)).toEqual(before);
+    },
+  );
 
   it("never lets Next.js's request spans below a segment repeat the request's URL, matched or not", () => {
     for (const type of ["BaseServer.handleRequest", "Middleware.execute"]) {

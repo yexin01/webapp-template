@@ -97,6 +97,9 @@ const spansSent = () =>
  */
 type Proxy = "none" | "segment" | "inside";
 
+/** The requests served so far. Each fails in words of its own: the SDK sends an error that repeats the last one once. */
+let served = 0;
+
 /**
  * A request as Next.js 16 runs it, through the real SDK: the proxy's run, if any, then the request span the server
  * starts for routing (`BaseServer.handleRequest`, named after the method), the route Next.js resolves the path to, the
@@ -144,7 +147,8 @@ function serveRequest(target: string, route: string, { proxy }: { proxy: Proxy }
           () => undefined,
         );
         Sentry.startSpan({ name: `GET ${route}/page`, attributes: request }, () => {
-          Sentry.captureException(new Error("The page failed"));
+          served += 1;
+          Sentry.captureException(new Error(`The page failed (request ${served})`));
         });
         // As Next.js names the request when it ends.
         root.setAttributes({ "next.route": route, "http.route": route, "next.span_name": `GET ${route}` });
@@ -233,6 +237,71 @@ describe("Sentry server transport (real SDK)", () => {
       expect(traceHeaders().map((trace) => trace?.transaction)).toContain("GET /dashboard/[section]");
     },
   );
+
+  /**
+   * The proxy's own segment once the build has put the app's routes into the server, as the SDK does since 11.27: it is
+   * named after the route the path matches. `Next.request` is the request Next.js puts around a proxy that runs apart
+   * from the page with nothing traced before it, as on Vercel (read in Next.js 16.5.1; not seen on a deployment).
+   */
+  it.each([
+    ["BaseServer.handleRequest", "a route", "/dashboard/projects", "middleware GET /dashboard/[section]"],
+    ["BaseServer.handleRequest", "no route", `/wp-admin/${TICKET}.php`, "middleware GET"],
+    ["Next.request", "a route", "/dashboard/projects", "middleware GET /dashboard/[section]"],
+    ["Next.request", "no route", `/wp-admin/${TICKET}.php`, "middleware GET"],
+  ])(
+    "names the proxy's segment (%s) of a path that matches %s, and never sends the path",
+    async (type, _case, target, name) => {
+      vi.stubGlobal(
+        "_sentryRouteManifest",
+        JSON.stringify({
+          staticRoutes: [{ path: "/" }],
+          dynamicRoutes: [
+            { path: "/dashboard/:section", regex: "^/dashboard/([^/]+)$", paramNames: ["section"] },
+          ],
+        }),
+      );
+      try {
+        const request = { "http.method": "GET", "http.target": target };
+        Sentry.startSpan({ name: "GET", attributes: { ...request, "next.span_type": type } }, () =>
+          Sentry.startSpan(
+            {
+              name: "middleware GET",
+              attributes: {
+                ...request,
+                "next.span_type": "Middleware.execute",
+                "next.span_name": "middleware GET",
+              },
+            },
+            () => undefined,
+          ),
+        );
+        await Sentry.flush(2000);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      const spans = spansSent();
+      expect(spans).toHaveLength(2);
+      expect(spans.filter((span) => span.is_segment).map((span) => span.name)).toEqual([name]);
+      expect(traceHeaders().map((trace) => trace?.transaction)).toEqual([name]);
+      expect(JSON.stringify(sent)).not.toContain(target);
+    },
+  );
+
+  // docs/operations.md tells an operator where to count, for this reason.
+  it("sends an error that repeats the last one once, and again once another came between", async () => {
+    for (const message of ["first", "first", "second", "first"]) {
+      const error = new Error(message);
+      error.stack = `Error: ${message}\n    at Page (${process.cwd()}/src/app/page.tsx:1:1)`; // raised at one place
+      Sentry.captureException(error);
+      await Sentry.flush(2000); // as in requests apart: each was sent, and changed by the hooks, before the next
+    }
+
+    const values = itemsSent()
+      .filter(({ header }) => header.type === "event")
+      .map(({ payload }) => (payload as ErrorEvent).exception?.values?.[0]?.value);
+    expect(values).toEqual(["first", "second", "first"]);
+  });
 
   it("never sends a request URL's query string or fragment in a span", async () => {
     const target = `/sign-up?__clerk_ticket=${TICKET}&__clerk_status=sign_up`;
