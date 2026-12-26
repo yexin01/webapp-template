@@ -172,10 +172,12 @@ def test_a_call_on_a_thread_of_its_own_is_counted_while_requests_take_every_wait
     """The crowd gathers while the model answers, so that the count is what meets it. It waits for its connection:
     losing it would leave the tokens out of the budgets."""
     crowds: list[Crowd] = []
+    gathered = threading.Event()
 
     def answer_in_a_crowd(request: ChatRequest) -> Any:
         crowds.append(Crowd(h.container.kernel.database))
         crowds[0].gather()
+        gathered.set()
         return says("Hi.", usage=Usage(100, 7))
 
     h = scripted(make_harness, answer_in_a_crowd)
@@ -183,6 +185,7 @@ def test_a_call_on_a_thread_of_its_own_is_counted_while_requests_take_every_wait
     with start_blocking_portal() as portal:
         call = portal.start_task_soon(OwnThreads(1).run, lambda: h.container.llm.language_model.generate(who, HELLO))
         try:
+            assert gathered.wait(60), "the crowd did not gather"  # a busy machine takes long
             with pytest.raises(TimeoutError):
                 call.result(2)  # the count waits
         finally:

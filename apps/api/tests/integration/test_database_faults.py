@@ -29,6 +29,8 @@ pytestmark = pytest.mark.db
 
 STATEMENT_TIMEOUT_MS = 500
 CONNECT_TIMEOUT = 1.0
+# Where no bound on the wait is under test: opening a connection can take longer than that on a busy machine.
+OPENING = 10.0
 # Upper bound for a failed call: one round-trip deadline plus scheduling slack.
 BOUND_SECONDS = STATEMENT_TIMEOUT_MS / 1000 + CONNECT_TIMEOUT + 2.0
 
@@ -135,12 +137,14 @@ def proxy(db: str) -> Iterator[tuple[FaultProxy, str]]:
     fault.close()
 
 
-def make_database(url: str, pool_size: int = 1, idle_in_transaction_timeout_ms: int = 0) -> Database:
+def make_database(
+    url: str, pool_size: int = 1, idle_in_transaction_timeout_ms: int = 0, connect_timeout: float = CONNECT_TIMEOUT
+) -> Database:
     return Database(
         url,
         api_pool_size=pool_size,
         worker_pool_size=1,
-        connect_timeout=CONNECT_TIMEOUT,
+        connect_timeout=connect_timeout,
         statement_timeout_ms=STATEMENT_TIMEOUT_MS,
         idle_in_transaction_timeout_ms=idle_in_transaction_timeout_ms,
     )
@@ -150,6 +154,12 @@ def select_one(database: Database) -> Any:
     with database.transaction(API_ROLE, {}) as conn:
         row = conn.execute("SELECT 1").fetchone()
     return row[0] if row else None
+
+
+def opened(database: Database, role: str = API_ROLE) -> Database:
+    """A connection in the pool: a slow one must not stand in for the fault under test."""
+    database._pool(role).putconn(database._pool(role).getconn(OPENING))
+    return database
 
 
 def finishes_within(seconds: float, fn: Callable[[], Any]) -> tuple[bool, BaseException | None, float]:
@@ -289,7 +299,7 @@ def test_a_request_transaction_survives_connections_that_died_while_idle(proxy: 
 def test_a_rollback_that_never_completes_reports_unavailable(proxy: tuple[FaultProxy, str], scoped: bool) -> None:
     """A block raises a non-database error, and the pooler stops responding at the cleanup ROLLBACK."""
     fault, url = proxy
-    database = make_database(url)
+    database = opened(make_database(url))
 
     def request() -> None:
         token = database.begin_request_scope() if scoped else None
@@ -310,7 +320,7 @@ def test_a_rollback_that_never_completes_reports_unavailable(proxy: tuple[FaultP
         assert isinstance(error, DependencyUnavailableError), repr(error)
         assert elapsed < BOUND_SECONDS, f"took {elapsed:.1f} s"
         fault.thaw()
-        assert select_one(database) == 1
+        assert select_one(opened(database)) == 1
     finally:
         fault.thaw()
         database.close()
@@ -319,7 +329,7 @@ def test_a_rollback_that_never_completes_reports_unavailable(proxy: tuple[FaultP
 @pytest.mark.parametrize("scoped", [False, True], ids=["transaction", "request-scope"])
 def test_a_commit_that_never_completes_reports_unavailable(proxy: tuple[FaultProxy, str], scoped: bool) -> None:
     fault, url = proxy
-    database = make_database(url)
+    database = opened(make_database(url))
 
     def request() -> None:
         token = database.begin_request_scope() if scoped else None
@@ -339,7 +349,7 @@ def test_a_commit_that_never_completes_reports_unavailable(proxy: tuple[FaultPro
         assert isinstance(error, DependencyUnavailableError), repr(error)
         assert elapsed < BOUND_SECONDS, f"took {elapsed:.1f} s"
         fault.thaw()
-        assert select_one(database) == 1
+        assert select_one(opened(database)) == 1
     finally:
         fault.thaw()
         database.close()
@@ -355,7 +365,7 @@ def test_a_connection_lost_inside_a_block_is_never_reported_as_success(db: str, 
     """The server ends the session mid-block (a pooler restart, a failover, an operator), and the block
     catches the error, directly or around a savepoint. psycopg then leaves the block without a COMMIT
     and without an error, so the block must fail instead of reporting work that never committed."""
-    database = make_database(db)
+    database = make_database(db, connect_timeout=OPENING)
 
     def lose_the_connection_and_carry_on() -> None:
         with database.transaction(API_ROLE, {"app.clerk_user_id": "user_lost"}) as conn:
@@ -383,7 +393,7 @@ def test_a_connection_lost_inside_a_block_is_never_reported_as_success(db: str, 
 
 def test_a_request_commit_on_a_lost_connection_reports_unavailable(db: str) -> None:
     """The commit checks the connection too: code that noticed the loss outside a block cannot hide it."""
-    database = make_database(db)
+    database = make_database(db, connect_timeout=OPENING)
     try:
         token = database.begin_request_scope()
         with database.transaction(API_ROLE, {"app.clerk_user_id": "user_lost"}) as conn:
@@ -430,7 +440,7 @@ def as_a_request(database: Database, scoped: bool) -> Iterator[None]:
 def test_a_session_ended_for_idling_in_a_transaction_is_never_reported_as_success(db: str, scoped: bool) -> None:
     """The error leaves the block as the 503 every other lost connection is, nothing commits, and the pool replaces
     the ended session."""
-    database = make_database(db)
+    database = make_database(db, connect_timeout=OPENING)
 
     def request() -> None:
         with as_a_request(database, scoped), database.transaction(API_ROLE, {"app.clerk_user_id": "user_idle"}) as conn:
@@ -451,7 +461,7 @@ def test_a_session_ended_for_idling_in_a_transaction_is_never_reported_as_succes
 def test_a_request_block_that_finds_the_idle_session_ended_reports_unavailable(db: str) -> None:
     """The session ends between two blocks of one request: the statement that applies the next block's context finds
     it, so the next block fails before it starts."""
-    database = make_database(db)
+    database = make_database(db, connect_timeout=OPENING)
 
     def request() -> None:
         with as_a_request(database, scoped=True):
@@ -473,7 +483,7 @@ def test_a_request_block_that_finds_the_idle_session_ended_reports_unavailable(d
 
 def test_a_request_commit_after_the_server_ended_an_idle_session_reports_unavailable(db: str) -> None:
     """The handler is done and the session ends before the commit: it must not be reported as committed."""
-    database = make_database(db)
+    database = make_database(db, connect_timeout=OPENING)
 
     def request() -> None:
         with as_a_request(database, scoped=True):
@@ -497,7 +507,7 @@ def test_a_session_ended_by_the_transaction_timeout_is_reported_as_unavailable(d
     """transaction_timeout (PostgreSQL 17, SQLSTATE 25P04) ends the session in the middle of a statement."""
     if int(superuser_query(db, "SHOW server_version_num")[0][0]) < 170000:
         pytest.skip("transaction_timeout needs PostgreSQL 17")
-    database = make_database(db)
+    database = make_database(db, connect_timeout=OPENING)
 
     def request() -> None:
         with (
@@ -528,7 +538,7 @@ SHORT_GAPS = 4
 def test_a_transaction_idle_past_the_configured_limit_is_reported_as_unavailable(db: str, scoped: bool) -> None:
     """The configured limit reaches every transaction through the setup statement: a transaction that waits longer
     than it for its next statement loses its session, which is a 503 with nothing committed, and the pool recovers."""
-    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS)
+    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS, connect_timeout=OPENING)
 
     def request() -> None:
         with as_a_request(database, scoped), database.transaction(API_ROLE, {"app.clerk_user_id": "user_idle"}) as conn:
@@ -547,7 +557,7 @@ def test_a_transaction_idle_past_the_configured_limit_is_reported_as_unavailable
 
 def test_a_worker_transaction_idle_past_the_configured_limit_is_reported_as_unavailable(db: str) -> None:
     """System work can hold a worker transaction across slow provider calls: the limit applies to it as well."""
-    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS)
+    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS, connect_timeout=OPENING)
 
     def idle_past_the_limit() -> None:
         with database.transaction(WORKER_ROLE, {}) as conn:
@@ -567,7 +577,7 @@ def test_a_worker_transaction_idle_past_the_configured_limit_is_reported_as_unav
 def test_the_idle_limit_applies_to_each_gap_and_not_to_the_whole_transaction(db: str) -> None:
     """Short gaps that add up to more than the limit are no reason to end a transaction."""
     assert SHORT_GAP < CONFIGURED_IDLE_LIMIT_MS / 1000 < SHORT_GAPS * SHORT_GAP
-    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS)
+    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS, connect_timeout=OPENING)
     try:
         with database.transaction(API_ROLE, {"app.clerk_user_id": "user_gaps"}) as conn:
             conn.execute("INSERT INTO app.users (clerk_user_id) VALUES ('user_gaps')")
@@ -589,7 +599,7 @@ def test_no_configured_limit_leaves_the_servers_own_setting_in_force(db: str) ->
     shown: dict[str, list[str]] = {}
     try:
         for label, limit in (("off", 0), ("configured", 1500)):
-            database = make_database(db, idle_in_transaction_timeout_ms=limit)
+            database = make_database(db, idle_in_transaction_timeout_ms=limit, connect_timeout=OPENING)
             try:
                 shown[label] = []
                 for _ in range(2):  # the second transaction reuses the connection: nothing outlived the first
@@ -602,7 +612,7 @@ def test_no_configured_limit_leaves_the_servers_own_setting_in_force(db: str) ->
     finally:
         superuser_query(db, f"ALTER DATABASE {quoted} RESET idle_in_transaction_session_timeout")
     assert shown == {"off": ["7s", "7s"], "configured": ["1500ms", "1500ms"]}
-    database = make_database(db)
+    database = make_database(db, connect_timeout=OPENING)
     try:
         with database.transaction(API_ROLE, {}) as conn:  # the setting is back to what the server had before
             assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone() == (servers_own,)

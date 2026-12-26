@@ -159,7 +159,9 @@ def test_past_the_places_a_key_waits_for_a_turn_no_longer_than_for_a_connection(
 ) -> None:
     """Sign-ins that do not end hold every place: one more key is refused with ``503`` after the connect timeout, and
     said so in the log. None of them holds a request thread, so the sessions' requests are served."""
-    harness = make_harness({**ON, "database_connect_timeout_seconds": 1, "clerk_max_concurrent_reads": 3})
+    # What a key waits. A session's request waits for its connection as long, and one can be slow to open.
+    connect_timeout = 6
+    harness = make_harness({**ON, "database_connect_timeout_seconds": connect_timeout, "clerk_max_concurrent_reads": 3})
     alice, _ = world(harness)
     places = 3 + harness.container.kernel.database.worker_pool_size
     release, inside = threading.Event(), []
@@ -210,7 +212,7 @@ def test_past_the_places_a_key_waits_for_a_turn_no_longer_than_for_a_connection(
     finally:
         release.set()
     assert answered == [0, 503, 200]
-    assert 1 <= waited < 10  # the connect timeout, and room for a slow machine
+    assert connect_timeout <= waited < connect_timeout + 4  # room for a slow machine, not for a second wait
     assert answers == [401] * places
     noted = [getattr(r, "limit", None) for r in caplog.records if r.getMessage() == "api_key_admission_timeout"]
     assert noted == [places]
