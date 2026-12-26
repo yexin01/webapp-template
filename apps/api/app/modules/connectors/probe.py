@@ -21,7 +21,7 @@ class ConnectorsProbe:
         return self._info
 
     def check(self, ctx: TenantContext) -> Verdict:
-        listings = list(self._service.listings())
+        listings = self._service.listings()  # within what a run waits, so that this says what a run gets
         complete = all(listing.failure is None and not listing.not_offered for listing in listings)
         return Verdict(
             Outcome.PASSED if complete else Outcome.FAILED,

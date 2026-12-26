@@ -515,6 +515,8 @@ The [assistant](features/assistant.md) can use read-only tools of servers an ope
 
 **Each named server receives the arguments the model wrote for a call**, which can repeat anything said in the conversation, and nothing else about the person who asked: no ID, name or email. Every request comes from the API's own address with the server's token.
 
+**So the server cannot tell one person from another:** whatever a listed tool can return with that token, every person who can use the assistant can read, in every organization. List no tool over data that is one user's or one organization's ([features/connectors.md](features/connectors.md#what-it-does)).
+
 What the check or the log says of a server:
 
 | It says | Cause |

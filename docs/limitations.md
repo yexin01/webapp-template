@@ -187,6 +187,8 @@ Nine findings from the architecture review were deferred, with the reason; the l
 
 - No server outside this machine has been called. The client is written from the protocol's specification (revision 2026-07-28, and the handshake of 2025-11-25 and 2025-06-18, read 2026-12-26) and tested against servers that the tests play.
 - That a tool only reads is its server's word and the operator's list: the application cannot see what a tool does on its own server.
+- A server has one token and is told nothing of who asks, so it cannot keep one user's or one organization's data from another: list only tools whose every answer any user may read (T-42).
+- Every message to the assistant waits for every server's list of tools, asked at once: one that hangs costs each message `CONNECTORS_LISTING_TIMEOUT_SECONDS` (3 s by default) and holds one of the assistant's places meanwhile. Nothing remembers that it failed.
 - A server's description of a tool is text that the model reads. It is marked as the server's words and cleaned, and can still try to steer the model (T-41).
 - No result of these tools teaches the assistant an address, so it cannot open a page one of them found unless the person writes the address.
 - Looking a server's name up is bounded by the machine's resolver, not by the call's deadline, and no proxy of the environment is used.
