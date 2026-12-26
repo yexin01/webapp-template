@@ -25,9 +25,11 @@ proofs/dec-001/run.sh                     # about 10 minutes
 PROOF_COLD_RUNS=3 proofs/dec-001/run.sh   # quicker
 ```
 
-Requires Docker Desktop, the Vercel CLI, uv, pnpm, and Node. Results go to `$TMPDIR/dec-001-proof/results/` (`summary.md` plus raw JSON); set `PROOF_WORK` to choose another directory. Every step asserts its results, so the run exits non-zero if any check fails.
+Requires Docker (Docker Desktop, or Docker Engine on Linux), uv, pnpm, Node, and this checkout's dependencies (`pnpm bootstrap`), which hold the Vercel CLI it runs. Results go to `$TMPDIR/dec-001-proof/results/` (`summary.md` plus raw JSON); set `PROOF_WORK` to choose another directory. Every step asserts its results, so the run exits non-zero if any check fails.
 
-**Docker Desktop (macOS or Windows) is required.** The PgBouncer container reaches the local PostgreSQL through `host.docker.internal`, and PostgreSQL is published on `127.0.0.1` only. Docker Engine on Linux defines no `host.docker.internal` (the run stops with a message saying so), and a container cannot reach a port bound to the host's `127.0.0.1` even with `--add-host=host.docker.internal:host-gateway`. To run it on Linux, publish PostgreSQL on the Docker bridge address as well, and start the pooler with `--add-host=host.docker.internal:host-gateway`; this is not tested.
+The PgBouncer container joins the network of the database's own container and reaches it there, since PostgreSQL is published on `127.0.0.1` only. Steps 4 and 6 start the same job on the same database, and the job guard asks for a minute between two starts (SEC-09): the second waits for as long as the API's `429` says.
+
+In step 4 the request over the body limit declares its length and sends only its first byte. The API refuses it by that length, before it reads the body, and the router of `vercel dev` loses most answers that come while it is still writing one: of 120 such requests with their whole body, 12 got the API's `413`, the others a `500` or a reset connection. Next.js's own rewrite, which local development and the containers use, passed on all of 120. Step 6 sends the whole body.
 
 ## What each step shows
 

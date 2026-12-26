@@ -20,6 +20,7 @@ import socket
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -28,6 +29,7 @@ from types import ModuleType
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
+import httpx
 import jwt
 import psycopg
 import pytest
@@ -422,6 +424,53 @@ def test_dec001_probe_counts_database_clients_but_not_its_own_sampler(dec001_pro
         assert peaks["postgres_backends"] == 2
     finally:
         superuser_query(db, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def test_dec001_a_job_refused_as_too_soon_is_started_again_after_the_wait_it_is_told(
+    dec001_proof: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two steps of the proof start one job on one database, within the minute that the job guard asks for between two
+    starts (SEC-09): its runs of 2026-12-21 ended there."""
+    answers = iter([httpx.Response(429, headers={"Retry-After": "41"}), httpx.Response(200)])
+    asked: list[tuple[str, str, dict[str, str]]] = []
+    waited: list[float] = []
+
+    def request(method: str, path: str, *, headers: dict[str, str]) -> httpx.Response:
+        asked.append((method, path, headers))
+        return next(answers)
+
+    monkeypatch.setattr(dec001_proof.time, "sleep", waited.append)
+
+    assert dec001_proof.start_job(request, "/api/v1/jobs/prune-expired", "a-secret").status_code == 200
+    assert asked == [("GET", "/api/v1/jobs/prune-expired", {"Authorization": "Bearer a-secret"})] * 2
+    assert waited == [41]
+
+
+def test_dec001_a_body_over_the_limit_is_declared_and_only_begun(dec001_proof: ModuleType) -> None:
+    """``vercel dev``'s router loses most answers that come while it still writes a body, so the probe has it write
+    none: the length is declared, the first byte is sent, and the answer is read."""
+    received = b""
+
+    def answer() -> None:
+        nonlocal received
+        connection, _ = server.accept()
+        with connection:
+            connection.settimeout(10)  # only ends a broken test
+            while not received.endswith(b"\r\n\r\n{") and (piece := connection.recv(4096)):
+                received += piece
+            connection.sendall(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 2\r\n\r\n{}")
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        thread = threading.Thread(target=answer)
+        thread.start()
+        base = f"http://127.0.0.1:{server.getsockname()[1]}"
+        answered = dec001_proof.begun(base, "/api/v1/projects", {"Authorization": "Bearer a-token"}, 1_500_012)
+        thread.join()
+
+    assert answered == (413, "{}")
+    head, body = received.split(b"\r\n\r\n")
+    assert b"Content-Length: 1500012" in head.split(b"\r\n")
+    assert body == b"{"
 
 
 def test_dec001_env_writes_the_public_key_a_preview_can_use(dec001_proof: ModuleType, tmp_path: Path) -> None:
