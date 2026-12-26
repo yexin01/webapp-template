@@ -1,39 +1,36 @@
 /**
  * The reference page's view of the OpenAPI document (KEY-13): each operation that takes a key, grouped by tag, with what
- * it needs, takes and answers. Everything here comes from the document. What the page does not know how to show is an
- * error (schema.ts): the build and model.test.ts fail on it.
+ * it needs, takes and answers. Everything here comes from the document. What the page has no words for is kept as the
+ * document writes it (`other`, and a shape's `written`), so that nothing is left out or guessed, and nothing in a
+ * document stops the build. Only a file that is no OpenAPI document does.
  */
 import { curlExample } from "./curl";
-import {
-  asObject,
-  asString,
-  cannotShow,
-  isObject,
-  type Json,
-  only,
-  resolve,
-  type Shape,
-  shapeOf,
-} from "./schema";
+import { isObject, type Json, type Shape, shapeOf } from "./schema";
 
 export type { Field, Shape } from "./schema";
 
-export type Parameter = {
+/** What the page has no words for, by the keys it stands under. */
+type Rest = { other?: Json };
+
+export type Parameter = Rest & {
   name: string;
-  in: "path" | "query" | "header";
+  /** "path", "query", "header" or "cookie". */
+  in: string;
   required: boolean;
   deprecated: boolean;
   description?: string;
-  shape: Shape;
+  shape?: Shape;
 };
 
-export type Header = { name: string; description?: string; shape?: Shape };
+export type Content = Rest & { media: string; shape?: Shape };
 
-export type Answer = {
-  status: number;
+export type Header = Rest & { name: string; description?: string; shape?: Shape };
+
+export type Answer = Rest & {
+  /** As the document names it: "200", "4XX" or "default". */
+  status: string;
   description: string;
-  media?: string;
-  shape?: Shape;
+  contents: Content[];
   /** A refusal in the form every error has, which the page shows once. */
   form?: "Problem" | "ValidationProblem";
   /** The code such a refusal always carries. */
@@ -41,209 +38,282 @@ export type Answer = {
   headers: Header[];
 };
 
-export type Operation = {
+export type Operation = Rest & {
   id: string;
   method: string;
   path: string;
   summary: string;
   description: string;
   deprecated: boolean;
-  scopes: string[];
+  /** Absent when what a key needs is written in a way the page does not read: `other.security` holds it. */
+  scopes?: string[];
   /** Whose key: a personal one, an organization's, or any (the operation names no scope). */
   context: "own" | "organization" | "any";
   parameters: Parameter[];
-  body?: { required: boolean; description?: string; media: string; shape: Shape };
+  body?: Rest & { required: boolean; description?: string; contents: Content[] };
   answers: Answer[];
   refusals: Answer[];
   example: string;
+  /** Its tags after the first, under which it stands. */
+  alsoTagged: string[];
 };
 
 export type Tag = { name: string; slug: string; operations: Operation[] };
 
-export type Reference = {
+export type Reference = Rest & {
   version: string;
   license?: string;
   /** What the document says of the API as a whole. */
   description: string;
   tags: Tag[];
-  problem: Shape;
+  problem?: Shape;
   validationProblem?: Shape;
   /** What the `Idempotency-Key` header does, when every operation that describes it says the same. */
   idempotencyKey?: string;
+  /** How a key is sent, as the document writes it, when that is not `Authorization: Bearer`. */
+  keyScheme?: unknown;
 };
 
 export const IDEMPOTENCY_KEY = "Idempotency-Key";
+/** The group of the operations without a tag. */
+export const UNTAGGED = "other operations";
 
 const METHODS = ["get", "put", "post", "delete", "patch", "head", "options", "trace"];
 const SCHEMES = ["bearerAuth", "apiKeyAuth"];
-const MEDIA = ["application/json", "application/problem+json", "text/event-stream"];
 const PROBLEMS = ["Problem", "ValidationProblem"] as const;
 
-const takesKeys = (operation: unknown) =>
-  isObject(operation) &&
-  Array.isArray(operation.security) &&
-  operation.security.some((requirement) => isObject(requirement) && "apiKeyAuth" in requirement);
+const isText = (value: unknown) => typeof value === "string";
+const isFlag = (value: unknown) => typeof value === "boolean";
+const isList = (value: unknown) => Array.isArray(value);
+const isAnything = () => true;
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const object = (value: unknown): Json => (isObject(value) ? value : {});
+/** `{ [key]: value }` when there is something in it. */
+const under = <K extends string>(key: K, value: Json) =>
+  Object.keys(value).length ? ({ [key]: value } as Record<K, Json>) : {};
 
-function scopesOf(security: unknown[], where: string): string[] {
-  const requirements = security.map((requirement) => asObject(requirement, `${where} security`));
-  for (const requirement of requirements) {
-    const names = Object.keys(requirement);
-    if (names.length !== 1) cannotShow(`${where} security`, `the requirement ${JSON.stringify(requirement)}`);
-    if (!SCHEMES.includes(names[0]!)) cannotShow(`${where} security`, `the scheme "${names[0]}"`);
+/**
+ * What of `value` the page reads, which is what `reads` names when it is of that kind, and the rest, which it shows as
+ * it is written.
+ */
+function read(value: Json, reads: Record<string, (one: unknown) => boolean>): [known: Json, rest: Json] {
+  const entries = Object.entries(value);
+  const isRead = ([key, one]: [string, unknown]) => Object.hasOwn(reads, key) && reads[key]!(one);
+  return [
+    Object.fromEntries(entries.filter(isRead)),
+    Object.fromEntries(entries.filter((entry) => !isRead(entry))),
+  ];
+}
+
+/** `name`, or the first of `name-2`, `name-3`... that no one has taken. */
+function unused(name: string, taken: Set<string>): string {
+  let free = name;
+  for (let next = 2; taken.has(free); next++) free = `${name}-${next}`;
+  taken.add(free);
+  return free;
+}
+
+const slugOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+const asksForKey = (security: unknown) =>
+  Array.isArray(security) &&
+  security.some((requirement) => isObject(requirement) && "apiKeyAuth" in requirement);
+
+/**
+ * The scopes of the one requirement of a key, when the requirements are written as the template's API writes them: each
+ * names one scheme, a key's or a session's. Anything else is not guessed at.
+ */
+function scopesOf(security: unknown): string[] | undefined {
+  if (!Array.isArray(security)) return undefined;
+  const scopes: unknown[] = [];
+  for (const requirement of security) {
+    const [name, ...more] = Object.keys(object(requirement));
+    if (name === undefined || more.length || !SCHEMES.includes(name)) return undefined;
+    if (name === "apiKeyAuth") scopes.push((requirement as Json).apiKeyAuth);
   }
-  const keys = requirements.filter((requirement) => "apiKeyAuth" in requirement);
-  if (keys.length !== 1) cannotShow(`${where} security`, "more than one requirement of a key");
-  const scopes = keys[0]!.apiKeyAuth;
-  return Array.isArray(scopes) ? scopes.map((scope) => asString(scope, `${where} security`)) : [];
+  const [only, ...others] = scopes;
+  return !others.length && Array.isArray(only) && only.every(isText) ? (only as string[]) : undefined;
 }
 
-function parameterOf(value: unknown, schemas: Json, where: string): Parameter {
-  const parameter = only(value, ["name", "in", "required", "schema", "description", "deprecated"], where);
-  const name = asString(parameter.name, where);
-  const place = asString(parameter.in, where);
-  if (place !== "path" && place !== "query" && place !== "header") {
-    cannotShow(`${where} parameter ${name}`, `a parameter in ${place}`);
-  }
-  const shape = shapeOf(parameter.schema, schemas, `${where} parameter ${name}`);
-  const description = typeof parameter.description === "string" ? parameter.description : shape.description;
-  // FastAPI says a parameter's description on its schema too: once is enough.
-  if (shape.description === description) delete shape.description;
-  return {
-    name,
-    in: place,
-    required: parameter.required === true,
-    deprecated: parameter.deprecated === true,
-    ...(description === undefined ? {} : { description }),
-    shape,
-  };
-}
-
-function content(value: unknown, where: string): [media: string, schema: unknown] | undefined {
-  if (value === undefined) return undefined;
-  const entries = Object.entries(asObject(value, where));
-  if (entries.length !== 1) cannotShow(where, `${entries.length} media types`);
-  const [media, entry] = entries[0]!;
-  if (!MEDIA.includes(media)) cannotShow(where, `the media type ${media}`);
-  return [media, only(entry, ["schema"], `${where} ${media}`).schema];
-}
-
-function headersOf(value: unknown, schemas: Json, where: string): Header[] {
-  if (value === undefined) return [];
-  return Object.entries(asObject(value, where)).map(([name, header]) => {
-    const found = only(header, ["description", "required", "schema"], `${where} header ${name}`);
+function contentsOf(value: unknown, schemas: Json): Content[] {
+  return Object.entries(object(value)).map(([media, entry]) => {
+    if (!isObject(entry)) return { media, other: { content: entry } };
+    const [known, rest] = read(entry, { schema: isAnything });
     return {
-      name,
-      ...(typeof found.description === "string" ? { description: found.description } : {}),
-      ...(found.schema === undefined ? {} : { shape: shapeOf(found.schema, schemas, `${where} ${name}`) }),
+      media,
+      ...("schema" in known ? { shape: shapeOf(known.schema, schemas) } : {}),
+      ...under("other", rest),
     };
   });
 }
 
-/** The name of the error form a refusal's body is, if it is one of the two that every error has. */
-function problemForm(media: string, schema: unknown): Answer["form"] {
-  if (media !== "application/problem+json" || !isObject(schema) || Object.keys(schema).length !== 1)
-    return undefined;
-  return PROBLEMS.find((name) => schema.$ref === `#/components/schemas/${name}`);
-}
-
-function answerOf(status: string, value: unknown, schemas: Json, where: string): Answer {
-  if (!/^[1-5]\d\d$/.test(status)) cannotShow(where, `the status "${status}"`);
-  const at = `${where} ${status}`;
-  const response = only(value, ["description", "content", "headers"], at);
-  const answer: Answer = {
-    status: Number(status),
-    description: typeof response.description === "string" ? response.description : "",
-    headers: headersOf(response.headers, schemas, at),
+function parameterOf(value: Json, schemas: Json): Parameter {
+  const [known, rest] = read(value, {
+    name: isText,
+    in: isText,
+    required: isFlag,
+    deprecated: isFlag,
+    description: isText,
+    schema: isAnything,
+  });
+  const shape = "schema" in known ? shapeOf(known.schema, schemas) : undefined;
+  const description = (known.description as string | undefined) ?? shape?.description;
+  // FastAPI says a parameter's description on its schema too: once is enough.
+  if (shape && shape.description === description) delete shape.description;
+  return {
+    name: text(known.name),
+    in: text(known.in),
+    required: known.required === true,
+    deprecated: known.deprecated === true,
+    ...(description === undefined ? {} : { description }),
+    ...(shape ? { shape } : {}),
+    ...under("other", rest),
   };
-  const body = content(response.content, at);
-  if (!body) return answer;
-  const [media, schema] = body;
-  answer.media = media;
-  const form = answer.status >= 400 ? problemForm(media, schema) : undefined;
-  if (!form) return { ...answer, shape: shapeOf(schema, schemas, at) };
-  const code = (schemas[form] as { properties?: { code?: { const?: unknown } } } | undefined)?.properties
-    ?.code;
-  return { ...answer, form, ...(typeof code?.const === "string" ? { code: code.const } : {}) };
 }
 
-function operationOf(route: string, method: string, value: unknown, schemas: Json): [tag: string, Operation] {
-  const where = `${method.toUpperCase()} ${route}`;
-  const operation = only(
-    value,
-    [
-      "tags",
-      "summary",
-      "description",
-      "operationId",
-      "parameters",
-      "requestBody",
-      "responses",
-      "security",
-      "deprecated",
-    ],
-    where,
+function headerOf(name: string, value: unknown, schemas: Json): Header {
+  if (!isObject(value)) return { name, other: { header: value } };
+  const [known, rest] = read(value, { description: isText, required: isFlag, schema: isAnything });
+  return {
+    name,
+    ...("description" in known ? { description: text(known.description) } : {}),
+    ...("schema" in known ? { shape: shapeOf(known.schema, schemas) } : {}),
+    ...under("other", rest),
+  };
+}
+
+/** The name of the error form a refusal's body is, if it is one of the two that every error has and no more. */
+function problemForm(content: unknown): Answer["form"] {
+  const [entry, ...more] = Object.entries(object(content));
+  if (!entry || more.length || entry[0] !== "application/problem+json") return undefined;
+  const { schema, ...besideSchema } = object(entry[1]);
+  const { $ref, ...besideRef } = object(schema);
+  if (Object.keys(besideSchema).length || Object.keys(besideRef).length) return undefined;
+  return PROBLEMS.find((name) => $ref === `#/components/schemas/${name}`);
+}
+
+const refuses = (status: string) => /^[45]/.test(status);
+
+function answerOf(status: string, value: unknown, schemas: Json): Answer {
+  if (!isObject(value)) {
+    return { status, description: "", contents: [], headers: [], other: { response: value } };
+  }
+  const [known, rest] = read(value, { description: isText, content: isObject, headers: isObject });
+  const form = refuses(status) ? problemForm(known.content) : undefined;
+  const code = form ? object(object(object(schemas[form]).properties).code).const : undefined;
+  return {
+    status,
+    description: text(known.description),
+    contents: form ? [] : contentsOf(known.content, schemas),
+    ...(form ? { form } : {}),
+    ...(typeof code === "string" ? { code } : {}),
+    headers: Object.entries(object(known.headers)).map(([name, header]) => headerOf(name, header, schemas)),
+    ...under("other", rest),
+  };
+}
+
+type Found = {
+  route: string;
+  method: string;
+  value: Json;
+  security: unknown;
+  /** What the path item says beside its operations. */
+  item: Json;
+};
+
+type Context = { schemas: Json; ids: Set<string>; bearer: boolean };
+
+function operationOf(
+  { route, method, value, security, item }: Found,
+  { schemas, ids, bearer }: Context,
+): [tag: string | undefined, Operation] {
+  const [known, rest] = read(value, {
+    tags: (tags) => Array.isArray(tags) && tags.every((tag) => typeof tag === "string" && tag !== ""),
+    summary: isText,
+    description: isText,
+    operationId: isText,
+    parameters: isList,
+    requestBody: isObject,
+    responses: isObject,
+    deprecated: isFlag,
+  });
+  delete rest.security;
+  const scopes = scopesOf(security);
+  if (!scopes) rest.security = security;
+
+  // The parameters written above the path's operations count for each, unless the operation says its own.
+  const { parameters: shared, ...around } = item;
+  const listed = [shared, known.parameters].flatMap((list) => (Array.isArray(list) ? list : []) as unknown[]);
+  const readable = listed.filter(
+    (one): one is Json => isObject(one) && typeof one.name === "string" && typeof one.in === "string",
   );
-  const id = asString(operation.operationId, `${where} operationId`);
-  const tags = Array.isArray(operation.tags) ? operation.tags : [];
-  if (tags.length !== 1) cannotShow(where, `an operation with ${tags.length} tags, not one tag`);
-  const scopes = scopesOf(operation.security as unknown[], where);
-  const parameters = (Array.isArray(operation.parameters) ? operation.parameters : []).map((parameter) =>
-    parameterOf(parameter, schemas, where),
-  );
+  const unreadable = listed.filter((one) => !(readable as unknown[]).includes(one));
+  if (unreadable.length) rest.parameters = unreadable;
+  const byPlace = new Map(readable.map((one) => [`${String(one.in)} ${String(one.name)}`, one]));
+  const parameters = [...byPlace.values()].map((parameter) => parameterOf(parameter, schemas));
+  if (Object.keys(around).length) rest["path item"] = around;
 
   let body: Operation["body"];
-  let bodySchema: unknown;
-  if (operation.requestBody !== undefined) {
-    const request = only(
-      operation.requestBody,
-      ["content", "required", "description"],
-      `${where} requestBody`,
-    );
-    const found = content(request.content, `${where} requestBody`);
-    if (!found) cannotShow(`${where} requestBody`, "a body with no content");
-    if (found[0] !== "application/json") cannotShow(`${where} requestBody`, `a body of ${found[0]}`);
-    bodySchema = found[1];
+  if (known.requestBody !== undefined) {
+    const [request, more] = read(object(known.requestBody), {
+      content: isObject,
+      required: isFlag,
+      description: isText,
+    });
     body = {
       required: request.required === true,
-      ...(typeof request.description === "string" ? { description: request.description } : {}),
-      media: found[0],
-      shape: shapeOf(bodySchema, schemas, `${where} requestBody`),
+      ...("description" in request ? { description: text(request.description) } : {}),
+      contents: contentsOf(request.content, schemas),
+      ...under("other", more),
     };
   }
+  const media = Object.entries(object(object(known.requestBody).content));
+  const sent = media.find(([name]) => name === "application/json") ?? media[0];
 
-  const answers = Object.entries(asObject(operation.responses, `${where} responses`)).map(
-    ([status, response]) => answerOf(status, response, schemas, where),
+  const answers = Object.entries(object(known.responses)).map(([status, response]) =>
+    answerOf(status, response, schemas),
   );
-  const needed = (place: Parameter["in"]) =>
+  const needed = (place: string) =>
     parameters.filter((parameter) => parameter.in === place && parameter.required).map(({ name }) => name);
+  const [tag, ...alsoTagged] = (known.tags as string[] | undefined) ?? [];
+  const named = text(known.operationId) || `${method}-${slugOf(route)}`;
+  const id = unused(named.replace(/[^\w.-]+/g, "-"), ids);
 
   return [
-    asString(tags[0], `${where} tags`),
+    tag,
     {
       id,
       method: method.toUpperCase(),
       path: route,
-      summary: typeof operation.summary === "string" ? operation.summary : id,
-      description: typeof operation.description === "string" ? operation.description : "",
-      deprecated: operation.deprecated === true,
-      scopes,
+      summary: text(known.summary) || id,
+      description: text(known.description),
+      deprecated: known.deprecated === true,
+      ...(scopes ? { scopes } : {}),
       // KEY-05: a key works on the paths of the context it was made for; one scope-less operation takes any key.
-      context: route.includes("/orgs/{org_id}") ? "organization" : scopes.length ? "own" : "any",
+      context: route.includes("/orgs/{org_id}") ? "organization" : scopes?.length === 0 ? "any" : "own",
       parameters,
       ...(body ? { body } : {}),
-      answers: answers.filter((answer) => answer.status < 400),
-      refusals: answers.filter((answer) => answer.status >= 400),
+      answers: answers.filter((answer) => !refuses(answer.status)),
+      refusals: answers.filter((answer) => refuses(answer.status)),
       example: curlExample(
         {
           method: method.toUpperCase(),
           path: route,
           query: needed("query"),
           headers: needed("header"),
-          body: bodySchema,
-          stream: answers.some((answer) => answer.media === "text/event-stream"),
+          cookies: needed("cookie"),
+          ...(body ? { body: { media: sent?.[0], schema: object(sent?.[1]).schema } } : {}),
+          stream: answers.some((answer) => answer.contents.some((one) => one.media === "text/event-stream")),
+          bearer,
         },
         schemas,
       ),
+      alsoTagged,
+      ...under("other", rest),
     },
   ];
 }
@@ -255,25 +325,17 @@ const order = (a: Operation, b: Operation) =>
   compare(a.path, b.path) ||
   METHODS.indexOf(a.method.toLowerCase()) - METHODS.indexOf(b.method.toLowerCase());
 
-const slugOf = (name: string) =>
-  name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-
-function grouped(found: [string, Operation][]): Tag[] {
-  const tags = new Map<string, Tag>();
-  for (const [name, operation] of found) {
-    const slug = slugOf(name);
-    if (!slug) cannotShow(operation.path, `the tag "${name}", which gives no address`);
-    const tag = tags.get(slug) ?? { name, slug, operations: [] };
-    if (tag.name !== name) cannotShow(operation.path, `the tags "${tag.name}" and "${name}" at one address`);
-    tags.set(slug, tag);
-    tag.operations.push(operation);
-  }
-  return [...tags.values()]
-    .sort((a, b) => compare(a.name, b.name))
-    .map((tag) => ({ ...tag, operations: tag.operations.sort(order) }));
+/** The groups by name, and the one of the operations without a tag last. */
+function grouped(found: [string | undefined, Operation][]): Tag[] {
+  const byTag = new Map<string | undefined, Operation[]>();
+  for (const [tag, operation] of found) byTag.set(tag, [...(byTag.get(tag) ?? []), operation]);
+  const names = [...byTag.keys()].filter((name) => name !== undefined).sort(compare);
+  const slugs = new Set<string>();
+  return [...names, ...(byTag.has(undefined) ? [undefined] : [])].map((tag) => {
+    const name = tag ?? UNTAGGED;
+    // A name in other letters than these gives no address of its own.
+    return { name, slug: unused(slugOf(name) || "group", slugs), operations: byTag.get(tag)!.sort(order) };
+  });
 }
 
 /** What the header does, if every operation that describes it says the same. */
@@ -289,54 +351,86 @@ function sharedDescription(operations: Operation[]): string | undefined {
 }
 
 export function buildReference(document: unknown): Reference {
-  const root = only(document, ["openapi", "info", "components", "paths"], "the document");
-  const openapi = asString(root.openapi, "openapi");
-  if (!openapi.startsWith("3.1")) cannotShow("openapi", `version ${openapi} of OpenAPI`);
-  const info = only(root.info, ["title", "description", "version", "license"], "info");
-  const license =
-    info.license === undefined
-      ? undefined
-      : only(info.license, ["name", "identifier", "url"], "info.license");
-  const components = only(root.components, ["schemas", "securitySchemes"], "components");
-  const schemas = asObject(components.schemas, "components.schemas");
-
-  const found: [string, Operation][] = [];
-  const ids = new Set<string>();
-  for (const [route, item] of Object.entries(asObject(root.paths, "paths"))) {
-    const operations = asObject(item, route);
-    if (!Object.values(operations).some(takesKeys)) continue;
-    only(operations, METHODS, route);
-    for (const [method, value] of Object.entries(operations)) {
-      if (!takesKeys(value)) continue;
-      const [tag, operation] = operationOf(route, method, value, schemas);
-      if (ids.has(operation.id)) cannotShow(route, `the operationId "${operation.id}" a second time`);
-      ids.add(operation.id);
-      found.push([tag, operation]);
-    }
+  if (
+    !isObject(document) ||
+    typeof document.openapi !== "string" ||
+    (document.paths !== undefined && !isObject(document.paths))
+  ) {
+    throw new Error(
+      "The API reference cannot read packages/contracts/openapi.json: it is no OpenAPI document. " +
+        "`pnpm contracts` writes it.",
+    );
   }
+  const [, beyond] = read(document, {
+    openapi: isText,
+    info: isObject,
+    components: isObject,
+    paths: isObject,
+    security: isList,
+  });
+  const [info, moreInfo] = read(object(document.info), {
+    title: isText,
+    version: isText,
+    description: isText,
+    license: isObject,
+  });
+  const [license, moreLicense] = read(object(info.license), {
+    name: isText,
+    identifier: isText,
+    url: isText,
+  });
+  const [components, moreComponents] = read(object(document.components), {
+    schemas: isObject,
+    securitySchemes: isObject,
+  });
+  const schemas = object(components.schemas);
+  const scheme = object(components.securitySchemes).apiKeyAuth;
+  const bearer = object(scheme).type === "http" && text(object(scheme).scheme).toLowerCase() === "bearer";
 
-  if (found.length) {
-    const schemes = asObject(components.securitySchemes, "components.securitySchemes");
-    const scheme = only(schemes.apiKeyAuth, ["type", "scheme", "description", "bearerFormat"], "apiKeyAuth");
-    // What the page says of the header: `Authorization: Bearer <key>`.
-    if (scheme.type !== "http" || scheme.scheme !== "bearer") {
-      cannotShow("components.securitySchemes.apiKeyAuth", `a key sent as ${JSON.stringify(scheme)}`);
+  const context: Context = { schemas, ids: new Set(), bearer };
+  const found: [string | undefined, Operation][] = [];
+  const elsewhere: Json = {};
+  for (const [route, item] of Object.entries(object(document.paths))) {
+    // A path written elsewhere, or as no object: what it takes cannot be told.
+    if (!isObject(item) || "$ref" in item) {
+      elsewhere[route] = item;
+      continue;
+    }
+    const isOperation = ([key, value]: [string, unknown]) =>
+      isObject(value) && (METHODS.includes(key) || "responses" in value);
+    const beside = Object.fromEntries(Object.entries(item).filter((entry) => !isOperation(entry)));
+    for (const [method, value] of Object.entries(item).filter(isOperation) as [string, Json][]) {
+      const security = value.security ?? document.security;
+      if (asksForKey(security)) {
+        found.push(operationOf({ route, method, value, security, item: beside }, context));
+      }
     }
   }
 
   const form = (name: (typeof PROBLEMS)[number]) =>
-    shapeOf({ $ref: `#/components/schemas/${name}` }, schemas, name);
+    Object.hasOwn(schemas, name) ? shapeOf({ $ref: `#/components/schemas/${name}` }, schemas) : undefined;
   const tags = grouped(found);
+  const problem = form("Problem");
+  const validationProblem = form("ValidationProblem");
   const idempotencyKey = sharedDescription(tags.flatMap((tag) => tag.operations));
-  if (!("Problem" in schemas)) resolve("#/components/schemas/Problem", schemas, "the form of an error");
+  const name = text(license.name);
+  const by = text(license.identifier) || text(license.url);
+  const other = {
+    ...beyond,
+    ...under("info", { ...moreInfo, ...under("license", moreLicense) }),
+    ...under("components", moreComponents),
+    ...under("paths", elsewhere),
+  };
 
   return {
-    version: asString(info.version, "info.version"),
-    ...(typeof license?.name === "string" ? { license: license.name } : {}),
-    description: typeof info.description === "string" ? info.description : "",
+    version: text(info.version),
+    ...(name ? { license: by && by !== name ? `${name} (${by})` : name } : {}),
+    description: text(info.description),
     tags,
-    problem: form("Problem"),
-    ...("ValidationProblem" in schemas ? { validationProblem: form("ValidationProblem") } : {}),
+    ...(problem ? { problem } : {}),
+    ...(validationProblem ? { validationProblem } : {}),
     ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+    ...(found.length && !bearer ? { keyScheme: scheme ?? "not declared" } : {}),
+    ...under("other", other),
   };
 }

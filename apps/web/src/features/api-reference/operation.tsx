@@ -1,13 +1,17 @@
 import Link from "next/link";
+import { Fragment } from "react";
 
 import type { Answer, Operation, Parameter } from "./model";
 import { IDEMPOTENCY_KEY } from "./model";
 import { Prose } from "./prose";
 import styles from "./reference.module.css";
-import { Details, Folded, Line } from "./shape-view";
+import { AsWritten, Details, Folded, Line } from "./shape-view";
+
+const ALSO = "Also in the document:";
 
 /** KEY-05: which key an operation takes. */
 function Needs({ context, scopes }: Pick<Operation, "context" | "scopes">) {
+  if (!scopes) return <p>Takes a key. What a key needs is written another way: see below.</p>;
   if (context === "any") return <p>Takes any key.</p>;
   return (
     <p>
@@ -25,14 +29,13 @@ function Needs({ context, scopes }: Pick<Operation, "context" | "scopes">) {
 }
 
 function ParameterEntry({ parameter, sharedKey }: { parameter: Parameter; sharedKey?: string | undefined }) {
-  const { name, description, required, deprecated, shape } = parameter;
+  const { name, description, required, deprecated, shape, other } = parameter;
+  const place = `in the ${parameter.in}, ${required ? "required" : "optional"}`;
   return (
     <li>
       <p>
         <code className={styles.name}>{name}</code>{" "}
-        <Line shape={shape}>
-          , in the {parameter.in}, {required ? "required" : "optional"}
-        </Line>
+        {shape ? <Line shape={shape}>, {place}</Line> : <span className="muted">{place}</span>}
         {deprecated && <span className="muted"> (deprecated)</span>}
       </p>
       {name === IDEMPOTENCY_KEY && description === sharedKey && sharedKey !== undefined ? (
@@ -43,39 +46,77 @@ function ParameterEntry({ parameter, sharedKey }: { parameter: Parameter; shared
       ) : (
         description && <Prose text={description} />
       )}
-      <Details shape={shape} />
+      {shape && <Details shape={shape} />}
+      {other && <AsWritten label={ALSO} value={other} />}
     </li>
   );
 }
 
 function AnswerEntry({ answer }: { answer: Answer }) {
-  const { status, description, media, shape, form, code, headers } = answer;
+  const { status, description, contents, code, headers, other } = answer;
+  const [first, ...more] = contents;
   return (
     <li>
       <p>
-        <strong>{status}</strong> {description}
+        <strong>{status === "default" ? "default (any other status)" : status}</strong> {description}
         {code && (
           <>
             {" "}
             (<code>{code}</code>)
           </>
         )}
-        {form === undefined && media && <span className="muted">, {media}</span>}
+        {first && more.length === 0 && <span className="muted">, {first.media}</span>}
       </p>
-      {shape && <Folded shape={shape} />}
-      {headers.map((header) => (
-        <p key={header.name} className="muted">
-          Header <code>{header.name}</code>
-          {header.shape && (
-            <>
-              {" "}
-              (<Line shape={header.shape} />)
-            </>
-          )}
-          {header.description && `: ${header.description}`}
-        </p>
+      {contents.map((content) => (
+        <Fragment key={content.media}>
+          {more.length > 0 && <p className="muted">{content.media}</p>}
+          {content.shape && <Folded shape={content.shape} />}
+          {content.other && <AsWritten label={ALSO} value={content.other} />}
+        </Fragment>
       ))}
+      {headers.map((header) => (
+        <Fragment key={header.name}>
+          <p className="muted">
+            Header <code>{header.name}</code>
+            {header.shape && (
+              <>
+                {" "}
+                (<Line shape={header.shape} />)
+              </>
+            )}
+            {header.description && `: ${header.description}`}
+          </p>
+          {header.shape?.written && <Details shape={header.shape} />}
+          {header.other && <AsWritten label={ALSO} value={header.other} />}
+        </Fragment>
+      ))}
+      {other && <AsWritten label={ALSO} value={other} />}
     </li>
+  );
+}
+
+function RequestBody({ body }: { body: NonNullable<Operation["body"]> }) {
+  const { required, description, contents, other } = body;
+  const need = required ? "required" : "optional";
+  return (
+    <>
+      <h3>Request body</h3>
+      {description && <Prose text={description} />}
+      {contents.length === 0 && <p className="muted">{need}.</p>}
+      {contents.map((content) => (
+        <Fragment key={content.media}>
+          <p>
+            <span className="muted">
+              {content.media}, {need}.
+            </span>{" "}
+            {content.shape && <Line shape={content.shape} />}
+          </p>
+          {content.shape && <Details shape={content.shape} />}
+          {content.other && <AsWritten label={ALSO} value={content.other} />}
+        </Fragment>
+      ))}
+      {other && <AsWritten label={ALSO} value={other} />}
+    </>
   );
 }
 
@@ -101,6 +142,9 @@ export function OperationEntry({
       </p>
       <Prose text={operation.description} />
       <Needs context={operation.context} scopes={operation.scopes} />
+      {operation.alsoTagged.length > 0 && (
+        <p className="muted">Also tagged: {operation.alsoTagged.join(", ")}.</p>
+      )}
       {parameters.length > 0 && (
         <>
           <h3>Parameters</h3>
@@ -115,19 +159,7 @@ export function OperationEntry({
           </ul>
         </>
       )}
-      {body && (
-        <>
-          <h3>Request body</h3>
-          <p>
-            <span className="muted">
-              {body.media}, {body.required ? "required" : "optional"}.
-            </span>{" "}
-            <Line shape={body.shape} />
-          </p>
-          {body.description && <Prose text={body.description} />}
-          <Details shape={body.shape} />
-        </>
-      )}
+      {body && <RequestBody body={body} />}
       <h3>Answers</h3>
       <ul className={styles.statuses}>
         {answers.map((answer) => (
@@ -144,6 +176,7 @@ export function OperationEntry({
           </ul>
         </>
       )}
+      {operation.other && <AsWritten label={ALSO} value={operation.other} />}
       <h3>Example</h3>
       <pre className={styles.example}>
         <code>{operation.example}</code>

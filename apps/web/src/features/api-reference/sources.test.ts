@@ -47,7 +47,9 @@ describe("the web image", () => {
 
   // Its build context lets in only what is listed, and the build stage copies only what it names.
   it("is built with the document the reference reads", () => {
-    expect(file("docker/web/Dockerfile.dockerignore").split("\n")).toContain("!packages/contracts/openapi.json");
+    expect(file("docker/web/Dockerfile.dockerignore").split("\n")).toContain(
+      "!packages/contracts/openapi.json",
+    );
     expect(file("docker/web/Dockerfile")).toMatch(
       /^COPY packages\/contracts\/openapi\.json packages\/contracts\/$/m,
     );

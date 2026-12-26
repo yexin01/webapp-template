@@ -16,16 +16,29 @@ export function Line({ shape, children }: { shape: Shape; children?: ReactNode }
   );
 }
 
+/** What the page has no words for, as the document writes it. */
+export function AsWritten({ value, label }: { value: unknown; label: string }) {
+  return (
+    <>
+      <p className="muted">{label}</p>
+      <pre className={styles.example}>
+        <code>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</code>
+      </pre>
+    </>
+  );
+}
+
 /** Whether there is more to a value than its line. */
 export const hasDetails = (shape: Shape) =>
-  Boolean(shape.description || shape.fields || shape.items || shape.variants);
+  Boolean(shape.description || shape.fields || shape.items || shape.variants || shape.written);
 
 /** What follows the line of a value: its description, its fields, what its items hold, or its variants. */
 export function Details({ shape }: { shape: Shape }) {
-  const { description, fields, items, variants } = shape;
+  const { description, fields, items, variants, written } = shape;
   return (
     <>
       {description && <Prose text={description} />}
+      {written && <AsWritten label="As the document writes it:" value={written} />}
       {fields && (
         <ul className={styles.fields}>
           {fields.map(({ name, required, shape: field }) => (
