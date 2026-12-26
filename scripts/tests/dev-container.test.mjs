@@ -9,13 +9,16 @@ import test from "node:test";
  * The dev container (REPO-20): `.devcontainer/` gives a contributor or a cloud agent the quick start's toolchain and
  * a database. Its versions are the repository's own, what it downloads is pinned, its first run is the documented
  * bootstrap, and its start waits for its Docker daemon before it starts the database. That it builds is not proven
- * here: see dev-docs/evidence/ for the run.
+ * here: see dev-docs/evidence/ for the run. An app's owner may delete the folder; that the template has it is
+ * agent-entry.test.mjs's to hold.
  */
 const repo = path.resolve(import.meta.dirname, "../..");
 const read = (rel) => readFileSync(path.join(repo, rel), "utf8");
 
-const config = JSON.parse(read(".devcontainer/devcontainer.json"));
-const dockerfile = read(".devcontainer/Dockerfile");
+const there = existsSync(path.join(repo, ".devcontainer/devcontainer.json"));
+const container = { skip: !there && "no .devcontainer/" };
+const config = there ? JSON.parse(read(".devcontainer/devcontainer.json")) : {};
+const dockerfile = there ? read(".devcontainer/Dockerfile") : "";
 const manifest = JSON.parse(read("package.json"));
 
 /** The images of the Dockerfile's FROM lines, by repository name. */
@@ -26,7 +29,7 @@ const tagOf = (name) => {
   return image.slice(name.length + 1).split("@")[0];
 };
 
-test("every image and feature is pinned to a version and a digest", () => {
+test("every image and feature is pinned to a version and a digest", container, () => {
   assert.equal(images.size, [...dockerfile.matchAll(/^FROM /gm)].length, "one FROM per image");
   assert.ok(images.size > 0);
   for (const image of images.values()) assert.match(image, /^[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}$/, image);
@@ -38,19 +41,19 @@ test("every image and feature is pinned to a version and a digest", () => {
   assert.ok(features.some((feature) => feature.startsWith("ghcr.io/devcontainers/features/docker-in-docker:")));
 });
 
-test("Node is the major of .nvmrc, and at least what package.json asks", () => {
+test("Node is the major of .nvmrc, and at least what package.json asks", container, () => {
   const [major, minor] = tagOf("node").split(/[.-]/).map(Number);
   assert.equal(String(major), read(".nvmrc").trim());
   const [, wantedMajor, wantedMinor] = /^>=(\d+)\.(\d+)$/.exec(manifest.engines.node).map(Number);
   assert.ok(major > wantedMajor || (major === wantedMajor && minor >= wantedMinor), `${major}.${minor} is below ${manifest.engines.node}`);
 });
 
-test("pnpm is the release package.json names", () => {
+test("pnpm is the release package.json names", container, () => {
   const installed = [...dockerfile.matchAll(/\bpnpm@(\d+\.\d+\.\d+)\b/g)].map(([, version]) => version);
   assert.deepEqual(installed, [manifest.packageManager.replace(/^pnpm@/, "")]);
 });
 
-test("uv is the release CI installs", () => {
+test("uv is the release CI installs", container, () => {
   const workflow = read(".github/workflows/ci.yml");
   // Each setup-uv step names its version under `with:`.
   const versions = [...workflow.matchAll(/uses: astral-sh\/setup-uv@.*\n\s+with:\n\s+version: "([\d.]+)"/g)].map(([, version]) => version);
@@ -58,13 +61,13 @@ test("uv is the release CI installs", () => {
   assert.deepEqual([...new Set(versions)], [tagOf("astral/uv")]);
 });
 
-test("gitleaks is the image the commit hook pins, in the container as a command", () => {
+test("gitleaks is the image the commit hook pins, in the container as a command", container, () => {
   const hook = /^GITLEAKS_IMAGE="([^"]+)"$/m.exec(read("scripts/git-hooks/pre-commit"))[1];
   assert.equal(images.get("zricethezav/gitleaks"), hook);
   assert.match(dockerfile, /^COPY --from=gitleaks \/usr\/bin\/gitleaks \/usr\/local\/bin\/gitleaks$/m);
 });
 
-test("the first run is the documented bootstrap and nothing else", () => {
+test("the first run is the documented bootstrap and nothing else", container, () => {
   // CI=true: where the folder was installed on the contributor's machine, pnpm would otherwise stop to ask before it
   // replaces node_modules, and no one is there to answer (ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY).
   assert.equal(config.postCreateCommand, "CI=true pnpm bootstrap");
@@ -74,7 +77,7 @@ test("the first run is the documented bootstrap and nothing else", () => {
   for (const hook of ["initializeCommand", "onCreateCommand", "updateContentCommand", "postAttachCommand"]) assert.ok(!(hook in config), `${hook} is set`);
 });
 
-test("the ports the app serves in development are forwarded", () => {
+test("the ports the app serves in development are forwarded", container, () => {
   const web = /--port (\d+)/.exec(JSON.parse(read("apps/web/package.json")).scripts.dev)[1];
   const api = /--port (\d+)/.exec(manifest.scripts["dev:api"])[1];
   assert.deepEqual(config.forwardPorts, [Number(web), Number(api)]);
@@ -106,7 +109,7 @@ function start(ready, waitSeconds) {
   }
 }
 
-const posix = { skip: process.platform === "win32" && "a POSIX shell runs it, inside the container" };
+const posix = { skip: container.skip || (process.platform === "win32" && "a POSIX shell runs it, inside the container") };
 
 test("each start waits for the container's Docker daemon, then starts the database", posix, () => {
   const run = start(3, 10);
@@ -122,7 +125,7 @@ test("a daemon that never answers ends the start with what to do, and nothing el
   assert.ok(run.calls.every((call) => call === "docker info"), run.calls.join(", "));
 });
 
-test("Dependabot proposes updates of the container's images, and not of Node's major", () => {
+test("Dependabot proposes updates of the container's images, and not of Node's major", container, () => {
   const config = read(".github/dependabot.yml");
   const entry = config.split(/^ {2}- package-ecosystem: /m).find((block) => block.startsWith("docker\n") && /^ {4}directory: \/\.devcontainer$/m.test(block));
   assert.ok(entry, "no docker entry for /.devcontainer");

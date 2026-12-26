@@ -169,6 +169,7 @@ test("llms.txt names the commands that take a feature, and every command it name
   for (const name of ["init-template", "pack:show", "pack:take", "catalog", "new:module"]) assert.ok(commands.includes(name), `pnpm ${name} is not named`);
   assert.ok(files.includes("scripts/toolkit-mcp.mjs"), "the toolkit's server is not named");
   assert.ok(text.includes(".devcontainer/"), "the dev container is not named");
+  assert.ok(exists(".devcontainer/devcontainer.json"), ".devcontainer/devcontainer.json is missing");
   for (const name of commands) assert.ok(name in scripts, `package.json has no script "${name}"`);
   for (const file of files) assert.ok(exists(file), `${file} is missing`);
 });
