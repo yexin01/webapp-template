@@ -813,6 +813,14 @@ def test_records_attached_to_one_prompt_share_the_room(shelf: Shelf, make_endpoi
     assert [(text[:3], text.endswith(service.CUT_NOTE)) for text in texts] == [("zzz", True), ("zzz", True)]
 
 
+def test_hidden_characters_of_a_prompts_own_text_do_not_reach_the_model(
+    make_endpoint: Callable[..., Endpoint],
+) -> None:
+    endpoint = make_endpoint(prompts=(wordy("Safe\u202e text\u200b \U000e0049and\u0007 more"),))
+    said = result_of(endpoint.call("prompts/get", {"name": "wordy"}))["messages"][0]["content"]["text"]
+    assert said == "Safe text and more"
+
+
 def test_an_unknown_prompt_is_refused(mcp: Endpoint) -> None:
     for name in ("summarize_everything", "SUMMARIZE_WIDGET", ""):
         assert rpc_error(get(mcp, name=name), 400, INVALID_PARAMS) == "Unknown prompt."
