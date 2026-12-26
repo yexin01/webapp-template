@@ -23,6 +23,7 @@ from app.modules.backoffice.domain import (
     MigrationReport,
     OutboxSummary,
     RetryResult,
+    StoredDeadEvent,
     classify_failure,
     compare_migrations,
     identifier,
@@ -63,17 +64,7 @@ class BackofficeService:
     def dead_events(self, limit: int, after: PageCursor | None) -> list[DeadEvent]:
         with self._tx.as_system() as t:
             stored = t.repo.dead_events(limit, after)
-        return [
-            DeadEvent(
-                event.id,
-                event.event_type,
-                event.attempts,
-                event.occurred_at,
-                event.due_at,
-                classify_failure(event.last_error, [name for name, _ in self._handlers.for_type(event.event_type)]),
-            )
-            for event in stored
-        ]
+        return [self._described(event) for event in stored]
 
     def retry(self, ids: Sequence[UUID]) -> RetryResult:
         """Put dead events back: each is pending again, due now, with all its attempts, and every handler of it runs
@@ -83,10 +74,32 @@ class BackofficeService:
             retried = t.repo.retry_dead(wanted, self._clock.now())
             for event in retried:
                 t.audit(AuditEntry(None, None, _RETRY_ACTION, "outbox_event", str(event.id), "succeeded", None))
-        for event in retried:
-            logger.info("outbox_event_retried", extra={"event_id": str(event.id), "event_type": event.event_type})
-        back = {event.id for event in retried}
-        return RetryResult(tuple(retried), tuple(event_id for event_id in wanted if event_id not in back))
+        described = tuple(map(self._described, retried))
+        for event in described:
+            logger.info(
+                "outbox_event_retried",
+                extra={
+                    "event_id": str(event.id),
+                    "event_type": event.event_type,
+                    "attempts": event.attempts,
+                    "failure": event.failure.kind if event.failure else None,
+                    "handlers": list(event.failure.handlers) if event.failure else [],
+                },
+            )
+        back = {event.id for event in described}
+        return RetryResult(described, tuple(event_id for event_id in wanted if event_id not in back))
+
+    def _described(self, event: StoredDeadEvent) -> DeadEvent:
+        """``event`` as it may be shown: of the failure it stored, a class and the handlers this release registers."""
+        registered = [name for name, _ in self._handlers.for_type(event.event_type)]
+        return DeadEvent(
+            event.id,
+            event.event_type,
+            event.attempts,
+            event.occurred_at,
+            event.due_at,
+            classify_failure(event.last_error, registered),
+        )
 
     def jobs(self) -> list[JobReport]:
         """Each registered job, with how it last ran."""
