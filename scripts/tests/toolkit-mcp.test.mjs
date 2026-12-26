@@ -155,6 +155,8 @@ test("search_features answers names and a line each, the closest first, and says
       assert.ok([...found.text.matchAll(/^- ([a-z0-9-]+)/gm)].slice(0, 3).some((each) => each[1] === pack.name), `${word} does not find ${pack.name} among the first three`);
     }
   }
+  // The words of what the core does need not be the core's: "authentication" must not read as something to build.
+  for (const query of ["authentication", "login"]) assert.match((await tool("search_features", { query })).text, /Sign-in/, query);
   const nothing = await tool("search_features", { query: "zzzzqqqq" });
   assert.match(nothing.text, /^No optional feature matches\. All of them:/);
   assert.ok(!nothing.text.includes("zzzzqqqq"), "the words asked come back");

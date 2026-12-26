@@ -198,7 +198,8 @@ function searchFeatures(root, { query = "" }) {
   return [
     found.length ? `${found.length} of ${catalog.packs.length} optional features match, the closest first:` : "No optional feature matches. All of them:",
     ...(found.length ? found.map((each) => each.pack) : catalog.packs).map(oneLine),
-    ...(inCore.length ? ["", "Already in every app:", ...inCore.map((feature) => `- ${feature.feature}`)] : []),
+    // Words that match nothing of the core may still ask for what it does: "authentication" is not something to build.
+    ...(inCore.length ? ["", "Already in every app:", ...inCore.map((feature) => `- ${feature.feature}`)] : ["", core]),
     ...(combined.length ? ["", `Recipes that combine features (resource ${URI}recipes):`, ...combined.map((recipe) => `- ${recipe.title}`)] : []),
     "",
     footer,
