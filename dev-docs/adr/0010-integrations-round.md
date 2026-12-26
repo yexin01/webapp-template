@@ -75,6 +75,7 @@ The assistant uses tools of other systems through the Model Context Protocol (th
 14. **The client is written on `httpcore`**, with no dependency added. Alternative: the protocol's Python SDK, a new dependency with an event loop of its own. Reversing: another adapter of the port.
 15. **The chat says where a conversation starts that the answers come from an AI model and can be wrong** (the `assistant` pack, its own commit; nothing of `connectors` depends on it). Alternative: a consent step before the first message, or a setting. Reversing: a string and its test.
 16. **The footprint check passes an allow-list entry whose files an absent pack owns**, since the removal deletes them: the client of this pack has to say the protocol's name, which is the `mcp` pack's word, in an app without that pack. Alternative: avoid the word in code that speaks the protocol. Reversing: two lines of `check-packs.mjs` and the entries.
+17. **A module with no endpoints has no `routes.py`**: the import contract's `routes` layer is optional, and an architecture test holds that a router is made only in `routes.py`. Alternative: an empty `routes.py` in this module. Reversing: add the file and make the layer mandatory again.
 
 **Not verified:** no server outside this machine has been called (DEC-006). The client is written from the specification and tested against servers that the tests play.
 
