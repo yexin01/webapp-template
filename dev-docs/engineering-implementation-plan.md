@@ -1236,7 +1236,16 @@ The assistant is the agent inside the application. Agents outside it reach the A
 
 ### 10.16 Containers (the `docker` pack, DEC-018)
 
-*(Requirements HOST-01 onward: the `docker` lane.)*
+The deployment baseline stays Vercel (DEC-001): this pack runs the same application in containers on one host, and no requirement of the Vercel deployment changes. It was checked on one machine only (`local`): no hosting platform was tried.
+
+- **HOST-01** An image for the API and one for the web app, from base images pinned by digest, each running as a numbered user other than root, with a health check. A container is a deployment: the API image is a bundle with no checkout and no `.env`, so ENV-03's rules of a deployment hold without Vercel's variables (`APP_ENV` is required, and `local` is refused), and the web image is built only for `preview` or `production`.
+- **HOST-02** A compose file runs the whole application: PostgreSQL with pgvector, the migrations and the login's password as a step that ends before the API starts, the API, the web app and the scheduled jobs. Only the web app's port is published, on the loopback address unless configured, and the database has no published port. The API is reached only through the web app, at the same origin, as in local development; a provider's webhook reaches it through the same rewrite, with its body unchanged.
+- **HOST-03** No secret has a default: the database owner's and login's passwords, `CRON_SECRET` and the Clerk secret key come from the environment or the git-ignored `docker/.env`, and the stack does not start without them. The API runs as the restricted login (DB-06) and is never given the owner's password. Build arguments are public values only: no secret is in a layer, the history or a setting of an image (ENV-07), and no environment file is let into a build.
+- **HOST-04** The scheduled jobs are the crons of `vercel.json`, at their times in UTC, each run by calling its route with `CRON_SECRET`, so the job guard (SEC-09) holds. A minute missed while nothing ran is not run later, as Vercel Cron does not. There is one copy of the schedule.
+- **HOST-05** The scheduler sends the secret to the API's address only: it follows no redirect, uses no proxy of the environment, and writes the secret to no log line.
+- **HOST-06** Every container has a read-only root file system (what a process writes goes to a tmpfs or the database's volume), no Linux capability and no new privilege.
+- **HOST-07** `pnpm test:docker` builds and runs the stack, checks health, readiness, the migrations, a job over HTTP, the home page, a webhook through the web app, the users and file systems, and searches the images for secrets, certificates, proxy addresses and environment files. It removes what it made, and where Docker is missing it reports SKIPPED, never PASS. A CI job runs it.
+- **HOST-08** A build behind a proxy, or with its own certificate authority, takes the standard proxy variables and an extra certificate bundle when the environment sets them, off by default. The bundle is a build secret, never part of a layer.
 
 ---
 
@@ -1402,7 +1411,7 @@ A successful scan is evidence only of the checks it performed. It is never a gua
 | T-40 | *(the `site` lane)* | | | |
 | T-41 | *(the `connectors` lane)* | | | |
 | T-42 | *(the `connectors` lane)* | | | |
-| T-43 | *(the `docker` lane)* | | | |
+| T-43 | Hosting the app in containers exposes what a platform kept: a secret built into an image or shipped as a default, the database or the API reachable from the network, the job routes called by a stranger, plain HTTP to a browser, or a broken container that rewrites its code or reads the database owner's password | 1, 2, 6 | HOST-01 to HOST-08, SEC-09, DB-06, ENV-07. Residual: TLS and the proxy in front are the operator's, and a changed `WEB_BIND` without them serves plain HTTP; the database connection on the private Docker network is not encrypted; whoever can use the host's Docker reads every secret of the containers; an image holds its pinned base and locked packages until it is built again; the job routes are reachable through the web port, guarded by `CRON_SECRET` as on Vercel; no hosting platform was tried | The rows of those requirements in §21 |
 
 Update this model whenever an endpoint, integration, data category, trust boundary, or deployment component is added.
 

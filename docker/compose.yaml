@@ -6,6 +6,10 @@
 # Only the web app is published, on 127.0.0.1 unless WEB_BIND says otherwise: put a TLS proxy in front of it. The API,
 # the web app and the jobs share one network namespace (the `app` service's), so the web app reaches the API at
 # http://127.0.0.1:8000, as in local development, and nothing else can reach it.
+#
+# Should `app` restart on its own, the three lose the network and their namespace has no route left: their health
+# checks end their process then, and the restart policy brings them back into the new namespace. Should `app` be
+# stopped and started again, `docker compose up -d` starts them.
 name: saas-template-stack
 
 # What a build behind a company proxy or with its own certificate authority needs, off unless the environment sets it:
@@ -15,9 +19,13 @@ name: saas-template-stack
 x-proxy-args: &proxy-args
   HTTP_PROXY:
   HTTPS_PROXY:
+  ALL_PROXY:
+  FTP_PROXY:
   NO_PROXY:
   http_proxy:
   https_proxy:
+  all_proxy:
+  ftp_proxy:
   no_proxy:
 
 x-api-build: &api-build
@@ -118,6 +126,21 @@ services:
       POSTGRES_PASSWORD: ""
       API_DB_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
+    healthcheck:
+      # The image's check, after the one for a namespace with no route left (above).
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, signal, urllib.request as u
+          if len(open("/proc/net/route").read().splitlines()) < 2:
+              os.kill(1, signal.SIGTERM)
+          u.build_opener(u.ProxyHandler({})).open("http://127.0.0.1:8000/api/v1/health", timeout=4)
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     tmpfs:
       - /tmp
     depends_on:
@@ -166,6 +189,19 @@ services:
     init: true
     environment:
       CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:?set it in docker/.env (Clerk Dashboard, API keys)}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          if (require("fs").readFileSync("/proc/net/route", "utf8").trim().split("\n").length < 2) process.kill(1, "SIGTERM");
+          fetch("http://127.0.0.1:3000/", { redirect: "manual", signal: AbortSignal.timeout(4000) })
+            .then((r) => process.exit(r.status < 400 ? 0 : 1), () => process.exit(1));
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     tmpfs:
       - /tmp
       - /srv/apps/web/.next/cache
@@ -187,8 +223,17 @@ services:
     environment:
       CRON_SECRET: ${CRON_SECRET:?set it in docker/.env (openssl rand -hex 32)}
     healthcheck:
-      test: ["CMD", "python", "/srv/scheduler.py", "--healthy"]
-      interval: 30s
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, runpy, signal, sys
+          if len(open("/proc/net/route").read().splitlines()) < 2:
+              os.kill(1, signal.SIGTERM)
+          sys.argv = ["scheduler", "--healthy"]
+          runpy.run_path("/srv/scheduler.py", run_name="__main__")
+      interval: 10s
       timeout: 5s
       start_period: 10s
       retries: 3

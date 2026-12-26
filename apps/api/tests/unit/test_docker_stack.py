@@ -92,6 +92,17 @@ def test_the_api_the_web_app_and_the_jobs_share_one_network_namespace() -> None:
     assert services()["migrate"]["network_mode"] == "service:postgres"
 
 
+def test_a_container_cut_off_from_the_network_ends_itself() -> None:
+    """Should the service that holds the namespace restart alone, the others are left with no route and would answer
+    nobody while looking healthy: their checks end their process, and the restart policy brings them back."""
+    for name in ("api", "web", "jobs"):
+        check = "\n".join(services()[name]["healthcheck"]["test"])
+        assert "/proc/net/route" in check, name
+        assert "SIGTERM" in check, name
+        assert services()[name]["restart"] == "unless-stopped", name
+        assert services()[name]["init"] is True, name
+
+
 def env_values() -> list[tuple[str, str, str]]:
     """Every environment value and build argument the compose file writes: (service, name, value)."""
     found = []
@@ -178,6 +189,14 @@ def test_every_image_runs_as_a_numbered_user_that_is_not_root(name: str) -> None
 @pytest.mark.parametrize(("name", "stage"), [("api", "api"), ("web", "web")])
 def test_each_server_has_a_health_check(name: str, stage: str) -> None:
     assert re.search(r"(?m)^HEALTHCHECK ", final_stages(name)[stage])
+
+
+def test_neither_image_takes_a_development_environment() -> None:
+    """Without Vercel's variables nothing else says a container is a deployment. The API refuses `local` by itself in
+    a bundle like its image; `test` is refused by the image's command. The web app is built for a deployment only."""
+    command = re.findall(r"(?m)^CMD (\[.+\])$", final_stages("api")["api"])[-1]
+    assert 'case \\"${APP_ENV:-}\\" in preview|production) exec uvicorn ' in command
+    assert re.search(r'case "\$\{APP_ENV:-\}" in\n\s+preview \| production\) ;;\n\s+\*\).*exit 1', dockerfile("web"))
 
 
 @pytest.mark.parametrize("name", DOCKERFILES)

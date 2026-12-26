@@ -431,6 +431,37 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 - the Firecrawl check on `/integrations`, with `SCRAPE_PROVIDER=firecrawl`: it asks for the account's credits and reads no page <!-- pack:scrape -->
 - the membership-removal procedure ([integrations.md](integrations.md#checking-an-integration))
 
+<!-- pack:docker:start -->
+## Containers
+
+The app also runs without Vercel, in containers on one host: `docker/compose.yaml` with the images of `docker/api/` and `docker/web/` ([how to use it](features/docker.md)). Vercel stays the deployment this guide describes; nothing about its build changes.
+
+**Verified:** `local` only, on one machine with Docker: `pnpm test:docker` builds the images, starts the stack and checks it, and CI's `docker` job runs the same. **NOT VERIFIED:** any hosting platform, a TLS proxy in front, a real Clerk instance, a host reboot, and building on arm64.
+
+**The rules of a deployment hold without Vercel's variables.** A container is a deployment: `APP_ENV` is `preview` or `production` (the API image refuses `local` and `test`, and the web image is not built for them), every `*_MODE` is named, `production` needs an `https` `APP_BASE_URL` and refuses the modes `mock` and `sandbox`, and `preview` refuses `live`. Nothing reads `VERCEL_ENV`, and no deployment URL is added to the authorized origins: list every origin that serves the app in `CLERK_AUTHORIZED_PARTIES` when there is more than `APP_BASE_URL`'s.
+
+**TLS and the proxy in front.** The web app is published on `127.0.0.1` (`WEB_BIND`, `WEB_PORT`) and speaks plain HTTP. Put a TLS proxy on the same host in front of it, forward every path to it, and set `APP_BASE_URL` to the public `https` address. The API reads no forwarded header for a decision. Provider webhooks go to `https://<your-host>/api/v1/webhooks/<provider>`.
+
+**Variables** (`docker/.env`; the root `.env.example` says what each one of an integration is for):
+
+| Variable | Used by | Note |
+|---|---|---|
+| `APP_ENV`, `APP_BASE_URL` | every service; fixed into the web image | Required |
+| `WEB_BIND`, `WEB_PORT` | compose | `127.0.0.1`, `3000` |
+| `POSTGRES_PASSWORD` | the database, the migrations | Required; `openssl rand -hex 32`. Never given to the API |
+| `API_DB_PASSWORD` | the migrations (sets the `app_login` password), the API | Required, at least 16 characters |
+| `CRON_SECRET` | the API, the jobs | Required, at least 32 characters |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | web and API | Required. `CLERK_SECRET_KEY` reaches the web app when it runs, never the image |
+| `CLERK_AUTHORIZED_PARTIES`, `CLERK_JWT_KEY` | web (fixed into the image), API | Optional |
+| `STRIPE_CUSTOM_DOMAIN` | web (fixed into the image), API | Optional, live mode only | <!-- pack:stripe -->
+| `FILES_MODE`, `NEXT_PUBLIC_FILES_ORIGIN` | web (fixed into the image), API | `sandbox` or `live` needs an S3-compatible store; `mock` is a development mode | <!-- pack:files -->
+| `ANALYTICS_MODE`, `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` | web (fixed into the image), API | | <!-- pack:posthog -->
+| `ERROR_REPORTING_MODE`, `NEXT_PUBLIC_SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` | web (fixed into the image), API | The build uploads no source maps | <!-- pack:sentry -->
+| `DOCKER_BUILD_CA_FILE`, `DOCKER_BUILD_NETWORK`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | the build | Only behind a proxy or a certificate authority of your own ([features/docker.md](features/docker.md#use-it)); set them in the shell, not in `docker/.env` |
+
+`DATABASE_URL`, `MIGRATION_DATABASE_URL` and `UVICORN_HOST` are set by the compose file, and `API_ORIGIN` stays unset: the web app reaches the API on the loopback address of the network they share. A change to a value fixed into the web image needs `docker compose -f docker/compose.yaml up --build`.
+
+<!-- pack:docker:end -->
 ## Rollback
 
 - **Code and crons.** Use Vercel's Instant Rollback to the previous deployment ([Vercel: Instant Rollback](https://vercel.com/docs/instant-rollback)). It restores the cron definitions of that deployment and keeps the project's "Disable Cron Jobs" setting. Under Services the web service, the API and the crons are one deployment and revert together (NOT VERIFIED on the platform). Because migrations are backward compatible, the previous release runs against the current schema.

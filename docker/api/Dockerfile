@@ -61,5 +61,7 @@ USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 \
   CMD ["python", "-c", "import os,urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:'+os.environ.get('UVICORN_PORT','8000')+'/api/v1/health', timeout=4)"]
-# No access log: a query string may hold a token, and the API's own log lines say what happened.
-CMD ["uvicorn", "index:app", "--no-access-log"]
+# A container is a deployment. The API refuses APP_ENV=local, or none, in a bundle like this one; `test`, which Vercel's
+# variables rule out there, is refused here. No access log: a query string may hold a token, and the API's own log lines
+# say what happened.
+CMD ["sh", "-c", "case \"${APP_ENV:-}\" in preview|production) exec uvicorn index:app --no-access-log ;; *) echo 'APP_ENV must be preview or production: a container is a deployment.' >&2; exit 1 ;; esac"]

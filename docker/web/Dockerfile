@@ -56,10 +56,16 @@ ARG ERROR_REPORTING_MODE NEXT_PUBLIC_SENTRY_DSN SENTRY_TRACES_SAMPLE_RATE
 COPY apps/web apps/web
 COPY scripts/check-bundle-secrets.mjs scripts/
 WORKDIR /srv/apps/web
+# A container is a deployment, as the API treats it: without Vercel's variables nothing else says so, and the web app
+# would take the rules of a development machine (placeholder Clerk keys accepted, plain-HTTP API).
 # The bundle secret scan of the Vercel build (ENV-07) runs here too: a secret-shaped string in the bundle fails it.
 # The tests and test helpers go after the build, which type-checks them with the rest.
 RUN <<EOF
 set -eu
+case "${APP_ENV:-}" in
+  preview | production) ;;
+  *) echo "APP_ENV must be preview or production: a container is a deployment." >&2; exit 1 ;;
+esac
 node_modules/.bin/next build
 node ../../scripts/check-bundle-secrets.mjs
 rm -rf .next/cache

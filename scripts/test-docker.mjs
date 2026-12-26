@@ -3,10 +3,11 @@
  * The container stack, built and run (`pnpm test:docker`, spec §10.16; local evidence, no hosting platform).
  *
  * On a copy of the tracked files it builds the images of docker/compose.yaml, starts the stack with random secrets,
- * and checks: the refusal of a missing secret, health and readiness through the web app, the applied migrations, a job
- * called over HTTP by the scheduler, the home page, that the processes are not root and their file systems read-only,
- * that the database is not published, that the API can restart, and that no layer, setting or history of an image holds
- * an environment file, a secret, a certificate or a proxy address. It then removes what it made, whatever happened.
+ * and checks: the refusal of a missing secret and of a development APP_ENV, health and readiness through the web app,
+ * the applied migrations, a job called over HTTP by the scheduler, the home page, a signed webhook through the web app,
+ * that the processes are not root and their file systems read-only, that the database is not published, that the API
+ * and the service that holds the network can restart, and that no layer, setting or history of an image holds an
+ * environment file, a secret, a certificate or a proxy address. It then removes what it made, whatever happened.
  *
  *   pnpm test:docker
  *   DOCKER_TEST_PORT=<port> pnpm test:docker       the published port (default: a free one from 4700 to 4799)
@@ -33,6 +34,7 @@ import {
   proxyNeedles,
   requiredVariables,
   scanSavedImage,
+  signedWebhook,
 } from "./lib/docker-stack.mjs";
 import { copyTrackedFiles, gitRepositoryProblem, untrackedFilesProblem } from "./lib/tracked-copy.mjs";
 
@@ -73,7 +75,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 }
 
 /** Runs a command to its end; resolves with its output. `uninterruptible` for what cleans up. */
-function run(command, args, { env = process.env, cwd = root, echo = false, uninterruptible = false } = {}) {
+function run(command, args, { env = process.env, cwd = root, echo = false, uninterruptible = false, timeout } = {}) {
   return new Promise((resolve, reject) => {
     if (!uninterruptible && abort.signal.aborted) return reject(new Error(`interrupted by ${interrupted}`));
     const child = spawn(command, args, {
@@ -82,6 +84,7 @@ function run(command, args, { env = process.env, cwd = root, echo = false, unint
       stdio: ["ignore", "pipe", "pipe"],
       detached: uninterruptible,
       signal: uninterruptible ? undefined : abort.signal,
+      timeout,
     });
     let output = "";
     const take = (stream, sink) =>
@@ -170,6 +173,7 @@ async function main() {
       CRON_SECRET: randomBytes(32).toString("hex"),
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerk.publishable,
       CLERK_SECRET_KEY: clerk.secret,
+      CLERK_WEBHOOK_SIGNING_SECRET: `whsec_${randomBytes(32).toString("base64")}`,
     };
     const example = readFileSync(path.join(work, "docker/.env.example"), "utf8");
     writeFileSync(path.join(work, "docker/.env"), envFile(example, values), { mode: 0o600 });
@@ -198,10 +202,11 @@ async function main() {
       { label: "the API login's password", value: values.API_DB_PASSWORD },
       { label: "CRON_SECRET", value: values.CRON_SECRET },
       { label: "CLERK_SECRET_KEY", value: values.CLERK_SECRET_KEY },
+      { label: "CLERK_WEBHOOK_SIGNING_SECRET", value: values.CLERK_WEBHOOK_SIGNING_SECRET },
       { label: "a proxy canary", value: proxyCanary },
       ...proxyNeedles(env),
     ];
-    secrets = [values.POSTGRES_PASSWORD, values.API_DB_PASSWORD, values.CRON_SECRET, values.CLERK_SECRET_KEY];
+    secrets = [values.POSTGRES_PASSWORD, values.API_DB_PASSWORD, values.CRON_SECRET, values.CLERK_SECRET_KEY, values.CLERK_WEBHOOK_SIGNING_SECRET];
 
     compose = (args, options = {}) =>
       run("docker", ["compose", "--project-name", PROJECT, "--file", "docker/compose.yaml", ...args], { cwd: work, env, ...options });
@@ -234,10 +239,19 @@ async function main() {
 
     console.log("\n== Over HTTP, through the web app");
     const base = `http://127.0.0.1:${port}`;
-    const get = async (route, headers = {}) => {
-      const response = await fetch(base + route, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
+    const get = async (route, headers = {}, body = undefined) => {
+      const response = await fetch(base + route, { method: body === undefined ? "GET" : "POST", body, headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
       return { status: response.status, headers: response.headers, text: await response.text() };
     };
+    /** Asks until `probe` is true, for at most `seconds`. */
+    const until = async (probe, seconds = 120) => {
+      for (const deadline = Date.now() + seconds * 1000; ; ) {
+        if (await probe().catch(() => false)) return true;
+        if (Date.now() > deadline) return false;
+        await sleep(1000, undefined, { signal: abort.signal });
+      }
+    };
+    const ready200 = async () => (await get("/api/v1/ready")).status === 200;
     const health = await get("/api/v1/health");
     expect("health answers", health.status === 200 && health.text.includes('"ok"'), `${health.status} ${health.text.slice(0, 200)}`);
     const ready = await get("/api/v1/ready");
@@ -253,6 +267,30 @@ async function main() {
     expect("a job without the secret is refused", refused.status === 401, String(refused.status));
     const wrong = await get("/api/v1/jobs/drain-outbox", { Authorization: `Bearer ${randomBytes(32).toString("hex")}` });
     expect("a job with another secret is refused", wrong.status === 401, String(wrong.status));
+
+    console.log("\n== A provider's webhook, through the web app");
+    const body = JSON.stringify({ type: "docker.test", data: {} });
+    const signed = signedWebhook(values.CLERK_WEBHOOK_SIGNING_SECRET, "msg_docker_test", Math.floor(Date.now() / 1000), body);
+    const accepted = await get("/api/v1/webhooks/clerk", signed, body);
+    expect("a signed webhook reaches the API with its body unchanged", accepted.status === 200 && accepted.text.includes('"received"'), `${accepted.status} ${accepted.text.slice(0, 200)}`);
+    const changed = await get("/api/v1/webhooks/clerk", signed, `${body} `);
+    expect("one with a changed body is refused", changed.status === 400, String(changed.status));
+
+    console.log("\n== A development environment is refused, without Vercel's variables");
+    const apiSays = (value, ...command) =>
+      compose(["run", "--rm", "--no-deps", "--no-TTY", "--env", `APP_ENV=${value}`, "api", ...command], { timeout: 120_000 }).then(
+        () => "",
+        (error) => error.output,
+      );
+    const load = ["python", "-c", "from app.settings import load_settings; load_settings()"];
+    for (const [value, label] of [["local", "local"], ["", "unset"]]) {
+      const said = await apiSays(value, ...load);
+      expect(`the API refuses APP_ENV ${label}`, /ConfigError: Invalid configuration: APP_ENV/.test(said), said.trim().split("\n").at(-1));
+    }
+    const served = await apiSays("test");
+    expect("the API image does not serve with APP_ENV=test", served.includes("APP_ENV must be preview or production"), served.trim().split("\n").at(-1));
+    const built = await compose(["build", "--build-arg", "APP_ENV=test", "web"]).then(() => "", (error) => error.output);
+    expect("the web image is not built for APP_ENV=test", built.includes("APP_ENV must be preview or production"), built.trim().split("\n").at(-1));
 
     console.log("\n== The scheduled jobs");
     const exec = (service, ...command) => compose(["exec", "--no-TTY", service, ...command]);
@@ -285,15 +323,19 @@ async function main() {
       }
     }
 
-    console.log("\n== A restart of the API");
+    console.log("\n== Restarts");
     await compose(["restart", "api"]);
-    let again = 0;
-    for (const deadline = Date.now() + 120_000; Date.now() < deadline; ) {
-      again = await get("/api/v1/ready").then((response) => response.status, () => 0);
-      if (again === 200) break;
-      await sleep(1000, undefined, { signal: abort.signal });
-    }
-    expect("the web app reaches the API again", again === 200, String(again));
+    expect("after a restart of the API, the web app reaches it again", await until(ready200));
+    // The service that holds the network: alone, the others find no route left, end, and join its new namespace.
+    await run("docker", ["restart", byName.app.Name]);
+    expect("after the network's service restarts on its own, the others come back by themselves", await until(ready200));
+    const running = async (name) => (await run("docker", ["inspect", "--format", "{{.State.Running}}", byName[name].Name])).trim() === "true";
+    await run("docker", ["stop", byName.app.Name]);
+    const ended = await until(async () => !(await running("api")) && !(await running("web")) && !(await running("jobs")), 90);
+    expect("with the network's service stopped, the others stop", ended);
+    await run("docker", ["start", byName.app.Name]);
+    await compose(["up", "--detach", "--wait", "--wait-timeout", String(WAIT_SECONDS), "--no-build"]);
+    expect("`docker compose up -d` then starts them again", await until(ready200, 30));
 
     console.log("\n== What the images hold");
     const images = new Map();

@@ -4,6 +4,7 @@
  * not be in them.
  */
 import { execFile, spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -103,6 +104,13 @@ export async function scanSavedImage(dir, needles) {
     for (const label of found) findings.push(`layer ${index + 1}: a file holds ${label}`);
   }
   return findings;
+}
+
+/** The headers of a webhook as Standard Webhooks (and Svix, which Clerk sends with) sign one: `secret` is `whsec_…`. */
+export function signedWebhook(secret, id, timestamp, body) {
+  const key = Buffer.from(secret.replace(/^whsec_/, ""), "base64");
+  const signature = createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64");
+  return { "content-type": "application/json", "svix-id": id, "svix-timestamp": String(timestamp), "svix-signature": `v1,${signature}` };
 }
 
 /** The crons of a vercel.json as the scheduler lists them. */
