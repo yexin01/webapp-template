@@ -14,6 +14,7 @@
  *     --code-owners "@acme-dev @acme-cloud/maintainers" \
  *     [--with <name,...>] [--db-port 54330] [--keep-template-material] [--no-install] [--dry-run]
  *   pnpm init-template --list      the optional integrations, by the names --with takes
+ *   pnpm init-template --help      the usage
  *
  * The contact options are required while the placeholders are still present.
  * So is --code-owners, which fills .github/CODEOWNERS (SEC-12) with GitHub users
@@ -173,11 +174,11 @@ const CONSISTENCY_STEPS = [
   { command: "pnpm", args: ["contracts"] },
 ];
 
+const USAGE = `Usage: pnpm init-template --name "Product Name" --slug product-slug --security-contact <email|https-url> --conduct-contact <email|https-url> --code-owners "<@user|@org/team|email> [...]" [--with <name,...>] [--db-port 54330] [--keep-template-material] [--no-install] [--dry-run]\n       pnpm init-template --list   (the names --with takes)\n--with is given once, the names separated by commas: --with ${["clerk", ...PUBLIC.slice(0, 2)].join(",")}`;
+
 function usage(message) {
   console.error(message);
-  console.error(
-    `Usage: pnpm init-template --name "Product Name" --slug product-slug --security-contact <email|https-url> --conduct-contact <email|https-url> --code-owners "<@user|@org/team|email> [...]" [--with <name,...>] [--db-port 54330] [--keep-template-material] [--no-install] [--dry-run]\n       pnpm init-template --list   (the names --with takes)\n--with is given once, the names separated by commas: --with ${["clerk", ...PUBLIC.slice(0, 2)].join(",")}`,
-  );
+  console.error(USAGE);
   process.exit(2);
 }
 
@@ -194,6 +195,7 @@ try {
       "conduct-contact": { type: "string" },
       "code-owners": { type: "string" },
       with: { type: "string", multiple: true },
+      help: { type: "boolean", default: false },
       list: { type: "boolean", default: false },
       "keep-template-material": { type: "boolean", default: false },
       "no-install": { type: "boolean", default: false },
@@ -209,7 +211,11 @@ if (values.with?.length > 1) {
 }
 values.with = values.with?.[0];
 
-// The catalogue needs no other option and no copy to look at.
+// Neither the usage nor the catalogue needs another option or a copy to look at.
+if (values.help) {
+  console.log(USAGE);
+  process.exit(0);
+}
 if (values.list) {
   console.log(catalogue());
   process.exit(0);

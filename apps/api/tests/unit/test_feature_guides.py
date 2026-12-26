@@ -124,6 +124,27 @@ def test_a_guide_says_that_the_routes_one_writes_answer_the_refusals(guide: str)
     assert [row for row in rows if "DomainError" in row and pointer in row]
 
 
+def test_the_index_says_how_a_transaction_names_its_user_to_the_copied_policies() -> None:
+    """The migrations a guide says to copy read the user and the organization from settings that the template's
+    transactions set. An app that copies them and sets none reads nothing, and no error says so."""
+    index = (GUIDES / "README.md").read_text(encoding="utf-8")
+    section = index.split("## What the template does around every feature", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("|") and "app.ctx_" in line]
+
+    assert [row for row in rows if "app.user_id" in row and "app.org_id" in row and "UUID" in row]
+
+
+@pytest.mark.parametrize("guide", [page for page in PAGES if page not in WITHOUT_BLOCK])
+def test_a_guide_names_what_the_copied_code_asks_of_a_transaction_to_count(guide: str) -> None:
+    """``RateLimiter.count`` adds its hit through ``Tx.count_hit`` of the caller's own transaction, not through the
+    store ``hit`` uses: whoever writes the transactions from the guide's table must be told that name."""
+    own = parse(block_of(REPO, guide) or "")
+    files = [REPO / path for path in own["files"] if path.endswith(".py")]
+    if any("limiter.count(" in path.read_text(encoding="utf-8") for path in files if path.is_file()):
+        rows = [line for line in (GUIDES / guide).read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+        assert [row for row in rows if "count_hit" in row], f"{guide} does not name Tx.count_hit"
+
+
 def test_the_body_limit_and_its_test_are_taken_alone(tmp_path: Path) -> None:
     """The index says: copy that file, with its test. So the two need starlette and the test's own tools alone."""
     api = "apps/api/"
@@ -476,6 +497,17 @@ def test_a_web_test_brings_the_globals_it_uses(tmp_path: Path) -> None:
 
     assert check(tree(tmp_path, block, {"apps/web/src/a.test.ts": source}), "pack.md", {}) == [
         "apps/web/src/a.test.ts uses describe and expect without importing them from vitest"
+    ]
+
+
+def test_a_web_test_that_runs_in_a_dom_brings_the_dom(tmp_path: Path) -> None:
+    """``// @vitest-environment jsdom`` is a package the test cannot run without, and no import names it."""
+    block = listed("files", "apps/api/app/__init__.py") + listed("web tests", "apps/web/src/a.test.ts")
+    block += listed("web packages", "vitest@5.0.5")
+    source = '// @vitest-environment jsdom\nimport { expect, it } from "vitest";\nit("b", () => expect(1).toBe(1));\n'
+
+    assert check(tree(tmp_path, block, {"apps/web/src/a.test.ts": source}), "pack.md", {}) == [
+        "apps/web/src/a.test.ts runs in jsdom: the list names no package for it"
     ]
 
 

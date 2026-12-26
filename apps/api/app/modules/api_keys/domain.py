@@ -50,7 +50,9 @@ LAST_CHARS = 4
 MAX_NAME_LENGTH = 120
 MAX_LIFETIME_DAYS = 366
 MAX_SCOPES = 100
-MAX_SCOPE_LENGTH = 80
+# Longer than any permission the generator can make: an entity of 41 characters, a "_" before each capital after the
+# first, and the action.
+MAX_SCOPE_LENGTH = 100
 MAX_KEYS_PER_CONTEXT = 10  # per user and context, expired keys included until they are deleted
 # A key's use is written at most this often: every request writing it would make a hot row.
 USE_WRITTEN_EVERY = timedelta(minutes=5)
