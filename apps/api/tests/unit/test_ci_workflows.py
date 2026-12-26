@@ -237,6 +237,21 @@ def test_the_python_release_is_one_of_the_version_file_and_the_check_sees_a_job_
     assert unpinned_python(workflow, ci_python()) == ["api"]
 
 
+def test_every_workflow_installs_one_uv() -> None:
+    """The Python audit reads the uv of ci.yml (scripts/pip-audit-locked.sh). Another one elsewhere, as in the
+    migration workflow, which holds the database owner's password, would have an advisory nobody hears of."""
+    pins = [
+        (path.name, step.get("with", {}).get("version"))
+        for path in workflow_files()
+        for job in load(path.name)["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("uses", "").startswith("astral-sh/setup-uv@")
+    ]
+    versions = {version for _, version in pins}
+    assert len(versions) == 1, pins
+    assert None not in versions, pins
+
+
 def test_python_dependencies_install_from_a_lock_that_must_be_current() -> None:
     """`uv sync --frozen` (or UV_FROZEN) installs what uv.lock says after pyproject.toml has moved on, and CI
     passes; `--locked` fails the job. Each job that installs the API's dependencies says so."""
