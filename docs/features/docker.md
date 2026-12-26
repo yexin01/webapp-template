@@ -147,6 +147,7 @@ Another application needs what the stack expects of it:
 - The web image is about 1.2 GB and the API's about 370 MB: the web image holds the production dependencies of the app, Next.js's compiler among them.
 - An image holds its pinned base and its locked packages until it is built again: nothing rebuilds it when a base image has a security fix. Dependabot proposes new versions of the bases and packages.
 - The database connection stays on a private Docker network, unencrypted. Back up the `database` volume yourself ([operations.md](../operations.md)).
+- `FILES_MODE=mock`, a mode for trying the app, keeps files in the API container's `/tmp`, which is memory: a restart of the API loses them while their records stay. Keep files with `sandbox` or `live` and a store. <!-- pack:files -->
 - Whoever can use Docker on the host can read every secret of the containers.
 
 ## What it does not do
