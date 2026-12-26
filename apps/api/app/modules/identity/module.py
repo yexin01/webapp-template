@@ -101,7 +101,13 @@ def build_identity(
     )
     sync = IdentitySyncService(tx, webhooks, resolver, kernel.clock)
     reconciler = MembershipReconciler(tx, resolver, kernel.clock, staleness, settings.membership_reconcile_batch_size)
-    auth = build_auth(verifier, resolver, kernel.access_keys, allow_actor_sessions=settings.clerk_allow_impersonation)
+    auth = build_auth(
+        verifier,
+        resolver,
+        kernel.access_keys,
+        kernel.key_turns,
+        allow_actor_sessions=settings.clerk_allow_impersonation,
+    )
 
     contribution.jobs.append(
         Job(
