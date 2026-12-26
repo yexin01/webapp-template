@@ -59,6 +59,7 @@ _ENV_PREFIXES = (
     "LLM_",  # pack:llm
     "WEBSEARCH_",  # pack:websearch
     "ASSISTANT_",  # pack:assistant
+    "CONNECTORS_",  # pack:connectors
     "ANALYTICS_",  # pack:posthog
     "POSTHOG_",  # pack:posthog
     "ERROR_REPORTING_",  # pack:sentry
