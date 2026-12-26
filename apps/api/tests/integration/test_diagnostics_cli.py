@@ -13,6 +13,7 @@ from app import cli, doctor
 from app.bootstrap import build_container
 from app.kernel.infrastructure.config import REPO_ROOT
 from app.kernel.infrastructure.observability import NoopAnalytics, NoopErrorReporter
+from app.modules.connectors.adapters import BuiltInServer  # pack:connectors
 from tests.conftest import Harness
 from tests.integration.test_diagnostics import (
     CONFIGURED,
@@ -46,6 +47,7 @@ def sandbox_container_fixture(make_harness: Callable[..., Harness]) -> Callable[
         overrides.setdefault("error_reporter", FakeErrorReporter())
         overrides.setdefault("email_sender", FakeEmailSender())  # pack:resend
         overrides.setdefault("file_store", file_store())  # pack:files
+        overrides.setdefault("tool_servers", [BuiltInServer()])  # pack:connectors
         h = make_harness({**SANDBOX, **(settings or {})}, **overrides)
         for configure in CONFIGURED:
             configure(h)
@@ -64,6 +66,7 @@ def test_the_shipped_defaults_pass_the_database_and_skip_everything_else(
     skipped.append("Stripe")  # pack:stripe
     skipped.append("LLM provider")  # pack:llm
     skipped.append("Web search")  # pack:websearch
+    skipped.append("Tools of other systems")  # pack:connectors
     skipped.append("PostHog")  # pack:posthog
     skipped.append("Sentry")  # pack:sentry
     for name in skipped:
@@ -111,6 +114,7 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
         "PASS     LLM provider",  # pack:llm
         "PASS     S3-compatible store",  # pack:files
         "PASS     Web search",  # pack:websearch
+        "PASS     Tools of other systems",  # pack:connectors
     ):
         assert line in text, line
     assert "SKIPPED  PostHog" in text  # pack:posthog
