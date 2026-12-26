@@ -15,6 +15,7 @@ from tests.integration.test_api_keys import (
     ACME_PROJECTS,
     IN_ACME,
     ON,
+    PERSONAL,
     PROJECTS,
     get,
     make_key,
@@ -116,3 +117,15 @@ def test_a_database_that_is_not_local_is_refused_without_allow_remote(
     assert (status, out) == (1, "")
     assert "--allow-remote" in err
     assert "hunter2" not in err
+
+
+def test_a_key_already_revoked_is_not_ended_again(harness: Harness, capsys: pytest.CaptureFixture[str]) -> None:
+    _, bob = world(harness)
+    gone, kept = make_key(harness, bob), make_key(harness, bob)
+    assert harness.client.delete(f"{PERSONAL}/{gone['id']}", headers=bob).status_code == 204
+
+    status, out, _ = command(capsys, "revoke", "--user", "user_bob")
+
+    assert status == 0
+    assert json.loads(out)["revoked"] == [kept["id"]]
+    assert [entry[0] for entry in ended(harness)] == sorted([gone["id"], kept["id"]])  # one entry for each
