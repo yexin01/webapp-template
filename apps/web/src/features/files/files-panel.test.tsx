@@ -137,6 +137,18 @@ const says = (text: string | RegExp) =>
 /** Whether leaving the page now would be asked about. */
 const asksBeforeLeaving = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
 
+// pack:ocr:start
+it("keeps the keyboard on the list's heading when Try again reads the scans' status again (FE-09)", async () => {
+  api.getOcr.mockReset().mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", "req_1"));
+  api.getOcr.mockReturnValue(new Promise(() => undefined));
+  await renderPanel();
+
+  await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+  expect(screen.getByRole("heading", { level: 2, name: "Your files" })).toHaveFocus();
+});
+// pack:ocr:end
+
 describe("the list of files (FILE-01, FILE-06, FILE-07)", () => {
   it("shows each file's size and state, and offers only what each allows", async () => {
     api.listFiles.mockResolvedValue(
