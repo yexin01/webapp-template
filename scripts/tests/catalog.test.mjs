@@ -347,6 +347,12 @@ test("each fact of a pack comes from the tree: paths, pages, settings, migration
   assert.deepEqual(found.core.features, [{ feature: "Sign-in", inApp: "`/in`", reach: "`auth`", docs: ["docs/setup.md#sign-in"] }]);
 });
 
+test("a feature whose guide lists no file offers no copy command, which would copy nothing", (t) => {
+  const bare = { ...FILES, "docs/features/alpha.md": join(["# Alpha", "", "```take", "```", ""]) };
+  const [alpha] = buildCatalog(fixture(t, bare), MANIFEST).packs;
+  assert.deepEqual([alpha.guide, alpha.take, alpha.commands.take], ["docs/features/alpha.md", null, undefined]);
+});
+
 test("an operation no route function answers stops the catalogue, and names the operation", (t) => {
   const lost = { ...FILES, "packages/contracts/openapi.json": json({ paths: { "/api/v1/gone": { get: { operationId: "gone" } } } }) };
   assert.throws(() => buildCatalog(fixture(t, lost), MANIFEST), (error) => error instanceof CatalogError && /GET \/api\/v1\/gone: no route function named gone/.test(error.message));

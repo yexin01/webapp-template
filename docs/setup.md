@@ -229,13 +229,13 @@ In the template itself, CI's web job also runs `pnpm test:recipe`, which `pnpm v
 
 The rules are in `AGENTS.md`. `.gemini/settings.json` (read by Gemini CLI, in a folder you trust) and `.aider.conf.yml` (read by Aider, started at the repository's root) only point to it; an agent that reads `AGENTS.md` needs no file of its own.
 
-**With the dev container** (`.devcontainer/`, for an editor or a hosted workspace that opens dev containers): Node, pnpm, uv, gitleaks and a Docker daemon of its own are there. When it is created it runs `pnpm bootstrap`, with which uv downloads Python 3.12.13, and at every start it runs `pnpm db:up`. On a folder where you had installed already, the first run replaces `node_modules` and `apps/api/.venv` with the container's: run `pnpm bootstrap` again on your own machine afterwards. Then run `pnpm db:migrate`, and `pnpm hooks:install` once. It runs privileged, for its Docker daemon, and it runs those commands of the repository when you open it: open only code you trust. Where the app is served at another address than `http://localhost:3000`, set `APP_BASE_URL` to the address the browser shows, or sign-in loops (`.env.example`).
+**With the dev container** (`.devcontainer/`, for an editor or a hosted workspace that opens dev containers): Node, pnpm, uv, gitleaks and a Docker daemon of its own are there. When it is created it runs `pnpm bootstrap`, with which uv downloads Python 3.12.13, and at every start it runs `pnpm db:up`. On a folder where you had installed already, the first run replaces `node_modules` and `apps/api/.venv` with the container's: run `pnpm bootstrap` again on your own machine afterwards. Then, where you have no `.env` (no clone has one), make it with `cp .env.example .env`, and run `pnpm db:migrate`, and `pnpm hooks:install` once. It runs privileged, for its Docker daemon, and it runs those commands of the repository when you open it: open only code you trust. Where the app is served at another address than `http://localhost:3000`, set `APP_BASE_URL` to the address the browser shows, or sign-in loops (`.env.example`).
 
 **Without it**, in this order:
 
 1. A Docker daemon: `docker info` fails where none runs. Start Docker; on a Linux machine with no service manager, `sudo dockerd >/tmp/dockerd.log 2>&1 &`. Behind a proxy, the daemon needs the proxy's variables too.
 2. `pnpm bootstrap`, with the tools of [Prerequisites](#prerequisites).
-3. `pnpm db:up`, then `pnpm db:migrate`.
+3. Where you have no `.env` (no clone has one), make it: `cp .env.example .env`, which copies no credential. Then `pnpm db:up`, and `pnpm db:migrate`.
 4. Fetch the scanner the commit hook runs, so that it can scan, and `pnpm verify` can test it (it never fetches one):
 
    ```bash
@@ -395,7 +395,7 @@ Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, s
 
 Optional. With `CONNECTORS_MODE=mock`, the default, the assistant has two made-up tools of a built-in server ("What are the office hours?" calls one). For servers of your own:
 
-1. **[YOU S18]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only.
+1. **[YOU S18]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only. Name only tools whose every answer any user of any organization may read: the server gets the same token for all of them and is not told who asks.
 2. Check: `pnpm check:setup` asks each server for its tools and says which listed ones are offered. It calls none. Then ask the assistant something one of them answers.
 
 <!-- pack:connectors:end -->

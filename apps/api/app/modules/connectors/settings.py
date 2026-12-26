@@ -32,8 +32,11 @@ class ConnectorsSettings(BaseModel):
     connectors_mode: Mode = Mode.MOCK
     connectors_servers: str | None = None
     connectors_tokens: SecretStr | None = None
-    # For the listing at the start of a run, all servers together, and for one call, its check included.
+    # For one call, its check of the tool included.
     connectors_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    # What a run waits for the servers' lists of tools, before it goes on without those of a server that is not done:
+    # every message waits for it, so it is short. Never more than the time for a call.
+    connectors_listing_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
     connectors_calls_per_user_per_minute: int = Field(default=10, ge=1, le=600)
     connectors_calls_per_user_per_day: int = Field(default=200, ge=1, le=1_000_000)
     # Calls in flight at once per API instance.

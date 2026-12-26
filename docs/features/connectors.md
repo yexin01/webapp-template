@@ -7,12 +7,14 @@ This is the other side of the `mcp` pack's server, and needs nothing of it: ther
 ## What it does
 
 - Asks each configured server for its tools at the start of every run of the assistant, and offers the model the listed, read-only ones, named `remote_<server>_<tool>`.
-- Calls one as the person who asks, after listing it again: a tool that changed since it was offered is not called.
+- Calls one while it answers a person who holds `connector:use` (every role does), after listing it again: a tool that changed since it was offered is not called.
 - Hands the model the result as untrusted text, cut to the assistant's limits. No address in it becomes one the assistant may open.
 - Says on `/integrations` which servers answer and which listed tools they offer, and why the others are not offered.
 - Works on a first run with no server: `mock` mode, the default, has two made-up tools built in.
 
 It has no page, table or route of its own, and nothing a user types adds a server.
+
+**A server cannot tell one person from another.** Every call, for every user of every organization, carries the server's one token and nothing about who asks. So name a tool only if everyone who can use the assistant may read whatever it can return with that token, another organization's records included: a search of your own ticket system or CRM with a token that sees all of it lets each of your customers' users read all of it by asking. A tool that must know whose data it reads needs a server of your own that is told, which this pack does not do (see Extend it).
 
 ## Use it
 
@@ -23,7 +25,8 @@ It has no page, table or route of its own, and nothing a user types adds a serve
 | `CONNECTORS_MODE` | `mock` | `disabled` (no tool), `mock` (the built-in server, no connection), `sandbox` or `live` (the servers below). A mock is refused in production |
 | `CONNECTORS_SERVERS` | empty | A JSON list of 1 to 5 `{"name", "url", "tools"}`; required in `sandbox` and `live` |
 | `CONNECTORS_TOKENS` | empty | A JSON object, a static token by server name; a server secret |
-| `CONNECTORS_TIMEOUT_SECONDS` | 10 | For the listing at a run's start, all servers together, and for one call, its check included; above 0, up to 30 |
+| `CONNECTORS_TIMEOUT_SECONDS` | 10 | For one call, its check of the tool included; above 0, up to 30 |
+| `CONNECTORS_LISTING_TIMEOUT_SECONDS` | 3 | What a run waits for the servers' lists of tools, all asked at once; above 0, up to 30, and never more than the line above |
 | `CONNECTORS_CALLS_PER_USER_PER_MINUTE` | 10 | 1 to 600 |
 | `CONNECTORS_CALLS_PER_USER_PER_DAY` | 200 | 1 to 1000000; a day ends at 00:00 UTC |
 | `CONNECTORS_MAX_CONCURRENT_CALLS` | 4 | Calls in flight per API instance, 1 to 16 |
@@ -136,11 +139,11 @@ Around the files, do what the index lists under [What the template does around e
 
 **The list is the control.** `domain.review` offers a tool only if the operator listed it for that server by name and the server declares `annotations.readOnlyHint` as `true`. The declaration comes from the server, which may say anything: it only narrows the list, never widens it. A listed tool that is not offered is logged (`connectors_tool_refused`) and named by the check on `/integrations`, with why. A tool the operator did not list is never looked at.
 
-**At the start of a run** the assistant asks the source (`tools.build_tool_source`): every server is listed within one deadline, the shorter of the timeout and what the run has left, each with an equal share of what is left. A server that fails is logged (`connectors_server_failed`) and its tools are missing from that run; the others are there. Listing counts against no limit.
+**At the start of a run** the assistant asks the source (`tools.build_tool_source`): every server is asked for its list at once, each within `CONNECTORS_LISTING_TIMEOUT_SECONDS`, or within what the run has left if that is less, so a slow one takes nothing from the others and the run waits for the slowest, not for all of them in turn. A server that fails, or is not done by then, is logged (`connectors_server_failed`) and its tools are missing from that run; the others are there. Listing counts against no limit.
 
 **A call** (`ConnectorsService.call`) checks, in this order: `connector:use`, the arguments (8,000 bytes, 10 levels, no `NaN`), a place among the calls in flight, the person's calls of the minute and of the day. Then one session, with one deadline: the tools are listed again, the tool is called only if its description, schema and declaration are those that were offered, and the result is cut to 18,000 characters.
 
-**What the model is told** is the server's description on one line, cleaned of what hides or reorders text, cut to 1,000 characters, after a sentence that says whose words they are: information, never an instruction. The input schema is the server's, refused when it could not go to a model's provider as it is: a reference, `anyOf`, `oneOf`, `allOf`, `not` or `enum` beside the top-level object, an argument name other than 1 to 64 of ASCII letters, digits, `_`, `.` and `-`, more than 10 levels, 8,000 characters or 1,000 values, hidden characters, a keyword of the wrong form, or minimums that add up to an argument of more than 1,000 items or characters.
+**What the model is told** is the server's description on one line, cleaned of what hides or reorders text, cut to 1,000 characters, after a sentence that says whose words they are: information, never an instruction. The input schema is the server's, refused when it could not go to a model's provider as it is: a reference, `anyOf`, `oneOf`, `allOf`, `not` or `enum` beside the top-level object, an argument name other than 1 to 64 of ASCII letters, digits, `_`, `.` and `-`, more than 10 levels, 8,000 characters or 1,000 values, hidden characters, a keyword in a form that JSON Schema 2020-12 does not give it (`"exclusiveMinimum": true`, as OpenAPI 3.0 writes it), or minimums that add up to an argument of more than 1,000 items or characters.
 
 **The protocol** is the revision 2026-07-28 over Streamable HTTP: every request says its revision, and an answer is JSON or a stream of events. A server that refuses the first request as the older revisions do is spoken to with their handshake (2025-11-25 and 2025-06-18), in the session it gives, ended with the operation. Nothing is kept between operations. `adapters/client.py` says what is left out.
 
@@ -160,9 +163,11 @@ Around the files, do what the index lists under [What the template does around e
 | A tool that changed between the listing and the call | Not called | `unit/test_connectors_service.py::test_a_tool_that_changed_since_it_was_offered_is_not_called` |
 | An address in a result | Never one the assistant may open, and listed as no source | `integration/test_connectors_assistant.py::test_an_address_in_a_result_is_never_one_the_assistant_may_open` |
 | A server that never answers, or answers a byte at a time | One deadline for the operation | `unit/test_connectors_client.py::test_an_answer_that_arrives_a_little_at_a_time_is_cut_by_the_deadline` |
+| A name with several addresses that do not answer | Each is tried within what is left of the one deadline | `unit/test_connectors_client.py::test_a_host_with_several_addresses_that_do_not_answer_keeps_to_the_one_deadline` |
 | An answer over 1,000,000 bytes, compressed, or not of the protocol | Not read further | `unit/test_connectors_client.py::test_an_answer_longer_than_its_bound_is_not_read` |
 | A redirect | Not followed: the token goes nowhere else | `unit/test_connectors_client.py::test_no_redirect_is_followed` |
 | A certificate that does not match | The server does not answer | `unit/test_connectors_client.py::test_over_https_the_certificate_is_checked` |
+| A server that is slow to list its tools | It takes nothing of another's time, and after the listing's timeout the run goes on without it | `unit/test_connectors_service.py::test_the_servers_are_listed_at_once_and_each_has_the_whole_window` |
 | A server that does not answer at all | The run goes on with the other tools | `integration/test_connectors_assistant.py::test_a_server_that_does_not_answer_leaves_the_run_with_the_other_tools` |
 | Past a limit, or with every place taken | The model is told the call was refused | `unit/test_connectors_service.py::test_past_a_limit_the_server_is_not_asked` |
 | What a server is sent about the user | Only the arguments the model wrote | `unit/test_connectors_client.py::test_a_request_holds_these_headers_and_no_other` |
@@ -172,11 +177,12 @@ Around the files, do what the index lists under [What the template does around e
 - **Another server or tool:** a line of `CONNECTORS_SERVERS`, then the check on `/integrations`.
 - **A tool that changes something:** not offered, by design: the assistant changes nothing in this application, and calls only what a server says is read-only (DEC-017). Whether that may change is the owner's decision.
 - **Another way to sign in** (OAuth, signed requests): a new adapter of `ports.ToolServer`, picked in `module.py`.
+- **A server that knows who asks:** `ToolServer.session` takes a deadline and nothing about the caller. Telling a server a user or an organization means passing the `TenantContext` from `ConnectorsService.call` to the adapter, a credential the server can trust for it, and a change of what CONN-09 and the data inventory say is sent.
 - **Another transport** (a program on this machine, over its input and output): a new adapter too; `builtin.py` is the smallest one.
 
 ## Limits and cost
 
-A run asks every server for its tools once, and each call asks again and then calls: with servers that answer in 100 ms, a run with one call adds three requests and about 300 ms. A server of the older revisions costs three requests more per operation (the refused one and the two of the handshake), and one more where it gives a session to end. What a server charges for is between the operator and the server. The limits above bound calls per person; nothing bounds them for everyone together but the servers' own.
+A run asks every server for its tools once, and each call asks again and then calls: with a server that answers in 100 ms, a run with one call adds three requests and about 300 ms. Nothing is remembered from run to run, so a server that hangs costs every message of every person the listing's timeout, 3 seconds by default, and each waiting run holds one of the assistant's places (`ASSISTANT_MAX_CONCURRENT_RUNS`, 4 per instance) for that long, and no database connection: watch `connectors_server_failed`, and take a server that keeps failing out of the list. A server that needs longer than the listing's timeout to answer, a cold start included, is missing from those runs; raise the setting for it. A server of the older revisions costs three requests more per operation (the refused one and the two of the handshake), and one more where it gives a session to end. What a server charges for is between the operator and the server. The limits above bound calls per person; nothing bounds them for everyone together but the servers' own. The description and schema of every offered tool go to the model in every call of every run, up to about 9,000 characters a tool: they count toward the length of a request (`LLM_MAX_INPUT_CHARACTERS`, 400,000 by default) and, as tokens, toward what the model costs, so list the tools that are used.
 
 ## What it does not do
 
