@@ -5,7 +5,16 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react()],
-  resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
+  resolve: {
+    alias: {
+      "@": path.resolve(import.meta.dirname, "src"),
+      // Next.js handles `server-only` itself and installs no package of that name: tests take its empty stand-in.
+      "server-only": path.resolve(
+        import.meta.dirname,
+        "node_modules/next/dist/compiled/server-only/empty.js",
+      ), // pack:api-keys
+    },
+  },
   test: {
     environment: "jsdom",
     globals: true,

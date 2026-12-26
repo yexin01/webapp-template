@@ -30,6 +30,7 @@ for (const path of [
   "/scrape", // pack:scrape
   "/webhooks", // pack:outgoing-webhooks
   "/api-keys", // pack:api-keys
+  "/api-keys/reference", // pack:api-keys
   "/integrations",
   "/files", // pack:files
   "/flags", // pack:flags

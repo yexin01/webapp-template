@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
@@ -89,7 +90,8 @@ function Keys({ orgId }: { orgId: string | null }) {
         {orgId ? "Keys of this organization" : "Your keys"}
       </h2>
       <p className="muted">
-        A program that holds a key calls the API in your name, with the permissions you choose for it.
+        A program that holds a key calls the API in your name, with the permissions you choose for it. The{" "}
+        <Link href="/api-keys/reference">API reference</Link> lists what a key can call.
       </p>
       {data?.enabled === false && (
         <p className="notice notice-warning">
