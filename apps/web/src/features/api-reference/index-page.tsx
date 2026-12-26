@@ -36,6 +36,10 @@ export function ReferenceIndex() {
         ) : (
           <AsWritten label="How a key is sent, as the document writes it:" value={keyScheme} />
         )}
+        <p>
+          Each operation says which scope its key needs. One that also needs a second scope is refused with a{" "}
+          <code>403</code> that names it.
+        </p>
         {current && (
           <>
             <p>To try it, ask what the key is:</p>

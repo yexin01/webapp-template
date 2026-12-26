@@ -190,6 +190,8 @@ describe("the first page", () => {
     expect(text).toContain("Idempotency-Key");
     expect(screen.getByRole("heading", { name: "Errors" })).toBeInTheDocument();
     expect(text).toContain("request_id");
+    // An operation's entry names one scope; a use case may ask for a second.
+    expect(text).toContain("One that also needs a second scope is refused with a 403 that names it.");
     // The example of asking what a key is comes from that operation.
     expect(text).toContain('curl "$APP_URL/api/v1/api-keys/current"');
   });

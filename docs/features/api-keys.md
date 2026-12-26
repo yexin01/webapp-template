@@ -324,6 +324,7 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 - No scopes finer than the app's permissions, and no key for two organizations.
 - No list of where a key was used from.
 - The reference sends no requests (no console), is no client library, and is not offered as a download: `pnpm contracts` writes the document to `packages/contracts/openapi.json`, and a team that wants to publish it decides that.
+- The reference names one scope for each operation, as the document does. Where a use case asks for a second ([what a route gets](#from-another-module)), the page says only that the refusal names it.
 - The reference names the statuses of each operation, not the error codes each status can carry: the document does not say which. The codes are listed once, with the form of an error.
 - The reference is no secret: the sign-in gate keeps it off the screen and the web proxy redirects a signed-out visitor, but the text is in the prerendered files ([limitations](../limitations.md)). Write nothing in a `summary` or a docstring that only some users may read.
 
