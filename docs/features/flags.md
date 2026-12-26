@@ -26,7 +26,7 @@ from app.kernel.flags import Flag
 WEEKLY = Flag("digests.weekly", "Sends the digest weekly instead of daily.")
 ```
 
-`browser_visible=True` lets a page ask. In `module.py`, hand the service the port and contribute the flag:
+The default is also what a flag answers when the stored rules cannot be read, so make it the answer that is safe then: a feature that an incident must be able to switch off defaults to off and is turned on by a rule, or a failed read brings it back. `browser_visible=True` lets a page ask. In `module.py`, hand the service the port and contribute the flag:
 
 ```python
     service = DigestsService(kernel.transactions(PgDigestsRepository), kernel.flags)
