@@ -70,6 +70,7 @@ const WRAPPED: [string, string][] = [
   [".state-error p", "the lines of an error, whose reference is a request ID or a digest"],
   [".detail-list", "the details of an integration, which can hold an organization name"],
   [".check-outcome", "the outcome of a check, which can hold identifiers and error codes"],
+  [".field-error", "an error under a field, which can quote what was typed, such as a long ID"],
 ];
 
 describe("the stylesheet, beyond color (FE-01)", () => {

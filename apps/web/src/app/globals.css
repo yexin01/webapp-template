@@ -317,6 +317,8 @@ a:has(> .new-tab-words) {
 .field-error {
   color: var(--danger-text);
   margin: 0.4rem 0 0;
+  /* It can quote what was typed. */
+  overflow-wrap: anywhere;
 }
 
 .list {
