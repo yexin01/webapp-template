@@ -75,18 +75,18 @@ class BackofficeService:
             for event in retried:
                 t.audit(AuditEntry(None, None, _RETRY_ACTION, "outbox_event", str(event.id), "succeeded", None))
         described = tuple(map(self._described, retried))
-        for event in described:
+        for dead in described:
             logger.info(
                 "outbox_event_retried",
                 extra={
-                    "event_id": str(event.id),
-                    "event_type": event.event_type,
-                    "attempts": event.attempts,
-                    "failure": event.failure.kind if event.failure else None,
-                    "handlers": list(event.failure.handlers) if event.failure else [],
+                    "event_id": str(dead.id),
+                    "event_type": dead.event_type,
+                    "attempts": dead.attempts,
+                    "failure": dead.failure.kind if dead.failure else None,
+                    "handlers": list(dead.failure.handlers) if dead.failure else [],
                 },
             )
-        back = {event.id for event in described}
+        back = {event.id for event in retried}
         return RetryResult(described, tuple(event_id for event_id in wanted if event_id not in back))
 
     def _described(self, event: StoredDeadEvent) -> DeadEvent:
