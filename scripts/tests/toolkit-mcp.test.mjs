@@ -319,6 +319,17 @@ test("get_feature's overview says what a combination keeps and loses, how to tak
   assert.ok(!/pack:[a-z]+:(start|end)/.test(settings.text));
 });
 
+test("get_feature's overview gives the guide's first lines, which say when a neighbour is the one to take", async (t) => {
+  const { tool } = client(t);
+  // Words that two features share: each guide says before its sections which one is meant.
+  const neighbours = [["websearch", ["scholar", "app-search", "rag", "rerank"]], ["llm", ["nlp", "assistant"]], ["files", ["import-export", "ocr"]],
+    ["notifications", ["outgoing-webhooks"]], ["site", ["seo"]], ["connectors", ["outgoing-webhooks", "api-keys"]]];
+  for (const [name, others] of neighbours) {
+    const { text } = await tool("get_feature", { name });
+    for (const other of others) assert.ok(text.includes(`(${other}.md)`), `${name}'s overview does not name ${other}:\n${text}`);
+  }
+});
+
 test("a feature whose take list is empty is never said to be copied by pack:take", async (t) => {
   const { tool } = client(t);
   const empty = catalog.packs.filter((pack) => pack.guide && /^```take\n\s*^```$/m.test(read(pack.guide)));

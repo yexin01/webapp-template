@@ -310,6 +310,9 @@ function coreFeature(root, catalog, part, page) {
   return paged(catalog.docs.features, "What every app has", rows.join("\n"), page);
 }
 
+/** What a guide says before its sections, the title aside: what it is, and when a neighbour is the one to take. */
+const introOf = (text) => unmarked(text).split(/^## /m)[0].replace(/^# .*/, "").replace(/\n{3,}/g, "\n\n").trim();
+
 function overview(root, catalog, pack) {
   const guides = guidesOf(root);
   const file = guides.get(pack.name);
@@ -317,6 +320,7 @@ function overview(root, catalog, pack) {
   return [
     `${pack.name}: ${pack.job} (${pack.provider})`,
     ...(pack.aliases.length ? [`Also called: ${pack.aliases.join(", ")}`] : []),
+    ...(file ? ["", introOf(textOf(file)), ""] : []),
     ...pack.features.map((feature) => `${feature.feature}. In code: ${feature.reach}`),
     `Keeping it keeps: ${pack.keeps.join(", ") || "nothing more"}. Leaving it out loses: ${pack.requiredBy.join(", ") || "nothing more"}.`,
     `Keys to bring: ${pack.keys || "none"}. ${pack.settings.length} settings (part "settings"). Pages and API paths: ${pack.pages.length} and ${pack.api.length} (part "api").`,
