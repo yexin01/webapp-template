@@ -252,7 +252,7 @@ Run on branch `lane/agent-entry`, on the machine of the lanes. Integration mode:
 - `sh .devcontainer/database.sh`, run while the daemon did not answer yet, waited and ended with PostgreSQL healthy (5.5 s, the image loaded beforehand); again after a restart of the container.
 - `pnpm db:migrate` applied every migration, and `pnpm check:setup` passed PostgreSQL (`local`).
 
-**The gates**, on ``bef39e5` (the commit that adds this record changes documents only)`, each through the queue:
+**The gates**, on `bef39e5` (the commit that adds this record changes documents only), each through the queue:
 
 | Command | Result |
 |---|---|

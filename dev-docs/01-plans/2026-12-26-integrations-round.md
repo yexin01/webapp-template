@@ -6,19 +6,19 @@
 
 The owner asked on 2026-12-25 for "every possible integration and optimization", "all the integrations and functions any webapp should be able to provide", inspiration from other toolkits and MCP servers, and a repository that any coding agent can be pointed to and take from: one tool or a combination. Two surveys (other SaaS toolkits; agent-facing conventions and distribution) chose the lanes below. What a standing decision of the owner excludes is not built: [What is not built](#what-is-not-built).
 
-| Lane | Branch | Worktree | Delivers | IDs it owns |
-|---|---|---|---|---|
-| `keys` | `lane/keys` | `/home/user/wt/keys` | pack `api-keys`: programs call the API with a key a user made | KEY-01…, T-35, T-36, migration `20261226000100` |
-| `audit` | `lane/audit` | `/home/user/wt/audit` | pack `audit`: an organization's administrators read and export its audit log | AUD-01…, T-37, migration `20261226000200` |
-| `flags` | `lane/flags` | `/home/user/wt/flags` | pack `flags`: feature flags, declared in code, overridden by operators | FLAG-01…, T-38, migration `20261226000300` |
-| `backoffice` | `lane/backoffice` | `/home/user/wt/backoffice` | pack `backoffice`: the operators' read-only console (outbox, jobs, migrations) | BKO-01…, T-39, migration `20261226000400` |
-| `site` | `lane/site` | `/home/user/wt/site` | pack `site`: the public site (landing sections, legal placeholders, footer) and what search engines read | SITE-01…, T-40 |
-| `connectors` | `lane/connectors` | `/home/user/wt/connectors` | pack `connectors`: the assistant uses the read-only tools of MCP servers an operator names | CONN-01…, T-41, T-42, migration `20261226000500` |
-| `docker` | `lane/docker` | `/home/user/wt/docker` | pack `docker`: container images and a compose file to run the app anywhere | HOST-01…, T-43 |
-| `agent-kit` | `lane/agent-kit` | `/home/user/wt/agent-kit` | a machine-readable catalogue, `pnpm pack:take`, a toolkit MCP server | REPO-15, REPO-16, REPO-17 |
-| `agent-entry` | `lane/agent-entry` | `/home/user/wt/agent-entry` | agent skills, entry files for the agents that do not read `AGENTS.md`, a dev container, the two-command start from a tarball | REPO-18, REPO-19, REPO-20 |
-| `deps` | `lane/deps` | `/home/user/wt/deps` | a dependency refresh inside SEC-04 | none new (SEC-04) |
-| `perf` | `lane/perf` | `/home/user/wt/perf` | optimizations that a measurement justifies | none new (PERF) |
+| Lane | Branch | Delivers | IDs it owns |
+|---|---|---|---|
+| `keys` | `lane/keys` | pack `api-keys`: programs call the API with a key a user made | KEY-01…, T-35, T-36, migration `20261226000100` |
+| `audit` | `lane/audit` | pack `audit`: an organization's administrators read and export its audit log | AUD-01…, T-37, migration `20261226000200` |
+| `flags` | `lane/flags` | pack `flags`: feature flags, declared in code, overridden by operators | FLAG-01…, T-38, migration `20261226000300` |
+| `backoffice` | `lane/backoffice` | pack `backoffice`: the operators' read-only console (outbox, jobs, migrations) | BKO-01…, T-39, migration `20261226000400` |
+| `site` | `lane/site` | pack `site`: the public site (landing sections, legal placeholders, footer) and what search engines read | SITE-01…, T-40 |
+| `connectors` | `lane/connectors` | pack `connectors`: the assistant uses the read-only tools of MCP servers an operator names | CONN-01…, T-41, T-42, migration `20261226000500` (not used: it needs no table) |
+| `docker` | `lane/docker` | pack `docker`: container images and a compose file to run the app anywhere | HOST-01…, T-43 |
+| `agent-kit` | `lane/agent-kit` | a machine-readable catalogue, `pnpm pack:take`, a toolkit MCP server | REPO-15, REPO-16, REPO-17 |
+| `agent-entry` | `lane/agent-entry` | agent skills, entry files for the agents that do not read `AGENTS.md`, a dev container, the two-command start from a tarball | REPO-18, REPO-19, REPO-20 |
+| `deps` | `lane/deps` | a dependency refresh inside SEC-04 | none new (SEC-04) |
+| `perf` | `lane/perf` | optimizations that a measurement justifies | none new (PERF) |
 
 The orchestrator built the foundation before the lanes started: this plan, ADR-0010's skeleton, DEC-018, the empty sections of the specification (§10.10 to §10.16, the sub-tables of §21) and of the evidence record.
 
@@ -39,12 +39,12 @@ Also: never start another agent. Refer to people as they/them. Name no AI model 
 
 ### Where you work
 
-- Your worktree and branch are in the table above; `node_modules` and `apps/api/.venv` are installed. Touch nothing outside your worktree, except your report file and a scratch folder of your own under `/home/user/wt/scratch/<lane>/`. `/home/user/webapp-template` is the orchestrator's checkout: never write there.
+- Each lane has a worktree of its own on its branch of the table above, with `node_modules` and `apps/api/.venv` installed. Touch nothing outside your worktree, except your report file and a scratch folder of your own beside it. The orchestrator's checkout is not yours: never write there.
 - PostgreSQL 17 with pgvector runs on `127.0.0.1:54329` for every lane (`max_connections` is 500; each test session makes a database of its own and drops it). Never stop, restart, reset or migrate that server's `app` database. To run the app, make a database of your own (`docker exec webapp-template-postgres-1 psql -U postgres -c 'create database lane_<lane>'`) and drop it when you are done.
-- The machine has 4 CPUs and is shared by every lane. Run a heavy command only through the queue, which has two places: `/home/user/wt/shared/heavy <command>`. Heavy: a full API or web test suite, `pnpm verify` or `verify:quick`, `mypy`, a whole-tree `tsc` or ESLint, `next build`, `pnpm test:e2e`, `pnpm test:compose`, `pnpm test:new-module`, `pnpm test:init-template`, a `docker build`. Start it with `run_in_background`, since the wait can exceed your tool's time limit, and go on with other work. The queue sets 2 pytest workers and 2 vitest workers. Stop only processes you started.
+- The machine has 4 CPUs and is shared by every lane. Run a heavy command only through the shared queue, which has two places. Heavy: a full API or web test suite, `pnpm verify` or `verify:quick`, `mypy`, a whole-tree `tsc` or ESLint, `next build`, `pnpm test:e2e`, `pnpm test:compose`, `pnpm test:new-module`, `pnpm test:init-template`, a `docker build`. Start it with `run_in_background`, since the wait can exceed your tool's time limit, and go on with other work. The queue sets 2 pytest workers and 2 vitest workers. Stop only processes you started.
 - While iterating, run the tests of what you change, outside the queue: `cd apps/api && uv run pytest --require-db -q -n 0 tests/unit/test_x.py`, `pnpm --filter web exec vitest run src/features/x`. A script of your own that checks something ends within about a minute.
 - The network allows the package registries, GitHub (also `raw.githubusercontent.com`, where specifications and providers' documentation sources can be read) and Docker Hub, and refuses most other hosts. Do not work around a refusal: say in your report what could not be read.
-- Docker runs on this machine. A process inside a container cannot reach the session's proxy at `127.0.0.1` and does not trust its certificate: `/root/.ccr/README.md` ("docker build / docker run") says what to pass. Nothing of that may be written into a tracked file.
+- Docker runs on this machine, behind a proxy with a certificate of its own. What a build needs to pass that proxy belongs to this machine: nothing of it may be written into a tracked file.
 
 ### Git
 
@@ -90,7 +90,7 @@ Also: never start another agent. Refer to people as they/them. Name no AI model 
   - CI: `no-<name>` in the matrix of the `compose` job (`.github/workflows/ci.yml`);
   - documents: `README.md` (the feature list, the catalogue row, the module list), `docs/architecture.md` (the module catalogue and what applies), `docs/integrations.md`, `docs/setup.md`, `docs/operations.md` (limits, log lines, jobs), `docs/data-inventory.md`, `docs/deployment.md` (variables), `docs/limitations.md`, `docs/features/<pack>.md`, `docs/features/README.md` (its row), `llms.txt`; the specification: your section of §10, your threats in §13.2, your rows of §21.
 - A pack that cannot work without another names it in `requires`. `pnpm --silent pack:show <pack> --summary` prints what an outside agent will read about your pack: read it before you report.
-- Before you report: `pnpm check:packs` is clean, and `/home/user/wt/shared/heavy pnpm test:compose --selection no-<pack>` passes (run it once, near the end: it takes every gate on a copy).
+- Before you report: `pnpm check:packs` is clean, and `pnpm test:compose --selection no-<pack>` passes, through the queue (run it once, near the end: it takes every gate on a copy).
 - Where a lane changes the core for its pack (a port with an adapter that does nothing, a field of a contract), the core part carries no marker and stays correct without the pack: "Ports stay in the core" in `docs/architecture.md`.
 
 ### The feature page, `docs/features/<pack>.md`
@@ -102,7 +102,7 @@ Written for a coding agent that has never seen this repository, with the heading
 - Its section of [ADR-0010](../adr/0010-integrations-round.md): each choice numbered, with the alternative and what reversing it costs.
 - Its section of the specification's §10 (requirements with IDs, in the style of §10.8), its threats in §13.2 with their residual risk, and its rows in its sub-table of §21.
 - Its section of [the evidence record](../evidence/2026-12-26-integrations-round.md): the commands run, with their last lines and a label each.
-- Its report, at `/home/user/wt/reports/<lane>.md`: what was built, each requirement and edge case with the test that proves it, the commands run with their last lines, decisions, deviations from this plan, what is `NOT RUN`, and concerns. Then answer the orchestrator with only: status (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED`, `NEEDS_CONTEXT`), the commits, one line on tests, concerns, and the report's path.
+- Its report, a file of its own outside the repository: what was built, each requirement and edge case with the test that proves it, the commands run with their last lines, decisions, deviations from this plan, what is `NOT RUN`, and concerns. Then answer the orchestrator with only: status (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED`, `NEEDS_CONTEXT`), the commits, one line on tests, concerns, and the report's path.
 
 ## What is not built
 
@@ -223,11 +223,11 @@ For an agent that has never seen the repository and wants one tool or a combinat
 A second wave, cut once `api-keys` is merged. It belongs to that pack (`pack:api-keys`), and is no pack of its own: page `/api-keys/reference`, linked from `/api-keys`.
 
 1. **What it shows.** Every operation of the OpenAPI document that takes a key (its `security` names `apiKeyAuth`), grouped by tag: the method and path, what it does, the scope a key needs, its parameters, the fields of its body and of its answers, the statuses and codes it refuses with, and a `curl` example with `$API_KEY` where the key goes. Before them, once: the address, the header, the form of an error, the limits and `Retry-After`, paging by cursor, and the idempotency key.
-2. **Where it comes from.** The committed document, `packages/contracts/openapi.json`, read when the web app is built. Nothing about an operation is written by hand, so nothing can drift; a construct of the document that the page cannot show fails the build or a test, and is never left out in silence.
+2. **Where it comes from.** The committed document, `packages/contracts/openapi.json`, read when the web app is built. Nothing about an operation is written by hand, so nothing can drift. A construct that the page has no words for is shown as the document writes it: never left out in silence, and never a reason for an app's build to stop (ADR-0010 G2 item 19; this plan first asked for a build that fails). A test holds that the template's own document needs none of it.
 3. **What it costs.** The document is half a megabyte: it must not reach the browser's bundle. The page is static HTML from server components (the rendering baseline holds: no route handler, no request-time API), split where one page would be too long to use; measure the HTML and the JavaScript of each page and write both down.
 4. **Who sees it.** Signed-in users, as `/api-keys`: the API does not publish its document in production either. It is not indexed.
 5. **Every build finds the document**: the Vercel web service (`pnpm test:vercel-build` covers it), the container's image once the `docker` pack is merged (its build context lists what a build may read), `next dev`, and an app that left packs out, whose document has fewer operations.
-6. **Tests**: each operation that takes a key is on a page once, and no other operation is; the scopes are those of the document; long paths and names do not widen a narrow page; the accessibility scan covers the pages; a document with a construct the page does not know fails.
+6. **Tests**: each operation that takes a key is on a page once, and no other operation is; the scopes are those of the document; long paths and names do not widen a narrow page; the accessibility scan covers the pages; a document with a construct the page does not know is shown as written, whole.
 7. Not in it: a console that sends requests, a client library, the document as a download (`pnpm contracts` writes the file; a team that wants to publish it decides that). Say so in the guide's "What it does not do".
 
 ## After the lanes

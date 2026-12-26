@@ -31,7 +31,7 @@ After `pnpm init-template`, `pnpm check:placeholders` (a step of `pnpm verify`) 
 | `apps/web/src/app/privacy/page.tsx` | Your privacy policy; [the data inventory](../data-inventory.md) lists what the app holds and where |
 | `apps/web/src/app/page.tsx` | The headline and the sentence under it (`LEAD`): both describe the template |
 
-Also yours, and checked by nothing: the home page's headline and first sentence (`apps/web/src/app/page.tsx`), and the preview image (`apps/web/src/app/opengraph-image.png`, 1200 by 630, with its words in `opengraph-image.alt.txt`).
+Also yours, and checked by nothing: the sentence under the headline (`LEAD`), once you have written a headline of your own, and the preview image (`apps/web/src/app/opengraph-image.png`, 1200 by 630, with its words in `opengraph-image.alt.txt`).
 
 ### Add a public page
 

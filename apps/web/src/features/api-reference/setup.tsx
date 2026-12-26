@@ -17,10 +17,11 @@ export function Setup() {
     <>
       <p>
         The API is at <code className={styles.name}>{origin}/api/v1</code>. The examples read the address and
-        your key from two variables:
+        your key from two variables, set in bash or zsh. The second line waits: paste the key and press Enter,
+        and it stays out of the shell&apos;s history.
       </p>
       <pre className={styles.example}>
-        <code>{`export APP_URL=${origin}\nread -rs API_KEY   # paste the key and press Enter: it stays out of the shell's history`}</code>
+        <code>{`export APP_URL=${origin}\nread -rs API_KEY`}</code>
       </pre>
     </>
   );
