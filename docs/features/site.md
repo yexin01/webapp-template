@@ -17,7 +17,7 @@ All its words about your product are placeholders in square brackets, starting `
 
 ### Settings
 
-None of its own. The absolute addresses in the sitemap, `robots.txt`, the canonical links and the preview image come from `APP_BASE_URL`'s origin, which preview and production already require. **It is fixed when the web app is built**: build again after changing it.
+None of its own. The absolute addresses in the sitemap, `robots.txt`, the canonical links and the preview image come from `APP_BASE_URL`'s origin, which preview and production already require ([one exception on Vercel previews](#limits-and-cost), for the preview image). **It is fixed when the web app is built**: build again after changing it.
 
 ### Write your text
 
@@ -126,7 +126,7 @@ The browser tests (`apps/web/e2e/site.spec.ts`, desktop and mobile) read what th
 
 - Nothing runs per request: the pages and files are static, and cost what static files cost.
 - The sitemap is a list of at most a few pages. It has no `lastmod`: the build knows no true date.
-- A preview deployment serves the addresses of its own `APP_BASE_URL`.
+- A preview deployment serves the addresses of its own `APP_BASE_URL`. On Vercel, Next.js makes one exception: where the build has `VERCEL_ENV=preview`, the preview image's address (`og:image`, `twitter:image`) is the deployment's own (`VERCEL_BRANCH_URL`, else `VERCEL_URL`), while the sitemap, `robots.txt` and the canonical links keep `APP_BASE_URL`'s.
 - A deployment's public pages ask to be indexed whatever its `APP_ENV`: keep a staging copy that anyone can reach behind a password, or have its host add `noindex`.
 
 ## What it does not do
