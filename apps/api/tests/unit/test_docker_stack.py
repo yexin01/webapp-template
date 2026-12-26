@@ -233,8 +233,10 @@ def test_the_build_context_lets_in_only_what_is_listed(name: str) -> None:
     assert lines.index("**/.env*") > last_let_in, "a later line could let an environment file back in"
 
 
-# What .gitignore keeps out of the repository as a secret.
+# What .gitignore keeps out of the repository as a secret, and, last, the raw outputs it keeps out because they can
+# hold tokens: the web image serves public/ as it is.
 SECRET_FILES = (".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.crt", "*.jks", "*.keystore", ".secrets", "secrets")
+SECRET_FILES += ("*.har", "*.trace.zip", "*.log")
 
 
 @pytest.mark.parametrize("name", DOCKERFILES)

@@ -91,6 +91,13 @@ def test_a_token_of_another_form_is_not_a_well_formed_key(change) -> None:  # ty
     assert not domain.well_formed(change(a_key()), PREFIX)
 
 
+@pytest.mark.parametrize("length", [domain.RANDOM_LENGTH - 1, domain.RANDOM_LENGTH + 1], ids=["short", "long"])
+def test_a_token_of_another_length_is_no_key_whatever_its_checksum(length: int) -> None:
+    body = PREFIX + "a" * length
+
+    assert not domain.well_formed(body + domain.checksum(body), PREFIX)
+
+
 def test_a_key_of_another_apps_prefix_is_not_claimed() -> None:
     assert not domain.claims(a_key("other-app_apikey_"), PREFIX)
 

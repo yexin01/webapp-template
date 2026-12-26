@@ -320,7 +320,15 @@ def test_a_removed_member_s_key_stops_within_the_bound_of_their_session(harness:
     assert harness.client.get(ACME_PROJECTS, headers=bob).status_code == 404
 
 
-def test_a_deleted_user_s_keys_are_refused_at_once_and_then_removed(make_harness: Make) -> None:
+def refused_for(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Why each refused key was refused, as the operator reads it: two checks can refuse one key, and this names which."""
+    return [record.cause for record in caplog.records if record.getMessage() == "api_key_refused"]  # type: ignore[attr-defined]
+
+
+def test_a_deleted_user_s_keys_are_refused_at_once_and_then_removed(
+    make_harness: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
     harness = make_harness(ON, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
     alice, bob = world(harness)
     kept = make_key(harness, alice)["key"]
@@ -333,6 +341,7 @@ def test_a_deleted_user_s_keys_are_refused_at_once_and_then_removed(make_harness
     unknown = unknown_token_refusal(harness)
     assert refusal(get(harness, PROJECTS, gone[0])) == unknown
     assert refusal(get(harness, ACME_PROJECTS, gone[1])) == unknown
+    assert refused_for(caplog) == ["owner_gone", "owner_gone"]  # the key's own row says so, before anything is resolved
 
     assert clerk_send(harness, "user.deleted", {"id": "user_bob", "deleted": True}).status_code == 200
     harness.clock.advance(hours=2)
@@ -341,7 +350,8 @@ def test_a_deleted_user_s_keys_are_refused_at_once_and_then_removed(make_harness
     assert get(harness, PROJECTS, kept).status_code == 200
 
 
-def test_a_deleted_organization_s_keys_are_refused(make_harness: Make) -> None:
+def test_a_deleted_organization_s_keys_are_refused(make_harness: Make, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
     harness = make_harness(ON, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
     alice, _ = world(harness)
     acme = make_key(harness, alice, IN_ACME)["key"]
@@ -349,6 +359,7 @@ def test_a_deleted_organization_s_keys_are_refused(make_harness: Make) -> None:
 
     assert clerk_send(harness, "organization.deleted", {"id": ACME, "deleted": True}).status_code == 200
     assert refusal(get(harness, ACME_PROJECTS, acme)) == unknown_token_refusal(harness)
+    assert refused_for(caplog)[:1] == ["owner_gone"]
     assert get(harness, PROJECTS, personal).status_code == 200
 
 
