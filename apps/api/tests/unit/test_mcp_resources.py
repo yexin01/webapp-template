@@ -15,7 +15,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -780,6 +780,27 @@ def test_a_prompt_needs_its_scopes_before_its_arguments_are_read(
     challenge = response.headers["www-authenticate"]
     assert re.search(r'scope="([^"]*)"', challenge)[1] == needed  # type: ignore[index]
     assert mcp.agents.resolved == []
+
+
+class DefaultsToAnOrganization(StrictInput):
+    widget_id: UUID
+    org_id: str | None = Field(default="org_a", max_length=80)
+
+
+def test_an_organization_a_prompts_input_names_by_itself_still_needs_the_organizations_scope(
+    shelf: Shelf, make_endpoint: Callable[..., Endpoint]
+) -> None:
+    """As for a tool: the scope is asked for the organization acted in, not only for one the client wrote."""
+    prompt = replace(ABOUT, input=DefaultsToAnOrganization)
+    endpoint = make_endpoint(prompts=(prompt,))
+    member(endpoint, "org_a")
+    shared = shelf.add("widgets", "org_a", "Shared", "Shared text.")
+    token = endpoint.agents.issue(scopes=("widget:read",), orgs=ORGS)
+    response = get(endpoint, {"widget_id": str(shared.id)}, token=token)
+    assert response.status_code == 403
+    challenge = response.headers["www-authenticate"]
+    assert re.search(r'scope="([^"]*)"', challenge)[1] == "user:org:read widget:read"  # type: ignore[index]
+    assert endpoint.agents.resolved == []
 
 
 def test_an_unknown_prompt_is_refused(mcp: Endpoint) -> None:
