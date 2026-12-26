@@ -127,6 +127,7 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/unit/test_connectors_settings.py` | Builds the template's configuration | Each refused value, and that no message holds a token |
+| `tests/unit/test_connectors_probe.py` | The check is written for the template's diagnostics | That your health check names a server that does not answer and a listed tool that is not offered, and calls none |
 | `tests/integration/test_connectors_assistant.py` | The app harness, the database and the assistant's test helpers | A run that calls a listed tool, a result whose address your assistant then refuses, and a server that is down leaving the run with its other tools |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature).
@@ -187,5 +188,6 @@ No tool that changes anything. No OAuth, or any sign-in but a fixed token. No se
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/unit/test_connectors_domain.py tests/unit/test_connectors_client.py \
-  tests/unit/test_connectors_service.py tests/unit/test_connectors_settings.py tests/integration/test_connectors_assistant.py
+  tests/unit/test_connectors_service.py tests/unit/test_connectors_settings.py tests/unit/test_connectors_probe.py \
+  tests/integration/test_connectors_assistant.py
 ```
