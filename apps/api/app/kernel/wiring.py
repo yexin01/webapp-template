@@ -15,6 +15,7 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter
 
+from app.kernel.access_keys import AccessKeyOutlet
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
@@ -56,6 +57,8 @@ class Kernel:
     request_transaction: Any
     # POST, PUT, PATCH and DELETE requests per user per minute (WRITES_PER_USER_PER_MINUTE).
     writes_per_user_per_minute: int
+    # Signing in with a key (``app.kernel.access_keys``): none is recognized until a module that issues keys connects.
+    access_keys: AccessKeyOutlet = field(default_factory=AccessKeyOutlet)
 
     def limit_writes(self, auth: AuthDeps) -> Any:
         """The router dependency that counts a user's writes (SEC-09): list it after ``auth.authenticate``

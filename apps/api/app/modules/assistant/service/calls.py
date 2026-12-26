@@ -55,6 +55,8 @@ def offered_to(tool: ModelTool, ctx: TenantContext) -> bool:
     """Whether the caller meets the tool's requirement, so that the model is told of it."""
     if isinstance(tool.requirement, Permission):
         return is_allowed(ctx, tool.requirement)
+    if ctx.scopes is not None:
+        return False  # a key reaches nothing that no permission names, whatever asks on its behalf
     if tool.requirement is Access.OWN_ACCOUNT:
         return ctx.kind is ContextKind.PERSONAL
     return ctx.kind is ContextKind.ORGANIZATION
