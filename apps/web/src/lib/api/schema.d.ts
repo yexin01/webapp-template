@@ -1979,7 +1979,7 @@ export interface components {
          * @description An external service that diagnostics can describe and check.
          * @enum {string}
          */
-        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "scrape" | "analytics" | "error_reporting";
+        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "files" | "web_search" | "connectors" | "scrape" | "analytics" | "error_reporting";
         /**
          * IntegrationMode
          * @enum {string}

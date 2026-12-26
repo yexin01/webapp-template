@@ -65,6 +65,7 @@ from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
+from app.modules.connectors.module import ConnectorsModule, build_connectors  # pack:connectors
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.files.module import FilesModule, build_files  # pack:files
@@ -106,6 +107,7 @@ class Container:
     rag: RagModule  # pack:rag
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
+    connectors: ConnectorsModule  # pack:connectors
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     closers: list[Callable[[], None]] = field(default_factory=list)
@@ -399,6 +401,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     projects = built.add(build_projects(kernel, identity.auth))
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
+    connectors = built.add(build_connectors(settings, kernel, overrides))  # pack:connectors
     # new:module:build
     # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
@@ -447,6 +450,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         rag=rag,  # pack:rag
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
+        connectors=connectors,  # pack:connectors
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         closers=closers,

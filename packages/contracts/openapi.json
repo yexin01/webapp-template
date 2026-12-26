@@ -1013,6 +1013,7 @@
           "llm",
           "files",
           "web_search",
+          "connectors",
           "scrape",
           "analytics",
           "error_reporting"

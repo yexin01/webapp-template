@@ -25,6 +25,11 @@ from app.kernel.infrastructure.reservations import Reservation
 from app.kernel.infrastructure.sentry import SentrySettings, sentry_problems  # pack:sentry
 from app.modules.assistant.settings import AssistantSettings, assistant_reservations  # pack:assistant
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations  # pack:stripe
+from app.modules.connectors.settings import (  # pack:connectors
+    ConnectorsSettings,  # pack:connectors
+    connectors_problems,  # pack:connectors
+    connectors_reservations,  # pack:connectors
+)  # pack:connectors
 from app.modules.diagnostics.settings import DiagnosticsSettings
 from app.modules.email.settings import EmailSettings, email_problems, email_reservations  # pack:resend
 from app.modules.files.settings import FilesSettings, files_problems, files_reservations  # pack:files
@@ -61,6 +66,7 @@ class Settings(
     WebSearchSettings,  # pack:websearch
     ScrapeSettings,  # pack:scrape
     AssistantSettings,  # pack:assistant
+    ConnectorsSettings,  # pack:connectors
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
     OutgoingWebhooksSettings,  # pack:outgoing-webhooks
@@ -79,6 +85,7 @@ class Settings(
             *llm_problems(self, self),  # pack:llm
             *websearch_problems(self, self),  # pack:websearch
             *scrape_problems(self, self),  # pack:scrape
+            *connectors_problems(self, self),  # pack:connectors
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *outgoing_webhooks_problems(self, self),  # pack:outgoing-webhooks
             *thread_budget_problems(self),
@@ -104,6 +111,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *websearch_reservations(s),  # pack:websearch
         *scrape_reservations(s),  # pack:scrape
         *assistant_reservations(s),  # pack:assistant
+        *connectors_reservations(s),  # pack:connectors
     ]
 
 
