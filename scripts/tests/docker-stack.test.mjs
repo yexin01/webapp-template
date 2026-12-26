@@ -121,7 +121,8 @@ test("an image that lists no layers is not reported as clean", async (t) => {
 });
 
 test("the crons of vercel.json as the scheduler lists them", () => {
-  assert.deepEqual(cronList({ crons: [{ path: "/a", schedule: "1 * * * *", extra: 1 }] }), [{ path: "/a", schedule: "1 * * * *" }]);
+  const two = [{ path: "/a", schedule: "1 * * * *", extra: 1 }, { path: "/b", schedule: "2 * * * *" }];
+  assert.deepEqual(cronList({ crons: two }), [{ path: "/a", schedule: "1 * * * *" }, { path: "/b", schedule: "2 * * * *" }]);
   assert.deepEqual(cronList({}), []);
 });
 
