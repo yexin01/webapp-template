@@ -168,6 +168,14 @@ SELF["properties"]["again"] = {"$ref": "#"}
         (with_schema(a={"minLength": 10**9}), domain.MALFORMED),
         (with_schema(a={"minItems": -1}), domain.MALFORMED),
         (with_schema(a={"minLength": "1"}), domain.MALFORMED),
+        (with_schema(a={"minLength": True}), domain.MALFORMED),
+        (with_schema(a={"dependencies": {"b": [1]}}), domain.MALFORMED),
+        (with_schema(a={"anyOf": []}), domain.MALFORMED),
+        # Whoever builds the argument may take either choice, so the larger one counts.
+        (
+            with_schema(a={"type": "array", "minItems": 10, "items": {"anyOf": [{"minLength": 1000}, {}]}}),
+            domain.TOO_LARGE,
+        ),
         (with_schema(a={"enum": []}), domain.MALFORMED),
         (with_schema(a={"anyOf": {}}), domain.MALFORMED),
         (with_schema(a={"items": [{}]}), domain.MALFORMED),
