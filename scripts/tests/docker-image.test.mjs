@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { PULL_WAITS_MS, ensureImage } from "../lib/docker-image.mjs";
+import { PULL_WAITS_MS, ensureImage, namesOf } from "../lib/docker-image.mjs";
 
 const IMAGE = "registry.example/db:1.2.3";
 const MIRROR = "mirror.example/db:1.2.3";
@@ -12,7 +12,7 @@ const UNKNOWN = "Error response from daemon: manifest unknown: Requested image n
  * `ensureImage` of `names` against a Docker that has the images `present`, and whose pulls answer `pulls` in turn (null:
  * it worked). `asked` lists the images it tried to pull, in order.
  */
-async function ensure({ names = [IMAGE], present = [], pulls = [], signal } = {}) {
+async function ensure({ names = [IMAGE], present = [], pulls = [], signal = new AbortController().signal } = {}) {
   const seen = { ran: [], asked: [], waited: [], said: [] };
   const run = async (command, args) => {
     seen.ran.push([command, ...args].join(" "));
@@ -22,7 +22,10 @@ async function ensure({ names = [IMAGE], present = [], pulls = [], signal } = {}
     assert.notEqual(output, undefined, "no more pulls were expected");
     if (output !== null) throw Object.assign(new Error("docker failed (exit 1)"), { output });
   };
-  const sleep = async (ms) => void seen.waited.push(ms);
+  const sleep = async (ms, _value, options) => {
+    seen.waited.push(ms);
+    assert.equal(options.signal, signal, "a wait that no interrupt ends");
+  };
   const done = ensureImage(names, { run, sleep, signal, log: (line) => seen.said.push(line) });
   const [image, error] = await done.then((name) => [name, null], (thrown) => [null, thrown]);
   return { ...seen, image, error, pulled: seen.asked.length };
@@ -123,4 +126,18 @@ test("an interrupted download is not tried again", async () => {
     pulls: Object.assign([LIMITED], { shift: () => (between.abort(), LIMITED) }),
   });
   assert.deepEqual(asked, [IMAGE], "the other registry is not asked after an interrupt");
+
+  const before = await ensure({ names: [IMAGE, MIRROR], signal: AbortSignal.abort(new Error("interrupted")) });
+  assert.equal(before.error?.message, "interrupted");
+  assert.deepEqual(before.asked, [], "nothing is asked when the interrupt came first");
+});
+
+test("an image of Supabase's has a second name in the other registry, when a digest makes the two one image", () => {
+  const digest = `@sha256:${"0a".repeat(32)}`;
+  const [github, amazon] = [`ghcr.io/supabase/postgres:17.6.1${digest}`, `public.ecr.aws/supabase/postgres:17.6.1${digest}`];
+  assert.deepEqual(namesOf(github), [github, amazon]);
+  assert.deepEqual(namesOf(amazon), [amazon, github]);
+  for (const image of ["ghcr.io/supabase/postgres:17.6.1", `ghcr.io/someone/postgres:17.6.1${digest}`, `supabase/postgres:17.6.1${digest}`]) {
+    assert.deepEqual(namesOf(image), [image], image);
+  }
 });

@@ -106,11 +106,7 @@ class TokenTable:
 def recreate_database() -> str:
     migrations.require_local_database(ADMIN_URL, "run performance tests")
     with psycopg.connect(ADMIN_URL, autocommit=True, connect_timeout=3) as conn:
-        conn.execute(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-            (PERF_DB,),
-        )
-        conn.execute(f'DROP DATABASE IF EXISTS "{PERF_DB}"')
+        conn.execute(f'DROP DATABASE IF EXISTS "{PERF_DB}" WITH (FORCE)')
         conn.execute(f'CREATE DATABASE "{PERF_DB}"')
     url = urlunparse(urlparse(ADMIN_URL)._replace(path=f"/{PERF_DB}"))
     migrations.migrate(url)

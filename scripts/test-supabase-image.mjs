@@ -36,7 +36,8 @@
  * The image tag is the one the Supabase CLI runs locally, which still has the
  * supautils that crashes on `GRANT ... TO CURRENT_USER`: that is what keeps
  * the grants in the migrations named. Dependabot does not read this constant;
- * try a newer tag with SUPABASE_POSTGRES_IMAGE before moving it.
+ * try a newer tag with SUPABASE_POSTGRES_IMAGE before moving it. The digest
+ * decides what runs: the tag and the digest move together.
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -44,12 +45,10 @@ import { createServer } from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { ensureImage } from "./lib/docker-image.mjs";
+import { ensureImage, namesOf } from "./lib/docker-image.mjs";
 
 const IMAGE =
   process.env.SUPABASE_POSTGRES_IMAGE || "ghcr.io/supabase/postgres:17.6.1.106@sha256:21ab971149317ea9cd12a8126fe4ebb34def08c8972956b0958cba0924409dab";
-/** The image's name, then its name in the other registry Supabase publishes it in, which one digest makes the same. */
-const NAMES = [...new Set([IMAGE, IMAGE.replace(/^ghcr\.io\/supabase\//, "public.ecr.aws/supabase/")])];
 const root = path.resolve(import.meta.dirname, "..");
 const api = path.join(root, "apps/api");
 const NAME = process.env.SUPABASE_TEST_CONTAINER || `supabase-image-test-${process.pid}-${randomBytes(3).toString("hex")}`;
@@ -147,7 +146,7 @@ try {
     console.error("Docker is not available.");
     process.exit(2);
   }
-  image = await ensureImage(NAMES, { run, signal: abort.signal });
+  image = await ensureImage(namesOf(IMAGE), { run, signal: abort.signal });
   const port = Number(process.env.SUPABASE_TEST_PORT) || (await freePort());
   console.log(`Starting ${image} as ${NAME} on 127.0.0.1:${port}`);
   started = true; // set first, so cleanup removes the container even if this step fails after creating it

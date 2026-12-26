@@ -11,11 +11,24 @@ export const PULL_WAITS_MS = [5_000, 15_000, 45_000];
 /** What a registry or Docker says when the same download would fail again: no such image, or no right to it. */
 const PERMANENT = /manifest unknown|: not found$|repository does not exist|repository name not known|invalid reference format|no matching manifest|pull access denied/im;
 
+/** Supabase publishes its images in both, under one tag and one digest. */
+const SUPABASE = ["ghcr.io/supabase/", "public.ecr.aws/supabase/"];
+
+/**
+ * The names to ask for an image: its own and, for one of Supabase's, its name in the other registry. Only a digest makes
+ * the two one image, so an image that is named by its tag alone is asked for where its name says.
+ */
+export function namesOf(image) {
+  const own = SUPABASE.find((registry) => image.startsWith(registry));
+  if (!own || !/@sha256:[0-9a-f]{64}$/.test(image)) return [image];
+  return [image, ...SUPABASE.filter((registry) => registry !== own).map((registry) => registry + image.slice(own.length))];
+}
+
 /**
  * Makes sure that an image is on this machine, and resolves with the name it has there: does nothing when it is, else
- * downloads it. `names` are the names of one image in the registries that have it (give them a digest, so that it is
- * one image), in the order they are asked. When every one failed, they are asked again after each of `waits`, but for
- * one that would fail the same way again; the last failure is thrown as it is.
+ * downloads it. `names` are the names of one image (`namesOf`), in the order they are asked. When every one failed, they
+ * are asked again after each of `waits`, but for one that would fail the same way again; the last failure is thrown as
+ * it is.
  * `run(command, args)` runs a program and rejects with an error that has its `output`; `signal` ends a wait.
  */
 export async function ensureImage(names, { run, waits = PULL_WAITS_MS, log = console.log, sleep = delay, signal } = {}) {

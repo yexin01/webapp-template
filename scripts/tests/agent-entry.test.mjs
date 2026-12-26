@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { REPOSITORY } from "../lib/catalog.mjs";
 import { brokenLinks, resolveTarget } from "../lib/doc-links.mjs";
-import { resolveSelection } from "../lib/packs.mjs";
+import { resolveSelection, trackedFiles } from "../lib/packs.mjs";
 
 /**
  * What the template offers a coding agent that is pointed at it (REPO-18, REPO-19): `AGENTS.md` stays the one set
@@ -17,6 +17,7 @@ const repo = path.resolve(import.meta.dirname, "../..");
 const read = (rel) => readFileSync(path.join(repo, rel), "utf8");
 const exists = (rel) => existsSync(path.join(repo, rel));
 const scripts = JSON.parse(read("package.json")).scripts;
+const tracked = trackedFiles(repo);
 
 // ------------------------------------------------------------------------------------------------ entry files
 
@@ -45,7 +46,6 @@ const OUTRANKS_AGENTS_MD = [
 const outranks = (file) => OUTRANKS_AGENTS_MD.some((pattern) => pattern.test(file));
 
 test("no file that would hide or outrank AGENTS.md is tracked", () => {
-  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: repo, encoding: "utf8" }).split("\0").filter(Boolean);
   assert.ok(tracked.includes("AGENTS.md"));
   assert.deepEqual(tracked.filter(outranks), []);
 });
@@ -185,35 +185,48 @@ test("llms.txt names the commands that take a feature, and every command it name
 
 // ------------------------------------------------------------------------------------------------ the address
 
-/** Each address a document gives for this repository: what it clones, what it downloads and what it tells an agent. */
-function addresses(text) {
-  const cloned = [...text.matchAll(/\bgit clone ([^\n`&]*)/g)].flatMap(([, rest]) => rest.split(" "));
-  return [
-    // A clone of a folder at hand (`git clone ../template`) names no address; a placeholder is none either, and is reported.
-    ...cloned.filter((word) => /^(https?:|git@|<)/.test(word)).map((word) => word.replace(/\.git$/, "")),
-    ...[...text.matchAll(/https:\/\/codeload\.(github\.com\/[\w.-]+\/[\w.-]+)/g)].map(([, url]) => `https://${url}`),
-    ...[...text.matchAll(/```text\n([\s\S]*?)```/g)].flatMap(([, said]) => said.match(/https:\/\/github\.com\/[\w.-]+\/[\w-]+/g) ?? []),
-  ];
+/** The page of each repository on GitHub that a text names: in a link, a sentence, a clone, or an archive's address. */
+function repositories(text) {
+  const forms = [/https?:\/\/(?:codeload\.)?github\.com\/([\w.-]+\/[\w.-]+)/g, /(?:git@github\.com:|\bgh repo clone )([\w.-]+\/[\w.-]+)/g];
+  const names = forms.flatMap((form) => [...text.matchAll(form)].map(([, name]) => name));
+  return names.map((name) => `https://github.com/${name.replace(/\.$/, "").replace(/\.git$/, "")}`);
 }
 
-test("every command and sentence that says where the toolkit is gives the catalogue's address", () => {
+test("the documents people and agents start from give the catalogue's address, and no other", () => {
   // A fork writes its own in scripts/lib/catalog.mjs, and this names the documents that still send people elsewhere.
-  const expected = { "README.md": 4, "docs/features/README.md": 2, "llms.txt": 1 };
-  for (const [file, least] of Object.entries(expected)) {
-    const found = addresses(read(file));
+  const given = { "README.md": 4, "docs/features/README.md": 2, "docs/setup.md": 1, "llms.txt": 2 };
+  const otherProjects = { "README.md": ["https://github.com/gitleaks/gitleaks"] };
+  for (const [file, least] of Object.entries(given)) {
+    const found = repositories(read(file)).filter((url) => !otherProjects[file]?.includes(url));
     assert.ok(found.length >= least, `${file} gives ${found.length} addresses, not ${least}: does this test still find them?`);
     assert.deepEqual(found.filter((url) => url !== REPOSITORY), [], file);
   }
   assert.equal(JSON.parse(read("catalog.json")).repository, REPOSITORY);
 });
 
-test("the check of the addresses finds each form that a document uses", () => {
-  const other = "https://github.com/someone/else";
-  for (const text of [`git clone ${other}.git x && cd x`, `(\`git clone --depth 1 ${other}.git ../x\`)`, `curl -fsSL https://codeload.github.com/someone/else/tar.gz/refs/heads/main`, `\`\`\`text\nTake it from ${other}. Start there.\n\`\`\``]) {
-    assert.deepEqual(addresses(text), [other], text);
+test("no document has a command that clones or downloads another repository", () => {
+  const documents = tracked.filter((file) => /\.(md|txt)$/.test(file) && !file.startsWith("dev-docs/"));
+  assert.ok(documents.length > 40, `${documents.length} documents: does this test still find them?`);
+  for (const file of documents) {
+    const commands = read(file).split("\n").filter((line) => /\bgit clone\b|\bgh repo clone\b|codeload\./.test(line));
+    assert.deepEqual(repositories(commands.join("\n")).filter((url) => url !== REPOSITORY), [], file);
   }
-  assert.deepEqual(addresses("git clone <repository-url> x"), ["<repository-url>"], "a placeholder is reported");
-  assert.deepEqual(addresses("git clone ../template ../base"), [], "a folder at hand is no address");
+});
+
+test("the check of the addresses finds each form that a document uses", () => {
+  const other = "https://github.com/someone/my.toolkit";
+  for (const text of [
+    `git clone ${other}.git x && cd x`,
+    `(\`git clone --depth 1 ${other}.git ../x\`)`,
+    "git clone git@github.com:someone/my.toolkit.git x",
+    "gh repo clone someone/my.toolkit",
+    "curl -fsSL https://codeload.github.com/someone/my.toolkit/tar.gz/refs/heads/main",
+    `Take it from ${other}. Start there.`,
+    `[the toolkit](${other})`,
+  ]) {
+    assert.deepEqual(repositories(text), [other], text);
+  }
+  assert.deepEqual(repositories("git clone <repository-url> x; https://docs.github.com/en/rest/users"), []);
 });
 
 // ------------------------------------------------------------------------------------------------ skills

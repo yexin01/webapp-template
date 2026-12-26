@@ -18,7 +18,7 @@ import { GUIDES, guidePath, listsNoFile, readGuide, takeOf } from "./take.mjs";
 export const CATALOG_FILE = "catalog.json";
 export const SCHEMA_FILE = "catalog.schema.json";
 export const SCHEMA_VERSION = 1;
-/** Where this repository is. A fork writes its own address here and runs `pnpm catalog`; the tests name each document that still says another. */
+/** Where this repository is, on GitHub. A fork writes its own address here and runs `pnpm catalog`; the tests name each document that still says another. */
 export const REPOSITORY = "https://github.com/yexin01/webapp-template";
 
 const TEMPLATE = "template";

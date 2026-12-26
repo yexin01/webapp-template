@@ -375,7 +375,15 @@ function FileForm({ ref, orgId, onStart, onAdded, onRefused }: Forms & { ref: Re
 
   const loaded = files.first.data !== undefined;
   return (
-    <form ref={form} tabIndex={-1} className="inline-form" onSubmit={onSubmit} noValidate>
+    // Named, since it takes the focus below.
+    <form
+      ref={form}
+      tabIndex={-1}
+      aria-label="Add a file"
+      className="inline-form"
+      onSubmit={onSubmit}
+      noValidate
+    >
       {gone && (
         <p ref={note} className="notice notice-warning" role="alert" tabIndex={-1}>
           {FILE_GONE}

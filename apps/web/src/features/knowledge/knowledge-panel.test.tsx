@@ -612,8 +612,9 @@ describe("adding a file", () => {
       .mockResolvedValue(filePage([file("f1", "report.pdf")]));
     await chooseFiles();
     await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    // Try again went with its message: the form has the focus, says what it is, and Tab goes on to its list (FE-09).
+    expect(screen.getByRole("form", { name: "Add a file" })).toHaveFocus();
     const list = await screen.findByLabelText("File");
-    // Try again went with its message: the keyboard is still in the form, and goes on to the list (FE-09).
     await userEvent.tab();
     expect(list).toHaveFocus();
   });

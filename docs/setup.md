@@ -135,6 +135,7 @@ You get: dependencies installed, a migrated local database, a passing test suite
    git clone <repository-url> your-product && cd your-product
    ```
 
+   The template's `<repository-url>` is `https://github.com/yexin01/webapp-template.git`. <!-- pack:template -->
    Success: the folder holds `package.json`, `apps/`, `docs/`.
 
 2. **Rename the template.** Run this once, before your own changes:

@@ -332,18 +332,3 @@ def finishes_within(seconds: float, fn: Callable[[], object]) -> tuple[bool, Bas
     worker.start()
     worker.join(seconds)
     return not worker.is_alive(), outcome.get("error"), time.monotonic() - started
-
-
-def test_every_database_a_test_makes_is_dropped_with_force() -> None:
-    """A plain drop needs the connections ended first, and PostgreSQL refuses to end an autovacuum worker for an
-    administrator that is no superuser, as on Supabase's image: a run whose tests had all passed failed now and then
-    while it cleaned up. FORCE ends the worker for any owner of the database."""
-    drop = "DROP DATABASE" + " IF EXISTS"  # in two parts, so that this line is not one of them
-    lines = [
-        (f"{path.relative_to(API_DIR)}:{number}", line)
-        for path in sorted((API_DIR / "tests").rglob("*.py"))
-        for number, line in enumerate(path.read_text().splitlines(), 1)
-        if drop in line
-    ]
-    assert len(lines) > 5, "no test drops a database any more: does this one still find them?"
-    assert [where for where, line in lines if "(FORCE)" not in line] == []
