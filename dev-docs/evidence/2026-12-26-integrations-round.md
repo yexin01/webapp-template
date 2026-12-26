@@ -121,7 +121,16 @@ The same loop run again, while the load rose from 0.3 to 10, was slower througho
 
 **The web app's first load** (measured, nothing changed): after `pnpm build:check`, for each prerendered page of `apps/web/.next/server/app/*.html`, the `/_next/` scripts its HTML names (not the `noModule` one), raw and with `gzip -9`. All pages share 6 files, 457,918 bytes (137,795 gzipped). `/` loads 781,851 (232,664), a panel page 797 to 826 kB (233 to 249 kB gzipped), and every page 2,809 bytes of CSS, gzipped. With `catchError` taken from `next/dist/client/components/catch-error` in `ui/panel-boundary.tsx`, for one build, each page with a boundary lost 5,676 bytes (1,842 gzipped).
 
-**The suites' time.** Web: `pnpm exec vitest run --reporter=json`: 102 files, 128 s of file time; the longest are the accessibility states (14 s), the import boundaries, which run ESLint (12 s), and the assistant and knowledge panels (11 s each). Seven files that need no DOM, `--no-file-parallelism`, three runs each: 5.8 to 8.2 s with `--environment jsdom`, 2.3 to 4.2 s with `--environment node`.
+**The suites' time.** Web: `pnpm exec vitest run --reporter=json`: 102 files, 128 s of file time; the longest are the accessibility states (14 s), the import boundaries, which run ESLint (12 s), and the assistant and knowledge panels (11 s each). Seven files that need no DOM, `--no-file-parallelism`, three runs each: 5.8 to 8.2 s with `--environment jsdom`, 2.3 to 4.2 s with `--environment node`. API: of 10,798 tests collected, 2,260 use the database fixture; on a database migrated as theirs are (27 tables), the `TRUNCATE ... RESTART IDENTITY CASCADE` after each took 25.6 to 27.2 ms (least of 40), a `DELETE` from each table with `session_replication_role = replica` 2.3 to 2.5 ms. The slowest tests of the whole API suite were not measured. Of the 789 tests run for this change (below), on the loaded machine, the slowest each took 5 to 15 s: the write limit (61 writes), the three sweeps of hostile input over every route and list, and the signed-in walk of every operation. Each does that much on purpose; left.
+
+**What the lane ran on its final code** (`local`):
+
+- The test files that cover the changed code (webhooks, identity, the document, errors, the app factory, PostHog, the two new files; `pytest -n 0 --require-db`, 27 files): `789 passed, 1 warning in 406.74s (0:06:46)`.
+- `ruff check` and `ruff format --check` on the six changed Python files: `All checks passed!`, `6 files already formatted`. `lint-imports`: `Contracts: 8 kept, 0 broken.`
+- `pnpm check:packs`: `packs: footprint clean (1087 files, 3020 markers)`. `pnpm check:links`: `Every relative Markdown link and documentation pointer resolves.`
+- The web suite, once, on the unchanged web code: 3,022 passed and 1 failed of 3,023 (`llm/usage-panel.test.tsx`, "reads when a tab is shown after the end although no timer has run"), at a load average near 12; its file alone then passed three times (15 of 15).
+
+**The full gates**, `pnpm verify --skip e2e`, `pnpm verify --only e2e` and `pnpm test:compose --selection core`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
 
 ## The reviews
 
