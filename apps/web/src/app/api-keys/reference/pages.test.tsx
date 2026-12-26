@@ -170,6 +170,16 @@ describe("the first page", () => {
     expect(links.map((link) => link.href)).toContain("/api-keys");
   });
 
+  it("types no comment after a command: zsh would take its words for words of that command", () => {
+    const { container } = render(<ApiReferencePage />);
+
+    const commands = [...container.querySelectorAll("pre code")].flatMap((block) =>
+      block.textContent.split("\n"),
+    );
+    expect(commands).toContain("read -rs API_KEY");
+    expect(commands.filter((line) => /\s#/.test(line))).toEqual([]);
+  });
+
   it("says once how to call the API: the address, the header, errors, limits, pages and idempotency", () => {
     const { container } = render(<ApiReferencePage />);
     const text = container.textContent ?? "";
