@@ -47,6 +47,31 @@ describe("robots.txt", () => {
   });
 });
 
+describe("a preview or staging deployment", () => {
+  const as = (appEnv: string) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", appEnv);
+    return load();
+  };
+
+  it("asks not to be indexed, and names no page to a search engine, whatever pages are public", async () => {
+    const { indexedPage, siteRobots, siteSitemap } = await as("preview");
+    expect(indexedPage("/terms")).toEqual({
+      robots: { index: false, follow: false },
+      alternates: { canonical: "/terms" },
+    });
+    expect(siteSitemap()).toEqual([]);
+    // Its pages may still be fetched: a crawler that is kept out never reads that they are `noindex`.
+    expect(siteRobots()).toEqual({ rules: { userAgent: "*", allow: "/", disallow: "/api/" } });
+  });
+
+  it("is the only one that does: production asks to be listed", async () => {
+    const { indexedPage, siteRobots, siteSitemap } = await as("production");
+    expect(indexedPage("/terms").robots).toEqual({ index: true, follow: true });
+    expect(siteSitemap()).not.toEqual([]);
+    expect(siteRobots().sitemap).toBe(`${ORIGIN}/sitemap.xml`);
+  });
+});
+
 describe("the web manifest", () => {
   it("names the app and its icon, which the app has", async () => {
     const { siteManifest } = await load();

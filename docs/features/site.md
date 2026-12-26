@@ -8,7 +8,7 @@ Requirements: SITE-01 to SITE-10 ([specification §10.14](../../dev-docs/enginee
 
 - Adds three sections to the home page: what a customer gets, how it works, and common questions.
 - Adds `/terms` and `/privacy`, open to anyone, and a footer on every page that links them.
-- Gives every page a description and a preview image, and the public pages a canonical address and leave to be listed. **Every other page is marked `noindex`**, the pages you add later too.
+- Gives every page a description and a preview image, and the public pages a canonical address and leave to be listed. **Every other page is marked `noindex`**, the pages you add later too, and so is every page of a preview or staging deployment (`APP_ENV=preview`).
 - Serves `/robots.txt`, `/sitemap.xml` (the public pages only) and `/manifest.webmanifest`.
 
 All its words about your product are placeholders in square brackets, starting `[Placeholder:`. The legal pages are not legal advice, and say at the top that they are placeholders for as long as one is left.
@@ -21,7 +21,7 @@ None of its own. The absolute addresses in the sitemap, `robots.txt`, the canoni
 
 ### Write your text
 
-After `pnpm init-template`, `pnpm check:placeholders` (a step of `pnpm verify`) fails and names these four files until no placeholder is left in them. It reads every other page under `apps/web/src/app` for `[Placeholder:` too, so a page you copy from a legal page does not ship with its placeholders:
+After `pnpm init-template`, `pnpm check:placeholders` (a step of `pnpm verify`) fails and names these five files until no placeholder is left in the first four and the last has a headline of yours. It reads every other page under `apps/web/src/app` for `[Placeholder:` too, so a page you copy from a legal page does not ship with its placeholders:
 
 | File | What to write |
 |---|---|
@@ -29,6 +29,7 @@ After `pnpm init-template`, `pnpm check:placeholders` (a step of `pnpm verify`) 
 | `apps/web/src/features/site/landing-sections.tsx` | The home page's benefits, steps and questions. Delete a section you do not want |
 | `apps/web/src/app/terms/page.tsx` | Your terms of service, one section at a time, with advice for where you and your customers are |
 | `apps/web/src/app/privacy/page.tsx` | Your privacy policy; [the data inventory](../data-inventory.md) lists what the app holds and where |
+| `apps/web/src/app/page.tsx` | The headline and the sentence under it (`LEAD`): both describe the template |
 
 Also yours, and checked by nothing: the home page's headline and first sentence (`apps/web/src/app/page.tsx`), and the preview image (`apps/web/src/app/opengraph-image.png`, 1200 by 630, with its words in `opengraph-image.alt.txt`).
 
@@ -95,7 +96,7 @@ Tests that stay behind, and what to test in their place:
 ## How it works
 
 1. The root layout's metadata says `robots: noindex` for every page and sets what link previews share. Next.js merges a page's metadata over its layouts' key by key, so a page says nothing and stays out of search engines.
-2. A public page spreads `indexedPage`, which replaces `robots` with `index, follow` and sets the canonical address.
+2. A public page spreads `indexedPage`, which replaces `robots` with `index, follow` and sets the canonical address. Built with `APP_ENV=preview` it stays `noindex, nofollow`, the sitemap is empty and `robots.txt` names none: nobody should find a staging copy, or a site before its launch, in a search.
 3. `next.config.ts` passes `APP_BASE_URL`'s origin to the web app as `NEXT_PUBLIC_SITE_ORIGIN`. `metadataBase`, the sitemap and `robots.txt` use it.
 4. `app/robots.ts`, `app/sitemap.ts` and `app/manifest.ts` are Next.js metadata files. They read no request, so `next build` writes each once, like a page (`pnpm build:check` fails otherwise). The preview image is a file in the repository, not one drawn by code.
 5. `robots.txt` keeps crawlers out of `/api/` alone. A signed-in page is not disallowed there: a crawler kept out of a page never reads that it is `noindex`, and a signed-out request is redirected to sign-in anyway.
@@ -108,11 +109,13 @@ Tests that stay behind, and what to test in their place:
 | A signed-in page, or a layout above it, that asks to be indexed | The test fails, naming the file | "fails the check when it needs sign-in and …" (`indexing.test.ts`) |
 | A public page listed but not opted in, or opted in and not listed | The test fails | "fails the check when it is public, listed, and forgets to opt in", "fails the check when a public page opts in and no sitemap lists it" |
 | A page that would lose the preview image | The test fails | "fails the check when a listed page would lose the preview image" |
+| A preview or staging deployment, or a site before its launch, with an address anyone can open | Its pages say `noindex`, and its sitemap is empty | "asks not to be indexed, and names no page to a search engine, whatever pages are public" (`seo.test.ts`) |
 | Sign-in and sign-up | Public, not listed, `noindex` | "lists the public pages with their addresses on the public origin, and no way of signing in" |
 | Another pack's public page | In the sitemap exactly while `PUBLIC_PAGES` lists it | "is made from PUBLIC_PAGES: …" (`seo.test.ts`) |
 | `APP_BASE_URL` written with capitals, a default port or a slash | The origin as a browser writes it | "is APP_BASE_URL's, as a browser writes an origin" (`origin.test.ts`) |
 | A legal page half written | It still says it is a placeholder | "says that it is a placeholder, and no legal advice, while one paragraph still is one" |
 | A renamed app with a placeholder left | `pnpm check:placeholders` fails and names the file | `scripts/tests/site-placeholders.test.mjs` |
+| A renamed app that kept the template's headline | The check fails and says that the sentence under it describes the template too | "the template's own headline on the home page fails a renamed project, and so does a placeholder there" (`site-placeholders.test.mjs`) |
 | A legal page copied to make another, placeholders and all | The check fails and names the new page | "a placeholder in any other page of the app fails a renamed project, and a test that quotes one does not" (`site-placeholders.test.mjs`) |
 
 The browser tests (`apps/web/e2e/site.spec.ts`, desktop and mobile) read what the production build serves: the files, the tags of the public pages, and that every other prerendered page says `noindex`.
@@ -128,7 +131,7 @@ The browser tests (`apps/web/e2e/site.spec.ts`, desktop and mobile) read what th
 - Nothing runs per request: the pages and files are static, and cost what static files cost.
 - The sitemap is a list of at most a few pages. It has no `lastmod`: the build knows no true date.
 - A preview deployment serves the addresses of its own `APP_BASE_URL`. On Vercel, Next.js makes one exception: where the build has `VERCEL_ENV=preview`, the preview image's address (`og:image`, `twitter:image`) is the deployment's own (`VERCEL_BRANCH_URL`, else `VERCEL_URL`), while the sitemap, `robots.txt` and the canonical links keep `APP_BASE_URL`'s.
-- A deployment's public pages ask to be indexed whatever its `APP_ENV`: keep a staging copy that anyone can reach behind a password, or have its host add `noindex`.
+- A staging copy built with `APP_ENV=production` asks to be indexed as production does: the build cannot tell them apart. `noindex` asks a search engine and stops nobody, so keep a copy that no stranger should read behind a password.
 
 ## What it does not do
 
