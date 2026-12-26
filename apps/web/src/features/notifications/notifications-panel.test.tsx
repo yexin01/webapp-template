@@ -129,8 +129,8 @@ describe("notifications list", () => {
   it("tells rows of one title apart by what each says, for its link and its button", async () => {
     api.listNotifications.mockResolvedValue(
       listing([
-        item("n3", "A document can be searched", { body: "Returns", link: "/knowledge" }),
-        item("n4", "A document can be searched", { body: "Shipping", link: "/knowledge" }),
+        item("n3", "A document can be searched", { body: "Returns", link: "/dashboard" }),
+        item("n4", "A document can be searched", { body: "Shipping", link: "/dashboard" }),
       ]),
     );
     await show();
