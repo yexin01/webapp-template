@@ -24,8 +24,8 @@ export function ExportButtons({ orgId, filters }: { orgId: string | null; filter
   const [failure, setFailure] = useState<{ error: unknown } | null>(null);
 
   async function run(asked: Wanted) {
+    // What was downloaded before stays: a next part that fails can still be asked for again.
     setFailure(null);
-    setDone(null);
     const result = await exporting.run(asked);
     if (!result) return;
     if (!result.ok) return setFailure({ error: result.error });
@@ -68,11 +68,13 @@ export function ExportButtons({ orgId, filters }: { orgId: string | null; filter
       </p>
       {/* Stays mounted, so each result is read. */}
       <p role="status" aria-live="polite">
-        {exporting.pending && "Exporting…"}
-        {done &&
-          `Downloaded ${done.answer.filename}: ${done.answer.entries} ${done.answer.entries === 1 ? "entry" : "entries"}` +
-            ` from ${day(done.answer.since)} to ${day(done.answer.until)}.` +
-            (done.answer.more ? " The range holds more: download the next part." : "")}
+        {exporting.pending
+          ? "Exporting…"
+          : done &&
+            !failure &&
+            `Downloaded ${done.answer.filename}: ${done.answer.entries} ${done.answer.entries === 1 ? "entry" : "entries"}` +
+              ` from ${day(done.answer.since)} to ${day(done.answer.until)}.` +
+              (done.answer.more ? " The range holds more: download the next part." : "")}
       </p>
       {failure && <ErrorState error={failure.error} />}
     </div>

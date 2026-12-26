@@ -267,6 +267,25 @@ describe("an export", () => {
     expect(screen.queryByRole("button", { name: "Download the next part" })).toBeNull();
   });
 
+  it("offers a next part that failed again", async () => {
+    api.exportAuditLog
+      .mockResolvedValueOnce(answer({ more: true, next_cursor: "after" }))
+      .mockRejectedValueOnce(new ApiError(429, "RATE_LIMITED", "Too many requests.", "req1"))
+      .mockResolvedValueOnce(answer({ entries: 1 }));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+    await user.click(await screen.findByRole("button", { name: "Download the next part" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests.");
+    expect(screen.queryByText(/^Downloaded/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Download the next part" }));
+
+    await waitFor(() => expect(downloads).toHaveLength(2));
+    expect(api.exportAuditLog).toHaveBeenLastCalledWith(null, expect.objectContaining({ cursor: "after" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("ends the offer of a next part when other filters are applied", async () => {
     api.exportAuditLog.mockResolvedValue(answer({ more: true, next_cursor: "after" }));
     const user = userEvent.setup();
