@@ -31,6 +31,9 @@ AUDIT_EXPORT = Permission("audit_log:export", personal=True, org_roles=ADMIN_ONL
 MAX_TEXT = 1_000
 # The bounds of one export (AUD-05).
 EXPORT_MAX_RANGE = timedelta(days=31)
+# 31 days of a calendar, from one midnight to another, last an hour longer where the clocks were turned back among
+# them: the page asks for whole days of the reader's own calendar, and sends the two moments without their time zone.
+EXPORT_CLOCK_CHANGE = timedelta(hours=1)
 EXPORT_MAX_ENTRIES = 10_000
 # As the content stands in the JSON answer: under the 4.5 MB a response may hold on the platform.
 EXPORT_MAX_BYTES = 4_000_000
@@ -125,7 +128,7 @@ def export_range(since: datetime | None, until: datetime | None, now: datetime) 
         raise InvalidRequestError("The range of an export must end after it begins.") from exc
     if start >= end:
         raise InvalidRequestError("The range of an export must end after it begins.")
-    if end - start > EXPORT_MAX_RANGE:
+    if end - start > EXPORT_MAX_RANGE + EXPORT_CLOCK_CHANGE:
         raise InvalidRequestError(f"An export covers at most {EXPORT_MAX_RANGE.days} days: give since and until.")
     return start, end
 

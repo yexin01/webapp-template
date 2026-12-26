@@ -544,8 +544,8 @@ def test_an_export_with_an_end_alone_covers_the_31_days_before_it(app: Harness) 
 
 @pytest.mark.parametrize(
     "days",
-    [(31.001, 0), (40, 2), (1, 2), (1, 1)],
-    ids=["31-days-and-a-bit", "38-days", "ends-before-it-begins", "empty"],
+    [(31.05, 0), (40, 2), (1, 2), (1, 1)],
+    ids=["31-days-and-more-than-an-hour", "38-days", "ends-before-it-begins", "empty"],
 )
 def test_a_range_over_31_days_or_backwards_is_refused_and_exports_nothing(
     app: Harness, days: tuple[float, float]
@@ -571,6 +571,14 @@ def test_a_range_over_31_days_or_backwards_is_refused_and_exports_nothing(
 )
 def test_a_range_with_one_end_that_cannot_be_is_refused(app: Harness, body: dict[str, str]) -> None:
     assert export(app, **body).status_code == 400
+
+
+def test_31_days_of_a_calendar_whose_clocks_were_turned_back_are_a_range(app: Harness) -> None:
+    """The page asks for whole days of the reader's calendar. October in Berlin, from its first midnight to the one
+    that ends it, is 31 days and the hour the clocks were turned back."""
+    body = exported(app, since="2026-10-01T00:00:00+02:00", until="2026-11-01T00:00:00+01:00")
+
+    assert (body["since"], body["until"]) == ("2026-10-01T00:00:00+02:00", "2026-11-01T00:00:00+01:00")
 
 
 def test_exactly_31_days_is_a_range(app: Harness) -> None:
