@@ -16,7 +16,11 @@ import { PLACEHOLDERS, TEMPLATE_ONLY_BLOCK } from "../lib/template.mjs";
  * ships them, so a missing, misspelled or invalid option fails here. A dry run writes nothing.
  */
 const repo = path.resolve(import.meta.dirname, "../..");
-const DOCUMENTS = ["README.md", "docs/setup.md"];
+// An app is named already: its README runs no init-template, so only the template reads it here.
+const DOCUMENTS = [
+  "README.md", // pack:template
+  "docs/setup.md",
+];
 
 /**
  * The words of a shell command, as a POSIX shell splits them: double and single quotes group, a backslash before a
@@ -133,9 +137,9 @@ for (const file of DOCUMENTS) {
 
 // The control: the check sees a command that lacks an option the script requires, and one it does not know.
 test("a documented command without --code-owners, or with an unknown option, fails the check", () => {
-  const options = documentedOptions("README.md");
+  const options = documentedOptions(DOCUMENTS[0]);
   const at = options.indexOf("--code-owners");
-  assert.ok(at >= 0, "README.md's command has no --code-owners");
+  assert.ok(at >= 0, `${DOCUMENTS[0]}'s command has no --code-owners`);
   const without = dryRun([...options.slice(0, at), ...options.slice(at + 2)]);
   assert.equal(without.status, 2);
   assert.match(without.stderr, /--code-owners is required: \.github\/CODEOWNERS still contains \{\{CODE_OWNERS\}\}/);
@@ -154,6 +158,7 @@ test("in an app, README.md's quick start runs no init-template and makes the .en
   assert.match(quickStart, /^test -f \.env \|\| cp \.env\.example \.env\b/m);
 });
 
+// pack:template:start
 // What the template says of itself is not true of an app made from it, whatever the app is and wherever it runs.
 test("in an app, README.md does not open by calling it an open-source starter to deploy on Vercel", () => {
   const readme = readFileSync(path.join(repo, "README.md"), "utf8");
@@ -162,6 +167,7 @@ test("in an app, README.md does not open by calling it an open-source starter to
   assert.match(opening, /web app and a \*\*Python \(FastAPI\)\*\* API/);
   assert.doesNotMatch(opening, /starter|open-source|Vercel/i);
 });
+// pack:template:end
 
 // The first command of a new adopter: asking it what it takes is no mistake of theirs.
 test("init-template --help prints its usage and exits 0, changing nothing", () => {

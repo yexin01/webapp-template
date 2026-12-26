@@ -278,6 +278,26 @@ test("the end-to-end gate is SKIPPED with its reason without --e2e; with --e2e a
   assert.equal(asked, 1);
 });
 
+test("the placeholders gate expects a refusal of the public site's text only in a copy that kept the site pack", (t) => {
+  // A copy as init-template leaves it: the home page is the core's and still says the template's headline, and only a
+  // copy that kept the site pack checks it (scripts/check-placeholders.mjs).
+  const dir = mkdtempSync(path.join(tmpdir(), "compose-placeholders-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "apps/web/src/app"), { recursive: true });
+  writeFileSync(path.join(dir, "apps/web/src/app/page.tsx"), "<h1>Ship your SaaS on a secure foundation</h1>\n");
+  mkdirSync(path.join(dir, "scripts"));
+  writeFileSync(path.join(dir, "scripts/check-placeholders.mjs"), "process.exit(0);\n");
+  const run = (removed) => {
+    const failures = [];
+    gates({ dir, template: "/template", module: "zz000000_compose_items", removed, e2e: false, chromium: () => null })
+      .find((gate) => gate.id === "placeholders")
+      .run(failures);
+    return failures;
+  };
+  assert.deepEqual(run(["site"]), []);
+  assert.match(run(["stripe"]).join("\n"), /expected it to refuse the public site's placeholders by file/);
+});
+
 // ---------------------------------------------------------------------------------------------------- the floor of each test gate
 
 test("passedCount reads the passed tests from each runner's result line: none passed is 0, no result line is null", () => {

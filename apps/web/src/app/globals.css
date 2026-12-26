@@ -231,9 +231,11 @@ a:has(> .new-tab-words) {
   margin-top: 0;
   font-size: 1.15rem;
 }
+/* pack:stripe:start */
 .card-warning {
   border-color: var(--warning-text);
 }
+/* pack:stripe:end */
 
 .button {
   display: inline-flex;

@@ -1130,3 +1130,29 @@ test("what init-template takes out of a file leaves no import without its use", 
   assert.deepEqual([...left], []);
 });
 
+// What no identifier can see: a sentence that names, in words of its own, something only a pack gives.
+test("an app with API keys and no other pack is not told that its keys obtained what it cannot give", () => {
+  const { rewrites } = planRemoval(repoRoot, PACKS.map((each) => each.name).filter((name) => name !== "api-keys"));
+  for (const rel of ["docs/features/api-keys.md", "docs/limitations.md"]) {
+    assert.match(readFileSync(path.join(repoRoot, rel), "utf8"), /webhook's signing secret/, `${rel}: the complete template says it`);
+    assert.doesNotMatch(rewrites.get(rel), /download link|download or upload|checkout or portal|provider's page|webhook's signing secret|endpoint that it registered|endpoint it registered/, rel);
+  }
+});
+
+test("the global stylesheet of an app without billing has no rule that only the billing panel used", () => {
+  const css = "apps/web/src/app/globals.css";
+  assert.match(readFileSync(path.join(repoRoot, css), "utf8"), /^\.card-warning \{/m);
+  assert.doesNotMatch(planRemoval(repoRoot, ["stripe"]).rewrites.get(css), /card-warning/);
+});
+
+test("an app without billing is not told to start a checkout to see that work after a response is done", () => {
+  const { rewrites } = planRemoval(repoRoot, ["stripe"]);
+  assert.doesNotMatch(rewrites.get("docs/limitations.md"), /a checkout start/);
+});
+
+test("an app without API keys is not told of a key's lookup in the log events", () => {
+  const { rewrites } = planRemoval(repoRoot, ["api-keys"]);
+  const operations = rewrites.get("docs/operations.md");
+  assert.match(operations, /^\| `database_admission_timeout` \|/m);
+  assert.doesNotMatch(operations, /key's lookup|request with a key|a key is looked up/i);
+});
