@@ -1,14 +1,16 @@
 """Every flag asked about is one a module declares (FLAG-01): a mistyped key fails here, never at a user's request.
 
 The scan reads the sources: the server's ``is_on`` and ``values`` calls whose keys are written as strings, every
-``Flag`` a module makes, and the web app's ``useFlag`` calls, whose key is written as a string so that it can be read
-here. What it cannot see is a key a module builds at run time, which the kernel refuses when it is asked.
+``Flag`` a module makes, and the web app's ``useFlag`` calls. So that there is nothing it cannot read, a module's
+``is_on`` names its key as a string or as a declared flag's ``.key``, and ``useFlag`` takes a string. What is left
+unread is a list of keys that a module builds for ``values``, which the kernel refuses when it is asked.
 """
 
 from __future__ import annotations
 
 import ast
 import re
+import textwrap
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -48,6 +50,18 @@ def asked_by_server(source: str) -> Iterator[str]:
             for item in items:
                 if isinstance(item, ast.Constant) and isinstance(item.value, str):
                     yield item.value
+
+
+def unreadable_asks(source: str) -> Iterator[int]:
+    """The lines of the ``is_on`` calls whose key is neither a string nor the ``.key`` of a flag."""
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "is_on"):
+            continue
+        keys = node.args[1:2] or [keyword.value for keyword in node.keywords if keyword.arg == "key"]
+        for key in keys:
+            written = isinstance(key, ast.Constant) and isinstance(key.value, str)
+            if not written and not (isinstance(key, ast.Attribute) and key.attr == "key"):
+                yield node.lineno
 
 
 def made_by_modules(source: str) -> Iterator[str]:
@@ -90,6 +104,15 @@ def test_every_flag_the_server_asks_about_is_declared() -> None:
     assert unknown == []
 
 
+def test_a_module_asks_with_a_string_or_a_declared_flags_key() -> None:
+    unreadable = [
+        f"{path.relative_to(API)}:{line}"
+        for path in sorted((API / "modules").rglob("*.py"))
+        for line in unreadable_asks(path.read_text(encoding="utf-8"))
+    ]
+    assert unreadable == []
+
+
 def test_every_flag_a_module_makes_is_declared_and_named_after_it() -> None:
     keys = declared()
     wrong: list[str] = []
@@ -130,6 +153,16 @@ def test_every_flag_the_web_app_asks_about_is_a_string_and_one_the_browser_may_s
 )
 def test_the_server_scan_reads_the_keys_written(source: str, found: list[str]) -> None:
     assert list(asked_by_server(source)) == found
+
+
+def test_the_server_scan_finds_the_keys_it_cannot_read() -> None:
+    source = """
+    flags.is_on(ctx, "a.b")
+    flags.is_on(ctx, WEEKLY.key)
+    flags.is_on(ctx, KEY)
+    flags.is_on(ctx, key=f"a.{name}")
+    """
+    assert list(unreadable_asks(textwrap.dedent(source))) == [4, 5]
 
 
 def test_the_module_scan_reads_each_flag_made() -> None:

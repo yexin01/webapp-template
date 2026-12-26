@@ -40,7 +40,7 @@ In `service.py`, with the caller's `TenantContext`:
             ...
 ```
 
-Ask before you open a transaction block: the answer is read on a connection of its own. A key that no module declares raises `ValueError`; `tests/architecture/test_flag_keys.py` reads the keys written in the code and fails on one that is not declared, and two modules that declare one key stop startup.
+Ask before you open a transaction block: the answer is read on a connection of its own. A key that no module declares raises `ValueError`; `tests/architecture/test_flag_keys.py` reads the keys written in the code and fails on one that is not declared, and two modules that declare one key stop startup. So that the test can read every key, a module's `is_on` takes a string or a declared flag's `.key`.
 
 In the browser, for a flag that is `browser_visible`:
 
