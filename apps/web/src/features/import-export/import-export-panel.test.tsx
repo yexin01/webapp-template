@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -62,6 +65,23 @@ it("lists every kind with its columns, what each holds and what an import does w
   expect(within(projects).getByRole("button", { name: "Download an empty file: Projects" })).toBeEnabled();
   expect(within(projects).getByRole("button", { name: "Export CSV: Projects" })).toBeEnabled();
   expect(within(projects).getByRole("button", { name: "Import CSV: Projects" })).toBeEnabled();
+});
+
+// jsdom lays nothing out: what is held is what makes the browser's layout right. At 320 px, cells that broke their
+// words to fit read "Col umn", "Req uire d" and "crea ted_ at" (seen in Chromium, with the built page).
+it("lets a table of columns scroll sideways, by keyboard too, rather than breaking its words", async () => {
+  render(<ImportExportPanel />);
+
+  const table = await screen.findByRole("table", { name: "Columns of Projects" });
+
+  expect(table.parentElement).toHaveAttribute("tabindex", "0");
+  expect(table.parentElement).toBe(screen.getByRole("region", { name: "Columns of Projects" }));
+  const css = readFileSync(path.join(import.meta.dirname, "import-export.module.css"), "utf8");
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const bodies = (name: string) =>
+    rules.filter(([, selector = ""]) => selector.includes(name)).map(([, , body = ""]) => body);
+  expect(bodies(".scroll").join()).toContain("overflow-x: auto");
+  expect(bodies(".table").join()).not.toContain("overflow-wrap");
 });
 
 it("offers only what the caller may do", async () => {

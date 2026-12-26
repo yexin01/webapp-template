@@ -77,27 +77,32 @@ function Kind({
   return (
     <section className="card" aria-labelledby={headingId}>
       <h2 id={headingId}>{format.label}</h2>
-      <table className={styles.table}>
-        <caption className="visually-hidden">Columns of {format.label}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Column</th>
-            <th scope="col">Holds</th>
-            <th scope="col">In an import</th>
-          </tr>
-        </thead>
-        <tbody>
-          {format.columns.map((column) => (
-            <tr key={column.name}>
-              <th scope="row">
-                <code>{column.name}</code>
-              </th>
-              <td>{HOLDS[column.type]}</td>
-              <td>{column.exported_only ? "Not read" : column.required ? "Required" : "Optional"}</td>
+      {/* It scrolls sideways where the window cannot hold it, by keyboard too: WCAG 1.4.10 lets a data table scroll. */}
+      <div className={styles.scroll} role="region" aria-label={`Columns of ${format.label}`} tabIndex={0}>
+        <table className={styles.table}>
+          <caption className="visually-hidden">Columns of {format.label}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Column</th>
+              <th scope="col">Holds</th>
+              <th scope="col">In an import</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {format.columns.map((column) => (
+              <tr key={column.name}>
+                <th scope="row">
+                  <code>{column.name}</code>
+                </th>
+                <td>
+                  <span className={styles.holds}>{HOLDS[column.type]}</span>
+                </td>
+                <td>{column.exported_only ? "Not read" : column.required ? "Required" : "Optional"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p className="muted">
         {format.can.import && `One import takes at most ${counted(maxImportRows, "row")}. `}
         {format.can.export && `One export file holds at most ${counted(maxExportRows, "row")}.`}
