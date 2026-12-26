@@ -104,6 +104,7 @@ _KEY_SHAPES = (
     r"\bAIza[A-Za-z0-9_-]{35}",  # pack:llm
     r"\btvly-[A-Za-z0-9_-]{16,}",  # pack:websearch
     r"\bfc-[A-Za-z0-9]{24,}",  # pack:scrape
+    r"\buak_[A-Za-z0-9]{16,}",  # pack:api-keys
 )
 
 # Each pattern runs in linear time: no long run of characters is rescanned from every position in it.

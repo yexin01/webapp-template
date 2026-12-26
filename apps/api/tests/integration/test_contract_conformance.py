@@ -221,6 +221,14 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", f"{base}/{conversation}/messages", 404, json=question, headers=headers)
 
     # pack:assistant:end
+    # pack:api-keys:start
+    key_request = {"name": "ci", "scopes": ["project:read"], "expires_in_days": 30}
+    for keys in (f"{api}/api-keys", f"{api}/orgs/{ORG}/api-keys"):
+        made = sweep("POST", keys, 201, json=key_request, headers=a).json()
+        sweep("GET", keys, 200, headers=a)
+        sweep("GET", f"{api}/api-keys/current", 200, headers={"Authorization": f"Bearer {made['key']}"})
+        sweep("DELETE", f"{keys}/{made['api_key']['id']}", 204, headers=a)
+    # pack:api-keys:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 

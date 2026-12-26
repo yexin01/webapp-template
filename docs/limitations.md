@@ -286,6 +286,18 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A receiver that does not check the signature can be deceived by anyone who finds its address (T-34).
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:api-keys:start -->
+**API keys**
+
+- A key lives until its date or its revocation. A user the identity provider locks or bans keeps their keys until then. A deleted user's keys die when the `user.deleted` event arrives: a session ends by itself, a personal key does not ask the provider, so without that webhook it works until it expires. A member who is removed and later added again finds their old keys working.
+- What a key obtained outlives it: a signed download or upload address, a link to a provider's page, a webhook's signing secret, an endpoint it registered. Revoking a key refuses its next request and stops nothing a request already started.
+- Requests with keys that do not exist are not rate-limited by the application. A mistyped one is turned away without a query; one made up with a right checksum costs one lookup on the worker pool, so only the platform's per-IP rule holds back a flood of them.
+- The audit log names the user, not the key: the `key_request` log line with the same request ID names the key.
+- An organization's administrator sees each key's name, scopes and dates, and whether it is theirs, but not which member made it.
+- Creating a key takes no `Idempotency-Key`: the stored answer would hold the key. A create sent again after a lost answer makes a second key; revoke the one nobody has.
+- A scope is a whole permission. No scope is narrower (one project, read of one kind only), and a key works in one context.
+
+<!-- pack:api-keys:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).

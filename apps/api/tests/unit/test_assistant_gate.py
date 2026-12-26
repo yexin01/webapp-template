@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import uuid4
 
@@ -135,6 +135,20 @@ def test_a_tool_is_offered_only_to_a_caller_who_meets_its_requirement(
 ) -> None:
     tool = the_tool("find", Tool(), requirement=requirement)
     assert (offered_to(tool, ME), offered_to(tool, TEAM)) == (personal, team)
+
+
+@pytest.mark.parametrize("requirement", [Access.OWN_ACCOUNT, Access.ANY_MEMBER])
+def test_a_tool_that_no_permission_names_is_not_offered_to_a_key(requirement: Access) -> None:
+    """A key reaches what its scopes name and nothing else, so a run it started gets no such tool."""
+    tool = the_tool("find", Tool(), requirement=requirement)
+    for ctx in (ME, TEAM):
+        assert not offered_to(tool, replace(ctx, scopes=frozenset({READ.name})))
+
+
+def test_a_permission_tool_is_offered_to_a_key_that_names_it() -> None:
+    tool = the_tool("find", Tool(), requirement=READ)
+    assert offered_to(tool, replace(ME, scopes=frozenset({READ.name})))
+    assert not offered_to(tool, replace(ME, scopes=frozenset()))
 
 
 def test_the_membership_is_checked_before_each_call_with_the_tools_requirement() -> None:

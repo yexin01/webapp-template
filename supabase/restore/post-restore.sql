@@ -26,3 +26,15 @@ BEGIN
 END
 $$;
 -- pack:files:end
+-- pack:api-keys:start
+-- 20261226000100_api_keys.sql. A dump taken before that migration has no such function.
+DO $$
+BEGIN
+  IF to_regprocedure('app.find_api_key(bytea)') IS NOT NULL THEN
+    GRANT CREATE ON SCHEMA app TO app_api_key_lookup;
+    ALTER FUNCTION app.find_api_key(bytea) OWNER TO app_api_key_lookup;
+    REVOKE CREATE ON SCHEMA app FROM app_api_key_lookup;
+  END IF;
+END
+$$;
+-- pack:api-keys:end

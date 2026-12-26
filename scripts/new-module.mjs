@@ -51,6 +51,7 @@ const RESERVED = new Set([
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe
   "webhook_deliveries", "webhook_endpoints", // pack:outgoing-webhooks
+  "api_keys", // pack:api-keys
   // The alias of app.organization_memberships in the generated row-level security policy.
   "membership",
 ]);

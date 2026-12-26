@@ -16,6 +16,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
 | Read-only access for AI agents outside the app, over **MCP** | `mcp` | [MCP clients](docs/integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
+| **API keys** your users make, so that a program can call the API in their name: scopes and an expiry each | `api-keys` | [API keys](docs/features/api-keys.md) | <!-- pack:api-keys -->
 | Error monitoring with **Sentry** | `sentry` | [Sentry](docs/integrations.md#sentry) | <!-- pack:sentry -->
 | Product analytics with **PostHog** | `posthog` | [PostHog](docs/integrations.md#posthog) | <!-- pack:posthog -->
 
@@ -76,6 +77,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
 | `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
+| `api-keys` | `keys`, `personal-access-tokens` | Programs call the API in a user's name, with a key the user made | None | - | The api_keys module; `/api-keys`; keys with scopes, an expiry and one context each, taken by every route that declares a permission; the `prune-api-keys` job and its cron; the table and its lookup role | `API_KEYS_ENABLED` (no account) | <!-- pack:api-keys -->
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -182,6 +184,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `email`: transactional email <!-- pack:resend -->
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
+  - `api_keys`: keys a user makes, so that a program can call the API in their name <!-- pack:api-keys -->
   - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
   - `rag`: the knowledge base: documents, search, cited answers <!-- pack:rag -->
   - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->

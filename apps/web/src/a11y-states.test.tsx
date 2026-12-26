@@ -4,6 +4,7 @@ import path from "node:path";
 import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { ApiKeysPanel } from "@/features/api-keys"; // pack:api-keys
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { FilesPanel } from "@/features/files"; // pack:files
@@ -95,6 +96,11 @@ const api = vi.hoisted(() => ({
   listWebhookDeliveries: vi.fn(),
   startWebhookRedelivery: vi.fn(),
   // pack:outgoing-webhooks:end
+  // pack:api-keys:start
+  listApiKeys: vi.fn(),
+  createApiKey: vi.fn(),
+  deleteApiKey: vi.fn(),
+  // pack:api-keys:end
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -456,6 +462,33 @@ const failedDelivery: Schemas["WebhookDelivery"] = {
 };
 
 // pack:outgoing-webhooks:end
+// pack:api-keys:start
+const apiKey = (over: Partial<Schemas["ApiKeyView"]> = {}): Schemas["ApiKeyView"] => ({
+  id: "k1",
+  name: "Nightly export",
+  scopes: ["project:read"],
+  organization_scoped: false,
+  start: "uak_abcd",
+  last_four: "wxyz",
+  created_at: "2026-12-01T10:00:00Z",
+  expires_at: "2027-03-01T10:00:00Z",
+  last_used_at: null,
+  expired: false,
+  mine: true,
+  ...over,
+});
+const apiKeys = (
+  items: Schemas["ApiKeyView"][],
+  over: Partial<Schemas["ApiKeyPage"]> = {},
+): Schemas["ApiKeyPage"] => ({
+  items,
+  next_cursor: null,
+  can: { create: true, manage_all: false },
+  scopes: ["project:create", "project:read"],
+  enabled: true,
+  ...over,
+});
+// pack:api-keys:end
 
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
@@ -550,6 +583,13 @@ beforeEach(() => {
     previous_secret_valid_until: null,
   });
   // pack:outgoing-webhooks:end
+  // pack:api-keys:start
+  api.listApiKeys.mockReset().mockResolvedValue(apiKeys([apiKey()], { next_cursor: "c2" }));
+  api.createApiKey
+    .mockReset()
+    .mockResolvedValue({ key: ["uak", "a".repeat(49)].join("_"), api_key: apiKey({ id: "k2", name: "ci" }) });
+  api.deleteApiKey.mockReset().mockResolvedValue(undefined);
+  // pack:api-keys:end
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
@@ -1820,6 +1860,109 @@ describe("webhooks panel", () => {
 });
 
 // pack:outgoing-webhooks:end
+// pack:api-keys:start
+describe("API keys panel", () => {
+  const shown = async () => {
+    const { container } = render(<ApiKeysPanel />);
+    await screen.findByText("Nightly export");
+    return container;
+  };
+  const made = async () => {
+    const container = await shown();
+    await user().type(screen.getByLabelText("Name of the new key"), "ci");
+    await user().click(screen.getByRole("checkbox", { name: "project:read" }));
+    await user().click(screen.getByRole("button", { name: "Make key" }));
+    await screen.findByRole("button", { name: "Copy key" });
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listApiKeys.mockReturnValue(never());
+        return render(<ApiKeysPanel />).container;
+      },
+    ],
+    ["a list, with more to load", () => shown()],
+    [
+      "an expired key of a member, keys turned off",
+      async () => {
+        api.listApiKeys.mockResolvedValue(
+          apiKeys([apiKey({ expired: true, mine: false })], {
+            enabled: false,
+            can: { create: false, manage_all: true },
+          }),
+        );
+        return shown();
+      },
+    ],
+    [
+      "empty",
+      async () => {
+        api.listApiKeys.mockResolvedValue(apiKeys([]));
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("No keys yet");
+        return container;
+      },
+    ],
+    [
+      "the list failed",
+      async () => {
+        api.listApiKeys.mockRejectedValue(serverError);
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("Reference: req_500");
+        return container;
+      },
+    ],
+    [
+      "a form with nothing in it sent",
+      async () => {
+        const container = await shown();
+        await user().click(screen.getByRole("button", { name: "Make key" }));
+        await screen.findByText("Choose at least one scope.");
+        return container;
+      },
+    ],
+    [
+      "making a key",
+      async () => {
+        api.createApiKey.mockReturnValue(never());
+        const container = await shown();
+        await user().type(screen.getByLabelText("Name of the new key"), "ci");
+        await user().click(screen.getByRole("checkbox", { name: "project:read" }));
+        await user().click(screen.getByRole("button", { name: "Make key" }));
+        await screen.findByRole("button", { name: "Making…" });
+        return container;
+      },
+    ],
+    ["a new key shown", () => made()],
+    [
+      "making a key failed",
+      async () => {
+        api.createApiKey.mockRejectedValue(unavailable);
+        const container = await shown();
+        await user().type(screen.getByLabelText("Name of the new key"), "ci");
+        await user().click(screen.getByRole("checkbox", { name: "project:read" }));
+        await user().click(screen.getByRole("button", { name: "Make key" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "a revocation that failed",
+      async () => {
+        api.deleteApiKey.mockRejectedValue(unavailable);
+        const container = await shown();
+        await user().click(screen.getByRole("button", { name: "Revoke Nightly export" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:api-keys:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

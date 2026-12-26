@@ -37,7 +37,29 @@ Rules for reading this record:
 
 ## G2 — API keys
 
-*(The `keys` lane fills this section.)*
+Keys that programs send in place of a session token (the `api-keys` pack, KEY-01 to KEY-12). This adds a way to authenticate beside a session; AUTH-01 to AUTH-07 are unchanged for sessions. The guide is [features/api-keys.md](../../docs/features/api-keys.md); threats T-35 and T-36.
+
+1. **The pack is on once kept** (`API_KEYS_ENABLED=true`): a key exists only once a user makes one, and the setting turns every key off at once. Alternative: off until set. Reversal: one default in `settings.py` and `.env.example`.
+2. **A key is a user's, for one context** (personal, or one organization), with no role of its own: it acts as its user, narrowed by its scopes. No service accounts, and no key for two organizations. Alternative: keys the organization owns, which outlive their maker. Reversal: a new table and policies, and an authorization model for an actor that is no user.
+3. **Format and storage:** `uak_`, 32 random bytes and a CRC-32 in base62; only the SHA-256 is stored (256 random bits need no slow hash). Reversal: the prefix is written in `domain.py`, the two redactions, the bundle scan and `.gitleaks.toml`; changing it makes every existing key unrecognized.
+4. **Every route that declares a permission takes a key that names it**, with nothing to write per route: 80 of the 103 operations of the template with every pack when this was written, among them `billing:manage` (a checkout or portal address) and `webhook:manage`. Alternative: each route opts in. Reversal: a flag on `requires` and an edit of each route.
+5. **A route with an access kind refuses every key**, `/me` and the notifications among them, except `GET /api/v1/api-keys/current`. The routes that manage keys are such routes, so no key manages keys; `api_key:create` and `api_key:manage_all` are checked by the service and never offered as scopes. Reversal: give a route a permission.
+6. **Every member may make a key** for an organization (`api_key:create` for all roles), since a key holds nothing its user lacks. Alternative: administrators only. Reversal: one line in `domain.py`; existing keys keep working until revoked.
+7. **The rule sits in authentication** (`admit_key` in `kernel/http/auth.py`, through the kernel's `AccessKeys`), so no route can forget it or order its dependencies around it. Identity implements `AuthDeps` and imports no module.
+8. **The document** names a second security scheme, `apiKeyAuth`, on each operation that takes a key, with the scope as its requirement, and adds `401`, `403` and `429` there, only where something issues keys. Alternative: a vendor extension, which generic clients would not read. `pnpm contracts:compat` reports the additions as notices.
+9. **No `Idempotency-Key` on creation:** the stored answer would keep the key. A create sent again makes a second key, which its user can revoke.
+10. **A session that someone else started cannot make a key** (KEY-09), even where impersonation is allowed: the key would outlive the session. Reversal: remove one check.
+11. **One answer for a dead key** (`401`), whether unknown, expired, revoked or turned off; a removed member's key is answered like a non-member's session (`404`); a missing scope or another context is `403` and says which.
+12. **The 10 keys of a user and context count expired ones** until they are deleted (30 days) or revoked.
+13. **A new key stays on screen when its tab is hidden**, unlike a webhook's signing secret, because it cannot be shown again; leaving the page or "Done" drops it. The `curl` example reads the key with `read -rs`, so that it is not typed into a command the shell records.
+14. **The secret-scan rule and its samples are in every app**, not in the pack's marked lines: `.gitleaks.toml` and `scripts/check-secret-scan.mjs` are files the trimming never rewrites, and a rule for a shape no app makes costs nothing. Alternative: let the trimming edit them.
+15. **A run of the assistant that a key starts** is offered only the tools that name a permission the key holds; a tool that names an access kind is withheld.
+
+**Questions for the owner:**
+
+- Should some permissions never be a scope (billing, webhooks), or should routes opt in (item 4)?
+- A user whom the identity provider locks or bans keeps their keys until they expire: should the Clerk webhook's ban revoke them (not built: the template does not read it)?
+- A member who is removed and later added again finds their keys working: should removal delete them?
 
 ## G3 — Reading the audit log
 

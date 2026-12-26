@@ -163,12 +163,18 @@ A dump holds no roles, which belong to the whole server. The procedure works for
    <!-- pack:files:start -->
    File uploads add `app_file_queue`, created the same way: without it the restore fails at the first grant to it.
    <!-- pack:files:end -->
+   <!-- pack:api-keys:start -->
+   API keys add `app_api_key_lookup`, created the same way: without it the restore fails at the first grant to it.
+   <!-- pack:api-keys:end -->
 2. `pg_restore --no-owner --exit-on-error --single-transaction -d "$TARGET_URL" app.dump`. Everything is then owned by the restoring role, as at the source.
 3. `psql "$TARGET_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/restore/post-restore.sql`. It hands the `SECURITY DEFINER` functions back to their owners, `app.lock_my_membership` to `app_membership_lock` among them.
 4. Check the owners (`SELECT proname, pg_get_userbyid(proowner) FROM pg_proc WHERE pronamespace = 'app'::regnamespace AND prosecdef`): `lock_my_membership` belongs to `app_membership_lock`. Then run `pnpm db:api-login`: a dump holds no role passwords.
    <!-- pack:files:start -->
    `queue_file_deletion` belongs to `app_file_queue`: owned by anyone else, deleting a file, a user or an organization fails or runs with more rights than it needs.
    <!-- pack:files:end -->
+   <!-- pack:api-keys:start -->
+   `find_api_key` belongs to `app_api_key_lookup`: owned by anyone else, it reads every user's key with more rights than it needs, or none is found.
+   <!-- pack:api-keys:end -->
 
 After a restore from a Supabase Dashboard backup (`psql -f`, where errors are expected), run step 3 as well. A restore that keeps the original owners fails on a target where you are not a superuser: `ALTER FUNCTION ... OWNER TO app_membership_lock` is refused with `permission denied for schema app`, an error that is hard to notice among others, and the function stays owned by the restoring role (`postgres` on Supabase). That is why steps 2 and 3 exist.
 
@@ -250,6 +256,7 @@ Jobs are registered in code ([architecture](architecture.md#jobs)). Run them in 
 | `prune-webhook-deliveries` | 05:30 daily | Deletes outgoing webhook deliveries older than 30 days, in batches of 1,000 for up to 30 s | Rows pile up; the lists show the last 30 days whatever is stored | <!-- pack:outgoing-webhooks -->
 | `reconcile-billing` | 04:00 daily | Compares a batch of `BILLING_RECONCILE_BATCH_SIZE` customers with Stripe: up to half are customers with recently flagged (`needs_reconciliation`) webhook events, the rest the least recently checked, so every customer is checked in turn. A customer Stripe rejects (for example, deleted in Stripe) is reported as `rejected` and still moves to the back of the rotation. So does one Stripe does not answer for: the run goes on past it and then answers `503`, and the third such customer of a run ends it at once (an outage). A run stops starting new checks after 60 s. It applies Stripe's state (the same read and lock as a webhook) unless `BILLING_MODE=mock` or `BILLING_RECONCILE_APPLY=false`, in which case it only reports (the `billing_divergence` warning) | A missed webhook is not repaired until the next run, or `pnpm billing:reconcile` | <!-- pack:stripe -->
 | `prune-notifications` | 04:30 daily | Deletes read notifications older than 90 days, and every one older than a year, in batches of 1,000 for up to 60 s; the next run continues. Its `job_completed` summary counts them (`notifications`) | Old notifications stay until the next run; nothing else changes | <!-- pack:notifications -->
+| `prune-api-keys` | 04:15 daily | Deletes API keys 30 days after they expired, in batches of 1,000 for up to 30 s; the next run continues. Its `job_completed` summary counts them (`keys`) | Expired keys stay on the list, refused, and still count toward their user's 10 | <!-- pack:api-keys -->
 | `reconcile-memberships` | 03:30 daily | Re-verifies the stalest organization-membership mirrors against Clerk (`MEMBERSHIP_RECONCILE_BATCH_SIZE` per run). It reads only users who hold a membership (`users.has_memberships`), so a run's cost does not grow with users who hold none | A mirror is re-verified later; access still follows the `MEMBERSHIP_MAX_STALENESS_SECONDS` bound on each request |
 | `sweep-files` | 03:40 daily | Removes uploads nobody completed within a day, marks `failed` a file whose reading died two days ago, and deletes the queued objects of deleted files, batch after batch until 60 s have passed (it stops starting new work then). One run deletes objects one at a time: at 50 ms a deletion, about 1,200, fewer when the store is slow. Reading each upload also deletes up to 10 that are due, so the queue has only the tail; if `SELECT count(*) FROM app.file_deletions WHERE not_before <= now()` still grows, run the job hourly. Its summary counts `uploads_abandoned`, `files_stalled`, `objects_deleted` and `objects_failed` | Objects of deleted files stay in the store until a run; files are gone from the application at once | <!-- pack:files -->
 | `reindex-knowledge` | 03:50 daily | Marks up to 100 documents whose vectors another embedding model made for `drain-outbox` to process again. Fails a document nothing has moved for 72 hours, so that it can be tried again. Its summary counts `reindexed` and `failed` | Documents of the other model stay out of searches until it runs | <!-- pack:rag -->
@@ -334,6 +341,8 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 | One list of a site's pages, `robots.txt` and redirects included | 20 requests, 10 sitemaps, 200 pages of the same host, in the time of one read | None | The list says `truncated`; a start page that takes all 20 requests is `400` | <!-- pack:scrape -->
 | Integration checks | 20 a minute per user; 1,000 a day for everyone | `DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE`, `DIAGNOSTICS_RUNS_GLOBAL_PER_DAY` | `429`; the daily budget answers code `BUDGET_EXCEEDED` |
 | Requests to the MCP endpoint (AI agents; only while `MCP_ENABLED=true`), per user | 60 a minute | `MCP_REQUESTS_PER_USER_PER_MINUTE` (1 to 600) | `429`, `Retry-After` | <!-- pack:mcp -->
+| Requests made with one API key | 120 a minute | `API_KEY_REQUESTS_PER_MINUTE` (1 to 100000) | `429`, `Retry-After`. A write is also counted against the key's user | <!-- pack:api-keys -->
+| API keys of one user in one context; the lifetime of a key | 10; 366 days | `MAX_KEYS_PER_CONTEXT` and `MAX_LIFETIME_DAYS` in the module's `domain.py` | `409`; `422` | <!-- pack:api-keys -->
 | A job started over HTTP | One run at a time; 60 s between starts | `JOB_MIN_SPACING_SECONDS` (0: only the one-at-a-time rule) | `409` while it runs; `429`, `Retry-After` when too soon |
 | JSON request body | 1,000,000 bytes | `MAX_REQUEST_BODY_BYTES` | `413` (`PAYLOAD_TOO_LARGE`) |
 | Access token lifetime (MCP; only while `MCP_ENABLED=true`) | a day | `MCP_ACCESS_TOKEN_MAX_LIFETIME_SECONDS` (60 to 86400) | `401`, `clerk_access_token_refused` with cause `lifetime_exceeded` | <!-- pack:mcp -->
@@ -347,6 +356,7 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
   creating and deleting a conversation with the assistant (a message has a limit of its own), <!-- pack:assistant -->
   marking notifications as read and changing their preferences, <!-- pack:notifications -->
   adding, changing and deleting a webhook endpoint, showing or rotating its secret, and a test or a redelivery (which have a second limit of their own), <!-- pack:outgoing-webhooks -->
+  making and revoking an API key, and every write a program makes with one, <!-- pack:api-keys -->
   and whatever a route you add with the same dependency does.
 - **Whose counter.** A write is counted for the signed-in user (by Clerk user ID), whatever its outcome. A new account has an allowance of its own, so the per-IP rule, not this limit, is what holds back a crowd of accounts.
 - **Not counted.** `GET` requests. Diagnostics and the other routes with a limit of their own have the limits above instead, so they are not counted twice, unless their row says so.
@@ -525,11 +535,16 @@ Loggers: `app.access` and `app.errors` are the request middleware's; every other
 | `scrape_budget_exhausted` | WARNING | `modules.scrape.service` | `scope` (`global`), `retry_after_seconds` | The same for page reads. | <!-- pack:scrape -->
 | `firecrawl_request_failed` | WARNING | `modules.scrape.adapters.firecrawl` | `http_status` (Firecrawl answered), or `error_type` (no answer) | A Firecrawl request refused or failed. Never the key or the address. | <!-- pack:scrape -->
 | `mcp_request` | INFO | `modules.mcp.routes` | `mcp_method`, `mcp_tool`, `mcp_outcome`, `mcp_error_code`, `mcp_tool_error`, `mcp_protocol_version`, `mcp_client_id`, `mcp_status` | After every MCP request (only while `MCP_ENABLED=true`): known names and codes only, never arguments or results. | <!-- pack:mcp -->
+| `key_request` | INFO | `modules.identity.routes` | `key_id` | A request whose API key was accepted, beside its `request` line. Never the key. | <!-- pack:api-keys -->
+| `key_rejected` | WARNING | `modules.api_keys.service` | `cause` (`turned_off`, `malformed`, `unknown`, `expired`), `key_id` (when expired) | A bearer token written as a key was not accepted; the caller gets one `401` whatever the cause. Never the token. | <!-- pack:api-keys -->
+| `key_refused` | WARNING | `kernel.http.auth` | `key_id`, `cause` (`no_keys`, `scope`, `context`) | A good key asked for what it may not: the operation takes no key, the scope is missing, or the context is another. `403`. | <!-- pack:api-keys -->
+| `key_creation_refused` | WARNING | `modules.api_keys.service` | `cause` (`actor_session`), `user_id` | A session someone else started (an impersonation) tried to make a key. | <!-- pack:api-keys -->
 | `mcp_admission_timeout` | WARNING | `modules.mcp.routes` | `limit` | No MCP place came free in time; the request gets `503`. | <!-- pack:mcp -->
 
 ## Incident response
 
 1. **Contain**: revoke or rotate exposed credentials ([Key rotation](#key-rotation)), and disable affected features through configuration.
+   A user's API key that leaked: they revoke it on `/api-keys`, or an administrator of its organization does; `API_KEYS_ENABLED=false` refuses every key at once. `key_request` lines name the key that made each request. <!-- pack:api-keys -->
 2. **Assess**: start from a request ID. A user who hits a `5xx` sees `Reference: <request ID>`; it is the `X-Request-ID` response header, also present in the logs.
    Sentry's events carry it too. <!-- pack:sentry -->
    Then:
@@ -593,6 +608,7 @@ Current behavior:
 - Webhook ledgers store event IDs and types only, not payloads.
 - The assistant's conversations are kept until the person who started them deletes them; `user.deleted` keeps the user row, and so keeps them. Somebody who has left an organization can no longer read or delete theirs there (`404`), and no administrator sees them: they stay until the user's or the organization's row is removed. <!-- pack:assistant -->
 - Telemetry retention follows each provider's project settings.
+- A user's API keys are deleted on `user.deleted`, and every key 30 days after it expired. A revoked key's row is deleted at once; the audit log keeps the record of it, with its ID and no part of the key. <!-- pack:api-keys -->
 
 ## Performance testing
 

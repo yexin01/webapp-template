@@ -31,6 +31,7 @@ from app.kernel.authorization import note_context
 from app.kernel.errors import (
     AuthenticationError,
     DependencyUnavailableError,
+    ForbiddenError,
     NotConfiguredError,
     NotFoundError,
     RateLimitedError,
@@ -127,6 +128,18 @@ class _ReadSlots:
             self.in_use -= 1
 
 
+def _require_key_context(identity: VerifiedIdentity, external_org_id: str | None) -> None:
+    """A key resolves the one context it was made for (None: the personal one). ``admit_key`` has refused it on a
+    route of another context already; this holds whatever asks for a context."""
+    if identity.key is not None and identity.key.external_org_id != external_org_id:
+        raise ForbiddenError("This key was made for another context.")
+
+
+def _scopes(identity: VerifiedIdentity) -> frozenset[str] | None:
+    """What a key narrows the context to; None for a session."""
+    return None if identity.key is None else identity.key.scopes
+
+
 class ContextResolver:
     def __init__(
         self,
@@ -153,6 +166,7 @@ class ContextResolver:
         self._too_large_lock = threading.Lock()
 
     def personal(self, identity: VerifiedIdentity) -> TenantContext:
+        _require_key_context(identity, None)
         ctx = self._personal(identity)
         note_context(ctx)
         return ctx
@@ -161,7 +175,11 @@ class ContextResolver:
         """The personal context, not noted: ``organization`` reads the membership with it, and no route is handed it."""
         user_id = self._ensure_user(identity.external_user_id)
         return TenantContext(
-            user_id, identity.external_user_id, ContextKind.PERSONAL, actor_external_id=identity.actor_external_id
+            user_id,
+            identity.external_user_id,
+            ContextKind.PERSONAL,
+            actor_external_id=identity.actor_external_id,
+            scopes=_scopes(identity),
         )
 
     def organization(self, identity: VerifiedIdentity, external_org_id: str) -> TenantContext:
@@ -169,6 +187,7 @@ class ContextResolver:
         # identifier is indistinguishable from an unknown one (TEN-05).
         if not is_valid_external_org_id(external_org_id):
             raise NotFoundError()
+        _require_key_context(identity, external_org_id)
         personal = self._personal(identity)
 
         checked_at = self._clock.now()
@@ -200,6 +219,7 @@ class ContextResolver:
             external_org_id=membership.external_org_id,
             role=membership.role,
             actor_external_id=identity.actor_external_id,
+            scopes=_scopes(identity),
         )
         note_context(ctx)
         return ctx
