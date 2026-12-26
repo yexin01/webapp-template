@@ -27,7 +27,7 @@ type Key = Schemas["ApiKey"];
 export function ApiKeysPanel() {
   const heading = useRef<HTMLHeadingElement>(null);
   return (
-    <>
+    <div className="stack">
       <div className="page-heading">
         <h1 ref={heading} tabIndex={-1}>
           API keys
@@ -40,7 +40,7 @@ export function ApiKeysPanel() {
           </PanelBoundary>
         )}
       </TenantScope>
-    </>
+    </div>
   );
 }
 

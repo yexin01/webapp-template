@@ -35,7 +35,9 @@ const PAGE_SIZE = 20;
 export function AuditLogPanel() {
   return (
     <div className="stack">
-      <h1>Audit log</h1>
+      <div className="page-heading">
+        <h1>Audit log</h1>
+      </div>
       <TenantScope loading="Loading the audit log…">
         {(orgId) => (
           <PanelBoundary>

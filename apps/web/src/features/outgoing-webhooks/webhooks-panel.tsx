@@ -24,7 +24,7 @@ type Endpoint = Schemas["WebhookEndpoint"];
 export function WebhooksPanel() {
   const heading = useRef<HTMLHeadingElement>(null);
   return (
-    <>
+    <div className="stack">
       <div className="page-heading">
         <h1 ref={heading} tabIndex={-1}>
           Webhooks
@@ -37,7 +37,7 @@ export function WebhooksPanel() {
           </PanelBoundary>
         )}
       </TenantScope>
-    </>
+    </div>
   );
 }
 

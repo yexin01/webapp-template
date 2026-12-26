@@ -34,7 +34,9 @@ export function AssistantPanel({ Usage }: { Usage?: ComponentType<{ refresh: num
   const [answers, setAnswers] = useState(0);
   return (
     <div className="stack">
-      <h1>Assistant</h1>
+      <div className="page-heading">
+        <h1>Assistant</h1>
+      </div>
       <p className="muted">It answers from what you may read in this workspace, and changes nothing.</p>
       <TenantScope loading="Loading the assistant…">
         {(orgId) => (

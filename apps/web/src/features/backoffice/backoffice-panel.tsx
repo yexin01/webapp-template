@@ -39,7 +39,9 @@ function Backoffice() {
   if (outbox.error instanceof ApiError && outbox.error.code === "NOT_FOUND") {
     return (
       <div className="stack">
-        <h1>Operations</h1>
+        <div className="page-heading">
+          <h1>Operations</h1>
+        </div>
         <p className="notice">The console is not available for your account in this environment.</p>
       </div>
     );
@@ -47,9 +49,11 @@ function Backoffice() {
 
   return (
     <div className="stack">
-      <h1 ref={heading} tabIndex={-1}>
-        Operations
-      </h1>
+      <div className="page-heading">
+        <h1 ref={heading} tabIndex={-1}>
+          Operations
+        </h1>
+      </div>
       <p className="muted">
         What the system is doing: no one’s data, and nothing here changes anything. Reload the page for the
         latest.

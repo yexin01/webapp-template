@@ -44,7 +44,9 @@ export function NotificationsPanel() {
   const { userId } = useAuth();
   return (
     <div className="stack">
-      <h1>Notifications</h1>
+      <div className="page-heading">
+        <h1>Notifications</h1>
+      </div>
       {/* Mounts anew per signed-in user, so nothing of the previous one stays on screen after a switch. */}
       <PanelBoundary key={`list-${userId}`}>
         <NotificationList user={userId ?? ""} />
