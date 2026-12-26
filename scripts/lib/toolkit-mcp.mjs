@@ -423,9 +423,9 @@ function newApp(catalog, packs) {
     "1. Ask me for the product's name and the other values in angle brackets, then, in a fresh clone or an unpacked archive of the toolkit:",
     `   ${create.replace("<names>", names.join(","))}`,
     `2. Then, in order: ${then.map((command) => `\`${command}\``).join(", ")}.`,
-    `3. Ask me for the keys of the providers and accounts to use; they go in .env and never in a chat or a commit. The secrets and public keys among them: ${[...new Set(settings)].join(", ")}. Until then each integration's mock works where it has one.`,
+    `3. The keys of the providers and accounts to use are mine to bring: name the ones this app needs and where each comes from (docs/setup.md), and I put them in .env myself; do not ask me to paste one here, and never commit one. The secrets and public keys among them: ${[...new Set(settings)].join(", ")}. Until then each integration's mock works where it has one.`,
     `4. Before you change a feature, read it with get_feature (name, then part "use" and part "edge-cases").`,
-    "5. Run `pnpm verify` and tell me its table.",
+    "5. Run `pnpm verify` and tell me its table. It needs a git repository: in an unpacked archive, run `git init && git add -A` first.",
   ].join("\n");
 }
 

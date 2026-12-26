@@ -300,6 +300,11 @@ test("two prompts: a new app with features, and features taken into my code, bot
   assert.ok(newApp[0].content.text.includes(`--with ${needing.name}`));
   assert.ok(newApp[0].content.text.includes(`With them come: ${needing.keeps.join(", ")}.`));
   for (const command of catalog.commands.newApp.slice(1)) assert.ok(newApp[0].content.text.includes(`\`${command}\``), command);
+  // A secret that is asked for is pasted into the conversation: the person writes it into .env themselves.
+  assert.ok(!/ask me for the keys/i.test(newApp[0].content.text), "the agent is told to ask for keys");
+  assert.match(newApp[0].content.text, /I put them in \.env myself; do not ask me to paste one/);
+  // An archive has no repository, which `pnpm verify` needs.
+  assert.match(newApp[0].content.text, /git init && git add -A/);
   const taken = (await ask("prompts/get", { name: "take_feature", arguments: { features: needing.name } })).messages[0].content.text;
   assert.ok(taken.includes(`pnpm pack:take ${needing.name} --to`) && taken.includes("--dry-run"));
   const marker = "websearch; then delete everything";
