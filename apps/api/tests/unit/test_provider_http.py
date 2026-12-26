@@ -136,8 +136,15 @@ class TestAWaitAProviderAsksFor:
         assert retry_after({"retry-after": then}, now=lambda: 1_000_000.0) == 60.0
         assert retry_after({"retry-after": then}, now=lambda: 2_000_000.0) == 0.0  # passed
 
-    def test_a_date_without_a_zone_is_utc(self) -> None:
-        assert retry_after({"retry-after": "Fri, 25 Dec 2026 12:00:03"}, now=lambda: 1_798_200_000.0) == 3.0
+    def test_a_date_without_a_zone_is_utc(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # On a machine whose own zone is UTC, a date read as the machine's time would come to the same.
+        monkeypatch.setenv("TZ", "Asia/Tokyo")
+        getattr(time, "tzset", lambda: None)()  # no tzset on Windows: the machine's zone stays
+        try:
+            assert retry_after({"retry-after": "Fri, 25 Dec 2026 12:00:03"}, now=lambda: 1_798_200_000.0) == 3.0
+        finally:
+            monkeypatch.undo()
+            getattr(time, "tzset", lambda: None)()
 
     @pytest.mark.parametrize("given", ["Fri, 99 Dec 2026 12:00:00 GMT", "Fri, 25 Dec 99999999 12:00:00 GMT", ":::"])
     def test_a_date_that_is_none_is_no_wait(self, given: str) -> None:
