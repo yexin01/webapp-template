@@ -178,6 +178,8 @@ export function NextWeek() {
 
 ### Roll it out
 
+Run one line at a time, each when you are ready for it: the last turns the flag on for everyone.
+
 ```bash rollout
 cd apps/api
 uv run python -m app.cli flags list
@@ -188,7 +190,7 @@ uv run python -m app.cli flags set projects.preview on --percent 50
 uv run python -m app.cli flags set projects.preview on
 ```
 
-After the list, they turn it on for one person (you, for instance), one organization, a tenth of the users, half of them (the first tenth among them), and everyone. Run each when you are ready for it.
+After the list, they turn it on for one person (you, for instance), one organization, a tenth of the users, half of them (the first tenth among them), and everyone.
 
 `$USER_ID` is the person's ID in the app, the `user_id` of `GET /api/v1/me`. `$ORG_ID` is the organization's Clerk ID (`org_…`), as the API's paths show it, or its ID in `app.organizations`. An organization the app has not seen yet is refused.
 
