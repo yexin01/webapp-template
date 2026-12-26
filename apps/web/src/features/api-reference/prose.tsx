@@ -4,6 +4,11 @@
  */
 const MARKED = /(\*\*[^*]+\*\*|``[^`]+``|`[^`]+`)/;
 
+/** The same marks in a text that stands inside a line. */
+export function Inline({ text }: { text: string }) {
+  return text.split(MARKED).map(marked);
+}
+
 function marked(part: string, index: number) {
   if (part.startsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
   if (part.startsWith("``")) return <code key={index}>{part.slice(2, -2)}</code>;
@@ -17,7 +22,7 @@ export function Prose({ text, className }: { text: string; className?: string | 
     .filter((paragraph) => paragraph.trim())
     .map((paragraph, index) => (
       <p key={index} className={className}>
-        {paragraph.split(MARKED).map(marked)}
+        <Inline text={paragraph} />
       </p>
     ));
 }
