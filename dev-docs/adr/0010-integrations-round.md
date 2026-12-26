@@ -42,7 +42,7 @@ Keys that programs send in place of a session token (the `api-keys` pack, KEY-01
 1. **The pack is on once kept** (`API_KEYS_ENABLED=true`): a key exists only once a user makes one, and the setting turns every key off at once. Alternative: off until set. Reversal: one default in `settings.py` and `.env.example`.
 2. **A key is a user's, for one context** (personal, or one organization), with no role of its own: it acts as its user, narrowed by its scopes. No service accounts, and no key for two organizations. Alternative: keys the organization owns, which outlive their maker. Reversal: a new table and policies, and an authorization model for an actor that is no user.
 3. **Format and storage:** `uak_`, 32 random bytes and a CRC-32 in base62; only the SHA-256 is stored (256 random bits need no slow hash). Reversal: the prefix is written in `domain.py`, the two redactions, the bundle scan and `.gitleaks.toml`; changing it makes every existing key unrecognized.
-4. **Every route that declares a permission takes a key that names it**, with nothing to write per route: 80 of the 103 operations of the template with every pack when this was written, among them `billing:manage` (a checkout or portal address) and `webhook:manage`. Alternative: each route opts in. Reversal: a flag on `requires` and an edit of each route.
+4. **Every route that declares a permission takes a key that names it**, with nothing to write per route: 83 of the 116 operations of the template with every pack when this was written, among them `billing:manage` (a checkout or portal address) and `webhook:manage`. Alternative: each route opts in. Reversal: a flag on `requires` and an edit of each route.
 5. **A route with an access kind refuses every key**, `/me` and the notifications among them, except `GET /api/v1/api-keys/current`. The routes that manage keys are such routes, so no key manages keys; `api_key:create` and `api_key:manage_all` are checked by the service and never offered as scopes. Reversal: give a route a permission.
 6. **Every member may make a key** for an organization (`api_key:create` for all roles), since a key holds nothing its user lacks. Alternative: administrators only. Reversal: one line in `domain.py`; existing keys keep working until revoked.
 7. **The rule sits in authentication** (`admit_key` in `kernel/http/auth.py`, through the kernel's `AccessKeys`), so no route can forget it or order its dependencies around it. Identity implements `AuthDeps` and imports no module.
@@ -54,11 +54,12 @@ Keys that programs send in place of a session token (the `api-keys` pack, KEY-01
 13. **A new key stays on screen when its tab is hidden**, unlike a webhook's signing secret, because it cannot be shown again; leaving the page or "Done" drops it. The `curl` example reads the key with `read -rs`, so that it is not typed into a command the shell records.
 14. **The secret-scan rule and its samples are in every app**, not in the pack's marked lines: `.gitleaks.toml` and `scripts/check-secret-scan.mjs` are files the trimming never rewrites, and a rule for a shape no app makes costs nothing. Alternative: let the trimming edit them.
 15. **A run of the assistant that a key starts** is offered only the tools that name a permission the key holds; a tool that names an access kind is withheld.
+16. **An operator revokes one user's keys with a command** (`app.cli api-keys revoke`), every context's at once, naming the user by the identity provider's ID. No user's route reaches another's personal keys. Audited with no actor, so no user's audit page shows it. Alternative: an action in the operators' console. Reversal: remove the command.
 
 **Questions for the owner:**
 
 - Should some permissions never be a scope (billing, webhooks), or should routes opt in (item 4)?
-- A user whom the identity provider locks or bans keeps their keys until they expire: should the Clerk webhook's ban revoke them (not built: the template does not read it)?
+- A user whom the identity provider locks or bans keeps their keys until an operator [revokes them from the command line](../../docs/features/api-keys.md#stop-a-users-keys-at-once). Should a ban revoke them by itself? It would take subscribing to Clerk's `user.updated` event, which carries names and addresses the application does not receive today (not built).
 - A member who is removed and later added again finds their keys working: should removal delete them?
 
 ## G3 — Reading the audit log

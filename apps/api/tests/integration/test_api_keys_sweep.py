@@ -198,7 +198,11 @@ class Attacked(conformance.Sweep):
             refusal = 401
         # pack:mcp:end
         if takes_none and response.status_code != refusal:
-            self.problems.append(f"{what}: a route that declares no permission took a key")
+            # The framework refuses a body it cannot read (400) before anyone signs in: then a request with no
+            # credential is refused the same way, and no route took anything.
+            unsigned = self.harness.client.request(method, path, headers=headers, **sent)
+            if not response.status_code == unsigned.status_code == 400:
+                self.problems.append(f"{what}: a route that declares no permission took a key")
 
 
 def test_the_contract_sweep_with_another_tenants_keys_reaches_nothing_of_anyone(make_harness: Make) -> None:

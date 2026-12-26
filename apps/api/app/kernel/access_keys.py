@@ -9,10 +9,20 @@ Whether a route takes a key follows from what it declares (``app.kernel.http.aut
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Protocol
 
 from app.kernel.errors import AuthenticationError
-from app.kernel.tenancy import KeyGrant, VerifiedIdentity
+from app.kernel.tenancy import VerifiedIdentity
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedKey:
+    """A key ``verify`` found good, with this request counted against it."""
+
+    identity: VerifiedIdentity  # with its ``KeyGrant``
+    # The key has asked too often: the seconds to wait, for the 429 of a route that takes the key.
+    retry_after_seconds: int | None = None
 
 
 class AccessKeys(Protocol):
@@ -20,15 +30,11 @@ class AccessKeys(Protocol):
         """Whether a bearer token is written as a key is. One that is not goes to the session verifier."""
         ...
 
-    def verify(self, token: str) -> VerifiedIdentity:
-        """The identity the key stands for, with its ``KeyGrant``. ``AuthenticationError`` for a key that is not good
-        (unknown, expired, revoked). It does not say whether the user still belongs to the key's organization: the
-        context resolver does, as for a session (TEN-07)."""
-        ...
-
-    def count(self, key: KeyGrant) -> None:
-        """Count one request made with a key ``verify`` accepted, whether or not its route takes it.
-        ``RateLimitedError`` for a key that has asked too often."""
+    def verify(self, token: str) -> VerifiedKey:
+        """The identity the key stands for, with its ``KeyGrant``, after counting the request against the key, whether
+        or not its route takes it and whatever the request does afterwards. ``AuthenticationError`` for a key that is
+        not good (unknown, expired, revoked), which counts nothing. It does not say whether the user still belongs to
+        the key's organization: the context resolver does, as for a session (TEN-07)."""
         ...
 
 
@@ -38,10 +44,7 @@ class NoAccessKeys:
     def recognizes(self, token: str) -> bool:
         return False
 
-    def verify(self, token: str) -> VerifiedIdentity:
-        raise AuthenticationError()
-
-    def count(self, key: KeyGrant) -> None:
+    def verify(self, token: str) -> VerifiedKey:
         raise AuthenticationError()
 
 
@@ -61,8 +64,5 @@ class AccessKeyOutlet:
     def recognizes(self, token: str) -> bool:
         return self._keys.recognizes(token)
 
-    def verify(self, token: str) -> VerifiedIdentity:
+    def verify(self, token: str) -> VerifiedKey:
         return self._keys.verify(token)
-
-    def count(self, key: KeyGrant) -> None:
-        self._keys.count(key)
