@@ -27,7 +27,7 @@ def test_no_route_builds_a_response_model_for_a_problem() -> None:
             for status, field in route.response_fields.items()
             if isinstance(field.field_info.annotation, type) and issubclass(field.field_info.annotation, Problem)
         }
-        assert len(routes) > 20, "the walk found the application's routes"
+        assert any(401 in route.responses for route in routes), "the walk found the routes that declare errors"
         assert not built, "declare these with errors(), which names the schema, not with a model: " + ", ".join(built)
     finally:
         container.close()
