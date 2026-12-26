@@ -398,6 +398,14 @@ def test_ten_keys_per_user_and_context(harness: Harness) -> None:
     assert status(harness, "POST", PERSONAL, alice, json=body) == 201
 
 
+def test_another_members_keys_count_against_nobodys_ten(harness: Harness) -> None:
+    """KEY-07: per user and context. An administrator sees every member's keys, and counts only their own."""
+    alice, bob = world(harness)
+    for _ in range(10):
+        make(harness, bob, READ, path=IN_ACME, days=1)
+    make(harness, alice, READ, path=IN_ACME)
+
+
 def test_two_keys_made_at_once_do_not_pass_the_limit(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     """KEY-07: with nine keys, two requests arrive together; the lock on the user's count lets one look at a time."""
     alice, _ = world(harness)
