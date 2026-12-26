@@ -390,6 +390,7 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 | Requests to the MCP endpoint (AI agents; only while `MCP_ENABLED=true`), per user | 60 a minute | `MCP_REQUESTS_PER_USER_PER_MINUTE` (1 to 600) | `429`, `Retry-After` | <!-- pack:mcp -->
 | A job started over HTTP | One run at a time; 60 s between starts | `JOB_MIN_SPACING_SECONDS` (0: only the one-at-a-time rule) | `409` while it runs; `429`, `Retry-After` when too soon |
 | One job call by the container stack's scheduler | 300 s | `CALL_TIMEOUT_SECONDS` in `docker/api/scheduler.py` | Logged as failed; the API goes on with the job | <!-- pack:docker -->
+| A stop of the containers' API (a restart, an update) | 90 s | `stop_grace_period` in `docker/compose.yaml` | Killed; a job it was running keeps its lease until it expires (15 minutes) | <!-- pack:docker -->
 | JSON request body | 1,000,000 bytes | `MAX_REQUEST_BODY_BYTES` | `413` (`PAYLOAD_TOO_LARGE`) |
 | Access token lifetime (MCP; only while `MCP_ENABLED=true`) | a day | `MCP_ACCESS_TOKEN_MAX_LIFETIME_SECONDS` (60 to 86400) | `401`, `clerk_access_token_refused` with cause `lifetime_exceeded` | <!-- pack:mcp -->
 | CSP violation reports (`POST /api/v1/csp-reports`), per instance, in memory | 120 requests a minute; a body of 256 KiB; 100 reports a request; 60 log lines a minute, the same report once a minute | None (constants in `apps/api/app/kernel/http/csp_reports.py`) | `429`, `Retry-After`; `413`; reports past 100 and lines past the limit are counted in `csp_reports_suppressed` |
