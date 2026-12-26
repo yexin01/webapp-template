@@ -301,7 +301,9 @@ a:has(> .new-tab-words) {
   gap: 0.5rem;
   flex-wrap: wrap;
 }
-.inline-form input {
+/* A form's text input, and a select (ui/select-field.tsx) in a form or out of one: they look alike. */
+.inline-form input,
+.select {
   flex: 1 1 14rem;
   /* Without this an input keeps the width its browser gives it, and stands out of a narrow card. */
   min-width: 0;
@@ -313,7 +315,8 @@ a:has(> .new-tab-words) {
   color: var(--text);
   font: inherit;
 }
-.inline-form input[aria-invalid="true"] {
+.inline-form input[aria-invalid="true"],
+.select[aria-invalid="true"] {
   border-color: var(--danger-text);
 }
 .field-error {

@@ -85,16 +85,6 @@
   align-items: center;
 }
 
-.select {
-  min-height: 2.5rem;
-  padding: 0.4rem 0.7rem;
-  border: 1px solid var(--input-border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-}
-
 /* A forced colour scheme replaces the colour that marks a retraction: the word itself says it. */
 @media (forced-colors: active) {
   .retracted {

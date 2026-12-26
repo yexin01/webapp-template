@@ -5,6 +5,7 @@ import { useId, type Ref } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { isAppPath } from "@/lib/app-path";
+import { Instant } from "@/ui/instant";
 
 import styles from "./notifications.module.css";
 
@@ -52,7 +53,7 @@ export function NotificationRow({
           </p>
         )}
         <p className={`muted ${styles.when}`}>
-          <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
+          <Instant value={createdAt} />
           {workspace && (
             <>
               {" · "}

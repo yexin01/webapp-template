@@ -123,7 +123,7 @@ Write or adapt these:
 
 | Web files, under `apps/web/src/` | Needs | In their place |
 |---|---|---|
-| `features/audit-log/`, `app/audit-log/page.tsx` | React and Next.js; `lib/save-file.ts`; the typed API client (two methods in `lib/api/client.ts`); `useApi`, `usePagedList`, `useListPanel`, `useAction`; `ApiError`, `TenantScope`, `PanelBoundary`, `TextField`, the state views and the classes of `globals.css` | Your own data loading, list and form |
+| `features/audit-log/`, `app/audit-log/page.tsx` | React and Next.js; `lib/save-file.ts`; the typed API client (two methods in `lib/api/client.ts`); `useApi`, `usePagedList`, `useListPanel`, `useAction`; `ApiError`, `TenantScope`, `PanelBoundary`, `TextField`, `SelectField`, `Instant`, the state views and the classes of `globals.css` | Your own data loading, list and form |
 
 Tests that stay behind, and what to test in their place:
 

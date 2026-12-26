@@ -270,7 +270,7 @@ The web part is under `apps/web/src/`, and every file of it uses the template's 
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/scholar/index.ts`, `features/scholar/scholar-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `OutsideLink` and `isWebAddress` of `ui/outside-link.tsx`, `lib/save-file.ts`, `hasCode`, the state views and the generated types | Your fetch calls and your form; the rules to keep are [below](#edge-cases-handled) |
+| `features/scholar/index.ts`, `features/scholar/scholar-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender` and `typedOn`, `TenantScope`, `PanelBoundary`, `TextField`, `SelectField`, `FormError`, `inputErrors`, `OutsideLink` and `isWebAddress` of `ui/outside-link.tsx`, `lib/save-file.ts`, `hasCode`, the state views and the generated types | Your fetch calls and your form; the rules to keep are [below](#edge-cases-handled) |
 | `features/scholar/scholar.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `list`, `list-item`, `inline-form`, `button`, `button-primary`, `button-small`, `notice`, `notice-warning`, `muted`, `page-heading`, `new-tab-words` and `visually-hidden`: without the last, the line that announces the results shows on the screen; `new-tab-words` is where `OutsideLink` says to a screen reader that a link opens in a new tab) | Your own styles |
 | `app/scholar/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `scholarSearch`, `scholarLookup` and `scholarCitations` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to each of your routes |

@@ -236,7 +236,8 @@ function Tools({ orgId, Usage }: { orgId: string | null; Usage?: ComponentType<{
               problem={errors.options}
               problemId={optionsErrorId}
             />
-            {errors.options && (
+            {/* The select of a translation says itself what is wrong with it. */}
+            {errors.options && open !== "translate" && (
               <p id={optionsErrorId} className="field-error" role="alert">
                 {errors.options}
               </p>

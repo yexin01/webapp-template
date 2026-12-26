@@ -8,6 +8,7 @@ import { useApi } from "@/lib/api/use-api";
 import { saveFile } from "@/lib/save-file";
 import { isWebAddress, OutsideLink } from "@/ui/outside-link";
 import { PanelBoundary } from "@/ui/panel-boundary";
+import { SelectField, type Choices } from "@/ui/select-field";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-views";
 import { TenantScope } from "@/ui/tenant-scope";
 import { FormError, inputErrors, TextField } from "@/ui/text-field";
@@ -42,12 +43,12 @@ const NO_ERRORS: FormErrors<Field> = { fields: {}, form: null };
 const aboutQuery = (message: string): FormErrors<Field> => ({ fields: { query: message }, form: null });
 const A_YEAR = `Enter a year from ${MIN_YEAR} to ${MAX_YEAR}.`;
 const RUNNING: Record<Ask["kind"], string> = { search: "Searching…", lookup: "Looking up…" };
-const ORDERS: readonly (readonly [Sort, string])[] = [
+const ORDERS: Choices<Sort> = [
   ["relevance", "Most relevant first"],
   ["newest", "Newest first"],
   ["most_cited", "Most cited first"],
 ];
-const STYLES: readonly (readonly [Style, string])[] = [
+const STYLES: Choices<Style> = [
   ["bibtex", "BibTeX"],
   ["ris", "RIS"],
   ["csl-json", "CSL-JSON"],
@@ -81,7 +82,6 @@ export function ScholarPanel() {
 function Works({ orgId }: { orgId: string | null }) {
   const api = useApi();
   const headingId = useId();
-  const sortId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const lookupButton = useRef<HTMLButtonElement>(null);
@@ -229,19 +229,7 @@ function Works({ orgId }: { orgId: string | null }) {
               />
             </div>
             <div>
-              <label htmlFor={sortId}>Order</label>
-              <select
-                id={sortId}
-                className={styles.select}
-                value={sort}
-                onChange={(event) => setSort(chosen(ORDERS, event.target.value) ?? sort)}
-              >
-                {ORDERS.map(([value, name]) => (
-                  <option key={value} value={value}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+              <SelectField label="Order" value={sort} onChange={setSort} choices={ORDERS} />
             </div>
             <label className={styles.choice}>
               <input
@@ -302,11 +290,6 @@ function Works({ orgId }: { orgId: string | null }) {
   );
 }
 
-/** The value among `choices` that a select names, if it names one: what a page sends is not taken on trust. */
-function chosen<T extends string>(choices: readonly (readonly [T, string])[], value: string): T | undefined {
-  return choices.find(([choice]) => choice === value)?.[0];
-}
-
 /**
  * The year written in `text`: null for none, and NaN for what is no year that the API takes. The box is not cut at four
  * digits: a field that cut a paste would ask for another year, and say nothing.
@@ -365,7 +348,6 @@ function WorkList({
   onStyle: (style: Style) => void;
 }) {
   const api = useApi();
-  const styleId = useId();
   const button = useRef<HTMLButtonElement>(null);
   const [downloaded, setDownloaded] = useState("");
   const [failure, setFailure] = useState<unknown>(null);
@@ -393,19 +375,7 @@ function WorkList({
   return (
     <>
       <div className={styles.tools}>
-        <label htmlFor={styleId}>Copy citations as</label>
-        <select
-          id={styleId}
-          className={styles.select}
-          value={style}
-          onChange={(event) => onStyle(chosen(STYLES, event.target.value) ?? style)}
-        >
-          {STYLES.map(([value, name]) => (
-            <option key={value} value={value}>
-              {name}
-            </option>
-          ))}
-        </select>
+        <SelectField label="Copy citations as" value={style} onChange={onStyle} choices={STYLES} />
         <button
           ref={button}
           type="button"

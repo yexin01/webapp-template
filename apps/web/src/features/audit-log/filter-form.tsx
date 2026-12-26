@@ -1,15 +1,21 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
+import type { Schemas } from "@/lib/api/client";
+import { SelectField, type Choices } from "@/ui/select-field";
 import { TextField } from "@/ui/text-field";
 
 import styles from "./audit-log.module.css";
 import { filtersOf, NO_FILTERS, OUTCOMES, type Draft, type DraftErrors, type Filters } from "./words";
 
+const OUTCOME_CHOICES: Choices<Draft["outcome"]> = [
+  ["", "Any"],
+  ...(Object.entries(OUTCOMES) as [Schemas["AuditOutcome"], string][]),
+];
+
 /** The filters of the log. What is typed applies when it is sent, so a list does not move under each keystroke. */
 export function FilterForm({ onApply }: { onApply: (filters: Filters) => void }) {
-  const outcomeId = useId();
   const [draft, setDraft] = useState(NO_FILTERS);
   const [errors, setErrors] = useState<DraftErrors>({});
   const set = <K extends keyof Draft>(name: K, value: Draft[K]) =>
@@ -55,22 +61,12 @@ export function FilterForm({ onApply }: { onApply: (filters: Filters) => void })
         />
       </div>
       <div>
-        <label htmlFor={outcomeId}>Outcome</label>
-        <div className="inline-form-row">
-          <select
-            id={outcomeId}
-            className={styles.select}
-            value={draft.outcome}
-            onChange={(event) => set("outcome", event.target.value as Draft["outcome"])}
-          >
-            <option value="">Any</option>
-            {Object.entries(OUTCOMES).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <SelectField
+          label="Outcome"
+          value={draft.outcome}
+          onChange={(value) => set("outcome", value)}
+          choices={OUTCOME_CHOICES}
+        />
       </div>
       <div>
         <TextField

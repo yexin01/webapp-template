@@ -15,6 +15,7 @@ import { submissionKeys, type Schemas } from "@/lib/api/client";
 import { ApiError, hasCode, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { usePagedList } from "@/lib/use-paged-list";
+import { SelectField } from "@/ui/select-field";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 import { FormError, inputErrors, TextField } from "@/ui/text-field";
 import { useAction } from "@/ui/use-action";
@@ -291,8 +292,6 @@ type FileFormHandle = { readAgain: () => void };
 
 function FileForm({ ref, orgId, onStart, onAdded, onRefused }: Forms & { ref: Ref<FileFormHandle> }) {
   const api = useApi();
-  const selectId = useId();
-  const errorId = useId();
   const form = useRef<HTMLFormElement>(null);
   const select = useRef<HTMLSelectElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -318,7 +317,6 @@ function FileForm({ ref, orgId, onStart, onAdded, onRefused }: Forms & { ref: Re
   const [keys] = useState(() => submissionKeys());
   const add = useAction((id: string) => api.createKnowledgeDocument(orgId, { file_id: id }, keys.keyFor(id)));
   const focusAfterRender = useFocusAfterRender();
-  const fileError = refusal.errors.fields.file_id;
 
   function readFiles(without = "") {
     setKept(listed.filter((file) => file.id !== without));
@@ -397,28 +395,14 @@ function FileForm({ ref, orgId, onStart, onAdded, onRefused }: Forms & { ref: Re
       {loaded && ready.length === 0 && !files.cursor && <p role="status">No file is ready to add.</p>}
       {ready.length > 0 && (
         <div className={styles.field}>
-          <label htmlFor={selectId}>File</label>
-          <select
+          <SelectField
             ref={select}
-            id={selectId}
-            className={styles.select}
+            label="File"
             value={fileId}
-            onChange={(event) => setChosen(event.target.value)}
-            aria-invalid={fileError ? true : undefined}
-            aria-describedby={fileError ? errorId : undefined}
-          >
-            <option value="">Choose a file…</option>
-            {ready.map((file) => (
-              <option key={file.id} value={file.id} dir="auto">
-                {file.name}
-              </option>
-            ))}
-          </select>
-          {fileError && (
-            <p id={errorId} className="field-error" role="alert">
-              {fileError}
-            </p>
-          )}
+            onChange={setChosen}
+            choices={[["", "Choose a file…"], ...ready.map((file) => [file.id, file.name] as const)]}
+            error={refusal.errors.fields.file_id}
+          />
         </div>
       )}
       <FormError message={refusal.errors.form} />

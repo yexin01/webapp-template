@@ -49,21 +49,6 @@
   width: 1.5rem;
 }
 
-.lifetime {
-  align-self: flex-start;
-  background: var(--bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius);
-  color: var(--text);
-  margin-bottom: 0.5rem;
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-}
-
-.lifetime[aria-invalid="true"] {
-  border-color: var(--danger-text);
-}
-
 .shown {
   border: 1px solid var(--border);
   border-radius: var(--radius);

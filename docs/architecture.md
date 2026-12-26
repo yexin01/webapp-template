@@ -545,7 +545,7 @@ How a configuration is validated (ENV-09):
   - `usePagedList` holds the pages, the items created and deleted here, and the cursor (dropped when the server refuses it), and aborts a Load more that the list no longer needs.
   - `useListPanel` (`src/ui/use-list-panel.ts`) runs Load more and Delete (after a confirmation; `NOT_FOUND` counts as deleted), shows one failure at a time through `ErrorState` (FE-10), announces results in a live region, and moves focus where a disabled or removed control would drop it (FE-09).
   - `useAction` (`src/ui/use-action.ts`) runs Create. It lives in `src/ui`, not `src/lib`, because it moves focus with `src/ui/use-focus-after-render.ts` and `lib` may not import `ui`.
-  - `TextField` (`src/ui/text-field.tsx`) is the form's text input; `inputErrors(error, fields, main)` places a rejected submission's messages: the API's issue for a field next to it, any other issue in `FormError`, an input error without issues next to the main field. When it returns null, the error is shown with `ErrorState`.
+  - `TextField` (`src/ui/text-field.tsx`) is the form's text input, and `SelectField` (`src/ui/select-field.tsx`) a choice of one value from a few; `inputErrors(error, fields, main)` places a rejected submission's messages: the API's issue for a field next to it, any other issue in `FormError`, an input error without issues next to the main field. When it returns null, the error is shown with `ErrorState`.
 
   A panel that reads once and has no list uses `useResource`, and gives `ErrorState` a `retryFocus`: its heading (`tabIndex={-1}`), where the keyboard goes when Try again leaves with its message (FE-09).
 
@@ -797,6 +797,7 @@ The footprint check and the selection runs are the template's own tooling: an ap
 | The UI shows server decisions and reads no Clerk role | `apps/web/src/no-client-roles.test.ts` |
 | A new page is gated by being created | `apps/web/src/lib/page-access.test.ts`, `apps/web/src/app/layout.test.tsx` |
 | Route files stay static Server Components: no Route Handler or `fetch` in `src/app`, and no Server Action, server-side Clerk import, or request-time or server cache API anywhere in `src` but the proxy | `apps/web/src/rendering-baseline.test.ts` |
+| No page or feature writes a `<select>` of its own: `SelectField` is the one | `apps/web/src/no-own-select.test.ts` |
 | No browser SDK is downloaded while its mode is disabled | `apps/web/src/sdk-loading.test.ts` |
 | A web unit test file that opens a connection to a host other than this machine fails (the connection is refused) | `apps/web/vitest.setup.ts` |
 | The API and web configuration validators agree | `apps/api/tests/unit/test_config_cases.py`, `apps/web/src/lib/env-cases.test.ts` |

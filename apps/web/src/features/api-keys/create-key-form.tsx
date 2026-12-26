@@ -4,6 +4,7 @@ import { useId, useState, type FormEvent } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError, presentError, type FormErrors } from "@/lib/api/errors";
+import { SelectField } from "@/ui/select-field";
 import { ErrorState } from "@/ui/state-views";
 import { FormError, inputErrors, TextField } from "@/ui/text-field";
 import { useAction } from "@/ui/use-action";
@@ -35,8 +36,6 @@ export function CreateKeyForm({
   make: (body: Schemas["ApiKeyCreate"]) => Promise<void>;
 }) {
   const permissionsError = useId();
-  const daysId = useId();
-  const daysError = useId();
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
   const [days, setDays] = useState<number>(DEFAULT_DAYS);
@@ -115,26 +114,13 @@ export function CreateKeyForm({
           {errors.fields.permissions}
         </p>
       )}
-      <label htmlFor={daysId}>Expires after</label>
-      <select
-        id={daysId}
-        className={styles.lifetime}
+      <SelectField
+        label="Expires after"
         value={days}
-        onChange={(change) => setDays(Number(change.target.value))}
-        aria-invalid={errors.fields.expires_in_days ? true : undefined}
-        aria-describedby={errors.fields.expires_in_days ? daysError : undefined}
-      >
-        {LIFETIMES.map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
-      {errors.fields.expires_in_days && (
-        <p id={daysError} className="field-error" role="alert">
-          {errors.fields.expires_in_days}
-        </p>
-      )}
+        onChange={setDays}
+        choices={LIFETIMES}
+        error={errors.fields.expires_in_days}
+      />
       <FormError message={errors.form} />
       {failure !== undefined && <ErrorState error={failure} />}
       <p>

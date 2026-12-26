@@ -53,7 +53,6 @@
 }
 
 .textarea,
-.select,
 .input {
   display: block;
   width: 100%;
@@ -74,13 +73,13 @@
   min-height: 7rem;
 }
 
-.select,
+/* As high as the selects it stands beside (globals.css). */
 .input {
   min-height: 2.5rem;
+  padding-block: 0.4rem;
 }
 
 .textarea[aria-invalid="true"],
-.select[aria-invalid="true"],
 .input[aria-invalid="true"] {
   border-color: var(--danger-text);
 }

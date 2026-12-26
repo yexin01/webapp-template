@@ -1,8 +1,9 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useId, useRef, type ComponentProps } from "react";
 
 import type { Schemas } from "@/lib/api/client";
+import { SelectField, type Choices } from "@/ui/select-field";
 import { useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import {
@@ -25,7 +26,6 @@ import {
 import styles from "./text-tools.module.css";
 
 type Language = Schemas["LanguageOut"];
-type Choices<V extends string> = readonly (readonly [value: V, label: string])[];
 
 type Props = {
   options: Options;
@@ -33,7 +33,10 @@ type Props = {
   onChange: (changed: Partial<Options>) => void;
   /** The languages the API names; none until it has answered. */
   languages: readonly Language[];
-  /** What is wrong with these options, found before anything was sent, and the element that says it. */
+  /**
+   * What is wrong with these options, found before anything was sent, and the element that says it. A translation's
+   * select says it itself.
+   */
   problem: string | null;
   problemId: string;
 };
@@ -54,42 +57,11 @@ export function OptionsOf({ operation, ...props }: Props & { operation: Operatio
   }
 }
 
-/** A choice of one value from a few. It takes only a value it offered. */
-function Choice<V extends string>({
-  label,
-  value,
-  onChange,
-  choices,
-  describedBy,
-}: {
-  label: string;
-  value: V;
-  onChange: (value: V) => void;
-  choices: Choices<V>;
-  /** The element that says what is wrong with the choice, while something is. */
-  describedBy?: string;
-}) {
-  const id = useId();
+/** A select, spaced as the other fields of these options are. */
+function Choice<V extends string>(field: ComponentProps<typeof SelectField<V>>) {
   return (
     <div className={styles.field}>
-      <label htmlFor={id}>{label}</label>
-      <select
-        id={id}
-        className={styles.select}
-        value={value}
-        onChange={(event) => {
-          const chosen = choices.find(([each]) => each === event.target.value);
-          if (chosen) onChange(chosen[0]);
-        }}
-        aria-invalid={describedBy ? true : undefined}
-        aria-describedby={describedBy}
-      >
-        {choices.map(([each, name]) => (
-          <option key={each} value={each}>
-            {name}
-          </option>
-        ))}
-      </select>
+      <SelectField {...field} />
     </div>
   );
 }
@@ -317,7 +289,7 @@ function FieldEditor({
   );
 }
 
-function TranslationOptions({ options, onChange, languages, problem, problemId }: Props) {
+function TranslationOptions({ options, onChange, languages, problem }: Props) {
   return (
     <div className={styles.columns}>
       <Choice
@@ -325,7 +297,7 @@ function TranslationOptions({ options, onChange, languages, problem, problemId }
         value={options.target}
         onChange={(target) => onChange({ target })}
         choices={named("Choose a language", languages)}
-        describedBy={problem ? problemId : undefined}
+        error={problem}
       />
       <Choice
         label="Language of the text"

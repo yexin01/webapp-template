@@ -7,13 +7,13 @@ import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { useResource } from "@/lib/use-resource";
+import { Instant } from "@/ui/instant";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 
 import styles from "./backoffice.module.css";
 import { DeadEvents } from "./dead-events";
 import { formatAge, JOB_STATE_NAMES, MIGRATION_STATE_NAMES, STATE_NAMES } from "./format";
-import { Instant } from "./instant";
 
 /**
  * What an operator looks at when something is stuck: the outbox, the jobs and the migrations. It shows the system
@@ -93,7 +93,9 @@ function Scrolls({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const count = (events: number, more: boolean) => `${events.toLocaleString()}${more ? " or more" : ""}`;
+/** A count in English, as the words around it are, whatever the browser's language. */
+const number = (events: number) => events.toLocaleString("en-US");
+const count = (events: number, more: boolean) => `${number(events)}${more ? " or more" : ""}`;
 
 function Outbox({ summary }: { summary: Schemas["BackofficeOutbox"] }) {
   const oldest = summary.oldest_pending_at;
@@ -138,10 +140,10 @@ function Outbox({ summary }: { summary: Schemas["BackofficeOutbox"] }) {
               {summary.types.map((type) => (
                 <tr key={type.event_type}>
                   <th scope="row">{type.event_type}</th>
-                  <td>{type.pending.toLocaleString()}</td>
-                  <td>{type.leased.toLocaleString()}</td>
-                  <td>{type.processed.toLocaleString()}</td>
-                  <td>{type.dead.toLocaleString()}</td>
+                  <td>{number(type.pending)}</td>
+                  <td>{number(type.leased)}</td>
+                  <td>{number(type.processed)}</td>
+                  <td>{number(type.dead)}</td>
                 </tr>
               ))}
             </tbody>

@@ -109,6 +109,7 @@ beforeEach(() => {
   api.backofficeJobs.mockReset().mockResolvedValue(jobs);
   api.backofficeMigrations.mockReset().mockResolvedValue(migrations);
 });
+afterEach(() => vi.restoreAllMocks());
 
 const section = (name: string) => screen.getByRole("region", { name });
 
@@ -137,6 +138,25 @@ describe("operators' console", () => {
         .map((cell) => cell.textContent),
     ).toEqual(["3", "1", "10,000", "1"]);
     expect(outbox).toHaveTextContent("Counting stops at a limit");
+  });
+
+  it("writes its counts in English, as its words are, in a browser of another language too", async () => {
+    // A German browser writes 10.000 for a page that does not say in which language.
+    const { toLocaleString } = Number.prototype;
+    vi.spyOn(Number.prototype, "toLocaleString").mockImplementation(function (this: number, ...asked) {
+      return toLocaleString.call(this, asked[0] ?? "de-DE", asked[1]);
+    });
+    expect((10000).toLocaleString()).toBe("10.000");
+    const count = 10000;
+    api.backofficeOutbox.mockResolvedValue({
+      ...summary,
+      states: summary.states.map((state) => ({ ...state, events: count, more: false })),
+      types: [
+        { event_type: "projects.created", pending: count, leased: count, processed: count, dead: count },
+      ],
+    });
+    await loaded();
+    expect(within(section("Outbox")).getAllByText("10,000")).toHaveLength(8);
   });
 
   it("says that nothing is pending, and shows no table of types, for an empty outbox", async () => {

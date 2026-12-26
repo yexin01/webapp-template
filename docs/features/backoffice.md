@@ -141,7 +141,7 @@ Write or adapt these:
 
 | Web files, under `apps/web/src/` | Needs | In their place |
 |---|---|---|
-| `features/backoffice/`, `app/backoffice/page.tsx` | React and Next.js; the typed API client (four methods in `lib/api/client.ts`); `useApi`, `useResource`, `usePagedList`, `useListPanel`; `ApiError`, `PanelBoundary`, the state views and the classes of `globals.css`; `useAuth` of `@clerk/nextjs` | Your own data loading and page |
+| `features/backoffice/`, `app/backoffice/page.tsx` | React and Next.js; the typed API client (four methods in `lib/api/client.ts`); `useApi`, `useResource`, `usePagedList`, `useListPanel`; `ApiError`, `PanelBoundary`, `Instant`, the state views and the classes of `globals.css`; `useAuth` of `@clerk/nextjs` | Your own data loading and page |
 
 Tests that stay behind, and what to test in their place:
 

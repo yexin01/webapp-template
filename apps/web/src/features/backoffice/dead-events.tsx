@@ -5,12 +5,12 @@ import { useRef } from "react";
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
 import { usePagedList } from "@/lib/use-paged-list";
+import { Instant } from "@/ui/instant";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-views";
 import { useListPanel } from "@/ui/use-list-panel";
 
 import styles from "./backoffice.module.css";
 import { FAILURE_NAMES } from "./format";
-import { Instant } from "./instant";
 
 type Answer = Schemas["BackofficeDeadEventPage"];
 /** A dead event as the list panel's hook takes its items: with a name. */

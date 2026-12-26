@@ -119,10 +119,10 @@ const rules: Rule[] = [...stylesheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
   }),
 );
 
-/** What the last rule for exactly this selector sets for the property, if any. */
+/** What the last rule for this selector, alone or in a list, sets for the property, if any. */
 function declared(selector: string, property: string): string | undefined {
   return rules
-    .filter((rule) => rule.selector === selector)
+    .filter((rule) => rule.selector.split(", ").includes(selector))
     .map((rule) => rule.declarations[property])
     .filter((value) => value !== undefined)
     .at(-1);

@@ -1,6 +1,7 @@
 import type { Ref } from "react";
 
 import type { Schemas } from "@/lib/api/client";
+import { Instant } from "@/ui/instant";
 
 import styles from "./audit-log.module.css";
 import { OUTCOMES } from "./words";
@@ -40,7 +41,7 @@ export function EntryRow({ entry, ref }: { entry: Schemas["AuditLogEntry"]; ref?
         </span>
       </p>
       <p className="muted">
-        <time dateTime={entry.occurred_at}>{new Date(entry.occurred_at).toLocaleString()}</time>
+        <Instant value={entry.occurred_at} />
         {" · "}
         <By entry={entry} />
       </p>
