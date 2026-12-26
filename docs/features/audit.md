@@ -165,6 +165,7 @@ A `GET` is not recorded, refused or not, as no other read of the app is.
 | More than 10,000 entries, or long values | `more`, and the next part goes on where this one ended; the answer stays under 4.5 MB | `test_an_export_holds_at_most_10000_entries_and_says_when_there_are_more`, `test_an_export_of_long_values_stays_under_the_size_a_response_may_have`, "offers the next part of a range with more than a file holds, which goes on where it ended" |
 | An 11th export in an hour | `429` with `Retry-After`; a refused export does not count | `test_exports_are_limited_to_10_an_hour_for_each_user`, `test_a_refused_export_is_recorded_and_costs_no_export` |
 | A read | Writes nothing | `test_reading_writes_nothing` |
+| A log that holds much of others' | A page is read from the index of its context, and stops at the page | `test_a_page_of_the_log_is_read_from_the_index_of_its_context` |
 
 The API's tests are in `apps/api/tests/integration/test_audit_log.py` and `test_audit_log_rls.py`, the rules' in `tests/unit/test_audit_domain.py`, and the web's beside the feature.
 
