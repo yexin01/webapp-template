@@ -50,7 +50,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 1. **A new app.** Keep the features you want when you create it; what they need comes with them:
 
    ```bash
-   git clone <this repository> your-product && cd your-product &&
+   git clone https://github.com/yexin01/webapp-template.git your-product && cd your-product &&
    pnpm init-template --name "Your Product" --slug your-product --with <names>
    ```
 
@@ -58,7 +58,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
 2. **An app that was made from this template.** The app has the template's code as it was then, and a newer feature may need what the core has gained since: copied file by file, it may not even import. Instead, apply to the app what the template did since the app was made, and commit that as your own work.
 
-   Work in the app's folder, on the branch you deploy, with everything committed. `../template` is an up-to-date clone of this repository with its whole history (`git clone <repository-url> ../template`). Step b makes two more, `../base` and `../update`: neither may exist yet (where one does, use another name throughout), and you delete both at the end. You need what the [quick start](../../README.md#quick-start) needs. Run `pnpm verify` before you start and keep its table: what fails then is not the update's doing. If you paste the blocks into a terminal's zsh, run `setopt interactivecomments` first: they hold comments.
+   Work in the app's folder, on the branch you deploy, with everything committed. `../template` is an up-to-date clone of this repository with its whole history (`git clone https://github.com/yexin01/webapp-template.git ../template`). Step b makes two more, `../base` and `../update`: neither may exist yet (where one does, use another name throughout), and you delete both at the end. You need what the [quick start](../../README.md#quick-start) needs. Run `pnpm verify` before you start and keep its table: what fails then is not the update's doing. If you paste the blocks into a terminal's zsh, run `setopt interactivecomments` first: they hold comments.
 
    **a. What the app is.** `AGENTS.md`, "Integrations in this app", names the features the app has (the line `<!-- packs: ... -->`) and `<commit>`, the template's commit it was made from.
 

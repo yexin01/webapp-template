@@ -2,7 +2,7 @@
 
 > An open-source, modular SaaS toolkit: a Next.js (TypeScript, strict) web app and a FastAPI (Python) API on PostgreSQL. Each feature is finished code with its page, tests, settings and a guide. Apart from Clerk, no account of a provider is needed to try one: what calls a provider uses its mock, or is off, until you set its mode. Keep the features you want in a new app, or copy one into your own.
 
-If you were asked to build a feature with this repository as the reference, read docs/features/README.md first: it lists every feature and the three ways to take one. Then read only the guide of the feature you need.
+If you were asked to build a feature with this repository as the reference, read docs/features/README.md first: it lists every feature and the three ways to take one. Then read only the guide of the feature you need. The code is at https://github.com/yexin01/webapp-template: `git clone https://github.com/yexin01/webapp-template.git`, or without git the archive that the quick start in README.md downloads.
 
 - Code taken into another project is under the Apache License 2.0 and imports itself as `app.…`: docs/features/README.md says what the licence asks of a copy, and what to do when that project has a package `app` of its own.
 - `pnpm init-template --list` prints the optional features (packs), and `pnpm init-template --with <names>` makes an app that has only those. What each needs comes with it.

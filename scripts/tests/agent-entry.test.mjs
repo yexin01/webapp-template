@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { REPOSITORY } from "../lib/catalog.mjs";
 import { brokenLinks, resolveTarget } from "../lib/doc-links.mjs";
 import { resolveSelection } from "../lib/packs.mjs";
 
@@ -180,6 +181,39 @@ test("llms.txt names the commands that take a feature, and every command it name
   assert.ok(exists(".devcontainer/devcontainer.json"), ".devcontainer/devcontainer.json is missing");
   for (const name of commands) assert.ok(name in scripts, `package.json has no script "${name}"`);
   for (const file of files) assert.ok(exists(file), `${file} is missing`);
+});
+
+// ------------------------------------------------------------------------------------------------ the address
+
+/** Each address a document gives for this repository: what it clones, what it downloads and what it tells an agent. */
+function addresses(text) {
+  const cloned = [...text.matchAll(/\bgit clone ([^\n`&]*)/g)].flatMap(([, rest]) => rest.split(" "));
+  return [
+    // A clone of a folder at hand (`git clone ../template`) names no address; a placeholder is none either, and is reported.
+    ...cloned.filter((word) => /^(https?:|git@|<)/.test(word)).map((word) => word.replace(/\.git$/, "")),
+    ...[...text.matchAll(/https:\/\/codeload\.(github\.com\/[\w.-]+\/[\w.-]+)/g)].map(([, url]) => `https://${url}`),
+    ...[...text.matchAll(/```text\n([\s\S]*?)```/g)].flatMap(([, said]) => said.match(/https:\/\/github\.com\/[\w.-]+\/[\w-]+/g) ?? []),
+  ];
+}
+
+test("every command and sentence that says where the toolkit is gives the catalogue's address", () => {
+  // A fork writes its own in scripts/lib/catalog.mjs, and this names the documents that still send people elsewhere.
+  const expected = { "README.md": 4, "docs/features/README.md": 2, "llms.txt": 1 };
+  for (const [file, least] of Object.entries(expected)) {
+    const found = addresses(read(file));
+    assert.ok(found.length >= least, `${file} gives ${found.length} addresses, not ${least}: does this test still find them?`);
+    assert.deepEqual(found.filter((url) => url !== REPOSITORY), [], file);
+  }
+  assert.equal(JSON.parse(read("catalog.json")).repository, REPOSITORY);
+});
+
+test("the check of the addresses finds each form that a document uses", () => {
+  const other = "https://github.com/someone/else";
+  for (const text of [`git clone ${other}.git x && cd x`, `(\`git clone --depth 1 ${other}.git ../x\`)`, `curl -fsSL https://codeload.github.com/someone/else/tar.gz/refs/heads/main`, `\`\`\`text\nTake it from ${other}. Start there.\n\`\`\``]) {
+    assert.deepEqual(addresses(text), [other], text);
+  }
+  assert.deepEqual(addresses("git clone <repository-url> x"), ["<repository-url>"], "a placeholder is reported");
+  assert.deepEqual(addresses("git clone ../template ../base"), [], "a folder at hand is no address");
 });
 
 // ------------------------------------------------------------------------------------------------ skills

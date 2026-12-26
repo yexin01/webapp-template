@@ -32,6 +32,16 @@ A **Next.js** (TypeScript, strict) web app and a **Python (FastAPI)** API. What 
 
 <!-- pack:template:start -->
 Keep only what you want with [`--with`](#choose-your-integrations). Combine features with [the recipes](docs/features/recipes.md), or take one into your own code with [the index](docs/features/README.md).
+
+**With a coding agent,** paste one of these, with your own words in the brackets. Any agent that can run commands will do.
+
+```text
+Make a new app from https://github.com/yexin01/webapp-template, called [name], with [a chat with an assistant, file uploads and subscriptions] and nothing else. Start at its llms.txt.
+```
+
+```text
+Take [the audit log] from https://github.com/yexin01/webapp-template into this project. Start at its llms.txt.
+```
 <!-- pack:template:end -->
 
 It is secure by default: every API operation is authorized on the server, and tenants are isolated by the database as well as the application.
@@ -52,7 +62,7 @@ Prerequisites: Node.js 24 LTS (22.12 or newer works), pnpm 10.34.10 (any pnpm fr
 Make your app from the template, once:
 
 ```bash
-git clone <repository-url> your-product && cd your-product &&
+git clone https://github.com/yexin01/webapp-template.git your-product && cd your-product &&
 pnpm init-template --name "Your Product" --slug your-product \
   --security-contact security@your-product.example \
   --conduct-contact conduct@your-product.example \
@@ -76,10 +86,10 @@ pnpm dev                   # API on :8000, web on :3000
 **Without git.** A download of the repository is enough to start, in two commands. This one takes the place of the `git clone` line above; the second is the `pnpm init-template` command above, with `--with <names>` added to keep only the integrations you name ([Choose your integrations](#choose-your-integrations)).
 
 ```bash
-mkdir your-product && curl -fsSL https://codeload.github.com/<owner>/<repository>/tar.gz/refs/heads/main | tar -xz -C your-product --strip-components=1 && cd your-product
+mkdir your-product && curl -fsSL https://codeload.github.com/yexin01/webapp-template/tar.gz/refs/heads/main | tar -xz -C your-product --strip-components=1 && cd your-product
 ```
 
-`<owner>/<repository>` is this repository's address. The command sends no sign-in, so it reads a public repository only: clone a private one. Then go on with the second block. The new app's `AGENTS.md` records the commit the archive was made from. Before `pnpm verify` and `pnpm hooks:install`, which need a repository, run `git init && git add -A`.
+The command sends no sign-in, so it reads a public repository only: clone a private fork. Then go on with the second block. The new app's `AGENTS.md` records the commit the archive was made from. Before `pnpm verify` and `pnpm hooks:install`, which need a repository, run `git init && git add -A`.
 <!-- pack:template:end -->
 
 Everything up to `pnpm check:setup` needs no account and no key. `pnpm dev` needs the two keys of a free Clerk development instance, with Organizations enabled and **Membership optional**: until you paste them it stops with a message, because the web app cannot show a page without a Clerk instance. Then open http://localhost:3000 and http://localhost:3000/integrations.

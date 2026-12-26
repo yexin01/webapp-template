@@ -3,18 +3,19 @@
   "title": "The catalogue of this toolkit's features (catalog.json)",
   "description": "schemaVersion goes up when a field is removed or changes its meaning; a new field does not raise it. Paths are relative to the repository's root.",
   "type": "object",
-  "required": ["$schema", "schemaVersion", "about", "commands", "with", "docs", "core", "packs"],
+  "required": ["$schema", "schemaVersion", "repository", "about", "commands", "with", "docs", "core", "packs"],
   "additionalProperties": false,
   "properties": {
     "$schema": { "const": "./catalog.schema.json" },
     "schemaVersion": { "const": 1 },
+    "repository": { "description": "Where the code is. `git clone` takes it with .git at its end.", "type": "string", "pattern": "^https://github\\.com/[\\w.-]+/[\\w.-]+$" },
     "about": { "type": "string", "minLength": 1 },
     "commands": {
       "type": "object",
       "required": ["download", "newApp", "takeIntoAnotherCodebase", "show", "verify", "mcpServer"],
       "additionalProperties": false,
       "properties": {
-        "download": { "description": "Gets the files into a new folder without git; <owner>/<repository> is where this file is from.", "type": "string" },
+        "download": { "description": "Gets the files into a new folder without git.", "type": "string" },
         "newApp": { "description": "In this order, in a clone or an unpacked archive; <names> are the features to keep.", "$ref": "#/$defs/strings" },
         "takeIntoAnotherCodebase": { "type": "string" },
         "show": { "type": "string" },

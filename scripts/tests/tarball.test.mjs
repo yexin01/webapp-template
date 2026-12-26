@@ -62,7 +62,7 @@ function unpack(name) {
   const here = path.join(base, name);
   mkdirSync(here);
   const [download] = commands();
-  const local = download.replace(/https:\/\/codeload\.github\.com\/<owner>\/<repository>\/tar\.gz\/refs\/heads\/main/, `"file://${archive}"`);
+  const local = download.replace(/https:\/\/codeload\.github\.com\/[\w.-]+\/[\w.-]+\/tar\.gz\/refs\/heads\/main/, `"file://${archive}"`);
   assert.notEqual(local, download, `the address is not the one this test replaces: ${download}`);
   execFileSync("bash", ["-euo", "pipefail", "-c", local], { cwd: here, env });
   return path.join(here, "your-product");
