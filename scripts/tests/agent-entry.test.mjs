@@ -183,6 +183,8 @@ test("whoever is told to run the copy command is told where the copy lands", () 
     assert.ok(line, `${file} does not name the copy command`);
     for (const said of ["new, empty folder", "<folder>/api", "<folder>/web", "--api-dir"]) assert.ok(line.includes(said), `${file}: ${said}`);
   }
+  const [said] = read("README.md").split("\n").filter((each) => each.includes("pack:take <names> --to"));
+  assert.ok(said?.includes("<folder>/api") && said.includes("<folder>/web"), "README.md");
   // The rename of `app` in the index is written for a folder that holds `app`: with the command that is <folder>/api.
   const rename = read("docs/features/README.md").split("**The package's name.**")[1]?.split("The database's schema")[0];
   assert.match(rename ?? "", /pack:take[^\n]*<folder>\/api/);
