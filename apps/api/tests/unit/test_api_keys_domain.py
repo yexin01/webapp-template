@@ -17,7 +17,7 @@ from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
 from app.modules.api_keys import domain
 
-PREFIX = "saas-template_apikey_"
+PREFIX = "yourapp_apikey_"
 ALPHABET = string.digits + string.ascii_uppercase + string.ascii_lowercase
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
 READ_ITEMS = Permission("item:read", personal=True, org_roles=ALL_ROLES)

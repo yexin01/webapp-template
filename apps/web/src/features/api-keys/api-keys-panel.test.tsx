@@ -21,7 +21,7 @@ vi.mock("@clerk/nextjs", () => ({
 }));
 
 // Plainly fake: no key is made here.
-const KEY = `saas-template_apikey_${"x".repeat(49)}`;
+const KEY = `yourapp_apikey_${"x".repeat(49)}`;
 
 function key(over: Partial<Schemas["ApiKey"]> = {}): Schemas["ApiKey"] {
   return {

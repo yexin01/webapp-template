@@ -887,7 +887,7 @@ test("api-keys' identifiers match its module, table, routes, names and key shape
     "API_KEYS_ENABLED=",
     "(KEY-05)",
     "(KEY-10)",
-    'API_KEY_PREFIX = "saas-template_apikey_"',
+    'API_KEY_PREFIX = "yourapp_apikey_"',
     "--selection no-api-keys",
     "if not self._may_sign_in(key.user_id, key.external_user_id):",
     "self.directory.user_may_sign_in(external_user_id)",
