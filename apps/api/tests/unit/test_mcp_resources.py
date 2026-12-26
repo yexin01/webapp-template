@@ -15,7 +15,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -780,6 +780,45 @@ def test_a_prompt_needs_its_scopes_before_its_arguments_are_read(
     challenge = response.headers["www-authenticate"]
     assert re.search(r'scope="([^"]*)"', challenge)[1] == needed  # type: ignore[index]
     assert mcp.agents.resolved == []
+
+
+class DefaultsToAnOrganization(StrictInput):
+    widget_id: UUID
+    org_id: str | None = Field(default="org_a", max_length=80)
+
+
+def test_an_organization_a_prompts_input_names_by_itself_still_needs_the_organizations_scope(
+    shelf: Shelf, make_endpoint: Callable[..., Endpoint]
+) -> None:
+    """As for a tool: the scope is asked for the organization acted in, not only for one the client wrote."""
+    prompt = replace(ABOUT, input=DefaultsToAnOrganization)
+    endpoint = make_endpoint(prompts=(prompt,))
+    member(endpoint, "org_a")
+    shared = shelf.add("widgets", "org_a", "Shared", "Shared text.")
+    token = endpoint.agents.issue(scopes=("widget:read",), orgs=ORGS)
+    response = get(endpoint, {"widget_id": str(shared.id)}, token=token)
+    assert response.status_code == 403
+    challenge = response.headers["www-authenticate"]
+    assert re.search(r'scope="([^"]*)"', challenge)[1] == "user:org:read widget:read"  # type: ignore[index]
+    assert endpoint.agents.resolved == []
+
+
+def test_records_attached_to_one_prompt_share_the_room(shelf: Shelf, make_endpoint: Callable[..., Endpoint]) -> None:
+    notes = [shelf.add("notes", ALICE, f"Long {n}", "z" * 200_000).id for n in range(2)]
+    both = PromptText("Compare the two.", tuple(Attached("notes", note) for note in notes))
+    prompt = replace(wordy("Compare the two.", "notes", notes[0]), render=lambda _args: both)
+    response = make_endpoint(prompts=(prompt,)).call("prompts/get", {"name": "wordy"})
+    assert len(response.content) <= MAX_RESULT_BYTES + 200
+    texts = [message["content"]["resource"]["text"] for message in result_of(response)["messages"][1:]]
+    assert [(text[:3], text.endswith(service.CUT_NOTE)) for text in texts] == [("zzz", True), ("zzz", True)]
+
+
+def test_hidden_characters_of_a_prompts_own_text_do_not_reach_the_model(
+    make_endpoint: Callable[..., Endpoint],
+) -> None:
+    endpoint = make_endpoint(prompts=(wordy("Safe\u202e text\u200b \U000e0049and\u0007 more"),))
+    said = result_of(endpoint.call("prompts/get", {"name": "wordy"}))["messages"][0]["content"]["text"]
+    assert said == "Safe text and more"
 
 
 def test_an_unknown_prompt_is_refused(mcp: Endpoint) -> None:

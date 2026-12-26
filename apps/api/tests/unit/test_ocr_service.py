@@ -5,21 +5,25 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
+from app.kernel.authorization import ADMIN_ONLY, Permission
 from app.kernel.errors import (
     BudgetExceededError,
     DependencyUnavailableError,
+    ForbiddenError,
     InvalidRequestError,
     NotConfiguredError,
     ProviderRejectedError,
     RateLimitedError,
 )
 from app.kernel.tenancy import ContextKind, Role, TenantContext
+from app.modules.ocr import service as ocr_service
 from app.modules.ocr.domain import (
     DocumentTooLargeError,
     Recognition,
@@ -173,6 +177,24 @@ def test_what_cannot_be_read_is_refused_before_anything_is_counted(
     assert (recognizer.calls, limiter.counts) == ([], {})
 
 
+def test_who_may_not_run_it_is_refused_before_anything_is_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``ocr:run`` is the app's to narrow, and another module's reading asks for it as the route does."""
+    monkeypatch.setattr(ocr_service, "OCR_RUN", Permission("ocr:run", personal=True, org_roles=ADMIN_ONLY))
+    recognizer, limiter = Recognizer(), Limiter()
+    for ask in ((lambda b: b.recognize(member(), png())), (lambda b: b.usage(member()))):
+        with pytest.raises(ForbiddenError):
+            ask(service(recognizer, limiter))
+    assert (recognizer.calls, limiter.counts) == ([], {})
+
+
+def test_a_file_exactly_as_large_as_the_recognizer_takes_is_read() -> None:
+    recognizer = Recognizer()
+    largest = png() + b"\x00" * (recognizer.max_document_bytes - len(png()))
+    assert len(service(recognizer).recognize(person(), largest).pages) == 1
+    most_pages = service(recognizer).recognize(person(), PDF, page_count=recognizer.max_document_pages)
+    assert (len(most_pages.pages), most_pages.cut) == (50, True)
+
+
 def test_a_disabled_reader_counts_nothing() -> None:
     limiter = Limiter()
     built = service(None, limiter)
@@ -306,6 +328,21 @@ def test_a_call_past_the_places_is_refused_before_it_is_counted() -> None:
     first.join(10)
     assert raised.value.retry_after_seconds == 1
     assert limiter.counts == {MINE: 1, GLOBAL: 1}
+
+
+def test_a_request_past_the_places_does_not_wait_for_one() -> None:
+    recognizer = Holding()
+    built = service(recognizer, max_concurrent_calls=1, wait_seconds=30.0)  # what the worker would wait
+    first = threading.Thread(target=built.recognize, args=(person(), png()))
+    first.start()
+    assert recognizer.entered.acquire(timeout=10)
+    started = time.monotonic()
+    with pytest.raises(RateLimitedError):
+        built.recognize(person(), png())
+    waited = time.monotonic() - started
+    recognizer.release.set()
+    first.join(10)
+    assert waited < 10
 
 
 def test_a_reading_for_the_worker_waits_for_a_place() -> None:

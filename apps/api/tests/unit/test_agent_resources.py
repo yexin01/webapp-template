@@ -141,6 +141,10 @@ class Aliased(StrictInput):
     widget_id: str = Field(alias="widget")
 
 
+class ReadByAnotherName(StrictInput):
+    note: str = Field(default="", max_length=200, validation_alias="widget")
+
+
 class NumberedOrganization(StrictInput):
     org_id: int | None = None
 
@@ -193,6 +197,7 @@ def nothing(_args: Any) -> PromptText:
         ({"input": Numbered}, "widget_id"),
         ({"input": Listed}, "widget_ids"),
         ({"input": Aliased}, "widget_id"),
+        ({"input": ReadByAnotherName, "attaches": (), "render": nothing}, "'note' has an alias"),
         ({"input": NumberedOrganization}, "org_id"),
         ({"input": Unbounded, "attaches": (), "render": nothing}, "'note' has no bound"),
         ({"input": Levelled, "attaches": (), "render": nothing}, "'level' is not a string"),
