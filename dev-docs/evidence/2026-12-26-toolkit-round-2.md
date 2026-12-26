@@ -6,7 +6,7 @@
 | Method | Each part was built on a branch of its own by an agent and reviewed by an agent that had not written it, and the findings were dealt with before the branch was merged. An automated security review of the commits ran beside them. The branch already held `main` at `1004dc5f` (December's dependency updates and the effort setting) at the first run below; `main`'s two later commits of 2026-12-26 (a repair of two outbox tests and a note) were merged in between the runs, so each result names the commit whose files it ran on |
 | Environment | macOS 26.6.2 (Apple M5, 10 CPUs, 16 GB, shared with other sessions of agents), Node 25.8.2 (CI runs 24), pnpm 10.34.9, uv 0.11.1, Python 3.12.13, Docker 29.8.0, PostgreSQL 17.12 with pgvector 0.8.7 from `pnpm db:up` at `127.0.0.1:54329` |
 | Integration mode | `mocked` (stubs shaped from each provider's published reference, and test doubles) and `local` (commands on this machine against local services). **Nothing is `sandbox` or `live`: no provider was called** |
-| Remote actions | None by this round. Nothing was pushed, deployed or published. Reads only: package and container registries, their advisory services, and providers' public documentation |
+| Remote actions | None while the checks ran. Afterwards, on the owner's word, `main` was pushed with this round in it ([After the push](#after-the-push)). Nothing was deployed or published. Reads only: package and container registries, their advisory services, and providers' public documentation |
 
 ## Labels
 
@@ -76,12 +76,22 @@ Each finding was fixed with a test that failed on the code as it was, written do
 
 Redaction works by form and checksum. It is not a guarantee: names, streets, dates of birth and numbers written in words are never found, and the limits in the guide are real ones.
 
+## After the push
+
+On 2026-12-26 the owner asked for everything to go into `main` on GitHub, this round included. `main` went from `1004dc5f` to `0c59c79b`: the files of `5bc08f7c`, this record, and a longer time limit for CI's API job.
+
+| Check on `0c59c79b`, on GitHub's runners (Ubuntu 24.04, x86-64), providers `mocked` | Result |
+|---|---|
+| [CI](https://github.com/yexin01/webapp-template/actions/runs/51959094884), 26 minutes | **30 of 30 jobs passed**: all 25 selections with every gate, the 17 that had only the quick removal check here among them |
+| [CodeQL](https://github.com/yexin01/webapp-template/actions/runs/51959094828) | Passed. Its alerts need a sign-in and were not read |
+
+The API job took 13 of its 40 minutes, the web job 26 of 45, and the selections between 5 and 22 of 60.
+
 ## Not run, and not verified
 
 - **No provider was called**: no scholarly index, reranker, language model, OCR service, identity provider or storage service. Each adapter is proven against stubs shaped from the provider's reference; what the documentation left unclear is listed in [`docs/limitations.md`](../../docs/limitations.md) as never observed.
-- `pnpm test:compose` in full for the 17 selections that had the quick removal check: NOT RUN. CI runs all 25 selections in full on a push.
+- `pnpm test:compose` in full for the 17 selections that had the quick removal check: NOT RUN on this machine. CI ran them after the push.
 - `pnpm verify` as one run on the files of `5bc08f7c`: NOT RUN. Between `9f4a0bb8` and `5bc08f7c` only two API test files and two documents changed, and the API tests ran again.
 - The signed-in pages in a real browser (they need a Clerk development instance): NOT RUN. Safari, Firefox, a phone and a screen reader: NOT RUN.
 - A load test: NOT RUN.
-- CI on GitHub: NOT RUN for this round's commits, because nothing was pushed.
 - A deployment: NOT RUN.

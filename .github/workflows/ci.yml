@@ -24,7 +24,7 @@ jobs:
   api:
     name: API — lint, types, tests, audit
     runs-on: ubuntu-24.04
-    # Ten minutes for 10,800 tests on 2026-12-26, and runners differ by half: 17,400 tests can need 25.
+    # 17,400 tests took 13 minutes on 2026-12-26, and runners differ by half.
     timeout-minutes: 40
     services:
       postgres:
