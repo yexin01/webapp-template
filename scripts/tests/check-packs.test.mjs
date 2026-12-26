@@ -1046,6 +1046,30 @@ test("README catalogue matches PACKS", () => {
   }
 });
 
+// A row that offers a pack need not hold one of its identifiers ("An audit log that an organization's administrators
+// read" names no module), so check-packs does not see a forgotten marker, and the row would stay, its guide's link
+// turned into plain text, in every app without the pack.
+test("README: each row and module line that offers a pack is marked for it, and every pack has a row", () => {
+  const rel = "README.md";
+  const text = readFileSync(path.join(repoRoot, rel), "utf8");
+  const marked = linePacks(text, rel);
+  const names = PACKS.map((p) => p.name).filter((name) => name !== "template");
+  const moduleOwner = (module) => PACKS.find((p) => p.owns.includes(`apps/api/app/modules/${module}/`))?.name;
+  const offered = [];
+  const unmarked = [];
+  text.split("\n").forEach((line, index) => {
+    if (marked[index].has("template")) return;
+    const column = /^\|[^|]*\|\s*`([a-z-]+)`\s*\|/.exec(line)?.[1]; // the feature table's Pack column
+    const module = /^\s+- `([a-z_]+)`:/.exec(line)?.[1]; // a module of the repository map
+    const pack = names.includes(column) ? column : module && moduleOwner(module);
+    if (!pack) return;
+    if (column) offered.push(pack);
+    if (!marked[index].has(pack)) unmarked.push(`${rel}:${index + 1}: ${pack}`);
+  });
+  assert.deepEqual(unmarked, []);
+  assert.deepEqual([...offered].sort(), [...names].sort(), "the feature table of the README offers each pack once");
+});
+
 // ---------------------------------------------------------------------------------------------------- the command line
 
 /** The command in this process on a fixture manifest, with what a spawned run would give: `{ status, stdout, stderr }`. */
