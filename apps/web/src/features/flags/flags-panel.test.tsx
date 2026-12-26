@@ -271,7 +271,9 @@ describe("changing a rule", () => {
     api.setFlagOverride.mockRejectedValueOnce(conflict);
     render(<FlagsPanel />);
     await change("tests.a");
-    await userEvent.click((await card("tests.b")).getByRole("button", { name: "Delete the rule of tests.b" }));
+    await userEvent.click(
+      (await card("tests.b")).getByRole("button", { name: "Delete the rule of tests.b" }),
+    );
     expect(await (await card("tests.a")).findByText("Off for everyone.")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Save the rule" }));
