@@ -66,3 +66,15 @@ def test_svix_is_loaded_by_the_first_delivery_and_not_by_the_start() -> None:
     assert "svix" not in run["at_start"]
     assert "svix" in run["after_delivery"]
     assert run["event_type"] == "user.updated"
+
+
+# pack:posthog:start
+def test_the_analytics_sdk_is_loaded_at_the_start_only_when_analytics_is_on() -> None:
+    off = start()
+    on = start(ANALYTICS_MODE="sandbox", NEXT_PUBLIC_POSTHOG_KEY="phc_test_only_not_a_real_key")
+
+    assert "posthog" not in off["at_start"]
+    assert "posthog" in on["at_start"], "an app that sends analytics builds its client, and pays for it, at the start"
+
+
+# pack:posthog:end
