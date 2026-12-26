@@ -31,10 +31,19 @@ from app.kernel.errors import (
     RateLimitedError,
 )
 from app.kernel.events import Delivered
+from app.kernel.notices import Notifier
 from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
 from app.kernel.tenancy import TenantContext, VerifiedIdentity
 from app.modules.api_keys import domain
-from app.modules.api_keys.domain import API_KEY_CREATE, API_KEY_READ, API_KEY_REVOKE, ApiKey, Capabilities, SignInKey
+from app.modules.api_keys.domain import (
+    API_KEY_CREATE,
+    API_KEY_READ,
+    API_KEY_REVOKE,
+    ApiKey,
+    ApiKeyCreated,
+    Capabilities,
+    SignInKey,
+)
 from app.modules.api_keys.ports import ApiKeyRepository
 from app.modules.identity.api import UserDeleted
 
@@ -54,6 +63,7 @@ class ApiKeyService:
         tx: Transactions[ApiKeyRepository],
         clock: Clock,
         limiter: RateLimiter,
+        notifier: Notifier,
         *,
         prefix: str,
         requests_per_minute: int,
@@ -65,6 +75,7 @@ class ApiKeyService:
         self._tx = tx
         self._clock = clock
         self._limiter = limiter
+        self._notifier = notifier
         self._prefix = prefix
         self._requests_per_minute = requests_per_minute
         self.enabled = enabled
@@ -201,7 +212,7 @@ class ApiKeyService:
             t.repo.lock_owner(ctx)
             if t.repo.count_live(ctx, now) >= domain.MAX_LIVE_KEYS:
                 raise ConflictError(f"You have {domain.MAX_LIVE_KEYS} keys here already. Revoke one first.")
-            return t.repo.add(
+            key = t.repo.add(
                 ctx,
                 name=clean,
                 key_hash=domain.key_hash(token),
@@ -210,6 +221,8 @@ class ApiKeyService:
                 created_at=now,
                 expires_at=expires_at,
             )
+            t.record(ApiKeyCreated(key_id=key.id))  # the notice follows from it (KEY-12)
+            return key
 
         key = self._audited(ctx, API_KEY_CREATE, chosen, None, request_id, add)
         return key, token
@@ -232,6 +245,15 @@ class ApiKeyService:
             for key_id, org_id in ended:
                 t.audit(AuditEntry(None, org_id, API_KEY_REVOKE.name, _TARGET, str(key_id), "succeeded", None))
         return user_id, [key_id for key_id, _ in ended]
+
+    def tell_created(self, delivered: Delivered[ApiKeyCreated]) -> None:
+        """Outbox handler (KEY-12): the person who made a key is told of it, by its name, once. Whom to tell is read
+        from the key's own row, never from the event."""
+        with self._tx.as_system() as t:
+            made = t.repo.made(delivered.event.key_id)
+        if made is None:
+            return  # its user was deleted since, and the key with them
+        self._notifier.notify(domain.created_notice(delivered.event.key_id, *made))
 
     def forget_user(self, delivered: Delivered[UserDeleted]) -> None:
         """Outbox handler: a deleted user's keys go, in every context. They are refused from the deletion's mark on."""

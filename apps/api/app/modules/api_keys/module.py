@@ -14,6 +14,7 @@ from app.kernel.http.auth import AuthDeps
 from app.kernel.tenancy import TenantContext, VerifiedIdentity
 from app.kernel.wiring import Contribution, Kernel, Subscription
 from app.modules.api_keys.adapters import PgApiKeyRepository
+from app.modules.api_keys.domain import API_KEY_CREATED_NOTICE, ApiKeyCreated
 from app.modules.api_keys.routes import build_router
 from app.modules.api_keys.service import ApiKeyService
 from app.modules.api_keys.settings import ApiKeysSettings
@@ -42,6 +43,7 @@ def build_api_keys(
         kernel.transactions(PgApiKeyRepository),
         kernel.clock,
         kernel.rate_limiter,
+        kernel.notifier,
         prefix=prefix,
         requests_per_minute=settings.api_keys_requests_per_key_per_minute,
         enabled=settings.api_keys_enabled,
@@ -51,6 +53,10 @@ def build_api_keys(
     )
     contribution = Contribution(
         routers=[build_router(service, auth, kernel.request_transaction, kernel.limit_writes(auth))],
-        subscriptions=[Subscription(UserDeleted, "api_keys.forget_user", service.forget_user)],
+        subscriptions=[
+            Subscription(ApiKeyCreated, "api_keys.tell_created", service.tell_created),
+            Subscription(UserDeleted, "api_keys.forget_user", service.forget_user),
+        ],
+        notice_kinds=[API_KEY_CREATED_NOTICE],
     )
     return ApiKeysModule(service, contribution)

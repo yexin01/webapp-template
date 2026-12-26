@@ -24,6 +24,7 @@ from app.kernel.authorization import ADMIN_ONLY, Permission, authorize
 from app.kernel.http.auth import requires
 from app.kernel.infrastructure.db import WORKER_ROLE
 from app.kernel.infrastructure.observability import JsonFormatter
+from app.kernel.notices import Notice
 from app.kernel.ports import AuditEntry
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.api_keys import domain as keys_domain
@@ -830,3 +831,115 @@ def test_a_burst_of_keys_leaves_the_worker_places_to_signed_in_users(
 
 def _queued(gates: list[anyio.Semaphore]) -> int:
     return sum(gate.statistics().tasks_waiting for gate in gates)
+
+
+# -- the notice of a new key (KEY-12) ------------------------------------------------------------------------------
+
+
+class Told:
+    """The kernel's notifier, keeping what it is told."""
+
+    def __init__(self) -> None:
+        self.notices: list[Notice] = []
+
+    def notify(self, notice: Notice) -> None:
+        self.notices.append(notice)
+
+
+def test_a_new_key_is_told_to_the_one_who_made_it(make_harness: Make) -> None:
+    told = Told()
+    harness = make_harness(ON, notifier=told)
+    alice, bob = world(harness)
+    mine = make_key(harness, alice, name="Nightly export")
+    theirs = make_key(harness, bob, IN_ACME, name="Acme sync")
+    harness.container.kernel.outbox.drain()
+    harness.container.kernel.outbox.drain()  # once, however often the events are looked at
+
+    users = dict(superuser_query(harness.database_url, "SELECT clerk_user_id, id FROM app.users"))
+    [(acme,)] = superuser_query(
+        harness.database_url, "SELECT id FROM app.organizations WHERE clerk_org_id = %s", (ACME,)
+    )
+    assert [(n.user_id, n.org_id, n.kind, n.title, n.link, n.key) for n in told.notices] == [
+        (users[user], org, "api_keys.key_created", f"New API key: {name}", "/api-keys", f"api_keys.key_created:{made}")
+        for user, org, name, made in (
+            ("user_alice", None, "Nightly export", mine["id"]),
+            ("user_bob", acme, "Acme sync", theirs["id"]),
+        )
+    ]
+    assert {"api_keys.key_created"} <= {kind.name for kind in harness.container.kernel.notice_kinds.all()}
+    # Never the key, its hash, or a part of its random characters (the list shows the first four, and no more).
+    for notice, made in zip(told.notices, (mine, theirs), strict=True):
+        said = f"{notice.title} {notice.body} {notice.link} {notice.key}"
+        secret = made["key"].removeprefix(API_KEY_PREFIX)
+        assert not [start for start in range(len(secret) - 7) if secret[start : start + 8] in said]
+        assert keys_domain.key_hash(made["key"]).hex() not in said
+
+
+def test_a_creation_that_is_refused_tells_nobody(make_harness: Make) -> None:
+    told = Told()
+    harness = make_harness(ON, notifier=told)
+    alice, bob = world(harness)
+    for _ in range(10):
+        make_key(harness, alice)
+    body = {"name": "one more", "permissions": ["project:read"]}
+    assert harness.client.post(PERSONAL, json=body, headers=alice).status_code == 409
+    mount_probes(harness)  # a permission that only an administrator holds
+    assert harness.client.post(IN_ACME, json={**body, "permissions": ["probe:read"]}, headers=bob).status_code == 403
+    harness.container.kernel.outbox.drain()
+
+    assert len(told.notices) == 10
+
+
+def test_a_key_whose_notice_cannot_be_recorded_is_not_made(make_harness: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In one transaction with the key, or not at all: here the event cannot be written."""
+    told = Told()
+    harness = make_harness(ON, notifier=told)
+    alice, _ = world(harness)
+
+    def refused(*_: Any) -> None:
+        raise psycopg.errors.InsufficientPrivilege("the outbox takes no event")
+
+    monkeypatch.setattr("app.kernel.infrastructure.db.insert_outbox_event", refused)
+    body = {"name": "ci", "permissions": ["project:read"]}
+    assert harness.client.post(PERSONAL, json=body, headers=alice).status_code == 500
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.api_keys") == [(0,)]
+    assert told.notices == []
+
+
+def test_a_key_that_is_gone_when_its_notice_is_due_tells_nobody(make_harness: Make) -> None:
+    """Its user was deleted meanwhile: the event is done with, not tried again for ever."""
+    told = Told()
+
+    class NotYet:
+        tried = 0
+
+        def notify(self, notice: Notice) -> None:
+            NotYet.tried += 1
+            if NotYet.tried == 1:
+                raise RuntimeError("the store of notices did not answer")
+            told.notify(notice)
+
+    harness = make_harness(ON, notifier=NotYet())
+    alice, _ = world(harness)
+    make_key(harness, alice)
+    harness.container.kernel.outbox.drain()
+    superuser_query(harness.database_url, "DELETE FROM app.api_keys")
+    harness.clock.advance(hours=2)
+    harness.container.kernel.outbox.drain()
+
+    assert told.notices == []
+    event = "SELECT status FROM app.outbox WHERE event_type = 'api_keys.key_created'"
+    assert superuser_query(harness.database_url, event) == [("processed",)]
+
+
+# pack:notifications:start
+def test_the_notice_of_a_new_key_stands_among_the_user_s_notifications(harness: Harness) -> None:
+    _, bob = world(harness)
+    make_key(harness, bob, IN_ACME, name="Acme sync")
+    harness.container.kernel.outbox.drain()
+
+    [notice] = harness.client.get("/api/v1/notifications", headers=bob).json()["items"]
+    assert (notice["title"], notice["link"]) == ("New API key: Acme sync", "/api-keys")
+
+
+# pack:notifications:end

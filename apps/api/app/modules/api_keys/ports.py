@@ -44,6 +44,10 @@ class ApiKeyRepository(Protocol):
 
     def find_by_hash(self, key_hash: bytes) -> SignInKey | None: ...
 
+    def made(self, key_id: UUID) -> tuple[UUID, UUID | None, str] | None:
+        """A key's user, organization and name, for the notice of its creation; None for no such key."""
+        ...
+
     def note_use(self, key_id: UUID, now: datetime, unless_after: datetime) -> None:
         """Write "last used", unless it was written after ``unless_after``."""
         ...

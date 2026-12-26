@@ -99,6 +99,11 @@ class PgApiKeyRepository:
             return None
         return SignInKey(**{**row, "permissions": tuple(row["permissions"])})
 
+    def made(self, key_id: UUID) -> tuple[UUID, UUID | None, str] | None:
+        statement = "SELECT user_id, org_id, name FROM app.api_keys WHERE id = %s"
+        row = self._conn.execute(statement, (key_id,)).fetchone()
+        return None if row is None else (row[0], row[1], row[2])
+
     def note_use(self, key_id: UUID, now: datetime, unless_after: datetime) -> None:
         self._conn.execute(
             "UPDATE app.api_keys SET last_used_at = %s WHERE id = %s AND (last_used_at IS NULL OR last_used_at <= %s)",
