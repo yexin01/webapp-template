@@ -1107,6 +1107,14 @@ export function packNamed(word, packs = PACKS) {
   return publicPacks(packs).find((p) => p.name === wanted || p.aliases.includes(wanted));
 }
 
+/** The packs whose names, job or keywords hold every word of `text`: what a person who typed it for a name may mean. */
+export function packsMeantBy(text, packs = PACKS) {
+  const wordsOf = (phrase) => phrase.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const asked = wordsOf(text);
+  const holds = (phrase) => asked.every((word) => wordsOf(phrase).includes(word));
+  return asked.length ? publicPacks(packs).filter((p) => [p.name, ...p.aliases, p.job, ...(p.keywords ?? [])].some(holds)) : [];
+}
+
 /** The packs a developer can choose, each with its aliases, for a message that lists what a name can be. */
 export const packChoices = (packs = PACKS) => publicPacks(packs).map((p) => (p.aliases.length ? `${p.name} (${p.aliases.join(", ")})` : p.name)).join(", ");
 

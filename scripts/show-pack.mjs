@@ -32,6 +32,7 @@ import {
   ownedBy,
   packChoices,
   packNamed,
+  packsMeantBy,
   packageJsonOf,
   pythonDependencyLines,
   sourceFiles,
@@ -544,7 +545,8 @@ export function main(argv, io = {}) {
   }
   const pack = packNamed(word, manifest);
   if (!pack) {
-    report(`pack:show does not know "${word}": choose from ${packChoices(manifest)}.`);
+    const meant = packsMeantBy(word, manifest).map((each) => each.name);
+    report(`pack:show does not know "${word}"${meant.length ? `. By what it does: ${meant.join(", ")}. Or` : ":"} choose from ${packChoices(manifest)}.`);
     return 2;
   }
   let info;
