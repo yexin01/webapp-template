@@ -123,6 +123,31 @@
       "supabase",
       "vercel"
     ],
+    "keywords": [
+      "authentication",
+      "background jobs",
+      "clerk",
+      "database",
+      "idempotency",
+      "login",
+      "multi-tenancy",
+      "multi-tenant",
+      "organizations",
+      "outbox",
+      "permissions",
+      "postgres",
+      "rate limiting",
+      "roles",
+      "row level security",
+      "scheduled jobs",
+      "sign in",
+      "sign up",
+      "single sign-on",
+      "supabase",
+      "teams",
+      "tenants",
+      "vercel"
+    ],
     "features": [
       {
         "feature": "Sign-in, organizations and roles, with Clerk",
@@ -568,6 +593,15 @@
       "job": "Keys that let a program read the app's API",
       "provider": "None: the app's own database",
       "keys": "None",
+      "keywords": [
+        "access token",
+        "api key",
+        "bearer token",
+        "cli access",
+        "developer keys",
+        "personal access token",
+        "programmatic access"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -661,6 +695,17 @@
       "job": "Search over the app's own rows, from a box on every page",
       "provider": "None: the app's own database",
       "keys": "None",
+      "keywords": [
+        "cmd k",
+        "command palette",
+        "find records",
+        "full text search",
+        "global search",
+        "quick search",
+        "search box",
+        "search my data",
+        "spotlight"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -723,6 +768,15 @@
       "job": "An AI agent in a chat, with tools",
       "provider": "The llm pack's model",
       "keys": "None of its own (the llm pack's)",
+      "keywords": [
+        "agent loop",
+        "ai assistant",
+        "ai chat",
+        "chatbot",
+        "conversations",
+        "copilot",
+        "streaming answers"
+      ],
       "requires": [
         "llm"
       ],
@@ -877,6 +931,14 @@
       "job": "Administrators read their organization's audit log and export it",
       "provider": "None: the app's own database",
       "keys": "None",
+      "keywords": [
+        "activity log",
+        "audit log",
+        "audit trail",
+        "compliance",
+        "security log",
+        "who did what"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -943,6 +1005,16 @@
       "job": "An operators' console: the outbox, the jobs and the migrations",
       "provider": "None: the app's own database",
       "keys": "None",
+      "keywords": [
+        "admin panel",
+        "cron status",
+        "dead letter queue",
+        "failed jobs",
+        "migrations applied",
+        "operations console",
+        "outbox",
+        "stuck jobs"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -1008,6 +1080,14 @@
       "job": "Tools of other systems for the assistant",
       "provider": "None: the servers you name",
       "keys": "CONNECTORS_TOKENS",
+      "keywords": [
+        "connect to mcp servers",
+        "external tools",
+        "mcp client",
+        "remote mcp",
+        "third party tools",
+        "tool integrations"
+      ],
       "requires": [
         "assistant"
       ],
@@ -1119,6 +1199,15 @@
       "job": "Run the app in containers, without Vercel",
       "provider": "None: Docker on your own host",
       "keys": "None",
+      "keywords": [
+        "containers",
+        "docker compose",
+        "dockerfile",
+        "on premise",
+        "self host",
+        "vps",
+        "without vercel"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -1156,6 +1245,17 @@
       "job": "Turn a feature on for one user, one organization or a share of users",
       "provider": "None: the app's own database",
       "keys": "None",
+      "keywords": [
+        "beta users",
+        "canary release",
+        "enable for some users",
+        "gradual release",
+        "kill switch",
+        "percentage rollout",
+        "roll out",
+        "rollout",
+        "toggle"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -1211,6 +1311,17 @@
       "job": "Upload files straight to storage, read their text (PDF, Office, OpenDocument, EPUB, RTF, email, HTML, text, CSV)",
       "provider": "Any S3-compatible store",
       "keys": "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_REGION (not for R2), FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
+      "keywords": [
+        "attachments",
+        "document text",
+        "download links",
+        "file upload",
+        "object storage",
+        "pdf text",
+        "r2 bucket",
+        "s3",
+        "upload files"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [
@@ -1463,6 +1574,15 @@
       "job": "A short list of first steps for a new user, taken from the modules",
       "provider": "None: the app's own database",
       "keys": "None",
+      "keywords": [
+        "getting started",
+        "new user",
+        "onboarding",
+        "onboarding checklist",
+        "product tour",
+        "setup guide",
+        "welcome"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -1529,6 +1649,17 @@
       "job": "Export a module's rows as a CSV file, and import one through the module's own create",
       "provider": "None: the app's own database",
       "keys": "None",
+      "keywords": [
+        "bulk import",
+        "csv export",
+        "csv import",
+        "csv upload",
+        "download rows",
+        "excel",
+        "export data",
+        "import data",
+        "spreadsheet"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -1658,6 +1789,21 @@
       "job": "Language models: text, tools, embeddings",
       "provider": "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
       "keys": "LLM_PROVIDER, LLM_API_KEY, LLM_MODEL",
+      "keywords": [
+        "anthropic",
+        "claude",
+        "embeddings",
+        "gemini",
+        "gpt",
+        "language model",
+        "mistral",
+        "ollama",
+        "openai",
+        "structured output",
+        "token budget",
+        "token usage",
+        "tool calling"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [
@@ -1882,6 +2028,13 @@
       "job": "Read-only access for AI agents",
       "provider": "MCP with Clerk OAuth",
       "keys": "MCP_ENABLED (Clerk OAuth, no new account)",
+      "keywords": [
+        "agent access",
+        "ai agents outside the app",
+        "mcp server",
+        "model context protocol",
+        "oauth for agents"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -1955,6 +2108,21 @@
       "job": "Summarize, classify, extract from, translate and redact a text",
       "provider": "The llm pack's model",
       "keys": "None of its own (the llm pack's)",
+      "keywords": [
+        "anonymize",
+        "categorize",
+        "classify",
+        "data extraction",
+        "extract fields",
+        "labels",
+        "pii",
+        "redact",
+        "remove personal data",
+        "summarize",
+        "summary",
+        "translate",
+        "translation"
+      ],
       "requires": [
         "llm"
       ],
@@ -2083,6 +2251,14 @@
       "job": "Notifications inside the app: a bell, a list, preferences",
       "provider": "None: the app's own database",
       "keys": "None",
+      "keywords": [
+        "alerts",
+        "bell",
+        "in-app notifications",
+        "notification preferences",
+        "notify users",
+        "unread messages"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -2154,6 +2330,15 @@
       "job": "Read scanned PDFs and pictures as text",
       "provider": "Mistral OCR",
       "keys": "OCR_API_KEY",
+      "keywords": [
+        "extract text from images",
+        "image to text",
+        "optical character recognition",
+        "photo of a document",
+        "scanned pdf",
+        "scans",
+        "text recognition"
+      ],
       "requires": [
         "files"
       ],
@@ -2280,6 +2465,14 @@
       "job": "Signed events to your customers' servers",
       "provider": "None: the customer's server",
       "keys": "OUTGOING_WEBHOOKS_SIGNING_KEY",
+      "keywords": [
+        "callbacks",
+        "event delivery",
+        "send events to customers",
+        "signed events",
+        "standard webhooks",
+        "webhooks"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -2430,6 +2623,13 @@
       "job": "Product analytics",
       "provider": "PostHog",
       "keys": "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
+      "keywords": [
+        "event tracking",
+        "funnels",
+        "product analytics",
+        "track events",
+        "usage metrics"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -2501,6 +2701,19 @@
       "job": "A knowledge base: documents in, passages and cited answers out",
       "provider": "PostgreSQL with pgvector, and the llm pack's models",
       "keys": "None of its own (the llm pack's)",
+      "keywords": [
+        "answer with sources",
+        "chat with documents",
+        "chat with pdf",
+        "cited answers",
+        "knowledge base",
+        "pgvector",
+        "retrieval augmented generation",
+        "search my documents",
+        "semantic search",
+        "vector database",
+        "vector search"
+      ],
       "requires": [
         "files",
         "llm"
@@ -2694,6 +2907,16 @@
       "job": "Put passages in the order of their relevance to a question",
       "provider": "Cohere, Voyage, Jina, or a server of your own",
       "keys": "RERANK_PROVIDER, RERANK_API_KEY",
+      "keywords": [
+        "better search results",
+        "cohere",
+        "jina",
+        "order passages",
+        "relevance",
+        "reranker",
+        "sort results",
+        "voyage"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -2842,6 +3065,12 @@
       "job": "Transactional email",
       "provider": "Resend",
       "keys": "RESEND_API_KEY, EMAIL_FROM",
+      "keywords": [
+        "email delivery",
+        "mail",
+        "send email",
+        "transactional email"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -2928,6 +3157,20 @@
       "job": "Find scholarly works, look one up by its DOI, write citations",
       "provider": "OpenAlex, Crossref or Semantic Scholar",
       "keys": "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
+      "keywords": [
+        "academic papers",
+        "bibliography",
+        "bibtex",
+        "citations",
+        "crossref",
+        "doi",
+        "journal",
+        "literature review",
+        "openalex",
+        "research papers",
+        "scientific articles",
+        "semantic scholar"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -3072,6 +3315,16 @@
       "job": "Read a web page as Markdown",
       "provider": "The API's own fetcher, or Firecrawl",
       "keys": "SCRAPE_API_KEY (Firecrawl only)",
+      "keywords": [
+        "crawl a website",
+        "crawler",
+        "fetch a page",
+        "firecrawl",
+        "page as markdown",
+        "read a url",
+        "web page markdown",
+        "web scraping"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -3232,6 +3485,14 @@
       "job": "Error monitoring",
       "provider": "Sentry",
       "keys": "SENTRY_DSN, NEXT_PUBLIC_SENTRY_DSN",
+      "keywords": [
+        "crash reporting",
+        "error monitoring",
+        "error tracking",
+        "exceptions",
+        "source maps",
+        "stack traces"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -3343,6 +3604,19 @@
       "job": "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data",
       "provider": "None: the app itself",
       "keys": "None (APP_BASE_URL)",
+      "keywords": [
+        "canonical url",
+        "google indexing",
+        "json-ld",
+        "meta tags",
+        "open graph",
+        "robots.txt",
+        "search engine optimization",
+        "search engines",
+        "sitemap",
+        "social card",
+        "twitter card"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -3384,6 +3658,16 @@
       "job": "Sections for the home page, terms and privacy pages to write, a footer",
       "provider": "None: static pages",
       "keys": "None",
+      "keywords": [
+        "footer",
+        "home page",
+        "landing page",
+        "legal pages",
+        "marketing site",
+        "privacy policy",
+        "terms of service",
+        "web manifest"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -3426,6 +3710,18 @@
       "job": "Free and Pro subscriptions",
       "provider": "Stripe",
       "keys": "STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY",
+      "keywords": [
+        "checkout",
+        "credit card",
+        "customer portal",
+        "monetize",
+        "monthly and yearly plans",
+        "payments",
+        "paywall",
+        "subscriptions",
+        "take payments",
+        "upgrade to paid"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],
@@ -3630,6 +3926,15 @@
       "job": "Search the web",
       "provider": "Tavily, Brave or Exa",
       "keys": "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
+      "keywords": [
+        "brave",
+        "exa",
+        "google search",
+        "search engine api",
+        "search the internet",
+        "tavily",
+        "web search"
+      ],
       "requires": [],
       "keeps": [],
       "requiredBy": [],

@@ -50,7 +50,7 @@ const MIGRATION_NOTE =
   "`pnpm db:migrate` refuses a migration numbered before one the database has applied: an app with newer ones gives these later numbers, in this order.";
 const MANIFEST_NOTE = `In an app made from this template, this entry goes in the PACKS list of ${MANIFEST_FILE}, in place of one of the same name; an app that is not made from it needs no entry and no markers.`;
 /** The fields of a manifest entry, in the order the manifest writes them. */
-const ENTRY_ORDER = ["name", "aliases", "job", "provider", "keys", "requires", "owns", "npm", "python", "edits", "identifiers"];
+const ENTRY_ORDER = ["name", "aliases", "job", "provider", "keys", "keywords", "requires", "owns", "npm", "python", "edits", "identifiers"];
 
 /** The marker comment at the end of a line, in any of the comment forms (scripts/lib/pack-markers.mjs). */
 const trailingMarker = (name) => new RegExp(`\\s*(?:\\{/\\*|/\\*|//|#|--|<!--)\\s*pack:${name}\\s*(?:\\*/\\}|\\*/|-->)?\\s*$`);

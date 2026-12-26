@@ -48,10 +48,11 @@
     "core": {
       "description": "What every app has.",
       "type": "object",
-      "required": ["names", "features", "pages", "api", "settings", "migrations"],
+      "required": ["names", "keywords", "features", "pages", "api", "settings", "migrations"],
       "additionalProperties": false,
       "properties": {
         "names": { "$ref": "#/$defs/strings" },
+        "keywords": { "description": "Words a person uses for what every app has.", "$ref": "#/$defs/strings" },
         "features": { "type": "array", "items": { "$ref": "#/$defs/feature" } },
         "pages": { "$ref": "#/$defs/webPaths" },
         "api": { "type": "array", "items": { "$ref": "#/$defs/operation" } },
@@ -110,7 +111,7 @@
     },
     "pack": {
       "type": "object",
-      "required": ["name", "aliases", "job", "provider", "keys", "requires", "keeps", "requiredBy", "features", "guide", "pages", "api", "settings", "migrations", "dependencies", "take", "commands"],
+      "required": ["name", "aliases", "job", "provider", "keys", "keywords", "requires", "keeps", "requiredBy", "features", "guide", "pages", "api", "settings", "migrations", "dependencies", "take", "commands"],
       "additionalProperties": false,
       "properties": {
         "name": { "$ref": "#/$defs/name" },
@@ -118,6 +119,7 @@
         "job": { "type": "string", "minLength": 1 },
         "provider": { "type": "string", "minLength": 1 },
         "keys": { "description": "The keys a person brings, in words.", "type": "string" },
+        "keywords": { "description": "Words a person uses for what it does, to search by; never names that --with takes.", "$ref": "#/$defs/strings" },
         "requires": { "description": "The packs it names as needed.", "$ref": "#/$defs/names" },
         "keeps": { "description": "Every pack an app that keeps this one keeps too.", "$ref": "#/$defs/names" },
         "requiredBy": { "description": "Every pack an app that leaves this one out loses.", "$ref": "#/$defs/names" },
