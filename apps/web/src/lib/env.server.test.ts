@@ -667,28 +667,22 @@ describe("the Clerk instance's public key (CLERK_JWT_KEY)", () => {
   const key = (env: Record<string, string | undefined>) => loadServerEnv(env, serving).clerkJwtKey;
 
   // It generates an RSA key of 4096 bits, whose search for primes can take seconds on a slow runner.
-  it(
-    "is a 2048-bit RSA key with the exponent 65537, the only kind the proxy's SDK verifies with",
-    { timeout: 30_000 },
-    () => {
-      expect(problems({ ...base, CLERK_JWT_KEY: pem })).toEqual([]);
-      expect(problems({ ...base, CLERK_JWT_KEY: pem.replaceAll("\n", "\r\n") })).toEqual([]);
-      for (const other of [
-        publicPem("ec"),
-        publicPem("rsa", { modulusLength: 1024 }),
-        publicPem("rsa", { modulusLength: 4096 }),
-        publicPem("rsa", { publicExponent: 3 }),
-        // The same key framed as PKCS#1, which the SDK cannot cut the modulus out of.
-        pem
-          .replace("BEGIN PUBLIC KEY", "BEGIN RSA PUBLIC KEY")
-          .replace("END PUBLIC KEY", "END RSA PUBLIC KEY"),
-        pem.replace(/\n(?=-----END)/, "\nAAAA\n"), // a 2048-bit key with something after it
-        pem.replace("\n", "\n "), // a space inside the body, which the SDK keeps in the modulus
-      ]) {
-        expect(problems({ ...base, CLERK_JWT_KEY: other })).toEqual([JWT_KEY_PROBLEM]);
-      }
-    },
-  );
+  it("is a 2048-bit RSA key with the exponent 65537, as Clerk issues it", { timeout: 30_000 }, () => {
+    expect(problems({ ...base, CLERK_JWT_KEY: pem })).toEqual([]);
+    expect(problems({ ...base, CLERK_JWT_KEY: pem.replaceAll("\n", "\r\n") })).toEqual([]);
+    for (const other of [
+      publicPem("ec"),
+      publicPem("rsa", { modulusLength: 1024 }),
+      publicPem("rsa", { modulusLength: 4096 }),
+      publicPem("rsa", { publicExponent: 3 }),
+      // The same key framed as PKCS#1, which the SDK does not read.
+      pem.replace("BEGIN PUBLIC KEY", "BEGIN RSA PUBLIC KEY").replace("END PUBLIC KEY", "END RSA PUBLIC KEY"),
+      pem.replace(/\n(?=-----END)/, "\nAAAA\n"), // a 2048-bit key with something after it
+      pem.replace("\n", "\n "), // a space inside the body, which the SDK kept in the modulus up to 3.28
+    ]) {
+      expect(problems({ ...base, CLERK_JWT_KEY: other })).toEqual([JWT_KEY_PROBLEM]);
+    }
+  });
 
   it("refuses the wrong key under APP_ENV=test too, as the API does", () => {
     expect(problems({ APP_ENV: "test", CLERK_JWT_KEY: publicPem("ec") })).toContain(JWT_KEY_PROBLEM);

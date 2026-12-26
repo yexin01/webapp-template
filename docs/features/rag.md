@@ -189,7 +189,7 @@ web files:
 web tests:
   apps/web/src/features/knowledge/paragraphs.test.ts
 web packages:
-  vitest@5.0.5
+  vitest@5.1.2
 ```
 
 `pytest tests/unit` runs these tests with no database and no fixture of the template. `service/` asks the models and the files through `EmbeddingService`, `LanguageModelService` and `FileService`: with clients of your own, give it objects with the same methods and change those imports.

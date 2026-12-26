@@ -221,8 +221,7 @@ def is_svix_signing_secret(value: str) -> bool:
 # .invalid domain, and a secret key that says it is not configured. Nobody can sign in with them.
 PLACEHOLDER_FRONTEND_API_HOST = "clerk.not-configured-yet.invalid"
 NOT_CONFIGURED_MARKER = "not_configured"
-# What the web proxy's Clerk SDK can read as CLERK_JWT_KEY: it cuts the modulus out of the PEM's text at the offsets
-# of a 2048-bit RSA key with the exponent 65537, so it verifies nothing with any other key.
+# The public key as Clerk issues it. With another one no session verifies, in the API or in the web proxy.
 CLERK_JWT_KEY_BITS = 2048
 CLERK_JWT_KEY_EXPONENT = 65537
 CLERK_JWT_KEY_PROBLEM = (
@@ -252,9 +251,9 @@ def _placeholder_pair_problems(s: IdentitySettings) -> list[str]:
 
 
 def is_clerk_jwt_key_pem(value: str) -> bool:
-    """Whether ``value`` is a key both apps verify with: a ``PUBLIC KEY`` PEM (SubjectPublicKeyInfo) of an RSA key
-    of 2048 bits with the exponent 65537, as Clerk issues. The API would verify with any RSA key; the web proxy's
-    SDK, given another, refuses every session, so every page sends its visitor to sign in."""
+    """Whether ``value`` is a key as Clerk issues it: a ``PUBLIC KEY`` PEM (SubjectPublicKeyInfo) of an RSA key of
+    2048 bits with the exponent 65537. The key of anything else is refused at startup, as the web app refuses it:
+    accepted, it would verify no session, and every page would send its visitor to sign in without saying why."""
     key = _rsa_public_key(value) if value.startswith("-----BEGIN PUBLIC KEY-----") else None
     return key is not None and key.key_size == CLERK_JWT_KEY_BITS and key.public_numbers().e == CLERK_JWT_KEY_EXPONENT
 
