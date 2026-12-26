@@ -28,6 +28,7 @@ from types import ModuleType
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
+import httpx
 import jwt
 import psycopg
 import pytest
@@ -422,6 +423,26 @@ def test_dec001_probe_counts_database_clients_but_not_its_own_sampler(dec001_pro
         assert peaks["postgres_backends"] == 2
     finally:
         superuser_query(db, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def test_dec001_a_job_refused_as_too_soon_is_started_again_after_the_wait_it_is_told(
+    dec001_proof: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two steps of the proof start one job on one database, within the minute that the job guard asks for between two
+    starts (SEC-09): its runs of 2026-12-21 ended there."""
+    answers = iter([httpx.Response(429, headers={"Retry-After": "41"}), httpx.Response(200)])
+    asked: list[tuple[str, str, dict[str, str]]] = []
+    waited: list[float] = []
+
+    def request(method: str, path: str, *, headers: dict[str, str]) -> httpx.Response:
+        asked.append((method, path, headers))
+        return next(answers)
+
+    monkeypatch.setattr(dec001_proof.time, "sleep", waited.append)
+
+    assert dec001_proof.start_job(request, "/api/v1/jobs/prune-expired", "a-secret").status_code == 200
+    assert asked == [("GET", "/api/v1/jobs/prune-expired", {"Authorization": "Bearer a-secret"})] * 2
+    assert waited == [41]
 
 
 def test_dec001_env_writes_the_public_key_a_preview_can_use(dec001_proof: ModuleType, tmp_path: Path) -> None:

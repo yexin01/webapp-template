@@ -651,6 +651,21 @@ async def isolation(base: str, tokens: Tokens, users: int, run_id: str, ids: Inv
     }
 
 
+def start_job(request: Callable[..., httpx.Response], path: str, secret: str) -> httpx.Response:
+    """The answer to a job started over HTTP, as Vercel Cron starts one.
+
+    Two steps of the proof start the same job on the same database, and the job guard asks for
+    JOB_MIN_SPACING_SECONDS between two starts, whichever instance they reach (SEC-09). A start refused
+    as too soon is sent once more, after the wait that the refusal names.
+    """
+    headers = {"Authorization": f"Bearer {secret}"}
+    response = request("GET", path, headers=headers)
+    if response.status_code == 429:
+        time.sleep(int(response.headers["retry-after"]))
+        response = request("GET", path, headers=headers)
+    return response
+
+
 def cmd_probe(args: argparse.Namespace) -> None:
     proof = json.loads(Path(args.proof_json).read_text())
     tokens = Tokens(proof)
@@ -695,7 +710,7 @@ def cmd_probe(args: argparse.Namespace) -> None:
 
     # Scheduled jobs: the platform calls these paths with Authorization: Bearer <CRON_SECRET>.
     unauth = request("GET", "/api/v1/jobs/prune-expired")
-    auth = request("GET", "/api/v1/jobs/prune-expired", headers={"Authorization": f"Bearer {proof['cron_secret']}"})
+    auth = start_job(request, "/api/v1/jobs/prune-expired", proof["cron_secret"])
     checks.add(
         "cron_job_route",
         unauth.status_code == 401 and auth.status_code == 200,
