@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ORIGINAL_SLUG, SITE_PLACEHOLDERS } from "../lib/template.mjs";
+import { ORIGINAL_SLUG, PLACEHOLDERS, SITE_PLACEHOLDERS } from "../lib/template.mjs";
 
 const repo = path.resolve(import.meta.dirname, "../..");
 
@@ -33,6 +33,8 @@ function check(name, text, others = {}) {
 }
 
 const placeholder = (token) => `${token} something of yours.]`;
+// Not written out: an app keeps this file, and no file of an app may hold the placeholder once init-template has run.
+const contact = PLACEHOLDERS.find(({ file }) => file === "SECURITY.md").token;
 
 test("a renamed project fails, naming every file of the public site that still holds a placeholder", () => {
   const result = check("acme-cloud", placeholder);
@@ -42,9 +44,9 @@ test("a renamed project fails, naming every file of the public site that still h
 
 // The community contacts fail on their own, and must not hide what else is left to write.
 test("a project with a community placeholder too is told of both at once", () => {
-  const result = check("acme-cloud", placeholder, { "SECURITY.md": "Report to {{SECURITY_CONTACT}}." });
+  const result = check("acme-cloud", placeholder, { "SECURITY.md": `Report to ${contact}.` });
   assert.equal(result.status, 1);
-  assert.ok(result.stderr.includes("- SECURITY.md: {{SECURITY_CONTACT}}"), result.stderr);
+  assert.ok(result.stderr.includes(`- SECURITY.md: ${contact}`), result.stderr);
   for (const { file } of SITE_PLACEHOLDERS) assert.ok(result.stderr.includes(`- ${file}:`), `not named: ${file}\n${result.stderr}`);
 });
 
