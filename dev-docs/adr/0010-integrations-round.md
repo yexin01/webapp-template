@@ -77,7 +77,24 @@ Rules for reading this record:
 
 ## G12 — Optimizations that a measurement justified
 
-*(The `perf` lane fills this section.)*
+Nothing that a user or a client of the API sees changed: the generated contract is the same, byte for byte. No cache and no new dependency. How each number was taken is in [the evidence record](../evidence/2026-12-26-integrations-round.md#optimizations-that-a-measurement-justified). The machine was shared and loaded, so counts are the firm numbers and a time is the least of 25 fresh processes, with the median beside it (`local`). A platform's cold start was not measured (`NOT VERIFIED`).
+
+Items 1 to 3 together, from the start of the process to its first answer to a route that is matched last: the start went from 844 ms to 636 ms (median 966 to 744), that answer from 110 ms to 65 ms (median 132 to 76), and the modules loaded at the start from 1,497 to 1,112.
+
+1. **`svix` is imported at the first Clerk webhook delivery, not at the start.** `import svix.webhooks` runs the package's `__init__`, which imports its whole API client, and the template uses only the signature check, on one route. Measured: 342 of the 1,497 modules of a start, and about 140 ms of it (844 to 704 ms). The alternative, a signature check of our own, would replace the provider's library where a mistake accepts a forged event. Cost: the first delivery an instance receives pays that import, once. Reversing: two imports moved back to the top of `clerk.py`, and one test.
+2. **The PostHog SDK is imported where its client is built.** The client is built only while analytics is on, yet the module imported the SDK for every app. Measured, with analytics off (the default): 43 modules. The time it saves is within the noise of this machine (704 to 690 ms). With analytics on, the SDK loads at the start as before. Reversing: one import.
+3. **`errors()` names the `Problem` schema instead of giving FastAPI a model for each status.** For every status a route declares with a model, FastAPI builds a response field, once when the route is declared and again at the first request that walks past it. An error's field only describes it in the document: a problem is raised, and the exception handlers render it. Measured: 567 response fields built at the start became 87, and the same again at the first request; the start went from 690 to 636 ms (median 795 to 744) and the first answer from 116 to 65 ms (median 125 to 76). The document's hook now adds the schema (`_document_problem_schema`, `app/kernel/http/app.py`). The alternative, keeping the model and sharing the built field between routes, would reach into FastAPI's internals. Cost: a route that declares `{"model": Problem}` by hand builds the field again, which a test refuses. Reversing: `errors()` gives `model` again, and the hook and its test go.
+
+Measured, and left alone:
+
+- **`sentry_sdk` at the start:** about 40 ms of an import profile, of which about 20 ms is a library that the Stripe SDK loads anyway. Only an app with error reporting off would gain, and the adapter's seven uses of it sit where reports are scrubbed.
+- **`stripe` at the start:** 15 to 30 ms. A production app has billing on.
+- **FastAPI builds every route twice**, the second time at the first request (about 65 ms after item 3). Avoiding it would rely on FastAPI's internals, or change how every module declares its routes.
+- **Queries of a request.** `/me` takes 4 round trips to the database, a list 6 to 8. Nothing on the way to an answer is read twice. The tenant context is set as each thing becomes known (the user, then the organization), up to three statements: changing it would touch row-level security for one round trip.
+- **The web app's first load.** Every page loads 6 shared files (138 kB gzipped), a panel page 233 to 249 kB in all. A boundary's `catchError` from `next/error` brings Next's error page of the Pages Router along: 1.8 kB gzipped, about 0.7 % of a first load, on the pages with a boundary. The only other import is a path inside Next, which an upgrade may move.
+- **The web suite in a browser-like environment.** A file's `jsdom` costs about half a second. Seven files that need none took 5.8 s with it and 2.3 s without, one after another: about 2 s of the suite's wall time on two workers, for a line in each file that the next such file would have to remember.
+- **The API tests' cleanup.** After each of the 2,260 tests that use the database, one `TRUNCATE` of every table takes 26 ms; a `DELETE` from each, with triggers off, 2.5 to 4 ms, about a minute of work less across the suite's workers. Not taken: it needs a superuser, which Supabase's image does not give the tests, so two ways to clean; and deleted rows stay in the files until a vacuum, under the tests that read query plans.
+- **`pnpm verify`'s overlap:** `next build` checks the types (10 s) that `web-types` has checked. The steps mirror CI's jobs.
 
 ## What was not built, on purpose
 

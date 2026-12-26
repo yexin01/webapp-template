@@ -76,11 +76,20 @@ _PROBLEM_HEADERS: dict[int, dict[str, object]] = {
 }
 
 
+# Where the document keeps ``Problem``; ``app.py`` puts it there.
+PROBLEM_REF = "#/components/schemas/Problem"
+
+
 def errors(*statuses: int) -> dict[int | str, dict[str, object]]:
-    """OpenAPI ``responses`` entries for problem-details errors, with the headers some statuses always carry."""
+    """OpenAPI ``responses`` entries for problem-details errors, with the headers some statuses always carry.
+
+    Each names the schema of ``Problem`` instead of giving it as the response's ``model``. No error body is validated by
+    a model (``problem.py`` sends them), and FastAPI builds a validator for each model of each status of each route,
+    twice over (on the module's router and again where that router is included): a tenth of a cold start.
+    """
     responses: dict[int | str, dict[str, object]] = {}
     for status in statuses:
-        responses[status] = {"model": Problem}
+        responses[status] = {"content": {"application/problem+json": {"schema": {"$ref": PROBLEM_REF}}}}
         if status in _PROBLEM_HEADERS:
             responses[status]["headers"] = copy.deepcopy(_PROBLEM_HEADERS[status])  # FastAPI keeps it by reference
     return responses
