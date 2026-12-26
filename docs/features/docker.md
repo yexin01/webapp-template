@@ -16,7 +16,13 @@ Requirements: HOST-01 to HOST-08 ([specification §10.24](../../dev-docs/enginee
 
 ### Settings
 
-Copy `docker/.env.example` to `docker/.env` (git ignores it) and set:
+Copy the settings file, once: a second copy would overwrite what you set.
+
+```bash
+cp docker/.env.example docker/.env
+```
+
+Then set in `docker/.env`, which git ignores:
 
 | Variable | What it is |
 |---|---|
@@ -36,7 +42,6 @@ Every other variable of the root `.env.example` may be added to `docker/.env`, a
 Start it:
 
 ```bash
-cp docker/.env.example docker/.env     # then set the secrets and the Clerk keys
 docker compose -f docker/compose.yaml up --build --wait
 ```
 

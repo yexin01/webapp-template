@@ -21,9 +21,11 @@ The agents' own sessions are not in a sandbox yet: that is phase P4, and nothing
 ## Running it
 
 ```bash
-node tools/factory/bin/factory.mjs help   # the commands
-pnpm test:factory                         # its tests; `pnpm verify` runs them as the step factory-tests
+node tools/factory/bin/factory.mjs help
+pnpm test:factory
 ```
+
+The first lists the commands. The second runs its tests, which `pnpm verify` runs as the step `factory-tests`.
 
 Every command takes `--json` (print the result as JSON) and `--help`. Exit status: 0 done; 1 a failure the user can act on, or a check that failed; 2 a wrong command line; 70 an unexpected error (set `FACTORY_DEBUG=1` to print its stack).
 

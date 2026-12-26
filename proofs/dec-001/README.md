@@ -21,11 +21,10 @@ Nothing here is template code. Delete this folder once DEC-001 is resolved, toge
 
 ```bash
 pnpm db:up
-proofs/dec-001/run.sh                     # about 10 minutes
-PROOF_COLD_RUNS=3 proofs/dec-001/run.sh   # quicker
+proofs/dec-001/run.sh
 ```
 
-Requires Docker (Docker Desktop, or Docker Engine on Linux), uv, pnpm, Node, and this checkout's dependencies (`pnpm bootstrap`), which hold the Vercel CLI it runs. Results go to `$TMPDIR/dec-001-proof/results/` (`summary.md` plus raw JSON); set `PROOF_WORK` to choose another directory. Every step asserts its results, so the run exits non-zero if any check fails.
+It takes about 10 minutes, and less with `PROOF_COLD_RUNS=3` in front of the second command. It requires Docker (Docker Desktop, or Docker Engine on Linux), uv, pnpm, Node, and this checkout's dependencies (`pnpm bootstrap`), which hold the Vercel CLI it runs. Results go to `$TMPDIR/dec-001-proof/results/` (`summary.md` plus raw JSON); set `PROOF_WORK` to choose another directory. Every step asserts its results, so the run exits non-zero if any check fails.
 
 The PgBouncer container joins the network of the database's own container and reaches it there, since PostgreSQL is published on `127.0.0.1` only. Steps 4 and 6 start the same job on the same database, and the job guard asks for a minute between two starts (SEC-09): the second waits for as long as the API's `429` says.
 
@@ -98,10 +97,10 @@ Such failures say nothing about the platform. To probe a preview, once the owner
    Verify sign-in on a preview that has the sandbox values instead, or after removing the proof values.
    Verify genuine deliveries and retries the same way: the sandbox values include the Stripe endpoint's own signing secret. <!-- pack:stripe -->
    Afterwards, remove the variables and delete `<dir>`.
-3. Run the probe from the repository root. The preview's database must be non-production with synthetic data only, because the probe creates users, projects, and other rows:
+3. Run the probe from the repository root. The preview's database must be non-production with synthetic data only, because the probe creates users, projects, and other rows. The first line keeps the database's password off the command line:
 
    ```bash
-   read -rs PGPASSWORD && export PGPASSWORD   # the database password stays off the command line
+   read -rs PGPASSWORD && export PGPASSWORD
    uv run --project apps/api --frozen python proofs/dec-001/proof.py probe --base-url https://<preview-host> \
      --label preview --web --proof-json <dir>/keys/proof.json --results <dir>/results \
      --admin-url postgresql://<user>@<direct-host>:5432/postgres --database <database> --max-db-clients <bound>

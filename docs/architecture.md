@@ -299,7 +299,9 @@ Routes that call external services use explicit short transactions instead, for 
 
 **Two pools per process.** `DATABASE_POOL_MAX_SIZE` serves `app_api` and `DATABASE_WORKER_POOL_MAX_SIZE` serves `app_worker`. A request holding an API connection that needs worker work (a rate-limit counter, a membership refresh) draws from the other pool, so the pools can never deadlock each other.
 
-**Query budget.** Every key endpoint is tested to issue at most 8 statements, independent of data volume (ARCH-08); the membership refresh is a fixed 8 round trips for any number of memberships. PERF-07 (local, 20 ms added per round trip) showed why this matters with a remote database. A personal list took a median of 686 ms with per-setting setup statements, 180 ms after single-statement setup, and 135 ms with the request-scoped transaction. An organization list went from 1,049 ms to 270 ms to 180 ms. Evidence is in `dev-docs/evidence/`.
+**Query budget.** Each main endpoint is tested to issue at most 8 statements for a signed-in user, independent of data volume (ARCH-08); the membership refresh is a fixed 8 round trips for any number of memberships.
+A request with an API key also looks the key up and counts its use: at most 20 round trips for a personal list and 24 for an organization's, whatever the number of rows. <!-- pack:api-keys -->
+PERF-07 (local, 20 ms added per round trip) showed why this matters with a remote database. A personal list took a median of 686 ms with per-setting setup statements, 180 ms after single-statement setup, and 135 ms with the request-scoped transaction. An organization list went from 1,049 ms to 270 ms to 180 ms. Evidence is in `dev-docs/evidence/`.
 
 ## Domain events and the outbox
 
