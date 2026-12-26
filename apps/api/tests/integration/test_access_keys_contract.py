@@ -15,7 +15,7 @@ import pytest
 from fastapi import APIRouter, Depends
 
 from app.kernel.access_keys import AccessKeyOutlet, NoAccessKeys
-from app.kernel.authorization import ALL_ROLES, Access, Permission, is_allowed
+from app.kernel.authorization import ALL_ROLES, Access, Permission, authorize, is_allowed
 from app.kernel.errors import AuthenticationError, ForbiddenError, RateLimitedError
 from app.kernel.http.auth import requires
 from app.kernel.tenancy import ContextKind, KeyGrant, Role, TenantContext, VerifiedIdentity
@@ -291,3 +291,25 @@ def test_scopes_of_a_context_narrow_every_permission(role: Role | None) -> None:
     for scopes, allowed in ((None, True), (frozenset({"probe:do"}), True), (frozenset(), False)):
         ctx = TenantContext(uuid.uuid4(), "user_a", kind, scopes=scopes, **organization)  # type: ignore[arg-type]
         assert is_allowed(ctx, permission) is allowed, scopes
+
+
+@pytest.mark.parametrize(
+    ("kind", "role", "scopes", "told"),
+    [
+        (ContextKind.PERSONAL, None, frozenset({"probe:see"}), "This key does not have the scope probe:do."),
+        (ContextKind.ORGANIZATION, Role.ADMIN, frozenset(), "This key does not have the scope probe:do."),
+        # Adding the scope would not help where the user may not do it, nor is a session refused for a key's reason.
+        (ContextKind.ORGANIZATION, Role.MEMBER, frozenset(), ForbiddenError.default_message),
+        (ContextKind.ORGANIZATION, Role.MEMBER, None, ForbiddenError.default_message),
+    ],
+    ids=["own-account", "administrator", "role-refuses", "session"],
+)
+def test_a_key_refused_past_its_routes_scope_is_told_which_it_lacks(
+    kind: ContextKind, role: Role | None, scopes: frozenset[str] | None, told: str
+) -> None:
+    """An operation can ask for a second permission, past the one its route declares and a key is admitted by."""
+    organization = {} if role is None else {"org_id": uuid.uuid4(), "external_org_id": ACME, "role": role}
+    ctx = TenantContext(uuid.uuid4(), "user_a", kind, scopes=scopes, **organization)  # type: ignore[arg-type]
+    with pytest.raises(ForbiddenError) as refused:
+        authorize(ctx, Permission("probe:do", personal=True, org_roles=frozenset({Role.ADMIN})))
+    assert str(refused.value) == told

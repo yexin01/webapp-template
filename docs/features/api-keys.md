@@ -111,6 +111,13 @@ def list_widgets(ctx: Personal) -> WidgetPage: ...
 ```
 
 - The permission's name is the scope. A registered permission is offered in the form to whoever holds it (those of keys themselves, `api_key:…`, are not).
+- A use case that authorizes a second permission asks a key for that scope too, and the refusal names the one missing: make the key with both. The route and the OpenAPI document name only the first.
+- In the knowledge base, adding an uploaded file (`knowledge:add`) also reads it (`file:read`), and so does trying again one whose file was never read. <!-- pack:rag -->
+<!-- pack:rag:start -->
+<!-- pack:scrape:start -->
+- Adding a web page to the knowledge base also reads the page (`scrape:run`).
+<!-- pack:scrape:end -->
+<!-- pack:rag:end -->
 - A route that declares an `Access` kind (`Access.OWN_ACCOUNT`, `Access.ANY_MEMBER`, `Access.OPERATOR`) refuses every key. Declare one for whatever a program must not do in a user's name.
 - The use case reads `ctx` as for a session. `is_allowed(ctx, permission)` also asks whether the key names it, so a list's `can` says what this key can do. A check of your own that reads `ctx.role` alone does not know about keys: ask `is_allowed`.
 - `VerifiedIdentity.key` is set for a request made with a key, and `TenantContext.scopes` holds its scopes.
