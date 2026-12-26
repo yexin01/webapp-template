@@ -235,7 +235,9 @@ function Problems({ check }: { check: Check }) {
             <tr key={place}>
               <th scope="row">{error.row}</th>
               <td>{error.column === null ? "The whole row" : <bdi>{error.column}</bdi>}</td>
-              <td dir="auto">{error.message}</td>
+              <td dir="auto">
+                <span className={styles.sentence}>{error.message}</span>
+              </td>
             </tr>
           ))}
         </tbody>

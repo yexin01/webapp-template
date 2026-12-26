@@ -100,7 +100,7 @@ function Kind({
                   <code>{column.name}</code>
                 </th>
                 <td>
-                  <span className={styles.holds}>{HOLDS[column.type]}</span>
+                  <span className={styles.sentence}>{HOLDS[column.type]}</span>
                 </td>
                 <td>{column.exported_only ? "Not read" : column.required ? "Required" : "Optional"}</td>
               </tr>

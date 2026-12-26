@@ -62,8 +62,8 @@
   vertical-align: top;
 }
 
-/* What a column holds is a sentence, one of them with a time that has no space to wrap at. */
-.holds {
+/* A sentence in a cell (what a column holds, a problem of the file) may hold a time with no space to wrap at. */
+.sentence {
   display: block;
   min-width: 7rem;
   overflow-wrap: anywhere;

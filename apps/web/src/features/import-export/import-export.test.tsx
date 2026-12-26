@@ -7,6 +7,7 @@ import { ApiError } from "@/lib/api/errors";
 import { stubModalDialog } from "@/ui/modal-dialog.testing";
 
 import { ImportExportButtons } from "./import-export-buttons";
+import styles from "./import-export.module.css";
 
 const api = vi.hoisted(() => ({
   rowFormats: vi.fn(),
@@ -306,6 +307,8 @@ describe("import", () => {
       "2nameA value is required.",
       "4The whole rowThis row has more cells than the header has names.",
     ]);
+    // A message may hold a time with no space in it: it wraps there, where the table's other words stay whole.
+    expect(within(table).getByText("A value is required.")).toHaveClass(styles.sentence!);
     expect(within(dialog()).getByText("And 99 more problems.")).toBeInTheDocument();
     expect(within(dialog()).getByRole("status")).toHaveTextContent(
       "projects.csv: 3 rows, read with semicolons between cells. 101 problems: nothing is imported until the file has none.",
