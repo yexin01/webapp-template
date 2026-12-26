@@ -270,7 +270,7 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 
 - At most 10 keys per user and context (expired ones count until the job deletes them), 100 scopes each, 366 days.
 - One key makes at most `API_KEY_REQUESTS_PER_MINUTE` requests; its user's writes are also bounded (`WRITES_PER_USER_PER_MINUTE`).
-- Each request with a good key is one more query (the lookup), and one more write at most every five minutes. A mistyped key costs none.
+- Each request with a good key costs, beyond what a session's does, the lookup, a write to the key's counter of the minute, and at most every five minutes a write of `last_used_at`. A mistyped key costs none of them.
 - Requests with keys that do not exist are not limited: a mistyped key costs no query, a made-up one with a right checksum costs one. Put a limit per address in front of the app ([limitations](../limitations.md)).
 - No provider, no charge.
 
