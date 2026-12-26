@@ -65,6 +65,9 @@ export function parseTake(block, guide = "a guide") {
   return entries;
 }
 
+/** Whether a block names no file: what the feature consists of is then outside apps/, and only its guide's words say it. */
+export const listsNoFile = (entries) => Object.keys(FOLDERS).every((heading) => !entries[heading].length);
+
 /** The entries of the guide's `take` block, or null for a page without one. */
 export function takeOf(root, name) {
   const text = readGuide(root, name);
@@ -90,8 +93,10 @@ export function takeClosure(root, names) {
     if (taken.has(name)) return;
     const entries = takeOf(root, name);
     if (entries === null) {
+      // Some features have no page of their own: the refusal names none that is not there.
+      const where = readGuide(root, name) === null ? `no page under ${GUIDES}/` : guidePath(name);
       throw neededBy === null
-        ? new Refusal(`${name} has no take list (${guidePath(name)}): pnpm --silent pack:show ${name} --summary shows what it consists of`)
+        ? new Refusal(`${name} has no take list (${where}): pnpm --silent pack:show ${name} --summary shows what it consists of`)
         : new GuideError(`${guidePath(neededBy)} needs ${name}.md, which has no take block`);
     }
     taken.set(name, null); // held before its needs are read, so that two guides that need each other end
@@ -132,13 +137,15 @@ function rootLinks(text, name) {
 
 /**
  * What a guide says is left to write after its files are copied: what follows the take block under "Take it
- * elsewhere", without the marker comments, as Markdown. "" for a guide that says nothing more.
+ * elsewhere", without the marker comments, as Markdown. "" for a guide that says nothing more. A block that lists no
+ * file copies nothing, so there the whole section is what there is to do, what stands before the block included.
  */
 export function leftToWrite(root, name) {
   const section = SECTION.exec(readGuide(root, name) ?? "");
   const block = section ? BLOCK.exec(section[1]) : null;
   if (!block) return "";
-  const after = section[1].slice(block.index + block[0].length);
+  const before = listsNoFile(parseTake(block[1], guidePath(name))) ? section[1].slice(0, block.index) : "";
+  const after = before + section[1].slice(block.index + block[0].length);
   const lines = after.split(/\r?\n/).filter((line) => !MARKER_LINE.test(line)).map((line) => line.replace(MARKER, ""));
   return rootLinks(lines.join("\n"), name).replace(/\n{3,}/g, "\n\n").trim();
 }

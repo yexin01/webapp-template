@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { brokenLinks, resolveTarget } from "../lib/doc-links.mjs";
+import { resolveSelection } from "../lib/packs.mjs";
 
 /**
  * What the template offers a coding agent that is pointed at it (REPO-18, REPO-19): `AGENTS.md` stays the one set
@@ -162,6 +163,13 @@ test("llms.txt links every feature guide, every skill and the rules", () => {
   assert.ok(listed.has("AGENTS.md"));
 });
 
+test("llms.txt has a line for every optional feature, those without a guide included", () => {
+  const lines = read("llms.txt").split("\n");
+  const listed = resolveSelection(undefined).keep;
+  assert.ok(listed.length > 0);
+  for (const name of listed) assert.ok(lines.some((line) => line.startsWith("- [") && line.endsWith(`<!-- pack:${name} -->`)), `llms.txt has no line for ${name}`);
+});
+
 test("llms.txt names the commands that take a feature, and every command it names exists", () => {
   const text = read("llms.txt");
   const commands = [...text.matchAll(/`pnpm (?:--silent )?([a-z][\w:-]*)/g)].map(([, name]) => name);
@@ -175,6 +183,36 @@ test("llms.txt names the commands that take a feature, and every command it name
 });
 
 // ------------------------------------------------------------------------------------------------ skills
+
+test("whoever is told to run the copy command is told where the copy lands", () => {
+  // `--to ~/my-project` writes my-project/api/app/... beside its app/: the layout is said where the command is named.
+  for (const file of ["llms.txt", ".agents/skills/take-feature/SKILL.md"]) {
+    const [line] = read(file).split("\n").filter((each) => each.includes("pack:take <names> --to"));
+    assert.ok(line, `${file} does not name the copy command`);
+    for (const said of ["new, empty folder", "<folder>/api", "<folder>/web", "--api-dir"]) assert.ok(line.includes(said), `${file}: ${said}`);
+  }
+  const [said] = read("README.md").split("\n").filter((each) => each.includes("pack:take <names> --to"));
+  assert.ok(said?.includes("<folder>/api") && said.includes("<folder>/web"), "README.md");
+  // The rename of `app` in the index is written for a folder that holds `app`: with the command that is <folder>/api.
+  const rename = read("docs/features/README.md").split("**The package's name.**")[1]?.split("The database's schema")[0];
+  assert.match(rename ?? "", /pack:take[^\n]*<folder>\/api/);
+});
+
+test("the skill that runs init-template says that its names and contacts are the person's to give", () => {
+  // The quick start's examples pass check:placeholders: a copied command would publish a contact that does not exist.
+  const skill = read(".agents/skills/new-app/SKILL.md");
+  assert.match(skill, /contacts and the code owners[^.]*are examples: ask for the real ones/);
+});
+
+test("the steps for an agent on a new machine make .env before the database is migrated", () => {
+  // No clone has a `.env` (it is ignored), and `pnpm db:migrate` stops at "DATABASE_URL is required" without one.
+  const section = read("docs/setup.md").split("### An agent on a new machine or in a sandbox")[1].split(/^##/m)[0];
+  const [container, without] = section.split("**Without it**");
+  for (const [name, part] of [["with the dev container", container], ["without it", without ?? ""]]) {
+    const made = part.indexOf("cp .env.example .env");
+    assert.ok(made >= 0 && made < part.indexOf("pnpm db:migrate"), `${name}: .env is not made before pnpm db:migrate`);
+  }
+});
 
 test("the template has the three skills, in both folders", () => {
   for (const folder of [".agents/skills", ".claude/skills"]) {
