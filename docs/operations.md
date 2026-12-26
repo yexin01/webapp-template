@@ -586,7 +586,7 @@ The scheduler of the container stack (the `jobs` service) is not the API and wri
 ## Incident response
 
 1. **Contain**: revoke or rotate exposed credentials ([Key rotation](#key-rotation)), and disable affected features through configuration.
-   A user's API key that leaked: they revoke it on `/api-keys`, or an administrator of its organization does; `API_KEYS_ENABLED=false` refuses every key at once. `key_request` lines name the key that made each request. <!-- pack:api-keys -->
+   A user's API key that leaked: they revoke it on `/api-keys`, or an administrator of its organization does; `API_KEYS_ENABLED=false` refuses every key of everybody, from the next start of the API (on Vercel, after a redeploy). `key_request` lines name the key that made each request. <!-- pack:api-keys -->
    A user banned at the identity provider, or whose account was taken over, keeps their keys: in `apps/api`, `uv run python -m app.cli api-keys revoke --user <Clerk user ID>` deletes all of them, with `--allow-remote` for a database that is not local ([guide](features/api-keys.md#stop-a-users-keys-at-once)). <!-- pack:api-keys -->
 2. **Assess**: start from a request ID. A user who hits a `5xx` sees `Reference: <request ID>`; it is the `X-Request-ID` response header, also present in the logs.
    Sentry's events carry it too. <!-- pack:sentry -->

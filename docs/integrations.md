@@ -524,6 +524,7 @@ What the check or the log says of a server:
 | `access refused (HTTP 401)` or `(HTTP 403)` | The token in `CONNECTORS_TOKENS` is missing or wrong |
 | `redirected` | Redirects are not followed: set the `url` to the address it redirects to |
 | `certificate`, `unreachable`, `timeout` | The address, its certificate or the network between |
+| `busy (HTTP 429)`, or `failed` with a status from 500 | The server's own limit, or a fault of its own: try again, then ask whoever runs it |
 | `refused` with another status | Often a `url` that is not the server's endpoint |
 | `unsupported`, `unreadable`, `too large` | The server speaks no revision or form of the protocol that is spoken here, or an answer of it is over 1,000,000 bytes |
 | `Not offered: …, as the server does not declare it read-only` | The server declares no `readOnlyHint: true` for that tool: ask whoever runs it, and do not ask for the declaration where the tool changes something |
