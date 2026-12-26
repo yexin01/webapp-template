@@ -574,6 +574,11 @@ console.log(
   JSON.stringify({ dryRun, updated: [...changes].sort(), removed: [...new Set(removals)].sort(), envCreated, packs }, null, 2),
 );
 for (const line of addedLines(added)) console.log(line);
+// What follows speaks of a run that happened.
+if (dryRun) {
+  console.log("Dry run: nothing was written.");
+  process.exit(0);
+}
 if (!envCreated && dbPort && changes.has(".env.example")) {
   console.log(`Your existing .env was not changed: update the port in DATABASE_URL to ${dbPort} yourself.`);
 }
@@ -581,7 +586,7 @@ if (!envCreated && plan.envNames.length) {
   console.log(`Your existing .env was not changed: delete the settings of the integrations left out yourself (${plan.envNames.join(", ")}).`);
 }
 // pack:site:start
-if (firstRun && !dryRun && selection.keep.includes("site")) {
+if (firstRun && selection.keep.includes("site")) {
   console.log("The public site's text is yours to write: `pnpm check:placeholders`, a step of `pnpm verify`, names the files and fails until you have.");
 }
 // pack:site:end
@@ -621,7 +626,7 @@ if (steps.length && noInstall) {
 }
 // A later run finds nothing left to remove, and so runs none of the steps; it cannot tell whether an earlier one was
 // stopped among them.
-if (!firstRun && !dryRun && selection.remove.length) {
+if (!firstRun && selection.remove.length) {
   console.log(
     `This run removes nothing and runs no command. If an earlier one was stopped before it ended, finish with: ${CONSISTENCY_STEPS.map(shown).join(" && ")}. Then, ${API_RULE}.`,
   );

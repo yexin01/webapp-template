@@ -10,12 +10,12 @@ const scratch: string[] = [];
 
 afterAll(() => scratch.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-/** A web app folder whose root layout holds `source`. */
-function appWith(source: string): string {
+/** A web app folder whose root layout, at `...at`/layout.tsx, holds `source`. */
+function appWith(source: string, at: string[] = ["src", "app"]): string {
   const dir = mkdtempSync(path.join(tmpdir(), "seo-name-"));
   scratch.push(dir);
-  mkdirSync(path.join(dir, "src", "app"), { recursive: true });
-  writeFileSync(path.join(dir, "src", "app", "layout.tsx"), source);
+  mkdirSync(path.join(dir, ...at), { recursive: true });
+  writeFileSync(path.join(dir, ...at, "layout.tsx"), source);
   return dir;
 }
 
@@ -34,6 +34,17 @@ describe("the app's name, from the root layout's title (which pnpm init-template
     ['export const metadata = { title: { default: "Say \\"hi\\"", template: "%s" } };', 'Say "hi"'],
   ])("is read from %j", (source, name) => {
     expect(siteNameFromLayout(appWith(source))).toBe(name);
+  });
+
+  it("is read from app/layout.tsx too, in an app without a src folder", () => {
+    const layout = 'export const metadata = { title: { default: "Acme Cloud", template: "%s" } };';
+    expect(siteNameFromLayout(appWith(layout, ["app"]))).toBe("Acme Cloud");
+  });
+
+  it("asks for a root layout where the app has none", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "seo-name-"));
+    scratch.push(dir);
+    expect(() => siteNameFromLayout(dir)).toThrow(/no root layout.*src\/app\/layout\.tsx.*app\/layout\.tsx/);
   });
 
   it.each([

@@ -7,6 +7,7 @@
 | `__module__` | `time_entries`: Python package, table, permission and event prefix |
 | `__path__` | `time-entries`: URL segment and web feature folder |
 | `__Module__` | `TimeEntries`: class and component prefix |
+| `__Heading__` | `Time entries`: the title of the module's panel |
 | `__entity__` | `time_entry` |
 | `__Entity__` | `TimeEntry`: entity and schema name |
 | `__label__` | `time entries`: human-readable plural |
