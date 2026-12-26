@@ -232,20 +232,29 @@ An operation is one request that stays open while the model answers, for up to `
 | `OCR_MODEL`, `OCR_TIMEOUT_SECONDS`, `OCR_MAX_PAGES_PER_FILE`, `OCR_MAX_CONCURRENT_CALLS`, `OCR_PAGES_PER_USER_PER_DAY`, `OCR_PAGES_GLOBAL_PER_DAY` | api | config | Optional | Optional |
 
 <!-- pack:ocr:end -->
-**Analytics, errors**
+<!-- pack:posthog:start -->
+**Analytics**
 
 | Variable | Read by | Kind | Preview | Production |
 |---|---|---|---|---|
-| `ANALYTICS_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` | <!-- pack:posthog -->
-| `NEXT_PUBLIC_POSTHOG_KEY` (API alias `POSTHOG_PROJECT_API_KEY`) | web, api; baked | public | Preview project token | Production project token | <!-- pack:posthog -->
-| `NEXT_PUBLIC_POSTHOG_HOST` (API alias `POSTHOG_HOST`) | web, api; baked | public | Optional | Optional | <!-- pack:posthog -->
-| `ERROR_REPORTING_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` | <!-- pack:sentry -->
-| `SENTRY_DSN` | api | config | API project DSN | API project DSN | <!-- pack:sentry -->
-| `NEXT_PUBLIC_SENTRY_DSN` | web; baked | public | Web project DSN | Web project DSN | <!-- pack:sentry -->
-| `SENTRY_TRACES_SAMPLE_RATE` | web, api | config | Optional | Optional | <!-- pack:sentry -->
-| `SENTRY_RELEASE` (alias `VERCEL_GIT_COMMIT_SHA`, set by Vercel) | api | config | Leave unset | Leave unset | <!-- pack:sentry -->
-| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | web build | secret, config, config | Optional | Source maps upload only with all that apply ([Sentry](integrations.md#sentry)) | <!-- pack:sentry -->
+| `ANALYTICS_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` |
+| `NEXT_PUBLIC_POSTHOG_KEY` (API alias `POSTHOG_PROJECT_API_KEY`) | web, api; baked | public | Preview project token | Production project token |
+| `NEXT_PUBLIC_POSTHOG_HOST` (API alias `POSTHOG_HOST`) | web, api; baked | public | Optional | Optional |
 
+<!-- pack:posthog:end -->
+<!-- pack:sentry:start -->
+**Error monitoring**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `ERROR_REPORTING_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` |
+| `SENTRY_DSN` | api | config | API project DSN | API project DSN |
+| `NEXT_PUBLIC_SENTRY_DSN` | web; baked | public | Web project DSN | Web project DSN |
+| `SENTRY_TRACES_SAMPLE_RATE` | web, api | config | Optional | Optional |
+| `SENTRY_RELEASE` (alias `VERCEL_GIT_COMMIT_SHA`, set by Vercel) | api | config | Leave unset | Leave unset |
+| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | web build | secret, config, config | Optional | Source maps upload only with all that apply ([Sentry](integrations.md#sentry)) |
+
+<!-- pack:sentry:end -->
 **Operations**
 
 | Variable | Read by | Kind | Preview | Production |
