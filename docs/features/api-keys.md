@@ -216,6 +216,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_api_keys_command.py` | The template's command line | Your operator's command ends every key of one user, and no one else's |
 | `tests/unit/test_redaction.py` | Tests all of the template's redaction | A key in a line of text is replaced, whatever the app's slug |
 | `tests/integration/test_api_keys_rls.py` | The template's tables, roles and row-level security | A caller reads and revokes their own rows of their context only, and changes nothing else |
+| `tests/unit/test_api_keys_settings.py` | Builds the template's configuration | Production does not start with keys on until a deleted user reaches you |
 | `tests/unit/test_api_keys_turns.py` | The template's database pools | No more keys are looked up at once than your pool can spare, and one that waits too long is refused with `503` |
 | `tests/architecture/test_api_keys_routes.py` | The template's routes and their declarations | A list of the routes that take a key, which fails when one is added |
 | `features/api-keys/api-keys-panel.test.tsx` | The template's web kit | The key is shown once and hidden when the page is left; a revocation asks first |

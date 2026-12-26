@@ -24,11 +24,10 @@ runs is therefore not counted as covered.
 from __future__ import annotations
 
 import re
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-
-import coverage
 
 # What the yardstick takes on the machine the limits of the tests were measured on (Apple M5, CPython 3.12). A limit
 # is never shortened: a machine on which the yardstick is faster gets what the limit says.
@@ -74,7 +73,10 @@ def slowness() -> float:
 
 @contextmanager
 def _untraced() -> Iterator[None]:
-    running = coverage.Coverage.current()
+    # Taken from the run that has loaded it, never imported: this file goes with a feature's tests into codebases that
+    # do not have the package.
+    coverage = sys.modules.get("coverage")
+    running = coverage.Coverage.current() if coverage else None
     if running is None:
         yield
         return
