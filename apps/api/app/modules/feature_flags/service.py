@@ -106,7 +106,7 @@ class FlagService:
             change = Change(key, subject, describe(before), describe(after))
             if change.changed:
                 t.repo.save_rule(after)
-                _audit(t, "set", org_id, change)
+                _audit(t, "set", change)
         return change
 
     def clear_rule(
@@ -123,7 +123,7 @@ class FlagService:
             change = Change(key, subject, describe(t.repo.lock_rule(key, org_id, user_id)), "none")
             if change.changed:
                 t.repo.delete_rule(key, org_id, user_id)
-                _audit(t, "clear", org_id, change)
+                _audit(t, "clear", change)
         return change
 
 
@@ -174,7 +174,9 @@ def _uuid(text: str) -> UUID | None:
         return None
 
 
-def _audit(t: Tx[FlagRuleRepository], verb: str, org_id: UUID | None, change: Change) -> None:
-    """The change, in its transaction (ADM-01). The actor is the command, not a user: no actor is named."""
+def _audit(t: Tx[FlagRuleRepository], verb: str, change: Change) -> None:
+    """The change, in its transaction (ADM-01). The actor is the command, not a user: no actor is named. Nor is the
+    entry an organization's: a key can name a feature nobody was told of, and an organization's administrators may
+    read its entries. The target says whose rule it is."""
     target = f"{change.key} {change.subject}: {change.before} -> {change.after}"
-    t.audit(AuditEntry(None, org_id, f"feature_flags:{verb}", "feature_flag", target, "succeeded", None))
+    t.audit(AuditEntry(None, None, f"feature_flags:{verb}", "feature_flag", target, "succeeded", None))

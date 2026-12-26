@@ -81,8 +81,10 @@ def audit(url: str) -> list[tuple[Any, ...]]:
     )
 
 
-def entry(verb: str, target: str, org: str | None = None) -> tuple[Any, ...]:
-    return (f"feature_flags:{verb}", None, org, "feature_flag", target, "succeeded")
+def entry(verb: str, target: str) -> tuple[Any, ...]:
+    """The entry of a change. It has no organization, whoever the rule is for: an organization's administrators may read
+    its entries, and a key can name a feature nobody was told of (T-35)."""
+    return (f"feature_flags:{verb}", None, None, "feature_flag", target, "succeeded")
 
 
 def test_list_shows_each_declared_flag_on_a_line_of_its_own(seeded: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -150,8 +152,8 @@ def test_a_rule_for_an_organization_or_a_user_names_them_by_the_ids_the_api_show
 
     assert rules(seeded) == [(BOARD, ACME, None, False, None), (BOARD, None, ALICE, False, None)]
     assert audit(seeded) == [
-        entry("set", f"{BOARD} organization=org_seedAcme: none -> on", ACME),
-        entry("set", f"{BOARD} organization=org_seedAcme: on -> off", ACME),
+        entry("set", f"{BOARD} organization=org_seedAcme: none -> on"),
+        entry("set", f"{BOARD} organization=org_seedAcme: on -> off"),
         entry("set", f"{BOARD} user={ALICE}: none -> off"),
     ]
 

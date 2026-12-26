@@ -190,7 +190,7 @@ uv run python -m app.cli flags set projects.preview on                     # eve
 
 `$USER_ID` is the person's ID in the app, the `user_id` of `GET /api/v1/me`. `$ORG_ID` is the organization's Clerk ID (`org_…`), as the API's paths show it, or its ID in `app.organizations`. An organization the app has not seen yet is refused.
 
-Each command prints the rule before and after (`projects.preview  everyone  none -> on percent=10`). One that changes nothing writes nothing; a change is written to the audit log (`feature_flags:set` or `feature_flags:clear`) with both values. A rule acts from the next request on.
+Each command prints the rule before and after (`projects.preview  everyone  none -> on percent=10`). One that changes nothing writes nothing; a change is written to the audit log (`feature_flags:set` or `feature_flags:clear`) with both values, as an entry of no organization, whoever the rule is for: a key can name a feature that nobody was told of, and an organization's administrators may read its entries. A rule acts from the next request on.
 
 **To switch a feature off in a hurry,** know that `flags set projects.preview off` turns off everyone's rule only: a user's or an organization's rule that says on still answers. Clear those too (`flags clear projects.preview --user …` or `--org …`); `flags list` shows them all.
 
