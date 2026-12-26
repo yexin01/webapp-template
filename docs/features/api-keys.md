@@ -92,7 +92,8 @@ Content-Type: application/json
 - **Changes nothing:** the whole request runs in read-only transactions, so PostgreSQL refuses a write even on a route that was declared wrongly.
 - **Only in the header:** `Authorization: Bearer <key>`. A key in a query string, a cookie or another header is not read.
 - **Ends:** when revoked, or on its expiry. Each context holds at most 10 live keys of yours.
-- **Seen:** the list shows when each was last used (written at most once a minute). Making and revoking a key, and the use of a revoked one that would otherwise have worked, are in the audit log.
+- **Seen:** the list shows when each was last used (written at most once a minute). Making and revoking a key, and the use of a revoked one that would otherwise have worked, are in the audit log, with the key's ID and never its name or a character of it. The use of a revoked key is an entry of its owner's, whoever held the key.
+  [The audit log's page](audit.md) shows the entries of a personal key to its owner, and those of an organization's key to that organization's administrators. <!-- pack:audit -->
 
 A key is `<app>_apikey_` (the app's slug, which `pnpm init-template` sets), 43 random characters (256 bits) and a 6-character checksum, so that a mistyped or cut key is refused before anything is looked up, and a secret scanner can find a leaked one (`.gitleaks.toml`). Only its SHA-256 hash is stored.
 
@@ -105,6 +106,7 @@ uv run python -m app.cli api-keys revoke --user user_2abc   # the Clerk user ID,
 ```
 
 It prints `{"user": "<id>", "revoked": ["<key id>", …]}`, writes each end to the audit log with no user as its actor, works while keys are off, and refuses a database that is not on this machine without `--allow-remote`. A user it does not know ends it with status 2 and changes nothing.
+On the audit log's page, an organization's administrators read the ends of its keys, as made by "an operator, or a user since removed". The end of a personal key names no user and no organization, so nobody finds it there: read it in the table. <!-- pack:audit -->
 
 ### In the UI
 
@@ -235,6 +237,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_api_keys_owner.py` | The app harness, the database and a fake provider | A barred owner's key is refused within the bound, and with `503` when the provider cannot be read past it |
 | `tests/unit/test_api_keys_account.py` | The template's Clerk adapter | Your provider's answer: a banned, deprovisioned or unknown user is barred, a locked one is not, and an answer that does not say is an outage |
 | `tests/integration/test_api_keys_command.py` | The template's command line | Your operator's command ends every key of one user, and no one else's |
+| `tests/integration/test_api_keys_audit.py` | The app harness, the database and the audit log's routes | Whoever reads your audit log finds what became of a key, and nothing of the key | <!-- pack:audit -->
 | `tests/unit/test_redaction.py` | Tests all of the template's redaction | A key in a line of text is replaced, whatever the app's slug |
 | `tests/integration/test_api_keys_rls.py` | The template's tables, roles and row-level security | A caller reads and revokes their own rows of their context only, and changes nothing else |
 | `tests/architecture/test_api_keys_routes.py` | The template's routes and their declarations | A list of the routes that take a key, which fails when one is added |
@@ -323,6 +326,7 @@ Tests are under `apps/api/tests/`, and those of the pages under `apps/web/src/`;
 | A key revoked or expired before its notice is sent | Nobody is told | `integration/test_api_keys_notice.py`: `test_a_key_that_no_longer_works_when_its_event_is_handled_tells_nobody` |
 | Whoever holds the open session turns the notice off before making a key, or somebody else looks | It has no switch, and the owner still finds it; nobody else does | `integration/test_api_keys_notifications.py` | <!-- pack:notifications -->
 | Another person's key | Not seen, not revoked | `test_each_person_sees_and_revokes_only_their_own_keys`; `integration/test_api_keys_rls.py` |
+| An organization's administrator reads the audit log | Finds when a member's key was made, revoked, or refused after that, with the IDs of the member and the key: not its name, and nothing of the key | `integration/test_api_keys_audit.py` | <!-- pack:audit -->
 | An impersonation makes a key | `403`, audited: it would outlive the impersonation | `test_a_session_someone_else_started_makes_no_key` |
 | A name of hidden characters, 0 or 366 days, a permission you lack | Refused (`400`, `422` or `403`) | `test_a_key_is_made_only_as_asked_in_its_bounds` |
 | Eleven keys, or two creations at once at ten | `409`; one lock for each person and context | `test_ten_live_keys_in_each_context`, `test_two_creations_at_once_never_make_an_eleventh_key` |
@@ -350,7 +354,9 @@ No account and no fee. 10 live keys for each person in each context; 90 days unl
 
 It writes nothing, takes no key for a webhook or a job, and reads no key from a query string.
 It is not how an AI agent signs in: the MCP endpoint takes OAuth tokens alone. <!-- pack:mcp -->
- An administrator does not see or revoke their members' keys. A password change, or signing out of every session, ends no key: a key made with a stolen session outlives both, so revoke the keys when an account is recovered. A ban refuses a user's keys but revokes none ([End every key of a user](#end-every-key-of-a-user)), and a lock does not even refuse them. There is no list of allowed addresses for a key, and no scope finer than a permission. See [limitations](../limitations.md).
+An administrator does not see or revoke their members' keys.
+The audit log does tell them when a member made or revoked a key for the organization, or had a revoked one refused, with the IDs of the member and the key. <!-- pack:audit -->
+A password change, or signing out of every session, ends no key: a key made with a stolen session outlives both, so revoke the keys when an account is recovered. A ban refuses a user's keys but revokes none ([End every key of a user](#end-every-key-of-a-user)), and a lock does not even refuse them. There is no list of allowed addresses for a key, and no scope finer than a permission. See [limitations](../limitations.md).
 
 The reference sends no request (it is no console), is no client library, and is not offered as a download: `pnpm contracts` writes the document to `packages/contracts/openapi.json`, and whether to publish it is yours to decide. It names the statuses of each operation, not the error codes each status can carry, which the document does not say: the codes a key is refused with are listed once, on the first page. It is no secret: the sign-in gate keeps it off the screen and the web proxy redirects a signed-out visitor, but its text is in the prerendered files ([limitations](../limitations.md)). Write nothing in the docstring of a route that only some users may read.
 

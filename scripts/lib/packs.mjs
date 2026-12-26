@@ -511,6 +511,7 @@ export const PACKS = [
     // page /audit-log and its guide. The log itself, its table and what writes it stay in every app.
     owns: [
       "apps/api/app/modules/audit/",
+      "apps/api/tests/integration/test_api_keys_audit.py",
       "apps/api/tests/integration/test_audit_log.py",
       "apps/api/tests/integration/test_audit_log_rls.py",
       "apps/api/tests/unit/test_audit_domain.py",

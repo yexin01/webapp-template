@@ -103,7 +103,7 @@ describe("the audit log", () => {
     expect(mine).toHaveTextContent("Request req_123456");
     expect(mine?.querySelector("time")).toHaveAttribute("datetime", "2026-12-02T10:00:00Z");
     expect(theirs).toHaveTextContent(`By ${ACTOR} (someone else acted for them)`);
-    expect(gone).toHaveTextContent("By a removed user");
+    expect(gone).toHaveTextContent("By an operator, or a user since removed");
     expect(gone).not.toHaveTextContent("On ");
     expect(gone).not.toHaveTextContent("Request");
     expect(forMe).toHaveTextContent("By you (someone else acted for you)");

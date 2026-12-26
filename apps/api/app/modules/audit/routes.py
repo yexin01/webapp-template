@@ -36,7 +36,7 @@ class AuditLogEntry(BaseModel):
     # The entry's number, as text: a page's items are told apart by it.
     id: str
     occurred_at: datetime
-    # The internal ID of the user who did it; null once that user is gone.
+    # The internal ID of the user who did it; null for an operator's command, and once that user is gone.
     actor_user_id: UUID | None
     # Whether that user is you.
     you: bool

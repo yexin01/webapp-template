@@ -468,6 +468,8 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - Read-only covers the database: PostgreSQL refuses every write of a request that a key made. It does not cover a call to a provider or a file store, so a route that takes keys must make none; the architecture test holds the list of routes that take them.
 - A route that takes keys and counts a limit of its own, or writes anything while it reads, answers a key with `500`.
 - An organization's administrators neither see nor revoke their members' keys.
+  In the audit log they read when a member made or revoked a key for the organization, or had a revoked one refused, with the IDs of the member and the key: never the key's name or a character of it. <!-- pack:audit -->
+  The end that an operator's command puts to a personal key is in the log's table alone: its entry names no user and no organization, so the audit log's page shows it to nobody. <!-- pack:audit -->
 - Revoked and expired keys stay in the table until their user is deleted; nothing prunes them.
 - On the page, a new key stays on screen while its tab is hidden, unlike a webhook secret, which can be shown again: it goes when the page is left, at Done, or when it is revoked.
 - The API's reference (`/api-keys/reference`) is prerendered: its text is in the pages the server holds, and the web proxy and the browser's sign-in gate keep it from a signed-out visitor. Where the proxy does not run (NOT VERIFIED for a web app that is a Vercel service, DEC-001), whoever asks for the page is sent the text, though the browser shows the sign-in placeholder. It says nothing that the repository's `openapi.json` does not.

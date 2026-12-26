@@ -130,6 +130,7 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/integration/test_audit_log.py`, `test_audit_log_rls.py` | The app harness and the database | A member, another organization's administrator and a user's personal context read nothing of an organization, by a request and by a query; pages neither repeat nor miss an entry; an export is bounded, counted and recorded |
+| `tests/integration/test_api_keys_audit.py` | The same, and the API keys | An entry names what it is about by its ID, and nothing secret of it | <!-- pack:api-keys -->
 | The `*.test.tsx` file of the feature | The template's web kit | The filters, the pages and the download |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature).
@@ -160,7 +161,7 @@ A `GET` is not recorded, refused or not, as no other read of the app is.
 | An administrator demoted or removed | Reads and exports nothing, also with a token that still says otherwise | `test_an_administrator_who_lost_the_role_exports_and_reads_nothing`, `test_an_administrator_reads_nothing_of_the_organization_once_no_longer_one` |
 | The request role tries to change the log | Refused by its grants | `test_reading_the_log_lets_no_request_change_it` |
 | Someone acted for the user | The entry says so; who, is not read | `test_an_entry_shows_that_someone_acted_for_the_user_and_not_who` |
-| The user of an entry was deleted | No ID, "a removed user" on the page | `test_an_entry_whose_user_is_gone_and_one_with_no_target_say_so`, "shows what each entry holds, and who" |
+| An entry that names no user: an operator's command wrote it, or its user's row was removed since | No ID, "an operator, or a user since removed" on the page: the log does not say which | `test_an_entry_whose_user_is_gone_and_one_with_no_target_say_so`, "shows what each entry holds, and who" |
 | A value holds newlines, control or bidirectional characters | Shown without them | `test_the_strings_of_a_row_are_shown_without_what_hides_or_reorders_text`, `test_an_export_holds_what_hides_or_reorders_text_in_no_cell` |
 | A value a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, their full-width forms, a tab or a return first, also after a `;`, and past any space or double quote there, so that a file split at `;` runs nothing either) | A quote `'` stands before it in the CSV | `test_no_cell_of_an_exported_file_starts_a_formula`, `test_a_quote_stands_before_what_a_spreadsheet_would_run`, `test_no_cell_of_the_file_starts_a_formula_wherever_a_spreadsheet_splits_its_lines` |
 | Entries written while someone pages | None repeated, none missed | `test_pages_neither_repeat_nor_miss_an_entry_while_others_are_written` |
@@ -173,6 +174,7 @@ A `GET` is not recorded, refused or not, as no other read of the app is.
 | A log that holds much of others' | A page is read from the index of its context, and stops at the page | `test_a_page_of_the_log_is_read_from_the_index_of_its_context` |
 
 The API's tests are in `apps/api/tests/integration/test_audit_log.py` and `test_audit_log_rls.py`, the rules' in `tests/unit/test_audit_domain.py`, and the web's beside the feature.
+That of what readers find of an API key is `apps/api/tests/integration/test_api_keys_audit.py`. <!-- pack:api-keys -->
 
 ## Extend it
 

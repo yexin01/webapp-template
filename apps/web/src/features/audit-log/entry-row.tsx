@@ -13,7 +13,7 @@ function By({ entry }: { entry: Schemas["AuditLogEntry"] }) {
   ) : entry.actor_user_id ? (
     <bdi className={styles.id}>{entry.actor_user_id}</bdi>
   ) : (
-    "a removed user"
+    "an operator, or a user since removed"
   );
   return (
     <>
