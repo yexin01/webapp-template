@@ -21,13 +21,14 @@ Nothing here is template code. Delete this folder once DEC-001 is resolved, toge
 
 ```bash
 pnpm db:up
-proofs/dec-001/run.sh                     # about 10 minutes
-PROOF_COLD_RUNS=3 proofs/dec-001/run.sh   # quicker
+proofs/dec-001/run.sh
 ```
 
-Requires Docker Desktop, the Vercel CLI, uv, pnpm, and Node. Results go to `$TMPDIR/dec-001-proof/results/` (`summary.md` plus raw JSON); set `PROOF_WORK` to choose another directory. Every step asserts its results, so the run exits non-zero if any check fails.
+It takes about 10 minutes, and less with `PROOF_COLD_RUNS=3` in front of the second command. It requires Docker (Docker Desktop, or Docker Engine on Linux), uv, pnpm, Node, and this checkout's dependencies (`pnpm bootstrap`), which hold the Vercel CLI it runs. Results go to `$TMPDIR/dec-001-proof/results/` (`summary.md` plus raw JSON); set `PROOF_WORK` to choose another directory. Every step asserts its results, so the run exits non-zero if any check fails.
 
-**Docker Desktop (macOS or Windows) is required.** The PgBouncer container reaches the local PostgreSQL through `host.docker.internal`, and PostgreSQL is published on `127.0.0.1` only. Docker Engine on Linux defines no `host.docker.internal` (the run stops with a message saying so), and a container cannot reach a port bound to the host's `127.0.0.1` even with `--add-host=host.docker.internal:host-gateway`. To run it on Linux, publish PostgreSQL on the Docker bridge address as well, and start the pooler with `--add-host=host.docker.internal:host-gateway`; this is not tested.
+The PgBouncer container joins the network of the database's own container and reaches it there, since PostgreSQL is published on `127.0.0.1` only. Steps 4 and 6 start the same job on the same database, and the job guard asks for a minute between two starts (SEC-09): the second waits for as long as the API's `429` says.
+
+In step 4 the request over the body limit declares its length and sends only its first byte. The API refuses it by that length, before it reads the body, and the router of `vercel dev` loses most answers that come while it is still writing one: of 120 such requests with their whole body, 12 got the API's `413`, the others a `500` or a reset connection. Next.js's own rewrite, which local development and the containers use, passed on all of 120. Step 6 sends the whole body.
 
 ## What each step shows
 
@@ -38,7 +39,7 @@ Requires Docker Desktop, the Vercel CLI, uv, pnpm, and Node. Results go to `$TMP
 | 4. Local Services | `vercel dev -L` | `/api/v1/*` reaches the API and everything else reaches Next.js. Raw-body webhooks, cron route, auth rejections, and concurrent isolation through the local Services router | The production router, CDN, or Firewall |
 | 5. Pooler | PgBouncer 1.24 in **transaction** mode, prepared statements off | Transaction-local settings do not follow a server connection to the next client. A session-level control does leak, which shows the check works | Supabase's own pooler (Supavisor) |
 | 6. Packaged runtime | The packaged function in `public.ecr.aws/lambda/python` (Amazon Linux 2023, x86_64), started by Vercel's own runtime shim (`vc__handler__python` → `vercel_runtime`) through [`emulator.py`](emulator.py), a stand-in for the platform's IPC host | The bundle is self-contained and starts from a read-only `/var/task`. One instance serves concurrent requests without cross-request leakage. The instance stays within its pool bounds through the pooler. 503s within the documented bounds when the database hangs or goes down, and recovery without failed requests. Every request labeled as the platform would label it starts and ends exactly once in the runtime's IPC messages | Fluid Compute scheduling, instance freezing, platform limits (duration, payload, memory), and real network latency |
-| 7. Cold starts | 10 fresh starts of the packaged function (x86_64 emulated on this host), plus 10 of the source tree natively | The runtime's own `initDuration` breakdown and time to first response. A **relative** baseline only | Platform cold starts (bytecode caching, pre-warming, region) |
+| 7. Cold starts | 10 fresh starts of the packaged function (x86_64, emulated where the machine is another), plus 10 of the source tree natively | The runtime's own `initDuration` breakdown and time to first response. A **relative** baseline only | Platform cold starts (bytecode caching, pre-warming, region) |
 
 ## What still needs an authorized preview deployment
 
@@ -96,10 +97,10 @@ Such failures say nothing about the platform. To probe a preview, once the owner
    Verify sign-in on a preview that has the sandbox values instead, or after removing the proof values.
    Verify genuine deliveries and retries the same way: the sandbox values include the Stripe endpoint's own signing secret. <!-- pack:stripe -->
    Afterwards, remove the variables and delete `<dir>`.
-3. Run the probe from the repository root. The preview's database must be non-production with synthetic data only, because the probe creates users, projects, and other rows:
+3. Run the probe from the repository root. The preview's database must be non-production with synthetic data only, because the probe creates users, projects, and other rows. The first line keeps the database's password off the command line:
 
    ```bash
-   read -rs PGPASSWORD && export PGPASSWORD   # the database password stays off the command line
+   read -rs PGPASSWORD && export PGPASSWORD
    uv run --project apps/api --frozen python proofs/dec-001/proof.py probe --base-url https://<preview-host> \
      --label preview --web --proof-json <dir>/keys/proof.json --results <dir>/results \
      --admin-url postgresql://<user>@<direct-host>:5432/postgres --database <database> --max-db-clients <bound>

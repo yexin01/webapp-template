@@ -41,12 +41,13 @@ Read it before making changes. Do not restate its requirements in other files; l
 ## Verify before claiming anything works
 
 ```bash
-pnpm db:up            # local PostgreSQL; the API tests fail without a database
-pnpm verify           # the checks of CI's api, web, and secrets jobs, in CI's order, ending in a PASS/FAIL table
-pnpm verify:quick     # while iterating: lint, format, types, and the API and web tests
-pnpm hooks:install    # once per clone: scans staged changes for secrets before each commit (Docker is enough without gitleaks)
+pnpm db:up
+pnpm verify
+pnpm verify:quick
+pnpm hooks:install
 ```
 
+- `pnpm db:up` starts the local PostgreSQL: the API tests fail without a database. `pnpm verify` runs the checks of CI's api, web, and secrets jobs, in CI's order, and ends in a PASS/FAIL table. `pnpm verify:quick` is for while you iterate: lint, format, types, and the API and web tests. `pnpm hooks:install`, once per clone, scans staged changes for secrets before each commit (Docker is enough without gitleaks).
 - `pnpm verify --help` lists its options and `pnpm verify --list` its steps. A step that cannot run (gitleaks not installed, no secret scanner for the self-test, no earlier contract to compare with, `--offline`) is reported as SKIPPED with the reason, never as PASS; `--no-db` skips the steps that need PostgreSQL, and the API tests still run, with the database tests not required. `pnpm verify` and `pnpm test:new-module` copy the files git tracks and stop at a file git neither tracks nor ignores: run `git add -A` after you create files (`pnpm new:module`; `pnpm init-template` stages the file it adds).
 - The contract check (`pnpm contracts:compat`, a step of `pnpm verify`) compares `packages/contracts/openapi.json` with the merge base of HEAD and `CONTRACT_BASE`, else of HEAD and `origin/HEAD`, `origin/main` or `main`; a breaking change needs `API_VERSION` raised ([docs/architecture.md](docs/architecture.md#api-conventions)).
 - The API tests run in parallel (pytest-xdist, at most 4 workers, one database each) in `pnpm test:api`, verify's `api-tests`, `pnpm test:new-module` and `pnpm test:supabase`. `PYTEST_XDIST_AUTO_NUM_WORKERS=2` lowers the count on a busy machine; `cd apps/api && uv run pytest -n 0 --require-db` runs them serially. One file while iterating: `cd apps/api && uv run pytest --require-db tests/unit/test_env_example.py` (without `--require-db` an unreachable database makes the database tests skip), or `pnpm --filter web exec vitest run src/rendering-baseline.test.ts`.

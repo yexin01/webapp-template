@@ -68,7 +68,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D14 | Repeat the Stripe setup in live mode | [Stripe live mode](deployment.md#stripe-live-mode) | <!-- pack:stripe -->
 | D15 | Create the production projects of the telemetry providers the app includes, if any | [Telemetry production](deployment.md#telemetry-production) |
 | D16 | Put your Clerk user ID in `DIAGNOSTICS_OPERATOR_IDS` | [Verify the first preview](deployment.md#verify-the-first-preview) |
-| D17 | Make the adopter decisions (contacts, data policy, backups, performance targets) | [Before you launch](deployment.md#before-you-launch) |
+| D17 | Make the adopter decisions (contacts, the licence of your own code, data policy, backups, performance targets) | [Before you launch](deployment.md#before-you-launch) |
 | D18 | Verify the production sending domain in Resend and create a production key, or set `EMAIL_MODE=disabled` | [Resend production](deployment.md#resend-production) | <!-- pack:resend -->
 | D19 | If the app sends webhooks, set the production signing key and mode, and run `drain-outbox` often enough for retries; else set `OUTGOING_WEBHOOKS_MODE=disabled` | [Webhooks production](deployment.md#webhooks-production) | <!-- pack:outgoing-webhooks -->
 | D20 | If the app takes uploads, create the production bucket, its key and its CORS rule; else set `FILES_MODE=disabled` | [File store production](deployment.md#file-store-production) | <!-- pack:files -->
@@ -102,6 +102,7 @@ These steps change settings of the repository on GitHub (A1). The owner applies 
    1. In the sidebar, under "Code, planning, and automation", click **Rulesets**, then **New ruleset** > **New branch ruleset**.
    2. Enter a ruleset name, and set "Enforcement status" to **Active** (the default is Disabled). Under "Target branches", add a target: the default branch. Leave the bypass list empty unless someone must be able to skip the rules.
    3. Select "Require status checks before merging", and add these checks, which are the job names in `ci.yml`: `API — lint, types, tests, audit`, `API — Supabase Postgres image`, `Web — lint, types, tests, build, e2e`, `Deployment configuration — vercel build, no deployment`, `Secret scan`.
+      With containers, also `Containers — build the images and run the stack`. <!-- pack:docker -->
    4. Select "Require a pull request before merging". Its option "Require review from Code Owners" makes the owners that `pnpm init-template --code-owners` wrote into `.github/CODEOWNERS` approve changes to the migrations, the workflows and the scripts CI runs, the dependency files and the security configuration (SEC-12). GitHub's documentation says that with it on, "any pull request that modifies content with a code owner must be approved by that code owner". GitHub does not let the author of a pull request approve it (GitHub's documented behavior, NOT VERIFIED here). With a single maintainer, leave the option off; once a second maintainer exists, edit the ruleset and turn it on.
    5. Click **Create**.
 
@@ -121,7 +122,7 @@ You get: dependencies installed, a migrated local database, a passing test suite
 |---|---|---|---|
 | Node.js | 24 LTS recommended; 22.12 or newer works | `.nvmrc` (`24`), `engines.node` in `package.json` (`>=22.12`) | `node --version` |
 | pnpm | 10.34.10 | `packageManager` in `package.json`; `.npmrc` makes pnpm 9.7 or later run it | `pnpm --version` in the repository |
-| [uv](https://docs.astral.sh/uv/) | 0.11 or newer (CI uses 0.11.1) | `.github/workflows/ci.yml` | `uv --version` |
+| [uv](https://docs.astral.sh/uv/) | 0.11 or newer works; take 0.13.4 or newer, because older ones have known vulnerabilities (CI uses 0.13.14) | `.github/workflows/ci.yml` | `uv --version` |
 | Python | 3.12 (`>=3.12,<3.13`); `pnpm api:sync` installs 3.12.13, the release CI runs (uv downloads it when missing) | `requires-python` in `apps/api/pyproject.toml`, `apps/api/.python-version`; the release in `api:sync` (`package.json`), each workflow's `setup-uv` step, and `CI_PYTHON` (`scripts/lib/verify.mjs`) | After `pnpm bootstrap`: `cd apps/api && uv run python --version` |
 | Docker | Recent; runs the local PostgreSQL 17 container | `docker-compose.yml` | `docker compose version` |
 | git | Any recent version | | `git --version` |
@@ -230,7 +231,8 @@ You get: dependencies installed, a migrated local database, a passing test suite
 
 ### You are done with Part 1 when
 
-`pnpm check:setup` exits 0 and `pnpm verify:quick` ends without a failed step. For the checks of CI's api, web and secrets jobs (add the account-free end-to-end tests in a browser, the production build, the audits and the secret scan), install Chromium once, run `git add -A` (step 2), and run `pnpm verify`; it takes several minutes, and a step that cannot run (gitleaks not installed, or no scanner for the secret scan's self-test) is reported as skipped. CI's other jobs have their own commands: `pnpm test:vercel-build` (the deployment configuration) and `pnpm test:supabase` (Supabase's PostgreSQL image, needs Docker); the CodeQL scan runs only on GitHub. `pnpm verify --help` lists its options.
+`pnpm check:setup` exits 0 and `pnpm verify:quick` ends without a failed step. For the checks of CI's api, web and secrets jobs (add the account-free end-to-end tests in a browser, the production build, the audits and the secret scan), install Chromium once, run `git add -A` (step 2), and run `pnpm verify`; it takes several minutes, and a step that cannot run (gitleaks not installed, or no scanner for the secret scan's self-test) is reported as skipped. CI's other jobs have their own commands, among them `pnpm test:vercel-build` (the deployment configuration) and `pnpm test:supabase` (Supabase's PostgreSQL image, needs Docker); the CodeQL scan runs only on GitHub. `pnpm verify --help` lists its options.
+CI's `docker` job runs `pnpm test:docker`: it builds the container images and runs the stack (needs Docker and the network). <!-- pack:docker -->
 In the template itself, CI's web job also runs `pnpm test:recipe`, which `pnpm verify` does not. <!-- pack:template -->
 
 ### An agent on a new machine or in a sandbox

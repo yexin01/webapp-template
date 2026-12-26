@@ -217,9 +217,14 @@ export function catalog({ root, migrations = migrationFiles(root), env = process
       // CI's command: the history reachable from this commit, not every branch and stash of this clone. GITLEAKS_BIN
       // names the binary, as it does for the self-test.
       command: env.GITLEAKS_BIN || "gitleaks",
-      args: ["git", "--config", ".gitleaks.toml", "--log-opts=--full-history HEAD", "--redact", "--no-banner", "."],
+      // --diff-merges=first-parent (git 2.31): without it `git log -p` shows no patch for a merge commit, so what the
+      // resolution of a conflict added was never read.
+      args: ["git", "--config", ".gitleaks.toml", "--log-opts=--full-history --diff-merges=first-parent HEAD", "--redact", "--no-banner", "."],
       cwd: ".",
       needs: ["gitleaks"],
+      // gitleaks exits 0 when git cannot read the history (an option an old git does not know, a folder it refuses) and
+      // says so only in its log. Such a run is no pass.
+      check: (tail) => (tail.some((line) => /\[git\] (fatal|error):/.test(line)) ? "git could not read the history, so it was not scanned" : undefined),
     },
     node("supabase-image", "supabase", "API on Supabase's PostgreSQL image", ["scripts/test-supabase-image.mjs"], { needs: ["uv", "docker"] }),
   ];

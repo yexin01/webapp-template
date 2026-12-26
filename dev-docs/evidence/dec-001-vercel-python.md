@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Decision | DEC-001 (OPEN). This record covers the **local** part of the proof only. |
-| Status | At `966d3b3` the local items passed, each asserted by the harness except packaging (see the [correction](#correction-2026-10-15)). **`proofs/dec-001/run.sh` was not run again until 2026-12-21, when it failed in each of four runs (`local`), on `main` and on the composable-integrations branch: three at step 6, because the job guard (SEC-09, since 2026-10-31) refuses the proof's second start of a job within 60 s, and one at step 4 ([record](2026-12-19-composable-integrations.md#the-dec-001-proof)).** The template has changed since (the `app_login` login, the root `vercel.json`, the Services layout); those changes are covered by other tests (`pnpm test:vercel-build`, `pnpm test:supabase`, the API suite), not by the proof. Platform items NOT VERIFIED (no deployment was authorized). |
+| Status | **The local items pass, each asserted by the harness, packaging included: [run again on 2026-12-26](#run-again-2026-12-26)**, on the application as it is now. The rest of this record is the first run, at `966d3b3`. Between the two, the four runs of 2026-12-21 failed for reasons of the proof's own ([record](2026-12-19-composable-integrations.md#the-dec-001-proof)). Platform items NOT VERIFIED (no deployment was authorized). |
 | Commit | `966d3b3`: the template and the proof (`proofs/dec-001/`), tested from a `git archive` export. The run ignored the working tree, which held 14 uncommitted changes from other sessions. |
 | Fixes the proof led to | `dfadbce` (bundle import), `c9618d4` (database round trips and dead idle connections), `be844fa` (review findings on both), `966d3b3` (assertions in the harness) |
 | Environment | Apple M5, macOS (arm64), Docker Desktop 29.8.0. Vercel CLI 59.17.0, with an empty global configuration (no credentials). The packaged function ran in `public.ecr.aws/lambda/python:3.12.2026.09.23.13-x86_64` (Amazon Linux 2023, x86_64 **emulated** on arm64). PgBouncer 1.24.1 (`edoburu/pgbouncer:v1.24.1-p1`) in transaction mode. PostgreSQL 17.6 in Docker |
@@ -231,3 +231,32 @@ What changed since this record was written, from the deploy package's notes (`lo
 - The full proof, `proofs/dec-001/run.sh`, was **not re-run** after the 2026-10-15 corrections (it needs Docker Desktop, about ten minutes, and the developer's local database). The runtime step now logs in as a role of its own (`dec001_login`, a member of `app_api` and `app_worker` like `app_login`) through PgBouncer with `sslmode=disable`, because preview refuses the schema owner as login role. Only `proof.py db --login-role ...` and `bash -n run.sh` were run.
 - NOT VERIFIED until a preview or production deployment: that Vercel accepts the Services configuration on a real project (Beta); that the four crons register from the root file and call the routes on a **production** deployment (previews never run crons); that the router sends `/api/v1/*` to the API ahead of the catch-all, with raw bodies for webhooks; that `VERCEL_REGION` in the API function equals the configured region (the build output only carries the field); cold starts, duration, memory, payload limits, the 500 MB bundle limit on the platform (locally 74.5 MiB), and Instant Rollback with crons; the [proxy](#nextjs-proxy-under-services-not-verified); the [shared environment](#shared-environment-fe-02-at-the-environment-level); that Vercel's build machines install the Python dependencies like the local `uv` install.
 - Hobby is for non-commercial use and runs daily crons anywhere within the scheduled hour (the review cites [Hobby plan](https://vercel.com/docs/plans/hobby) and [cron usage and pricing](https://vercel.com/docs/cron-jobs/usage-and-pricing); not re-read for this record). "Deploys on any plan", as ADR-0003 says, is true of the configuration and incomplete as advice.
+
+## Run again (2026-12-26)
+
+The proof had not passed since `966d3b3`. It passes again, for the first time on Linux, on the application as the two rounds of December 2026 left it.
+
+| Field | Value |
+|---|---|
+| Commit | `47058af3`, from a `git archive` export |
+| Command | `PROOF_COLD_RUNS=3 proofs/dec-001/run.sh`: exit 0 |
+| Environment | Linux x86_64 (4 CPUs, other suites running beside it), Docker Engine 29.10.2, the pinned Vercel CLI 65.17.0 with an empty global configuration, PostgreSQL 17 from `pnpm db:up`, PgBouncer 1.24.1 in transaction mode. The packaged function ran natively in the pinned Amazon Linux image, whose layers were pulled from Docker Hub's copy of it (`amazon/aws-lambda-python`, the same tag), because this machine's network does not serve the registry's own |
+| Evidence label | `local`, providers `mocked`. Nothing was deployed, and no Vercel project or credential was involved |
+
+| Step | Result |
+|---|---|
+| 3. Packaging | PASS, 7 checks: `python3.12`, x86_64, 5,053 files and 72.7 MiB of the 500 MB, no test file, 22 native libraries all Linux x86-64 by their headers, the nine crons equal to the job registry. None of the server-only values is in the browser's bundle |
+| 4. `vercel dev -L` | PASS, 13 checks: both services routed, the cron route with and without its secret, five refused tokens, raw webhook bodies, the body limit, 40 users at once with 320 requests and no answer of another user |
+| 5. Transaction pooling | PASS: a transaction's settings do not reach the next client of the same server connection, and a session's do, which shows that the check can tell |
+| 6. The packaged function behind the pooler | PASS, 12 checks, the same as step 4 without the web app; 8 connections of the 8 allowed; each of 366 labelled requests started and ended once |
+| 6. Outages | PASS, 5 checks: a hung pooler is a `503` after 15.0 s, a stopped one after 5.0 s, and after each the next 10 requests all succeed |
+| 7. Cold starts | PASS: every start answered. Three starts only, on a busy machine, so no figure to compare: `initDuration` 3,505, 3,591 and 5,530 ms |
+
+What stood in its way was in the proof, not in the application:
+
+- **The job guard** (SEC-09, since 2026-10-31) refuses a second start of a job within 60 s, and steps 4 and 6 start the same one. The proof now waits as long as `Retry-After` says (`83c5a3c5`).
+- **The router of `vercel dev` loses an early answer.** The API refuses a body over the limit by its declared length, before it reads it, and that router drops most answers that arrive while it is still writing a request: of 120 such requests, 12 got the API's `413` and the others a `500` or a reset connection. It explains the failure at step 4 on 2026-12-21, which no change of code had caused. Asked by a client that has only begun to send, 60 of 60 got the `413`; uvicorn by itself and Next.js's own rewrite passed on 120 of 120. The proof asks the first way in step 4, and sends the whole body in step 6 (`d94e96a3`). What Vercel's own router does with such a request is NOT VERIFIED.
+- **Docker Desktop's host name** was the pooler's way to the database. It now joins the network of the database's container, which works on Docker Engine too (`83c5a3c5`).
+- **The CLI is now a launcher and a program**, and the program outlived the proof and kept its port. The proof stops both (`47058af3`).
+
+Not looked at again: the documented values of the platform, and everything the [first preview](../../proofs/dec-001/README.md#what-still-needs-an-authorized-preview-deployment) has to show.

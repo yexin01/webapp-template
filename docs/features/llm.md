@@ -26,13 +26,13 @@ It ships no page that asks a model anything: that is what the features built on 
 In `.env`, after [`.env.example`](../../.env.example), which says what each takes. This is all a hosted provider needs:
 
 ```bash
-LLM_MODE=sandbox          # mock (default) | disabled | sandbox | live
-LLM_PROVIDER=openai       # anthropic (default) | openai | gemini | mistral | openai_compatible
+LLM_MODE=sandbox
+LLM_PROVIDER=openai
 LLM_API_KEY=your-key
 LLM_MODEL=a-model-your-key-can-use
 ```
 
-`mock` and `sandbox` are refused in production, which takes `live` or `disabled`. `disabled` needs no key: a call raises `NotConfiguredError` and the app runs without it. **Set a spending limit at the provider**: the budgets below count tokens, not money.
+Unset, `LLM_MODE` is `mock` and `LLM_PROVIDER` is `anthropic`; the table below has the other providers. `mock` and `sandbox` are refused in production, which takes `live` or `disabled`. `disabled` needs no key: a call raises `NotConfiguredError` and the app runs without it. **Set a spending limit at the provider**: the budgets below count tokens, not money.
 
 The mock's plain answer repeats what you wrote (of a text of several paragraphs, the last one, and at most 300 characters of it), and ends with `[1]` where the system prompt shows a citation as `[1]`, so that a page of citations can be tried without a key. Of a tool's result it repeats at most 600 characters, without the marks a prompt puts around someone else's text.
 
@@ -52,10 +52,9 @@ Where a provider cannot promise the schema, the model is told it in words. `gene
 LLM_PROVIDER=anthropic
 LLM_EMBEDDING_PROVIDER=openai
 LLM_EMBEDDING_API_KEY=your-other-key
-# LLM_EMBEDDING_MODEL and LLM_EMBEDDING_BASE_URL are optional here
 ```
 
-The chat's key is sent to the chat's address only. If `LLM_EMBEDDING_PROVIDER` is another provider, or `LLM_EMBEDDING_BASE_URL` is another address than `LLM_BASE_URL`, vectors need `LLM_EMBEDDING_API_KEY` (an `openai_compatible` server is then called without one if none is set). A key set for vectors with no address of its own goes to the chat's address of the same provider.
+`LLM_EMBEDDING_MODEL` and `LLM_EMBEDDING_BASE_URL` are optional here. The chat's key is sent to the chat's address only. If `LLM_EMBEDDING_PROVIDER` is another provider, or `LLM_EMBEDDING_BASE_URL` is another address than `LLM_BASE_URL`, vectors need `LLM_EMBEDDING_API_KEY` (an `openai_compatible` server is then called without one if none is set). A key set for vectors with no address of its own goes to the chat's address of the same provider.
 
 **Vectors of two models cannot be compared.** After a change of embedding model, embed again what you stored; `EmbeddingService.model` names the model, so store it beside each vector.
 
@@ -85,9 +84,11 @@ Not run here: no model server was available. From Ollama's documentation and sou
 
 ```bash
 OLLAMA_CONTEXT_LENGTH=32000 ollama serve
-ollama pull bge-m3          # embeddings of 1,024 numbers, 8K tokens a text
+ollama pull bge-m3
 ollama pull <a chat model that supports tools>
 ```
+
+`bge-m3` makes embeddings of 1,024 numbers, from texts of up to 8K tokens.
 
 ```bash
 LLM_MODE=sandbox

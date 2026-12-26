@@ -10,7 +10,8 @@ Requirements: AUD-01 to AUD-08 ([specification §10.20](../../dev-docs/engineeri
 - Filters them by action, user, target type, outcome and a range of time.
 - Exports what the filters match as CSV or JSON Lines, at most 31 days and 10,000 entries a time, 10 times an hour. The export is itself an entry of the log.
 - Shows the entries of every module as they are: it knows no action by name. An entry that any other feature writes is listed like the rest.
-- Lists an operator's command that names an organization in that organization's log, with no user: ending a member's API keys, or a rule of a feature flag for the organization. Such an entry names the flag's key, a flag that is not public included.
+- Lists an operator's command that ends a member's API keys in the organization's log, with no user. <!-- pack:api-keys -->
+- Lists an operator's rule of a feature flag for an organization in that organization's log, with no user. Such an entry names the flag's key, a flag that is not public included. <!-- pack:feature-flags -->
 
 It stores nothing that was not stored, and deletes nothing: how long entries are kept is your decision ([limitations.md](../limitations.md)).
 

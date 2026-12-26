@@ -135,7 +135,7 @@ A new pack, `docker`: the app without Vercel. DEC-019 is the register entry that
 6. **Jobs** are run by a script of the standard library in the API image, which reads the crons of `vercel.json`, held in the image, and calls the routes with `CRON_SECRET`. There is no second copy of the schedule to drift, and no scheduler binary downloaded at build time. A minute that passed while it was not running is not run later, as on Vercel. A clock set back more than five minutes is followed, so that the repeated minutes run again; a smaller correction repeats none. Waiting for the clock to catch up would repeat nothing and could stop every job for as long as the clock had been wrong. Alternative: supercronic or ofelia (another pinned download), or `pg_cron` (not in the image, and it would call HTTP from the database). Reversing: small.
 7. **No default secret.** The compose file requires the database passwords, `CRON_SECRET` and the Clerk keys; a missing one stops the start and names it. Alternative: generate them on the first start into a volume. Reversing: moderate (a step, a volume, how the operator reads them).
 8. **One published port**, the web app's, on `127.0.0.1`; TLS and the proxy are the operator's. Alternative: ship a proxy with automatic certificates, which needs a domain and the certificate authority. Reversing: one service.
-9. **The web image runs `next start`** with the production dependencies, not Next.js's standalone output, so `next.config.ts` and the Vercel build stay as their tests pin them. The image is about 1.2 GB. Alternative: the standalone output behind a variable of the build; the smaller size was not measured.
+9. **The web image runs `next start`** with the production dependencies, not Next.js's standalone output, so `next.config.ts` and the Vercel build stay as their tests pin them. The image is about 1.2 GB. Alternative: the standalone output behind a variable of the build. An image built that way was 407 MB (2026-12-26, built and not started). Its server does not read `next.config.ts`, so the web app's checks at start (the Clerk keys are there, and are the kind that `APP_ENV` allows) would have to move first, and every pack's files would have to be proven to be traced.
 10. **A proxy and a company certificate authority** reach the build only when the environment sets them (`HTTP_PROXY` and the like, `DOCKER_BUILD_CA_FILE`, `DOCKER_BUILD_NETWORK`), the bundle as a build secret. Alternative: none for companies behind a proxy. No layer, setting or history of an image keeps any of them, which `pnpm test:docker` checks.
 11. **Proof and upkeep:** `pnpm test:docker`, a CI job `docker`, and Dependabot entries for the base images. Alternative: build the images only on release. Reversing: the job.
 
@@ -192,6 +192,7 @@ The owner made a refresh of the same packages on the same day, and it reached `m
 8. **Four Python ranges moved:** FastAPI 0.167, httpx 0.29, Uvicorn 0.56 and squawk 2.75. The OpenAPI document did not change, and FastAPI's new limits on a request's body are unset by default. `scripts/tests/uv-lock.test.mjs` names the new httpx range.
 9. **pnpm 10.34.10**, which fixes a command injection on Windows (GHSA-ghv9-86vm-4v8m). The web image and the dev container pin the same release.
 10. **The Vercel CLI 65.17.0**, with the builders it pins.
+11. **uv 0.13.14** in CI, the migration workflow, the API image and the dev container, where 0.11.1 had three published advisories (GHSA-pjjw-68hj-v9mw, GHSA-4gg8-gxpx-9rph and GHSA-hq85-5cpj-mr62, fixed in 0.11.6, 0.11.15 and 0.13.4). It was the newest release that was 15 days old on 2026-12-26. It reads `uv.lock` as it is and rewrites nothing, so uv 0.11 still works on a developer's machine. Dependabot proposes no update of this pin, so the Python audit now reads it too: CI fails on an advisory for it, as for a locked package.
 
 **Left, and why** (nothing here is a decision that these stay):
 
@@ -201,7 +202,7 @@ The owner made a refresh of the same packages on the same day, and it reached `m
 - **`jsdom` 31 and `jest-dom` 8:** majors of test tools, not tried.
 - **`@types/node` 26:** the runtime is Node 24. **pnpm 11 and 12:** majors.
 - **The Vercel CLI 66 and later:** majors. They ship the CLI as one native program with no dependencies, which would remove most of the 69 advisories left in development-only packages; the DEC-001 proof uses `vercel dev` and would have to be run again. 65.17.0 removes none of them.
-- **The container images, uv 0.11.1 in CI and Python 3.12.13:** no newer pin of them was proven here.
+- **The container images and Python 3.12.13:** no newer pin of them was proven here.
 
 ## G12 — Optimizations that a measurement justified
 

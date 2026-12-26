@@ -217,7 +217,8 @@ function ranked(packs, guides, terms, asked, needed) {
     .sort((a, b) => b.score - a.score || (a.pack.name < b.pack.name ? -1 : 1));
 }
 
-/** The share of the best score below which a feature only mentions the words, and how many of those are named. */
+/** The share of the best score below which a feature only mentions the words, and how many of those are named. A
+ * feature asked for by its whole name, as it is spelled, is a match whatever it scores. */
 const CLOSE = 0.35;
 const MENTIONED = 6;
 
@@ -234,7 +235,9 @@ function searchFeatures(root, { query = "" }) {
   const coreAsked = (catalog.core.keywords ?? []).some((keyword) => wordsOf(keyword).every((word) => asked.has(word)));
   const matched = ranked(catalog.packs, guides, terms, asked, coreAsked ? 6 : 2);
   const best = Math.max(0, ...matched.filter((each) => each.strong).map((each) => each.score));
-  const close = matched.filter((each) => each.strong && each.score >= CLOSE * best);
+  const spelled = new Set(query.toLowerCase().split(/[^a-z0-9]+/));
+  const named = (pack) => pack.name.split("-").every((word) => spelled.has(word));
+  const close = matched.filter((each) => named(each.pack) || (each.strong && each.score >= CLOSE * best));
   const mention = matched.filter((each) => !close.includes(each)).slice(0, MENTIONED);
   const inCore = coreAsked ? catalog.core.features : catalog.core.features.filter((feature) => terms.some((term) => found(new Set(wordsOf(feature.feature)), term)));
   const recipes = guides.has("recipes") ? [...sectionsOf(textOf(guides.get("recipes"))).values()] : [];
@@ -482,7 +485,7 @@ function newApp(catalog, packs) {
     "1. Ask me for the product's name and the other values in angle brackets, then, in a fresh clone or an unpacked archive of the toolkit:",
     `   ${create.replace("<names>", names.join(","))}`,
     `2. Then, in order: ${then.map((command) => `\`${command}\``).join(", ")}.`,
-    `3. The keys of the providers and accounts to use are mine to bring: name the ones this app needs and where each comes from (docs/setup.md), and I put them in .env myself; do not ask me to paste one here, and never commit one. The secrets and public keys among them: ${[...new Set(settings)].join(", ")}. Until then each integration's mock works where it has one.`,
+    `3. The keys of the providers and accounts to use are mine to bring: name the ones this app needs and where each comes from (docs/setup.md), and I put them in .env myself; do not ask me to paste one here, and never commit one. The secrets and public keys among them: ${[...new Set(settings)].join(", ")}. \`pnpm dev\` needs Clerk's two keys, which have no stand-in: run the commands before it without them. Each other integration's mock works until its key is there, where it has one.`,
     `4. Before you change a feature, read it with get_feature (name, then part "use" and part "edge-cases").`,
     "5. Run `pnpm verify` and tell me its table. It needs a git repository: in an unpacked archive, run `git init && git add -A` first.",
   ].join("\n");

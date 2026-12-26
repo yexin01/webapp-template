@@ -143,6 +143,8 @@ describe("the list of keys", () => {
     api.listApiKeys.mockRejectedValueOnce(new ApiError(500, "INTERNAL_ERROR", "Internal error.", "req_500"));
     render(<ApiKeysPanel />);
     await userEvent.setup().click(await screen.findByRole("button", { name: "Try again" }));
+    // The button goes with its message: the heading takes the keyboard, not the page's body (FE-09).
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
     await screen.findByRole("heading", { name: "Nightly export" });
   });
 

@@ -16,7 +16,13 @@ Requirements: HOST-01 to HOST-08 ([specification §10.24](../../dev-docs/enginee
 
 ### Settings
 
-Copy `docker/.env.example` to `docker/.env` (git ignores it) and set:
+Copy the settings file, once: a second copy would overwrite what you set.
+
+```bash
+cp docker/.env.example docker/.env
+```
+
+Then set in `docker/.env`, which git ignores:
 
 | Variable | What it is |
 |---|---|
@@ -31,16 +37,19 @@ Copy `docker/.env.example` to `docker/.env` (git ignores it) and set:
 
 Every other variable of the root `.env.example` may be added to `docker/.env`, and reaches the API. The web app's variables that are fixed at build time are build arguments ([deployment.md](../deployment.md#containers)): after changing one, build again.
 
+`robots.txt`, `sitemap.xml`, the canonical addresses and the link card are written into the web image from `APP_ENV` and `APP_BASE_URL`, and only a `production` build lets search engines index: build again after changing either. <!-- pack:seo -->
+
 Start it:
 
 ```bash
-cp docker/.env.example docker/.env     # then set the secrets and the Clerk keys
 docker compose -f docker/compose.yaml up --build --wait
 ```
 
 Open `http://localhost:3000`, and `http://localhost:3000/integrations` once your user ID is in `DIAGNOSTICS_OPERATOR_IDS`. Stop it with `docker compose -f docker/compose.yaml down`; `down -v` also deletes the database.
 
-**Update** to a new version with the same command, after `git pull`: it builds, applies the migrations and replaces the containers. It replaces the changed containers before the migrations run, so the API is down while they do. Should one fail, the API stays down until you fix it, or check out the previous commit and run the command again: migrations are backward compatible, so the old code runs on the newer schema.
+**Update** to a new version with the same command, after `git pull`: it builds, applies the migrations and replaces the containers. It replaces the changed containers before the migrations run, so the API, and the web app when its image changed, are down while they do. Should one fail, the API stays down until you fix it, or check out the previous commit and run the command again: migrations are backward compatible, so the old code runs on the newer schema.
+
+A restart and an update let what runs end: the API has 90 seconds (`stop_grace_period`) to finish its requests and a job, which stops starting new work after 60. A job that is cut off keeps its lease for 15 minutes.
 
 **Two copies on one host** (a staging stack beside production, say): the stack's name comes from `name:` in `docker/compose.yaml`, not from the folder, so a second copy started as above takes over the first one's containers **and database**. Give it a name of its own before its first start, `COMPOSE_PROJECT_NAME=<name>` in its `docker/.env` (or `-p <name>` on every command), and its own `WEB_PORT`.
 
@@ -76,7 +85,7 @@ docker compose -f docker/compose.yaml exec postgres psql -U postgres -d app
 
 ### From another module
 
-A module does nothing for this pack. Its job runs here when its cron is in `vercel.json`, which the job registry's test already requires (`apps/api/tests/integration/test_outbox_jobs.py`). Its migrations are applied by the next start. A variable it adds reaches the API from `docker/.env`; one the web app reads at build time also needs an `ARG` and an `ENV` in `docker/web/Dockerfile` and a build argument in `docker/compose.yaml`, which `apps/api/tests/unit/test_docker_stack.py` checks.
+A module does nothing for this pack. Its job runs here when its cron is in `vercel.json`, which the job registry's test already requires (`apps/api/tests/integration/test_outbox_jobs.py`). Its migrations are applied by the next start. A variable it adds reaches the API from `docker/.env`; one the web app reads at build time also needs an `ARG` and an `ENV` in `docker/web/Dockerfile` and a build argument in `docker/compose.yaml`. A mode it adds, and any setting that `.env.example` says a deployment needs, needs a way into the containers: a mode gets a line in `docker/.env.example`. `apps/api/tests/unit/test_docker_stack.py` checks all of it, and starts the API's settings loader on the stack's own files, without Docker.
 
 ### In the UI
 
@@ -126,6 +135,8 @@ Another application needs what the stack expects of it:
 | A schedule the scheduler cannot read | `test_a_schedule_that_cannot_be_read_stops_the_start`, `test_every_cron_of_vercel_json_is_scheduled_as_written` |
 | The API container gets the owner's password from `docker/.env` | `test_the_api_never_gets_the_database_owners_password` |
 | The database or the API reachable from outside | `test_only_the_web_port_is_published_on_the_loopback_address_by_default`; `pnpm test:docker` |
+| A setting that a deployment needs and the stack's files leave out | `test_the_api_starts_with_the_stacks_settings_file`, `test_the_api_starts_in_production_with_every_integration_off`, `test_every_setting_a_deployment_needs_reaches_the_container_that_reads_it` |
+| A job that runs while the API is stopped | `test_a_stop_lets_a_running_job_end`; `pnpm test:docker` |
 | A secret, a certificate, a proxy address or an `.env` file in an image | `pnpm test:docker`; its search: `scripts/tests/docker-stack.test.mjs` |
 | A provider's webhook through the web app, body unchanged | `pnpm test:docker` |
 | A restart of the whole stack, of the API, or of the service that holds the network | `pnpm test:docker`, `test_a_restart_of_the_stack_restarts_each_service_after_the_one_it_joins` |
@@ -133,6 +144,8 @@ Another application needs what the stack expects of it:
 | Versions that drift from the rest of the repository | `test_the_api_image_runs_the_python_that_ci_runs` and its neighbours |
 
 `pnpm test:docker` needs Docker with Compose, git, tar, Node and the network; it takes a few minutes and runs on a copy of the tracked files, so run `git add -A` first. It publishes on a free port from 4700 to 4799 (`DOCKER_TEST_PORT` picks one) and removes its containers, volumes, networks and images when it ends. Without Docker it says `SKIPPED` and exits 2.
+
+It runs the stack with every integration that has one in its account-free mode, signs in with a session key of its own (`CLERK_JWT_KEY`), uses the app's features over HTTP, runs every job once and restarts the API while a job runs. It calls no provider: inside the stack `api.clerk.com` resolves to the loopback address, so an API key is made and a forged one refused, but no key is used.
 
 ## Extend it
 
@@ -151,6 +164,8 @@ Another application needs what the stack expects of it:
 - The database connection stays on a private Docker network, unencrypted. Back up the `database` volume yourself ([operations.md](../operations.md)).
 - `FILES_MODE=mock`, a mode for trying the app, keeps files in the API container's `/tmp`, which is memory: a restart of the API loses them while their records stay. Keep files with `sandbox` or `live` and a store. <!-- pack:files -->
 - Whoever can use Docker on the host can read every secret of the containers.
+- The images hold other people's software under their own licences, which apply to an image you hand to others: among them, under the GNU Lesser General Public License, the PostgreSQL driver psycopg in the API's image and the image library libvips in the web app's.
+- The web image also holds the Sentry CLI, a tool of the build that is source-available, not open source (FSL-1.1-Apache-2.0: no competing use). <!-- pack:sentry -->
 
 ## What it does not do
 

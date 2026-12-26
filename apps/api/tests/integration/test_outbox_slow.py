@@ -1180,6 +1180,42 @@ def test_the_spared_connection_is_counted_per_thread_and_in_work_run_unattribute
     ]
 
 
+@pytest.mark.parametrize("slow", [True, False])
+def test_a_thread_that_takes_one_place_after_another_does_not_keep_them_from_a_thread_that_waits(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, slow: bool
+) -> None:
+    """A run over a backlog opens one transaction after another. A place goes to whoever asked first, so another
+    thread's transaction (another owner's slow event, or the outcome of one that is not slow) gets its turn: it does not
+    wait out ``PASS_CONNECTION_WAIT_SECONDS`` and fail."""
+    database, store = harness.container.kernel.database, harness.container.kernel.store
+    monkeypatch.setattr(db_module, "PASS_CONNECTION_WAIT_SECONDS", 5.0)
+    stop = threading.Event()
+    going = threading.Semaphore(0)
+
+    def backlog() -> None:
+        with database.keeping_a_worker_connection_free(slow=slow):
+            while not stop.is_set():
+                with store.as_system() as t:
+                    t.repo.ping()
+                going.release()
+
+    # One request has this many threads of a kind at once: the places are then taken whenever the other thread asks.
+    hogs = [threading.Thread(target=backlog) for _ in range(SLOW_PLACES - 1 if slow else 2)]
+    for hog in hogs:
+        hog.start()
+    try:
+        for _ in hogs:
+            assert going.acquire(timeout=WAIT_SECONDS)
+        with database.keeping_a_worker_connection_free(slow=slow):
+            for _ in range(5):
+                with store.as_system() as t:
+                    t.repo.ping()
+    finally:
+        stop.set()
+        for hog in hogs:
+            hog.join(WAIT_SECONDS)
+
+
 class LateConnections:
     """The store as a dispatcher sees it when the connection of its ``late``-th transaction is a minute in coming."""
 

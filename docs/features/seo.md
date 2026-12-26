@@ -148,14 +148,14 @@ web packages:
   vitest@5.1.2
 ```
 
-The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data run in `jsdom`, as their first line says, so it is a development dependency.
+The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. In an app without a `src` folder, put them beside `app/`, where `@/` stands for the app's own folder. The tests of the sitemap and of the structured data run in `jsdom`, as their first line says, so it is a development dependency.
 
 Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `lib/env.ts` | The template's public settings. The file imports nothing, so it can be copied as it is where you have none of that name | `publicEnv` with `appEnv` (`production` in the production build alone), `siteOrigin` (your site's origin) and `siteName`. Where you have a settings module, add the three to it |
-| `lib/page-access.ts` | The one list of public pages, which the template's proxy and page gate read | `PUBLIC_PAGES` (`/x/*` is a section) and `isPublicPage`. Let your own sign-in gate read the same list. The copied files name the template's sign-in paths: where yours differ, key `UNLISTED_PUBLIC_PAGES` (`indexing.ts`) by yours, and change `/sign-in/*` and `/sign-up/*` in `indexing.test.ts` and `sitemap.test.ts` |
+| `lib/page-access.ts` | The one list of public pages, which the template's proxy and page gate read | `PUBLIC_PAGES` (`/x/*` is a section) with your pages (the copy lists the template's, those of its public site among them) and `isPublicPage`. Let your own sign-in gate read the same list. The copied files name the template's sign-in paths: where yours differ, key `UNLISTED_PUBLIC_PAGES` (`indexing.ts`) by yours, and change `/sign-in/*` and `/sign-up/*` in `indexing.test.ts` and `sitemap.test.ts` |
 | `app/not-found.tsx` | Its `metadata` merges `rootMetadata` | Do the same, and write the page if you have none: a 404 page whose metadata names no card gets the one of `app/opengraph-image.tsx`, on a Vercel preview at the preview's own address |
 | `next.config.ts` | `loadServerEnv`, which validates `APP_BASE_URL` | In its `env` block, `NEXT_PUBLIC_APP_ENV`, `NEXT_PUBLIC_SITE_ORIGIN` (an origin: no path) and `NEXT_PUBLIC_SITE_NAME`, which `siteNameFromLayout` of `seo.build.ts` reads from your root layout |
 | `app/layout.tsx` | `title: { default, template }` in `metadata` | Merge what `rootMetadata` returns into your `metadata`, with `Object.assign`. Its `title` needs that form: `{ default: "Your app", template: "%s · Your app" }` |

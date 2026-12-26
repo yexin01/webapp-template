@@ -76,11 +76,11 @@ The command line runs as the worker role of the database in `DATABASE_URL`, so i
 
 ```bash
 cd apps/api
-uv run python -m app.cli outbox dead            # at most 20; --limit 1..100
-uv run python -m app.cli outbox retry <ID> ...  # at most 100 IDs
+uv run python -m app.cli outbox dead
+uv run python -m app.cli outbox retry <ID> ...
 ```
 
-Each command answers on the last line of its output, as JSON; the lines before it are its log, JSON too. `dead` answers `{"events": [...], "more": false}`. `retry` answers `{"retried": [...], "not_dead": [...]}` and exits 1 when an ID was not put back. A retried event is pending again, due at once, with all its attempts, and **every handler of it runs again**, those that succeeded before too, as after any retry.
+`dead` lists at most 20 events (`--limit` takes 1 to 100), and `retry` takes at most 100 IDs. Each command answers on the last line of its output, as JSON; the lines before it are its log, JSON too. `dead` answers `{"events": [...], "more": false}`. `retry` answers `{"retried": [...], "not_dead": [...]}` and exits 1 when an ID was not put back. A retried event is pending again, due at once, with all its attempts, and **every handler of it runs again**, those that succeeded before too, as after any retry.
 
 Each event put back is logged (`outbox_event_retried`: its ID and type, and the attempts, the class of failure and the handlers that the retry clears from its row) and audited (`outbox:retry`, with no actor, since nobody is signed in on the command line). The entry names no user and no organization, so no route of the application gives it to anyone: the database's owner reads it, `SELECT occurred_at, target_id FROM app.audit_log WHERE action = 'outbox:retry'`. Note who ran the command, and why, where you record your changes: the application cannot.
 
@@ -133,7 +133,7 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/backoffice/adapters.py` (under `apps/api/app/`) | `psycopg`, the page cursor, the migration runner's `discover` | `PgBackofficeRepository` over your outbox, your job records and your migration ledger; `CheckoutMigrations.versions()` answering the versions your deployment carries, or `None` |
-| `modules/backoffice/routes.py` | `AuthDeps`, `requires`, `errors`, the page cursors, FastAPI | Your routes over `service.outbox()`, `dead_events(limit, after)`, `jobs()` and `migrations()`, each behind your operator check, which answers `404` |
+| `modules/backoffice/routes.py` | `AuthDeps`, `requires`, `errors`, `Admission` of `kernel/http/admission.py`, the page cursors, FastAPI | Your routes over `service.outbox()`, `dead_events(limit, after)`, `jobs()` and `migrations()`, each behind your operator check, which answers `404` |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | `modules/backoffice/module.py`, and `jobs.connect(service)` in your composition root | `Kernel`, `Contribution`, the diagnostics operator policy | `BackofficeService(tx, clock, jobs=…, handlers=…, release=…)`; connect it to your job registry so that every run is recorded |
 | `supabase/migrations/20261226000400_backoffice.sql` | `app.outbox`, the roles `app_api` and `app_worker`, the ledger `public.app_schema_migrations` | The index, the table `app.job_outcomes`, and the function that reads your ledger as a role that reads nothing else |
@@ -157,7 +157,7 @@ Around the files, do what the index lists under [What the template does around e
 ## How it works
 
 - **Who.** A route dependency asks the diagnostics operator policy (`DiagnosticsService.may_use`) before any input is judged, so whoever is no operator gets the `404` the diagnostics give, whatever they send. The route also declares `requires(Access.OPERATOR)`.
-- **Reading.** Every read is a short system transaction as `app_worker`, which already reads the outbox for the drain. No grant of this pack lets a request's role read the outbox, the job records or the ledger.
+- **Reading.** Every read is a short system transaction as `app_worker`, which already reads the outbox for the drain. A burst of them waits its turn at a gate, holding no thread and no connection. No grant of this pack lets a request's role read the outbox, the job records or the ledger.
 - **Counts.** One statement with a bounded read per state, each in the order of its own index: pending by `outbox_status_age_idx` (so the oldest pending event is exact), leased by `outbox_leased_idx`, processed by `outbox_processed_idx`, dead by `outbox_status_age_idx`. Each stops at 10,000 rows; a state at the limit says `more`, and then each type's count of that state is a lower bound, and a type whose events of it all lie beyond the limit is not listed.
 - **What a failure says.** `app.outbox.last_error` holds what the dispatcher writes. The console maps the dispatcher's own messages to classes, and of `handlers failed: a, b` keeps only the names this release registers for the event's type. Anything else is `other`. The payload is never read.
 - **Jobs.** `JobRegistry` calls the recorder when a run starts and ends, over HTTP or from the command line. The record is one row per job, in `app.job_outcomes`: the latest start and its outcome, with the class of the exception and an application error's code, never its message. An earlier run that ends after a later one started changes nothing. A record that starts more than 15 minutes after a new run does was written by a wrong clock, and the new run replaces it. A record that cannot be written is logged (`job_record_failed`) and the run goes on.
@@ -172,6 +172,7 @@ Around the files, do what the index lists under [What the template does around e
 | A handler name that is not registered, a message no code writes | Dropped; `other` | `test_a_failure_is_a_class_and_the_handlers_this_release_registers` |
 | More events than are counted | `more`, and the oldest pending event is still exact | `test_counting_stops_at_the_cap_and_says_so_and_the_oldest_pending_event_stays_exact` |
 | Two events of one moment at a page's edge | Each listed once | `test_events_of_one_moment_are_each_listed_once` |
+| Many reads at once | Each waits its turn at a gate of the console's own, and `503` only after `DATABASE_CONNECT_TIMEOUT_SECONDS` | `test_a_burst_of_reads_waits_at_its_gate_and_none_is_refused` |
 | A process stopped mid-run | `running`, then `unfinished` after 15 minutes | `test_a_run_with_no_end_longer_than_the_guards_lease_is_unfinished` |
 | An earlier run that ends late | The later run's record stays | `test_an_earlier_run_that_ends_late_does_not_overwrite_a_later_one` |
 | A record a wrong clock dated far ahead | The next run replaces it | `test_a_record_that_a_wrong_clock_dated_far_ahead_does_not_hide_the_runs_after_it` |

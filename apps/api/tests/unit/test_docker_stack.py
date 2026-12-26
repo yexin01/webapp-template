@@ -159,6 +159,16 @@ def test_the_api_never_gets_the_database_owners_password() -> None:
     assert environment["DATABASE_URL"].startswith("postgresql://app_login@")
 
 
+def test_a_stop_lets_a_running_job_end() -> None:
+    """A restart and an update send SIGTERM, and kill after the grace period (10 s unless said): a job cut off then
+    keeps its lease for 15 minutes, and a file it was reading waits for the next run."""
+    from app.kernel.jobs import TIME_BUDGET_SECONDS
+
+    grace = str(services()["api"].get("stop_grace_period", "10s"))
+    assert re.fullmatch(r"\d+s", grace), grace
+    assert int(grace.removesuffix("s")) > TIME_BUDGET_SECONDS
+
+
 def test_every_image_compose_pulls_is_pinned_by_digest() -> None:
     pulled = [service["image"] for service in services().values() if "image" in service]
     assert pulled
@@ -223,8 +233,10 @@ def test_the_build_context_lets_in_only_what_is_listed(name: str) -> None:
     assert lines.index("**/.env*") > last_let_in, "a later line could let an environment file back in"
 
 
-# What .gitignore keeps out of the repository as a secret.
+# What .gitignore keeps out of the repository as a secret, and, last, the raw outputs it keeps out because they can
+# hold tokens: the web image serves public/ as it is.
 SECRET_FILES = (".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.crt", "*.jks", "*.keystore", ".secrets", "secrets")
+SECRET_FILES += ("*.har", "*.trace.zip", "*.log")
 
 
 @pytest.mark.parametrize("name", DOCKERFILES)
@@ -318,6 +330,20 @@ def test_the_web_build_takes_every_setting_it_bakes_in_and_no_secret() -> None:
     assert given == args, "compose gives the build exactly what the image takes"
 
 
+def test_every_setting_of_a_deployment_of_the_web_app_reaches_its_container() -> None:
+    """The web container is given only what is named (the API alone reads docker/.env whole). A setting that the web
+    server reads when it runs, and that is not baked, would be set in docker/.env and never arrive."""
+    example = tagged_variables((REPO_ROOT / ".env.example").read_text())
+    deployed = {
+        name
+        for name, tag in example.items()
+        if re.search(r"apps=(web|both)\b", tag) and re.search(r"scopes=(all|production|preview\+production)\b", tag)
+    }
+    assert "CLERK_SECRET_KEY" in deployed
+    missing = deployed - web_build_args() - set(services()["web"]["environment"])
+    assert not missing, sorted(missing)
+
+
 def test_only_the_api_is_given_the_whole_settings_file() -> None:
     """docker/.env holds every secret of the stack: each other service is given the variables it names, no more."""
     assert {name for name, service in services().items() if "env_file" in service} == {"api"}
@@ -373,3 +399,86 @@ def test_every_variable_the_compose_file_requires_is_in_the_settings_file() -> N
     stack = set(tagged_variables((DOCKER / ".env.example").read_text()))
     required = set(re.findall(r"\$\{(\w+):\?", COMPOSE_PATH.read_text()))
     assert required <= stack, sorted(required - stack)
+
+
+# -- A deployment's start ------------------------------------------------------------------------------------------
+
+# What an operator makes or copies in: docker/.env.example holds no value for these.
+FILLED_IN = {
+    "POSTGRES_PASSWORD": "o" * 64,
+    "API_DB_PASSWORD": "l" * 64,
+    "CRON_SECRET": "c" * 64,
+    "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Y2xlcmsuc3RhY2stdGVzdC5pbnZhbGlkJA",
+    "CLERK_SECRET_KEY": "sk_test_" + "k" * 32,
+}
+# A value compose.yaml takes from the settings file: ${NAME}, ${NAME:?message} or ${NAME:-default}.
+FROM_THE_FILE = re.compile(r"\$\{([A-Za-z_]\w*)(?::\?[^}]*|:-([^}]*))?\}")
+
+
+def settings_file_values() -> dict[str, str]:
+    return dict(re.findall(r"(?m)^([A-Z][A-Z0-9_]*)=(.*)$", (DOCKER / ".env.example").read_text()))
+
+
+def api_environment(filled: dict[str, str]) -> dict[str, str]:
+    """What the API's process gets: the settings file (env_file), and over it what compose.yaml writes."""
+    values = settings_file_values() | filled
+    for name, written in services()["api"]["environment"].items():
+        values[name] = FROM_THE_FILE.sub(lambda found: values.get(found[1]) or found[2] or "", str(written))
+    return values
+
+
+def load_as_the_api(monkeypatch: pytest.MonkeyPatch, filled: dict[str, str]) -> None:
+    """Loads the settings as the API's process of the stack does, which refuses what it cannot start with."""
+    from app.settings import load_settings
+
+    for name, value in api_environment(filled).items():
+        monkeypatch.setenv(name, value)
+    load_settings(_env_file=None)
+
+
+def test_the_api_starts_with_the_stacks_settings_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The documented first start: the example file, with its secrets and Clerk keys filled in. A module that a
+    deployment must now tell something (a mode it must name, a value it needs) fails here until the file says it."""
+    load_as_the_api(monkeypatch, FILLED_IN)
+
+
+def test_the_api_starts_in_production_with_every_integration_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    filled = FILLED_IN | {
+        "APP_ENV": "production",
+        "APP_BASE_URL": "https://app.example.com",
+        "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsuZXhhbXBsZS5jb20k",
+        "CLERK_SECRET_KEY": "sk_live_" + "k" * 32,
+    }
+    filled |= {name: "disabled" for name in settings_file_values() if name.endswith("_MODE")}
+    # pack:stripe:start
+    # Billing has no "disabled": an app in production bills with live keys and prices of its own.
+    filled |= {
+        "BILLING_MODE": "live",
+        "STRIPE_SECRET_KEY": "sk_live_" + "k" * 32,
+        "STRIPE_WEBHOOK_SECRET": "whsec_" + "w" * 32,
+        "STRIPE_PRICE_PRO_MONTHLY": "price_monthly",
+        "STRIPE_PRICE_PRO_YEARLY": "price_yearly",
+        "STRIPE_PRODUCT_PRO": "prod_pro",
+    }
+    # pack:stripe:end
+    load_as_the_api(monkeypatch, filled)
+
+
+def test_every_setting_a_deployment_needs_reaches_the_container_that_reads_it() -> None:
+    """``.env.example`` tags what an app needs when it is deployed (need=always or deployed). Each must reach the
+    containers that read it: the API takes docker/.env whole and compose.yaml's own values; the web app is given only
+    what compose.yaml names, as a build argument or at run time."""
+    reaching = {
+        "api": set(settings_file_values()) | set(services()["api"]["environment"]),
+        "web": web_build_args() | set(services()["web"]["environment"]),
+    }
+    needed = {
+        name: tag
+        for name, tag in tagged_variables((REPO_ROOT / ".env.example").read_text()).items()
+        if re.search(r"need=(always|deployed)\b", tag)
+    }
+    assert needed, "no setting is tagged need=always or need=deployed: the tags no longer read"
+    for name, tag in needed.items():
+        for app, reached in reaching.items():
+            if re.search(rf"apps=({app}|both)\b", tag):
+                assert name in reached, f"{name} does not reach the {app} container"

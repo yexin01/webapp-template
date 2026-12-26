@@ -25,9 +25,9 @@ if [ -s /run/secrets/extra-ca ]; then
   cat /etc/ssl/certs/ca-certificates.crt /run/secrets/extra-ca > /work/ca.crt
   export SSL_CERT_FILE=/work/ca.crt PIP_CERT=/work/ca.crt
 fi
-printf 'uv==0.11.1 --hash=sha256:%s --hash=sha256:%s\n' \
-  41ccc438dbb905240a3630265feb25be1bda61656ec7c32682a83648a686f4aa \
-  fb1f32ec6c7dffb7ae71afaf6bf1defca0bd20a73a25e61226210c0a3e8bb13d > /work/uv.txt
+printf 'uv==0.13.14 --hash=sha256:%s --hash=sha256:%s\n' \
+  85c4e2d5f0523ada5960ac12795462083e0b5a28a32498637563704d7bff4632 \
+  98ca7cfb83b47c85dd565ff4f208d35abdfaca98c62ed71a49262108ee51b63d > /work/uv.txt
 pip install --quiet --no-cache-dir --require-hashes --requirement /work/uv.txt
 cd /build
 UV_PROJECT_ENVIRONMENT=/opt/venv UV_CACHE_DIR=/work/uv-cache UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \

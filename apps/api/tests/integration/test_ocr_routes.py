@@ -6,8 +6,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-import anyio
-import httpx
 import pytest
 
 from app.kernel.errors import ProviderRejectedError
@@ -18,7 +16,7 @@ from app.modules.ocr.api import Recognition, ScanLimitError
 from app.modules.ocr.probe import probe_picture
 from tests.conftest import Harness
 from tests.ocr_pictures import png
-from tests.waiter_places import waiting_for_a_connection
+from tests.waiter_places import answers_to_a_burst
 
 pytestmark = pytest.mark.db
 
@@ -176,42 +174,4 @@ def test_a_burst_of_reads_waits_at_its_gate_and_none_is_refused(
     h = make_harness({"ocr_mode": "mock", "database_connect_timeout_seconds": 30})  # only ends a broken test
     alice = h.login("user_alice")
     assert h.client.get(OCR, headers=alice).status_code == 200  # the user is known from here
-    database = h.container.kernel.database
-    burst = 3 * database.role_waiters_limits[WORKER_ROLE]
-
-    gates: list[anyio.Semaphore] = []
-    semaphore = anyio.Semaphore
-
-    def recorded(initial_value: int) -> anyio.Semaphore:
-        gates.append(semaphore(initial_value))
-        return gates[-1]
-
-    monkeypatch.setattr(anyio, "Semaphore", recorded)
-    pool = database._pool(WORKER_ROLE)
-    held = [pool.getconn() for _ in range(pool.max_size)]
-    answered: list[int] = []
-
-    async def together() -> None:
-        transport = httpx.ASGITransport(app=h.client.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-
-            async def ask() -> None:
-                answered.append((await client.get(OCR, headers=alice)).status_code)
-
-            with anyio.fail_after(60):  # only ends a broken test
-                async with anyio.create_task_group() as group:
-                    for _ in range(burst):
-                        group.start_soon(ask)
-                    # Each request is answered, waits for a connection, or waits for its turn.
-                    queued = lambda: sum(gate.statistics().tasks_waiting for gate in gates)  # noqa: E731
-                    while len(answered) + waiting_for_a_connection(database) + queued() < burst:
-                        await anyio.sleep(0.01)
-                    while held:
-                        pool.putconn(held.pop())
-
-    try:
-        anyio.run(together)
-    finally:
-        while held:
-            pool.putconn(held.pop())
-    assert answered == [200] * burst
+    assert set(answers_to_a_burst(h, monkeypatch, [OCR], alice, WORKER_ROLE)) == {200}

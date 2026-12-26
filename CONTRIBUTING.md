@@ -12,12 +12,14 @@ Follow the [README quick start](README.md#quick-start). The full automated test 
 
 ```bash
 pnpm bootstrap
-pnpm hooks:install   # optional, once per clone: scans staged changes for secrets before each commit
-pnpm db:up           # local PostgreSQL; the API tests fail without it
-pnpm verify          # the checks of CI's api, web and secrets jobs; `pnpm verify:quick` while iterating
+pnpm hooks:install
+pnpm db:up
+pnpm verify
 ```
 
-`pnpm verify` ends in a table of what ran. A step that could not run (gitleaks not installed, no secret scanner for the self-test, no earlier contract to compare with, `--offline`, `--no-db`) shows as SKIPPED with the reason. `pnpm verify` also stops at a file git neither tracks nor ignores, because its generator check copies the tracked files: run `git add -A` after you create files. `pnpm verify:sandbox` runs the provider checks, needs your own sandbox keys, and creates objects in those accounts (a Clerk test user among them).
+`pnpm hooks:install` is optional, once per clone: it scans staged changes for secrets before each commit. `pnpm db:up` starts the local PostgreSQL that the API tests fail without. While iterating, `pnpm verify:quick` is enough.
+
+`pnpm verify` runs the checks of CI's api, web and secrets jobs, and ends in a table of what ran. A step that could not run (gitleaks not installed, no secret scanner for the self-test, no earlier contract to compare with, `--offline`, `--no-db`) shows as SKIPPED with the reason. `pnpm verify` also stops at a file git neither tracks nor ignores, because its generator check copies the tracked files: run `git add -A` after you create files. `pnpm verify:sandbox` runs the provider checks, needs your own sandbox keys, and creates objects in those accounts (a Clerk test user among them).
 Its Stripe suite creates Stripe sandbox customers. <!-- pack:stripe -->
 
 The API tests run in parallel (pytest-xdist, at most 4 workers, a database each) through `pnpm test:api` and `pnpm verify`. `PYTEST_XDIST_AUTO_NUM_WORKERS=2` lowers the count on a busy machine, `cd apps/api && uv run pytest -n 0 --require-db` runs them serially, and `uv run pytest <file>` on its own stays serial. A test that changes server-wide state (roles, settings) names what it creates uniquely, because other workers share the server.
