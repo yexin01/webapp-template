@@ -138,13 +138,14 @@ web tests:
   apps/web/src/features/seo/structured-data.test.tsx
 web packages:
   @testing-library/react@16.3.3
+  jsdom@30.1.3
   next@16.5.1
   react@19.3.1
   react-dom@19.3.1
   vitest@5.1.2
 ```
 
-The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data need a DOM: add `jsdom` (30.1.3 here) as a development dependency. The list leaves it out, because no file imports it.
+The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data need a DOM: they name `jsdom` as their environment.
 
 Write or adapt these:
 
