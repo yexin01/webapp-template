@@ -59,6 +59,22 @@ The chat's key is sent to the chat's address only. If `LLM_EMBEDDING_PROVIDER` i
 
 **The other limits**, each in `.env.example`: `LLM_MAX_INPUT_CHARACTERS` (400000), `LLM_MAX_OUTPUT_TOKENS` (8192), `LLM_CALLS_PER_USER_PER_MINUTE` (60), `LLM_MAX_CONCURRENT_CALLS` (8 answers or batches of embeddings at once, per instance), `LLM_ANSWER_TIMEOUT_SECONDS` (120; a question's vector has 40 seconds of it at most, retries included), and for the check `LLM_TIMEOUT_SECONDS` (30, also one attempt of an embedding call), `LLM_CHECKS_PER_USER_PER_MINUTE` (5), `LLM_CHECKS_GLOBAL_PER_DAY` (200) and `LLM_MAX_CONCURRENT_CHECKS` (4).
 
+### Claude models
+
+From Anthropic's documentation, read 2026-12-26; no model was called here. Names and prices change: [its list](https://platform.claude.com/docs/en/about-claude/models/overview) has the current ones.
+
+| `LLM_MODEL` | What Anthropic offers it for |
+|---|---|
+| `claude-opus-5-6` | Most work: the model it advises to start with |
+| `claude-sonnet-5-6` | Speed and intelligence together, at half the price of Opus |
+| `claude-haiku-5-5` | Many small requests that must be quick: classification, extraction, routing. A request of more than 100,000 tokens costs five times as much for each token |
+
+- **They think before they answer.** What a model thinks is billed as output, so it counts toward the budgets and toward `LLM_MAX_OUTPUT_TOKENS`, and it is not shown. An answer can therefore end cut (`StopReason.MAX_TOKENS`) after few words or none: allow more tokens, or have the model think less.
+- **`LLM_EFFORT` says how much:** `low`, `medium`, `high`, `xhigh` or `max`. Left empty, each model has its own level: `medium` on the three above and on Claude Opus 5.5, `high` on the others that have one. Anthropic advises to start Opus and Sonnet 5.6 at `medium`, to take `low` where the quality holds, and to go higher only where a test of your own shows a gain. At `xhigh` and `max` it advises Opus 5.6 a limit of 64,000 tokens to start with; such an answer can also need more time than `LLM_ANSWER_TIMEOUT_SECONDS` and the feature that asks allow.
+- **One request can name its own:** `effort=Effort.LOW` in the `ChatRequest` comes before the setting. Keep one level through a conversation: after a change, what Anthropic had cached of it may not be read again.
+- **Where it is not taken.** Only Anthropic is sent an effort: with another `LLM_PROVIDER` the app does not start while `LLM_EFFORT` is set. A Claude model that takes none, or not that level, is asked without it from then on (`llm_parameter_dropped` in the log).
+- **Claude Opus 5.6 needs data retention.** Anthropic offers it only where it keeps requests for 30 days, as it does for an account with its standard terms. An account with zero data retention is refused, unless Anthropic has cleared it for this model. Every call then fails with `503 NOT_CONFIGURED`, and the log has `llm_call_failed` with `http_status` 400 and `invalid_request_error`; the check only looks the model up, so it may pass all the same. Take `claude-opus-5-5` or `claude-sonnet-5-6` there, or turn retention on for the workspace at Anthropic.
+
 ### A model on your own machine (Ollama)
 
 Not run here: no model server was available. From Ollama's documentation and source (read 2026-12-22):
@@ -382,6 +398,8 @@ Leave an argument out and its bound is gone, without an error:
 - `max_input_characters=`: any length of text is sent, and paid for.
 - `max_output_tokens=`: a call may ask for an answer as long as it likes.
 
+`effort=` is no bound: it names how much a [Claude model](#claude-models) thinks where a request does not, and left out each model keeps its own level.
+
 Without a key, for local runs, pass `mock=True`. The check then asks `MockLLMProvider()`: `MockChatModel` has no `check()`.
 
 The web part, `apps/web/src/features/llm/`, uses the template's web kit: `useApi`, the state views and the generated types. Write your own panel over the two routes.
@@ -439,6 +457,9 @@ Around the files, do what the index lists under [What the template does around e
 | An answer that fails to be read in a way nobody foresaw | Counted, and the error is raised as it is | `test_a_whole_call_that_fails_in_no_foreseen_way_counts_what_was_sent` |
 | Tool arguments nested deeper than Python recurses | Read, like any others | `test_arguments_nested_past_what_python_recurses_are_read` |
 | An object asked for, its answer cut at the token limit | Not asked for again; `llm_object_cut` is logged | `test_an_answer_cut_at_its_limit_is_not_asked_for_again` |
+| An answer that Anthropic could not hold to its schema (`schema_enforcement_failed`) | Thrown away and asked for once more, like one that does not fit | `test_an_object_the_api_could_not_hold_to_the_schema_is_asked_for_once_more` |
+| A Claude model that takes no effort, or not the level asked for | Asked without it from then on; `llm_parameter_dropped` is logged | `test_a_model_that_refuses_it_is_asked_without_from_then_on` |
+| A model the account may not use, as Claude Opus 5.6 without data retention | `503 NOT_CONFIGURED`, and the call is not repeated | `test_each_refusal_becomes_the_applications_error` |
 | A user asks for another's use | There is no way to: the route takes no ID, and row-level security shows a user's own rows | `test_a_request_sees_its_users_rows_only_and_never_everyones_total` |
 
 The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_meter.py` and `tests/integration/test_llm_usage.py`; those of the adapters and the order of the checks are beside them (`test_chat_model_contract.py`, `test_language_model.py`, `test_llm_http.py`, `test_llm_<provider>.py`, `integration/test_llm_limits.py`).
@@ -460,7 +481,7 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 ## Limits and cost
 
 - **The budgets count tokens, not money**: prices differ by model, and cached input is counted like any other. Set a spending limit at the provider too.
-- **Anthropic is asked to cache what a loop of tools sends again.** A request that lets the model call a tool carries `cache_control`, so that the next step reads the conversation so far from the cache at about a tenth of the price, where writing it costs a quarter more: a loop that ends after one step pays that quarter for nothing. An endpoint that refuses the field, as Amazon Bedrock's `bedrock-runtime` does, is asked without it from then on (`llm_parameter_dropped`). Not tried against either (`NOT RUN`).
+- **Anthropic is asked to cache what a loop of tools sends again.** A request that lets the model call a tool carries `cache_control`, so that the next step reads the conversation so far from the cache at a tenth of the price or less (a twentieth with Claude Opus and Sonnet 5.6, read 2026-12-26), where writing it costs a quarter more: a loop that ends after one step pays that quarter for nothing. An endpoint that refuses the field, as Amazon Bedrock's `bedrock-runtime` does, is asked without it from then on (`llm_parameter_dropped`). Not tried against either (`NOT RUN`).
 - **Calls under way can pass a budget by their own size**, since what they use is known only when they end: up to `LLM_MAX_CONCURRENT_CALLS` per instance, answers (each at most its input and `LLM_MAX_OUTPUT_TOKENS`) and batches of embeddings together. With several instances, each has its own places.
 - **Embeddings have no limit per user and minute.** A batch takes a place among the calls in flight, as an answer does, and the day's budget is asked before each; who may make the application embed, and how often, is for the feature that embeds (a permission, the user's rate).
 - **A count can be lost** if the process stops between the call and its record, the database fails then (`llm_usage_not_recorded`), or a caller drops a stream without closing it (`llm_stream_dropped`). An embedding sent again after a lost answer is counted once, though the provider may bill each attempt. The budgets guard the bill; they do not reconcile it.
@@ -474,6 +495,7 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 - The user's panel shows their own tokens, not everyone's: when the shared day is used up, calls are refused while a user's own count is low.
 - No failover between providers, and no choice of model by the caller: one model for text and one for vectors.
 - Embedding models that need a setting of their own are not supported: OpenRouter's Perplexity models refuse a request without `input_type`, which is not sent.
+- Only Anthropic is told how much to think (`LLM_EFFORT`): what the other providers have for it is not sent.
 - Nothing of prompts or answers is stored or logged by the pack.
 
 ## Evidence

@@ -795,10 +795,19 @@ def test_the_user_is_told_that_a_key_was_made_in_their_name(harness: Harness) ->
     [(user_id,)] = superuser_query(harness.database_url, "SELECT id FROM app.users WHERE clerk_user_id = 'user_alice'")
     assert (personal.user_id, personal.org_id, personal.kind) == (user_id, None, "api_keys.created")
     assert organization.org_id is not None
-    assert "acme deploy" in organization.body
-    assert "“deploy”" in personal.body
+    assert organization.body == personal.body  # neither names its key: an event carries no free text
+    assert "can act for you until" in personal.body
     assert personal.link == "/api-keys"
     assert {personal.key, organization.key} == {f"api_keys.created:{item['id']}", f"api_keys.created:{shared['id']}"}
+
+
+def test_the_outbox_holds_nothing_its_user_typed(harness: Harness) -> None:
+    # An event carries internal IDs and small facts (docs/architecture.md, "Payloads"): a key's name is free text,
+    # which may name a person, and a processed event stays for days, a dead one until somebody deletes it.
+    alice, _ = world(harness)
+    make(harness, alice, READ, name="Dana's laptop")
+    [(payload,)] = superuser_query(harness.database_url, "SELECT payload::text FROM app.outbox")
+    assert "laptop" not in payload
 
 
 def test_a_key_that_was_not_made_tells_nobody(harness: Harness) -> None:

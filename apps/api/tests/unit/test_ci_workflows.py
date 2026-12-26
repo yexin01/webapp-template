@@ -276,9 +276,10 @@ def setup_node_without_pnpm(workflow: dict[str, Any]) -> list[str]:
 @pytest.mark.parametrize("path", workflow_files(), ids=lambda p: p.name)
 def test_setup_node_does_not_look_for_a_pnpm_the_job_never_installed(path: Path) -> None:
     """The first remote run of CI (2026-11-01): the `api` and `api-supabase` jobs stopped at actions/setup-node with
-    "Unable to locate executable file: pnpm". Its package-manager cache is on by default and follows the
+    "Unable to locate executable file: pnpm". Its package-manager cache is on by default and followed the
     "packageManager": "pnpm@..." field of package.json, which no unit test or local run of `pnpm verify` can
-    show. A job that installs pnpm first (pnpm/action-setup) may keep the cache; any other turns it off."""
+    show; from version 6 on it follows npm's only. A job that installs pnpm first (pnpm/action-setup) may keep the
+    cache; any other turns it off."""
     assert setup_node_without_pnpm(load(path.name)) == []
 
 
