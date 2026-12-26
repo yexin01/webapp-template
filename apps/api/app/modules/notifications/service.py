@@ -8,7 +8,7 @@ from uuid import UUID
 from app.kernel.application.outbox import prune_in_batches
 from app.kernel.errors import NotFoundError
 from app.kernel.jobs import TIME_BUDGET_SECONDS, JobSummary
-from app.kernel.notices import Notice, NoticeKinds
+from app.kernel.notices import Notice, NoticeKind, NoticeKinds
 from app.kernel.pagination import PageCursor
 from app.kernel.ports import Clock, Transactions
 from app.kernel.tenancy import TenantContext
@@ -36,9 +36,9 @@ class NotificationService:
 
     def notify(self, notice: Notice) -> None:
         """The kernel's ``Notifier`` (NTF-02). Nothing here is logged: a title or a body can hold what a user wrote."""
-        self._kinds.require(notice.kind)
+        kind = self._kinds.require(notice.kind)
         with self._tx.as_system() as t:
-            t.repo.add(notice, self._clock.now())
+            t.repo.add(notice, self._clock.now(), can_turn_off=kind.can_turn_off)
 
     def list_notifications(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> Page:
         with self._tx.as_tenant(ctx) as t:
@@ -60,12 +60,12 @@ class NotificationService:
     def preferences(self, ctx: TenantContext) -> list[Preference]:
         with self._tx.as_tenant(ctx) as t:
             off = t.repo.turned_off(ctx.user_id)
-        return [Preference(kind.name, kind.label, kind.name not in off) for kind in self._kinds.all()]
+        return [Preference(kind.name, kind.label, kind.name not in off) for kind in self._optional()]
 
     def set_preference(self, ctx: TenantContext, name: str, enabled: bool) -> Preference:
-        kind = next((kind for kind in self._kinds.all() if kind.name == name), None)
+        kind = next((kind for kind in self._optional() if kind.name == name), None)
         if kind is None:
-            raise NotFoundError("No module of this application sends that kind of notification.")
+            raise NotFoundError("This application has no setting for that kind of notification.")
         with self._tx.as_tenant(ctx) as t:
             if enabled:
                 t.repo.turn_on(ctx.user_id, name)
@@ -82,6 +82,10 @@ class NotificationService:
                 return t.repo.prune(now - KEEP_READ, now - KEEP, _PRUNE_BATCH)
 
         return {"notifications": prune_in_batches(batch, _PRUNE_BATCH, TIME_BUDGET_SECONDS)}
+
+    def _optional(self) -> list[NoticeKind]:
+        """The kinds that have a preference: a user cannot turn off one that guards their account (NTF-03)."""
+        return [kind for kind in self._kinds.all() if kind.can_turn_off]
 
     @staticmethod
     def _unread(repo: NotificationRepository, user_id: UUID) -> Unread:

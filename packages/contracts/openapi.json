@@ -10975,7 +10975,7 @@
     },
     "/api/v1/notifications/preferences": {
       "get": {
-        "description": "The kinds of notification this application sends, and which of them you want.",
+        "description": "The kinds of notification you can turn off, and which of them you want.",
         "operationId": "list_notification_preferences",
         "responses": {
           "200": {

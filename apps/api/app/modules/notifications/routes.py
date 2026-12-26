@@ -121,7 +121,7 @@ def build_router(service: NotificationService, auth: AuthDeps, request_transacti
 
     @router.get("/preferences", dependencies=[own], responses=errors(401, 403, 503))
     def list_notification_preferences(ctx: Personal) -> NotificationPreferences:
-        """The kinds of notification this application sends, and which of them you want."""
+        """The kinds of notification you can turn off, and which of them you want."""
         return NotificationPreferences(items=[NotificationPreference.from_record(p) for p in service.preferences(ctx)])
 
     @router.put("/preferences/{kind}", dependencies=[own], responses=errors(400, 401, 403, 404, 429, 503))

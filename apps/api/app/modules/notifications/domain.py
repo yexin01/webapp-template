@@ -43,7 +43,7 @@ class Unread:
 
 @dataclass(frozen=True, slots=True)
 class Preference:
-    """A kind a module declared, and whether its user still wants it."""
+    """A kind that a user can turn off, and whether this one still wants it."""
 
     kind: str
     label: str

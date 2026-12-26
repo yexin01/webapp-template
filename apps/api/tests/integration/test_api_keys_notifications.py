@@ -36,14 +36,14 @@ def test_the_owner_finds_the_notice_and_nobody_else_does(harness: Harness) -> No
     assert found(harness, alice) == []  # the organization's administrator
 
 
-def test_a_user_turns_the_kind_off(harness: Harness) -> None:
+def test_whoever_holds_the_session_cannot_turn_the_notice_off_before_making_a_key(harness: Harness) -> None:
     alice, _ = world(harness)
     kinds = harness.client.get(f"{API}/preferences", headers=alice).json()["items"]
-    assert {"kind": "api_keys.created", "label": "An API key was made in your name", "enabled": True} in kinds
+    assert "api_keys.created" not in [kind["kind"] for kind in kinds]
     off = harness.client.put(f"{API}/preferences/api_keys.created", json={"enabled": False}, headers=alice)
-    assert off.status_code == 200
+    assert off.status_code == 404
     make_key(harness, alice)
-    assert found(harness, alice) == []
+    assert [n["kind"] for n in found(harness, alice)] == ["api_keys.created"]
 
 
 def test_an_event_handled_twice_is_one_notification(harness: Harness) -> None:

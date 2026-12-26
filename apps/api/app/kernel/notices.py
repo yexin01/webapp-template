@@ -1,10 +1,10 @@
 """Telling a user that something happened (NTF-02 to NTF-04): what a module says, and the port it says it through.
 
 A module calls ``kernel.notifier.notify(Notice(...))`` from an outbox handler or a job, never from a request, and
-declares the kinds of its notices in ``Contribution.notice_kinds``, so that a user can turn each off. The port is in
-every app: where nothing stores notices, ``NoopNotifier`` is behind it and a module needs no ``if``. What a module is
-handed is a ``NotifierOutlet``, to which a module that stores notices connects, and which refuses a notice sent while
-a request's transaction is open.
+declares the kinds of its notices in ``Contribution.notice_kinds``, so that a user can turn each off, but for one that
+guards their account. The port is in every app: where nothing stores notices, ``NoopNotifier`` is behind it and a module
+needs no ``if``. What a module is handed is a ``NotifierOutlet``, to which a module that stores notices connects, and
+which refuses a notice sent while a request's transaction is open.
 
 The rules of a notice are here, not in what stores it, so that a module that breaks one fails in every app.
 """
@@ -53,10 +53,15 @@ def is_app_path(path: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class NoticeKind:
-    """A sort of notice a module sends: ``name`` is ``<module>.<fact>``, and ``label`` says it to a user."""
+    """A sort of notice a module sends: ``name`` is ``<module>.<fact>``, and ``label`` says it to a user.
+
+    ``can_turn_off=False`` is for what guards the user's account: whoever holds their open session would turn it off
+    before doing what it tells of.
+    """
 
     name: str
     label: str
+    can_turn_off: bool = True
 
     def __post_init__(self) -> None:
         _check_kind(self.name)

@@ -94,7 +94,7 @@ class KeyCreated(DomainEvent):
     key_id: UUID
 
 
-KEY_CREATED_NOTICE = NoticeKind("api_keys.created", "An API key was made in your name")
+KEY_CREATED_NOTICE = NoticeKind("api_keys.created", "An API key was made in your name", can_turn_off=False)
 
 
 def created_notice(key: SignInKey) -> Notice:

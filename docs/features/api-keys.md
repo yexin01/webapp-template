@@ -260,7 +260,7 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | The key after its creation | Shown once; stored hashed | `test_a_key_is_shown_once_and_stored_hashed` |
 | A key is made in a person's name | They are told, once; the notice does not repeat the name, which whoever made the key chose. Whose key it is comes from the key, not from the event | `integration/test_api_keys_notice.py`: `test_a_user_is_told_that_a_key_was_made_in_their_name`, `test_neither_the_event_nor_the_notice_holds_what_was_typed`, `test_an_event_tells_the_key_s_owner_whoever_recorded_it` |
 | A key revoked or expired before its notice is sent | Nobody is told | `integration/test_api_keys_notice.py`: `test_a_key_that_no_longer_works_when_its_event_is_handled_tells_nobody` |
-| The person turned the notice off, or somebody else looks | Nothing is stored for them; only the owner finds it | `integration/test_api_keys_notifications.py` | <!-- pack:notifications -->
+| Whoever holds the open session turns the notice off before making a key, or somebody else looks | It has no switch, and the owner still finds it; nobody else does | `integration/test_api_keys_notifications.py` | <!-- pack:notifications -->
 | Another person's key | Not seen, not revoked | `test_each_person_sees_and_revokes_only_their_own_keys`; `integration/test_api_keys_rls.py` |
 | An impersonation makes a key | `403`, audited: it would outlive the impersonation | `test_a_session_someone_else_started_makes_no_key` |
 | A name of hidden characters, 0 or 366 days, a permission you lack | Refused (`400`, `422` or `403`) | `test_a_key_is_made_only_as_asked_in_its_bounds` |

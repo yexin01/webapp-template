@@ -12,9 +12,10 @@ from app.modules.notifications.domain import Notification
 
 
 class NotificationRepository(Protocol):
-    def add(self, notice: Notice, now: datetime) -> None:
-        """As the worker: store the notice unless its user is deleted or unknown, turned its kind off, or is not a
-        member of its organization, or already has one with its key. It is newer than every one the user has."""
+    def add(self, notice: Notice, now: datetime, *, can_turn_off: bool) -> None:
+        """As the worker: store the notice unless its user is deleted or unknown, turned its kind off (which counts
+        for a kind that ``can_turn_off`` only), or is not a member of its organization, or already has one with its
+        key. It is newer than every one the user has."""
         ...
 
     def page(self, user_id: UUID, limit: int, after: PageCursor | None) -> list[Notification]:

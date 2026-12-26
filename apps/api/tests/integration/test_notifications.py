@@ -29,6 +29,7 @@ pytestmark = pytest.mark.db
 API = "/api/v1/notifications"
 HAPPENED = NoticeKind("tests.happened", "Something happened")
 OTHER = NoticeKind("tests.other", "Something else happened")
+GUARDS = NoticeKind("tests.guards", "Somebody changed your account", can_turn_off=False)
 UNKNOWN_ID = "00000000-0000-4000-8000-000000000000"
 
 
@@ -325,7 +326,8 @@ def test_the_preferences_list_each_declared_kind(app: Harness) -> None:
         {"kind": HAPPENED.name, "label": HAPPENED.label, "enabled": True},
         {"kind": OTHER.name, "label": OTHER.label, "enabled": True},
     ]
-    assert [p["kind"] for p in before] == [kind.name for kind in app.container.kernel.notice_kinds.all()]
+    declared = app.container.kernel.notice_kinds.all()
+    assert [p["kind"] for p in before] == [kind.name for kind in declared if kind.can_turn_off]
 
     prefer(app, OTHER.name, False)
     prefer(app, OTHER.name, False)  # turning off what is off changes nothing
@@ -333,6 +335,23 @@ def test_the_preferences_list_each_declared_kind(app: Harness) -> None:
     assert {p["kind"]: p["enabled"] for p in after}[OTHER.name] is False
     theirs = app.client.get(f"{API}/preferences", headers=app.login("user_b")).json()["items"]
     assert all(p["enabled"] for p in theirs)
+
+
+def test_a_kind_that_guards_the_account_cannot_be_turned_off(app: Harness) -> None:
+    """NTF-03: whoever holds a user's open session would turn it off before doing what it tells of. A preference that
+    is stored all the same, such as one from before the kind was declared so, holds nothing back."""
+    app.container.kernel.notice_kinds.register([GUARDS])
+    preferences = app.client.get(f"{API}/preferences", headers=app.login("user_a")).json()["items"]
+    assert GUARDS.name not in [p["kind"] for p in preferences]
+    assert [prefer(app, GUARDS.name, wanted).status_code for wanted in (False, True)] == [404, 404]
+    superuser_query(
+        app.database_url,
+        "INSERT INTO app.notification_preferences (user_id, kind) VALUES (%s, %s), (%s, %s)",
+        (user_id(app), GUARDS.name, user_id(app), HAPPENED.name),
+    )
+    send(app, title="kept", kind=GUARDS.name)
+    send(app, title="turned off", kind=HAPPENED.name)
+    assert titles(app) == ["kept"]
 
 
 def test_a_kind_this_deployment_does_not_know_is_still_listed_and_has_no_switch(app: Harness) -> None:

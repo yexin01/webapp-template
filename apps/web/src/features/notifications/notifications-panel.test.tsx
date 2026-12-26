@@ -418,7 +418,9 @@ describe("notification preferences", () => {
   it("says so when nothing sends notifications", async () => {
     api.notificationPreferences.mockResolvedValue({ items: [] });
     render(<NotificationsPanel />);
-    expect(await screen.findByText("Nothing in this app sends notifications yet.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("This app has no kind of notification that you can turn off."),
+    ).toBeInTheDocument();
   });
 
   it("shows why it could not load, and loads again when asked", async () => {

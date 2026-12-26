@@ -10,7 +10,7 @@ import { useAction } from "@/ui/use-action";
 
 import styles from "./notifications.module.css";
 
-/** The kinds of notification this app sends, each with a box that turns it off (NTF-03). */
+/** The kinds of notification that a user can turn off, each with a box for it (NTF-03). */
 export function NotificationPreferences() {
   const api = useApi();
   const preferences = useResource(
@@ -53,7 +53,9 @@ export function NotificationPreferences() {
       {preferences.error !== undefined && (
         <ErrorState error={preferences.error} onRetry={preferences.reload} retryFocus={heading} />
       )}
-      {items && items.length === 0 && <p className="muted">Nothing in this app sends notifications yet.</p>}
+      {items && items.length === 0 && (
+        <p className="muted">This app has no kind of notification that you can turn off.</p>
+      )}
       {items && items.length > 0 && (
         <fieldset className={styles.choices}>
           <legend className="visually-hidden">Kinds of notification</legend>

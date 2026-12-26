@@ -33,7 +33,7 @@ class PgNotificationRepository:
     def __init__(self, conn: psycopg.Connection) -> None:
         self._conn = conn
 
-    def add(self, notice: Notice, now: datetime) -> None:
+    def add(self, notice: Notice, now: datetime, *, can_turn_off: bool) -> None:
         values = {
             "user": notice.user_id,
             "org": notice.org_id,
@@ -43,6 +43,7 @@ class PgNotificationRepository:
             "link": notice.link,
             "key": notice.key,
             "now": now,
+            "can_turn_off": can_turn_off,
         }
         # One writer at a time for a user, until it commits: so each of a user's notifications is newer than the ones
         # before it, in the order they became visible, which "mark all as read" relies on.
@@ -56,7 +57,8 @@ class PgNotificationRepository:
               GREATEST(%(now)s, (SELECT max(created_at) FROM app.notifications WHERE user_id = %(user)s)
                                 + interval '1 microsecond')
             WHERE EXISTS (SELECT 1 FROM app.users WHERE id = %(user)s AND deleted_at IS NULL)
-              AND NOT EXISTS (SELECT 1 FROM app.notification_preferences WHERE user_id = %(user)s AND kind = %(kind)s)
+              AND NOT (%(can_turn_off)s AND EXISTS (
+                    SELECT 1 FROM app.notification_preferences WHERE user_id = %(user)s AND kind = %(kind)s))
               AND (%(org)s::uuid IS NULL OR EXISTS (
                     SELECT 1 FROM app.organization_memberships WHERE org_id = %(org)s AND user_id = %(user)s))
             ON CONFLICT (user_id, key) DO NOTHING

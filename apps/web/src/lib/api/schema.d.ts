@@ -880,7 +880,7 @@ export interface paths {
         };
         /**
          * List Notification Preferences
-         * @description The kinds of notification this application sends, and which of them you want.
+         * @description The kinds of notification you can turn off, and which of them you want.
          */
         get: operations["list_notification_preferences"];
         put?: never;

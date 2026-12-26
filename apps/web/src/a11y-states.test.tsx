@@ -2299,7 +2299,7 @@ describe("notifications panel", () => {
         api.notificationPreferences.mockResolvedValue({ items: [] });
         const { container } = render(<NotificationsPanel />);
         await screen.findByText("No notifications yet");
-        await screen.findByText("Nothing in this app sends notifications yet.");
+        await screen.findByText("This app has no kind of notification that you can turn off.");
         return container;
       },
     ],

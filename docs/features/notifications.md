@@ -8,7 +8,7 @@ Requirements: NTF-01 to NTF-06 ([specification §10.8](../../dev-docs/engineerin
 
 - A module says one thing to one user: a title, a body, a path of the app to go to, and, if it is about an organization, which one.
 - The user finds it under the bell, newest first, with how many are unread (counted up to 99), and marks one or all of them as read.
-- The user turns a kind of notification off, and nothing of that kind is stored for them while it is off.
+- The user turns a kind of notification off, and nothing of that kind is stored for them while it is off. A kind that guards their account has no switch.
 - One notice is one notification: the same **key** for the same user is stored once, so a handler that runs twice tells them once.
 - Read notifications are deleted after 90 days, all of them after a year.
 
@@ -35,7 +35,7 @@ Every route is the signed-in user's own (`Access.OWN_ACCOUNT`), with their Clerk
 | `GET /api/v1/notifications?limit=20&cursor=…` | A page, newest first, with `unread` and `more_unread` |
 | `POST /api/v1/notifications/{id}/read` | Marks one as read; answers the new count |
 | `POST /api/v1/notifications/read-all` | Marks the one named in `up_to` and every older one |
-| `GET /api/v1/notifications/preferences` | Each kind the app sends, and whether this user wants it |
+| `GET /api/v1/notifications/preferences` | Each kind that can be turned off, and whether this user wants it |
 | `PUT /api/v1/notifications/preferences/{kind}` | Turns one kind on or off |
 
 ```http
@@ -63,13 +63,13 @@ PUT /api/v1/notifications/preferences/digests.ready
 {"kind": "digests.ready", "label": "A digest is ready", "enabled": false}
 ```
 
-`org_id` is the ID of the organization a notification is about, as the `/orgs/{org_id}` paths name it, or null. A notification that is gone, or is not yours, answers `404` with code `NOT_FOUND`; so does a kind no module declares. `read-all` marks only up to what the reader saw: send the `id` of the newest one on screen, and what arrived since stays unread.
+`org_id` is the ID of the organization a notification is about, as the `/orgs/{org_id}` paths name it, or null. A notification that is gone, or is not yours, answers `404` with code `NOT_FOUND`; so does a kind no module declares, or one that cannot be turned off. `read-all` marks only up to what the reader saw: send the `id` of the newest one on screen, and what arrived since stays unread.
 
 ### From a module of your own
 
 The port is core (`app/kernel/notices.py`), so a module uses it without a pack marker and without asking whether this pack is there: where it is not, the notice goes nowhere. A module does two things.
 
-1. **Declare the kinds** of its notices in `Contribution.notice_kinds`. A kind is `<module>.<fact>` with a label a user can read; the label is the text beside its switch. Two modules cannot declare the same name, and a notice of a kind nobody declared raises `ValueError`, with this pack or without.
+1. **Declare the kinds** of its notices in `Contribution.notice_kinds`. A kind is `<module>.<fact>` with a label a user can read; the label is the text beside its switch. A kind that guards the user's account (somebody signed in, a key was made) takes `can_turn_off=False` and gets no switch: whoever holds the user's open session would turn it off before doing what it tells of. Two modules cannot declare the same name, and a notice of a kind nobody declared raises `ValueError`, with this pack or without.
 2. **Call `notify`** from an outbox handler or a job, **never from a request**: it commits on its own, so a request that then rolled back would have told the user about something that did not happen. From a request, record an event and send the notice from its handler ([Domain events and the outbox](../architecture.md#domain-events-and-the-outbox)): `notify` raises `RuntimeError` while a request's transaction is open.
 
 Below is all of it, for a module made with `pnpm new:module digests` ([Adding a feature](../architecture.md#adding-a-feature)), that tells a user when a digest of theirs is built. A job builds the digest and calls `built`, which records the event `DigestBuilt`; its handler sends the notice.
@@ -220,7 +220,7 @@ The files module tells the uploader of a file that cannot be read, of the kind `
 
 The knowledge base tells whoever asked for a document how it ended: `rag.document_ready` once it can be searched, `rag.document_failed` with the reason once it cannot be added, each from the event of its name (`DocumentNotices`). A round that is put off for a budget or a busy provider ends nothing and tells nothing, and embedding a ready document again for another model tells nobody when it succeeds. <!-- pack:rag -->
 
-API keys tell a person of a key made in their name, of the kind `api_keys.created`, from the event of the same name (`ApiKeyService.tell_created`; [API keys](api-keys.md)). <!-- pack:api-keys -->
+API keys tell a person of a key made in their name, of the kind `api_keys.created`, which cannot be turned off, from the event of the same name (`ApiKeyService.tell_created`; [API keys](api-keys.md)). <!-- pack:api-keys -->
 
 ### In the UI
 
@@ -304,7 +304,7 @@ What to put in place elsewhere:
 ## How it works
 
 1. A handler or a job calls `notify`. The kernel hands every module one outlet (`NotifierOutlet`), to which this pack connects its service, so the order in which modules are built does not matter.
-2. The service checks that the kind is declared, then, in one transaction of the worker role: takes a lock on the user, and inserts the row only if the user exists and is not deleted, has not turned the kind off, and, for an organization's notice, is its member. A key already stored inserts nothing.
+2. The service checks that the kind is declared, then, in one transaction of the worker role: takes a lock on the user, and inserts the row only if the user exists and is not deleted, has not turned the kind off (if it can be), and, for an organization's notice, is its member. A key already stored inserts nothing.
 3. The row's `created_at` is later than every one that user already has, even if the clock stepped back. Under the lock, the order of the times is the order in which rows became visible.
 4. A request reads as the user, in their personal context. Forced row-level security shows them their own rows, and an organization's only while the memberships say they belong to it; `read_at` is the only column a request can change.
 5. "Mark all as read" sends the newest `id` on screen, and marks it and everything older. Whatever was stored after the reader looked is newer, by step 3, and stays unread.
@@ -319,6 +319,7 @@ What to put in place elsewhere:
 | The same key sent twice at once | One notification | `test_the_same_key_sent_twice_at_once_is_one_notification` |
 | Two kinds, or two modules, send one key to one user | One notification, the first: the key does not count the kind | `test_the_same_key_for_the_same_user_is_one_notification` |
 | A kind turned off between the event and its handler | Nothing is stored: the switch is read when the row is written | `test_a_notice_of_a_kind_its_user_turned_off_is_not_stored` |
+| Whoever holds a user's open session turns off the kind that would give them away | A kind declared with `can_turn_off=False` is not among the preferences, setting it answers `404`, and a preference stored all the same holds nothing back | `test_a_kind_that_guards_the_account_cannot_be_turned_off` |
 | A deleted user, or one who never existed | Nothing is stored | `test_a_deleted_user_gets_nothing`, `test_a_user_who_does_not_exist_gets_nothing` |
 | A former member of the organization | Nothing new is stored, and the earlier ones are not shown | `test_a_notice_about_an_organization_reaches_members_only_and_is_shown_while_they_are` |
 | Another user asks for yours | They see none; marking it answers `404` | `test_nobody_reads_or_marks_another_users_notification`, `test_a_user_sees_their_own_and_an_organizations_only_while_a_member` |
@@ -353,7 +354,7 @@ Those of a new API key are in `apps/api/tests/integration/test_api_keys_notice.p
 
 ## Extend it
 
-- **A new kind** needs only its declaration and its `notify` call. It gets a switch on the page by itself.
+- **A new kind** needs only its declaration and its `notify` call. It gets a switch on the page by itself, unless it is declared with `can_turn_off=False`.
 - **Email.** No notification is sent by email (DEC-015 is open). When the owner decides, send it from the outbox, not from `notify`: have `add` report whether it inserted a row, record an event of this module in the same transaction only then, and let its subscriber send through the email service with the notification's `id` as the idempotency key. A provider call inside `notify` would hold the user's lock and could not be retried on its own. It needs a preference of its own, and an unsubscribe.
 - **A live count** (server-sent events) is not built: a stream per open tab would hold a function open on Vercel.
 - **Grouping, or a count per kind,** belongs in `PgNotificationRepository`.
