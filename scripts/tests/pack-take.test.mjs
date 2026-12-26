@@ -386,6 +386,10 @@ test("a guide's list is data: a path that is not plain, a missing file or a link
     ["needs:", "  ../../outside/x.md"],
     ["needs:", "  missing.md"],
     ["packages:", "  httpx\u001b[2J"],
+    ["packages:", "  httpx\u009b2J"],
+    ["packages:", "  httpx\u007f"],
+    ["web packages:", "  react\u0007"],
+    ["packages:", "  httpx\u2028rm"],
     ["not a heading"],
   ];
   for (const lines of bad) {
@@ -403,6 +407,62 @@ test("a guide's list is data: a path that is not plain, a missing file or a link
   symlinkSync(path.join(linked.outside, "secret"), path.join(linked.root, "apps/api/app/alpha.py"));
   assert.equal(linked.take("alpha", "--to", linked.host).code, 1);
   assert.equal(existsSync(linked.host), false);
+});
+
+test("what a guide says reaches no terminal and no path as something else than it is", (t) => {
+  // Each of these is refused for what it is, before the file system is asked about it.
+  const throws = (changes, message) => assert.throws(() => takeClosure(setup(t, changes).root, ["alpha"]), message);
+  const listing = (...lines) => ({ "docs/features/alpha.md": block(lines) });
+  throws(listing("files:", "  apps/api/app/a\u0085b.py"), /holds a character a path here does not/);
+  throws(listing("files:", "  apps/api/app\\alpha.py"), /holds a character a path here does not/);
+  throws(listing("files:", "   apps/api/app/alpha.py"), /neither a heading nor an entry/);
+  // A page that is there, beside the guides and not among them: what stands under "needs" is a guide's name.
+  throws({ ...listing("needs:", "  ../../elsewhere.md"), "elsewhere.md": block([]) }, /is not the name of a guide/);
+});
+
+test("a guide, or a file it lists, that a link leads to is not followed", (t) => {
+  const page = setup(t);
+  writeFileSync(path.join(page.outside, "gamma.md"), block(["files:", "  apps/api/app/alpha.py"]));
+  symlinkSync(path.join(page.outside, "gamma.md"), path.join(page.root, "docs/features/delta.md"));
+  assert.equal(takeOf(page.root, "delta"), null);
+
+  // The file itself is a regular one: the folder on the way to it is the link.
+  const folder = setup(t);
+  writeFileSync(path.join(folder.outside, "alpha.py"), "secret = 1\n");
+  writeFileSync(path.join(folder.outside, "shared.py"), "secret = 2\n");
+  rmSync(path.join(folder.root, "apps/api/app"), { recursive: true });
+  symlinkSync(folder.outside, path.join(folder.root, "apps/api/app"));
+  const { code, err } = folder.take("alpha", "--to", folder.host);
+  assert.equal(code, 1, err);
+  assert.match(err, /is not a file of this repository/);
+  assert.equal(existsSync(folder.host), false);
+});
+
+test("a link to the folder that holds --to leads out of it, and a folder of --api-dir holds no control character", (t) => {
+  const it = setup(t);
+  mkdirSync(path.join(it.host, "api"), { recursive: true });
+  symlinkSync("../..", path.join(it.host, "api/app"));
+  refused(it, ["alpha", "--to", it.host], /is a link that leads out of --to/);
+  rmSync(path.join(it.host, "api/app"));
+  refused(it, ["alpha", "--to", it.host, "--api-dir", "a\u001b[2J"], /--api-dir must name a folder inside --to/);
+  refused(it, ["alpha", "--to", `${it.host}\u001b[2J`], /--to must name a folder/);
+});
+
+test("a copy that fails is said to have failed", (t) => {
+  const { root, host } = setup(t);
+  const plan = planTake(root, ["alpha"], { to: host });
+  rmSync(path.join(root, "apps/api/app/alpha.py"));
+  assert.throws(() => applyTake(root, plan), /ENOENT/);
+});
+
+test("each package is named once, in order, and only what follows the list is left to write, with its own links", (t) => {
+  const beta = join(["# A guide", "", "## Take it elsewhere", "", "```take", "needs:", "  alpha.md", "packages:", "  httpx>=1", "  anyio>=4", "```", ""]);
+  const alpha = join(["# A guide", "", "## Take it elsewhere", "", "Said before the list.", "", "```take", "files:", "  apps/api/app/alpha.py", "packages:", "  httpx>=1", "```", "", "See [the manual](https://example.com/a#b).", ""]);
+  const { root, host, take } = setup(t, { "docs/features/alpha.md": alpha, "docs/features/beta.md": beta });
+  assert.deepEqual(planTake(root, ["beta"], { to: host }).packages.api, ["anyio>=4", "httpx>=1"]);
+  const { out } = take("alpha", "--to", host);
+  assert.match(out, /See \[the manual\]\(https:\/\/example\.com\/a#b\)\./);
+  assert.ok(!out.includes("Said before the list."));
 });
 
 test("a take block is read as the guides write it", () => {

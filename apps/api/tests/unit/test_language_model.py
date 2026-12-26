@@ -292,6 +292,13 @@ class TestTheMockModel:
         result = MockChatModel().complete(ChatRequest((Message.user("search"), answered), tools=(SEARCH,)))
         assert result.text == f"The tool search_web {word}: three otters"
 
+    def test_it_leaves_out_the_marks_a_prompt_puts_around_what_someone_else_wrote(self) -> None:
+        """A line that is one tag is for a model to read; the person who tries the chat would only wonder at it."""
+        marked = "<tool-data boundary=1f>\nif a < b and c > d:\n    <b>three</b> otters\n</tool-data boundary=1f>"
+        answered = Message(Role.USER, (ToolResult("1", "search_web", marked),))
+        result = MockChatModel().complete(ChatRequest((Message.user("search"), answered), tools=(SEARCH,)))
+        assert result.text == "The tool search_web returned: if a < b and c > d:\n    <b>three</b> otters"
+
     def test_it_fills_in_an_output_schema(self) -> None:
         city = LanguageModelService(MockChatModel()).generate_object(CALLER, asking("a city"), City)
         assert city == City(name="mock..", country="IT", population=1, twin=None, tags=["mock", "mock"])

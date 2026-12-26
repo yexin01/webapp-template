@@ -229,7 +229,7 @@ The owner made a refresh of the same packages on the same day, and it reached `m
 - **`sentry-sdk` 3 and `posthog` 8 (Python):** majors that change what is sent. The redaction and the data inventory would have to be proven again.
 - **`jsdom` 31 and `jest-dom` 8:** majors of test tools, not tried.
 - **`@types/node` 26:** the runtime is Node 24. **pnpm 11 and 12:** majors.
-- **The Vercel CLI 66 and later:** majors. They ship the CLI as one native program with no dependencies, which would remove most of the 70 advisories left in development-only packages; the DEC-001 proof uses `vercel dev` and would have to be run again. 65.17.0 removes none of them.
+- **The Vercel CLI 66 and later:** majors. They ship the CLI as one native program with no dependencies, which would remove most of the 69 advisories left in development-only packages; the DEC-001 proof uses `vercel dev` and would have to be run again. 65.17.0 removes none of them.
 - **The container images, uv 0.11.1 in CI and Python 3.12.13:** no newer pin of them was proven here.
 
 ## G12 — Optimizations that a measurement justified
@@ -268,4 +268,18 @@ Measured, and left alone:
 2. **The operator capabilities of G4 and G5** (ADM-02): confirm that operators may manage flags and read the console, under the policy of DEC-014.
 3. **A second way to authenticate** (G2): confirm that the template ships API keys, on by default once the pack is kept.
 4. **What was not built**: translations, account deletion and export, a consent banner, an organization plan, product email and tools that change something each need a decision of the owner before any work.
-5. The questions the lanes raised are listed in their sections.
+5. **The questions of the sections, together.** What is built stands until an answer changes it.
+
+| Question | What stands today | Section |
+|---|---|---|
+| Should some permissions never be given to an API key (billing, webhooks)? | A user may give a key any permission they hold | G2 |
+| Should a user the identity provider bans lose their keys by itself? | An operator revokes them from the command line | G2 |
+| Should removing a member delete their keys? | The keys stop, and work again if the member is added again | G2 |
+| Should the API's reference be public? | It is behind the sign-in | G2 |
+| Should the audit log show names beside IDs? | It shows internal IDs, and "you" | G3 |
+| Should each read of the operators' console be audited? | None is, as for the diagnostics | G5 |
+| Should `outbox retry` record who ran it? | Its audit entry has no actor | G5 |
+| Should a deployment tell which migrations are pending? | It says which were applied; only a checkout has the files to compare them with | G5 |
+| Should a connector's server know which organization asks? | One token for the whole deployment, so no server that holds one tenant's data | G7 |
+| Should `.github/CODEOWNERS` cover the files that instruct agents and the dev container? | No rule covers them | G10 |
+| May an endpoint for webhooks be registered in a session that someone else started? | Yes, where `CLERK_ALLOW_IMPERSONATION=true` (off by default) | [ADR-0009](0009-toolkit-features.md#open-for-the-owner), item 6 |

@@ -351,7 +351,7 @@ class PublicHttp:
             found = [str(ipaddress.ip_address(host))]
         except ValueError:
             try:
-                found = _within(deadline, lambda: self._resolve(host, port))
+                found = look_up(host, port, deadline, self._resolve)
             except socket.gaierror as error:
                 if error.errno in _LOOKUP_FAILURES:
                     raise DependencyUnavailableError(_NOT_LOOKED_UP) from None
@@ -443,14 +443,15 @@ def time_left(deadline: float) -> float:
     return left
 
 
-def _within(deadline: float, look_up: Callable[[], list[str]]) -> list[str]:
+def look_up(host: str, port: int, deadline: float, resolve: Resolve = resolve_host) -> list[str]:
+    """The addresses of a name, or ``OutOfTimeError`` at the deadline: a lookup that hangs is left behind."""
     if not _LOOKUPS.acquire(timeout=time_left(deadline)):
         raise OutOfTimeError
     answer: Future[list[str]] = Future()
 
     def run() -> None:
         try:
-            answer.set_result(look_up())
+            answer.set_result(resolve(host, port))
         except BaseException as error:  # noqa: BLE001 -- handed to the caller that waits, which raises it
             answer.set_exception(error)
         finally:

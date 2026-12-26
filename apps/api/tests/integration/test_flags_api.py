@@ -27,6 +27,7 @@ OPERATOR = "user_op"
 SETTINGS = {"diagnostics_operator_ids": OPERATOR}
 SHOWN = Flag("tests.shown", "A flag the browser may see.", browser_visible=True)
 HIDDEN = Flag("tests.hidden", "A flag no browser may see.")
+ON = Flag("tests.on", "A flag that is on until an operator says otherwise.", default=True)
 RULES = "/api/v1/flags/overrides"
 
 Make = Callable[..., Harness]
@@ -57,6 +58,16 @@ def put(h: Harness, key: str = "tests.shown", user: str = OPERATOR, **said: Any)
 
 def stored(h: Harness, key: str = "tests.shown", **said: Any) -> None:
     assert put(h, key, **said).status_code == 200
+
+
+def test_a_rule_for_organizations_outlives_the_deletion_of_a_user(make_harness: Make) -> None:
+    h = world(make_harness, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
+    gone, organization = user_id(h, "user_a"), str(uuid4())
+    stored(h, SHOWN.key, users=[gone])
+    stored(h, HIDDEN.key, organizations=[organization])
+    assert clerk_send(h, "user.deleted", {"id": "user_a", "deleted": True}).json()["status"] == "processed"
+    h.container.kernel.outbox.drain()
+    assert rows(h) == [("tests.hidden", None, None, [], [organization])]
 
 
 def delete(h: Harness, key: str = "tests.shown", user: str = OPERATOR, replaces: str | None = None) -> Any:
@@ -203,13 +214,14 @@ def test_a_read_that_fails_answers_the_default_and_logs_it_without_the_message(
     make_harness: Make, caplog: pytest.LogCaptureFixture
 ) -> None:
     h = world(make_harness)
+    h.container.kernel.flag_registry.register([ON])
     stored(h, everyone=True)
     ctx = h.context("user_a")
     superuser_query(h.database_url, "REVOKE SELECT ON app.flag_overrides FROM app_worker")
     try:
         caplog.set_level(logging.WARNING)
         assert value(h) is False
-        assert h.container.kernel.flags.is_on(ctx, SHOWN.key) is False
+        assert h.container.kernel.flags.values(ctx, [SHOWN.key, ON.key]) == {SHOWN.key: False, ON.key: True}
     finally:
         superuser_query(h.database_url, "GRANT SELECT ON app.flag_overrides TO app_worker")
     failed = [r for r in caplog.records if r.getMessage() == "flag_read_failed"]
@@ -352,6 +364,7 @@ def test_a_session_someone_else_started_is_no_operator(make_harness: Make) -> No
     assert h.client.get(RULES, headers=support).status_code == 404
     assert h.client.put(f"{RULES}/tests.shown", json=rule(everyone=True), headers=support).status_code == 404
     assert rows(h) == []
+    assert [entry[2:] for entry in audit(h)] == [("flag:update", "flag", "tests.shown", "denied")]
 
 
 def test_with_diagnostics_off_no_one_manages_flags_and_stored_rules_still_apply(make_harness: Make) -> None:

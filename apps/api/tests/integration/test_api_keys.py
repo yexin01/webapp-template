@@ -398,6 +398,14 @@ def test_ten_keys_per_user_and_context(harness: Harness) -> None:
     assert status(harness, "POST", PERSONAL, alice, json=body) == 201
 
 
+def test_another_members_keys_count_against_nobodys_ten(harness: Harness) -> None:
+    """KEY-07: per user and context. An administrator sees every member's keys, and counts only their own."""
+    alice, bob = world(harness)
+    for _ in range(10):
+        make(harness, bob, READ, path=IN_ACME, days=1)
+    make(harness, alice, READ, path=IN_ACME)
+
+
 def test_two_keys_made_at_once_do_not_pass_the_limit(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     """KEY-07: with nine keys, two requests arrive together; the lock on the user's count lets one look at a time."""
     alice, _ = world(harness)
@@ -445,6 +453,9 @@ def test_the_role_is_read_again_as_a_key_is_made(
     body = {"name": "late", "scopes": [DELETE], "expires_in_days": 1}  # project:delete is an administrator's alone
     assert status(harness, "POST", IN_ACME, alice, json=body) == answer
     assert superuser_query(harness.database_url, "SELECT count(*) FROM app.api_keys") == [(0,)]
+    # KEY-09: who lost their membership is recorded as refused; a scope the new role lacks is bad input, not a refusal.
+    refusals = superuser_query(harness.database_url, "SELECT action, outcome FROM app.audit_log")
+    assert refusals == ([("api_key:create", "denied")] if change == REMOVE else [])
 
 
 def test_requests_per_key_per_minute_are_bounded(make_harness: Make) -> None:
@@ -453,13 +464,16 @@ def test_requests_per_key_per_minute_are_bounded(make_harness: Make) -> None:
     key, _item = make(harness, alice, READ)
     other, _item = make(harness, alice, READ)
     assert [status(harness, "GET", PROJECTS, bearer(key)) for _ in range(3)] == [200, 200, 200]
+    harness.clock.advance(seconds=20)  # the window is a minute of the clock, so 40 seconds of it are left
     response = harness.client.get(PROJECTS, headers=bearer(key))
     assert (response.status_code, response.json()["code"]) == (429, "RATE_LIMITED")
-    assert int(response.headers["retry-after"]) >= 1
+    assert response.headers["retry-after"] == "40"
     assert status(harness, "GET", CURRENT, bearer(key)) == 429
     assert status(harness, "GET", PROJECTS, bearer(other)) == 200  # each key has its own
     assert status(harness, "GET", PROJECTS, alice) == 200  # and a session is not counted as a key
-    harness.clock.advance(seconds=60)
+    harness.clock.advance(seconds=39)
+    assert status(harness, "GET", PROJECTS, bearer(key)) == 429
+    harness.clock.advance(seconds=1)
     assert status(harness, "GET", PROJECTS, bearer(key)) == 200
 
 
@@ -571,6 +585,27 @@ def test_a_use_is_noted_at_most_once_in_five_minutes(harness: Harness) -> None:
     harness.clock.advance(seconds=1)
     status(harness, "GET", PROJECTS, bearer(key))
     assert used() == first + timedelta(minutes=5)
+
+
+def test_a_use_another_request_noted_meanwhile_is_not_written_again(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KEY-08: two requests read the key before either noted its use; the second writes nothing over the first."""
+    alice, _ = world(harness)
+    key, _item = make(harness, alice, READ)
+    assert status(harness, "GET", PROJECTS, bearer(key)) == 200
+    noted = superuser_query(harness.database_url, "SELECT last_used_at FROM app.api_keys")
+    lookup = PgApiKeyRepository.lookup
+
+    def read_before_it_was_noted(repo: PgApiKeyRepository, digest: bytes) -> Any:
+        found = lookup(repo, digest)
+        assert found is not None
+        return replace(found, last_used_at=None)
+
+    monkeypatch.setattr(PgApiKeyRepository, "lookup", read_before_it_was_noted)
+    harness.clock.advance(minutes=1)
+    assert status(harness, "GET", PROJECTS, bearer(key)) == 200
+    assert superuser_query(harness.database_url, "SELECT last_used_at FROM app.api_keys") == noted
 
 
 def test_the_job_deletes_keys_thirty_days_after_they_expired(harness: Harness) -> None:

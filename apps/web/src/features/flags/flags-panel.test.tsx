@@ -132,6 +132,22 @@ describe("the pack's own flag", () => {
 
     expect(await screen.findByText(/You see this note because/)).toBeInTheDocument();
   });
+
+  it("takes the note away once the rule that showed it is deleted here", async () => {
+    api.flags.mockResolvedValue({ flags: { "flags.preview": true } });
+    api.listFlagOverrides.mockResolvedValue(
+      report(flag("flags.preview", { override: rule({ everyone: true }) })),
+    );
+    api.deleteFlagOverride.mockImplementation(async () => {
+      api.flags.mockResolvedValue({ flags: { "flags.preview": false } });
+    });
+    render(<FlagsPanel />);
+    expect(await screen.findByText(/You see this note because/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete the rule of flags.preview" }));
+
+    expect(await screen.findByText(/is off for you in this workspace/)).toBeInTheDocument();
+  });
 });
 
 describe("changing a rule", () => {
@@ -187,6 +203,22 @@ describe("changing a rule", () => {
       replaces: null,
     });
     expect((await card("flags.preview")).getByText("Off for everyone.")).toBeInTheDocument();
+  });
+
+  it("keeps a share of nought as nought, which is not the same as no share", async () => {
+    // With no share, everyone the rule does not name gets the default, which may be "on".
+    const stored = rule({ percentage: 0, users: [ADA] });
+    api.listFlagOverrides.mockResolvedValue(report(flag("tests.a", { default: true, override: stored })));
+    api.setFlagOverride.mockResolvedValue(flag("tests.a", { default: true, override: stored }));
+    render(<FlagsPanel />);
+    await change("tests.a");
+    expect(screen.getByRole("textbox", { name: "Percentage, 0 to 100 (empty: none)" })).toHaveValue("0");
+    await userEvent.click(screen.getByRole("button", { name: "Save the rule" }));
+
+    expect(api.setFlagOverride).toHaveBeenCalledExactlyOnceWith(
+      "tests.a",
+      expect.objectContaining({ percentage: 0 }),
+    );
   });
 
   it("says so when a save leaves the flag with no rule", async () => {

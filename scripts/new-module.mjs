@@ -479,6 +479,7 @@ const modelling = [
   `  5. Replace the placeholder description in ${api}/__init__.py and model your real fields; change the`,
   "     payloads of the module's requests in apps/api/tests/integration/test_contract_conformance.py to match.",
   `     The assistant's model reads what ${api}/tools.py returns: add a field there only if it may see it.`, // pack:assistant
+  "     After a change to the migration that step 1 applied: pnpm db:reset --yes (it deletes your local data).",
 ];
 console.log(`
 Next steps:
@@ -487,6 +488,7 @@ Next steps:
   3. pnpm test                   # the generated tests: tests/integration/test_${name}.py and the panel test
   4. Mount <${M}Panel /> from "@/features/${tokens.__path__}" in a page (for example the dashboard); it takes no props.
      A new page requires sign-in; only paths listed in apps/web/src/lib/page-access.ts are public.
+     List a page of its own in TOOLS of apps/web/src/ui/tools-menu.tsx, or only its address reaches it.
 ${modelling.join("\n")}
   6. For a new action, declare its Permission in domain.py and evaluate it in the use case, then add a flag
      for it to Capabilities (domain.py), service.capabilities, ${Entity}Capabilities (routes.py) and the panel.

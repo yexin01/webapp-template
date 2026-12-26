@@ -163,6 +163,7 @@ Around the files, do what the index lists under [What the template does around e
 | A tool that changed between the listing and the call | Not called | `unit/test_connectors_service.py::test_a_tool_that_changed_since_it_was_offered_is_not_called` |
 | An address in a result | Never one the assistant may open, and listed as no source | `integration/test_connectors_assistant.py::test_an_address_in_a_result_is_never_one_the_assistant_may_open` |
 | A server that never answers, or answers a byte at a time | One deadline for the operation | `unit/test_connectors_client.py::test_an_answer_that_arrives_a_little_at_a_time_is_cut_by_the_deadline` |
+| A name whose lookup hangs | Left at the same deadline | `unit/test_connectors_client.py::test_a_name_whose_lookup_hangs_is_left_at_the_deadline` |
 | A name with several addresses that do not answer | Each is tried within what is left of the one deadline | `unit/test_connectors_client.py::test_a_host_with_several_addresses_that_do_not_answer_keeps_to_the_one_deadline` |
 | An answer over 1,000,000 bytes, compressed, or not of the protocol | Not read further | `unit/test_connectors_client.py::test_an_answer_longer_than_its_bound_is_not_read` |
 | A redirect | Not followed: the token goes nowhere else | `unit/test_connectors_client.py::test_no_redirect_is_followed` |

@@ -14,7 +14,7 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -91,6 +91,7 @@ def test_a_cron_expression_matches_its_minutes(
         "1,,2 0 * * *",
         "-1 0 * * *",
         "0 0 1 * 1",  # Vercel refuses both the day of the month and the day of the week
+        "0 0 1 * 0",
     ],
 )
 def test_an_expression_that_could_be_read_two_ways_is_refused(expression: str) -> None:
@@ -208,6 +209,29 @@ def test_a_small_correction_of_the_clock_repeats_no_job() -> None:
     assert ("/api/v1/jobs/b", "02:16") in fired  # and the schedule goes on
 
 
+def test_the_minute_of_the_start_is_not_run_by_a_wait_that_ends_early() -> None:
+    clock = Time(at(2026, 1, 1, 2, 15), late=(-30.0,), waits=2)
+    assert fired_by(crons(a="15 2 * * *"), clock) == []
+
+
+def test_each_wait_ends_where_the_next_minute_starts() -> None:
+    """Not a minute after it began: the time the loop itself takes would add up until it passed a minute over."""
+    clock = Time(at(2026, 1, 1, 2, 0).replace(second=40), waits=3)
+    waited: list[float] = []
+
+    def wait(seconds: float) -> None:
+        waited.append(seconds)
+        clock.wait(seconds)
+
+    scheduler.run_forever([], lambda _: None, stop=clock.stop, clock=clock, wait=wait)
+    assert waited == [20.0, 60.0, 60.0]
+
+
+def test_a_clock_set_back_ten_minutes_is_followed_from_the_minute_it_lands_in() -> None:
+    clock = Time(at(2026, 1, 1, 2, 30), late=(-660.0,), waits=3)  # 02:31 becomes 02:20
+    assert fired_by(crons(a="20 2 * * *"), clock) == [("/api/v1/jobs/a", "02:20")]
+
+
 def test_the_loop_writes_its_heartbeat_each_minute() -> None:
     clock = Time(at(2026, 1, 1, 0, 0), waits=3)
     beats: list[float] = []
@@ -224,6 +248,9 @@ def test_the_health_check_wants_a_recent_heartbeat(tmp_path: Path) -> None:
     now = path.stat().st_mtime
     assert scheduler.heartbeat_is_fresh(path, now + scheduler.HEARTBEAT_MAX_AGE_SECONDS)
     assert not scheduler.heartbeat_is_fresh(path, now + scheduler.HEARTBEAT_MAX_AGE_SECONDS + 1)
+    # It is written once a minute: a minute missed is no fault, and a loop that stopped is soon one.
+    assert scheduler.heartbeat_is_fresh(path, now + 120)
+    assert not scheduler.heartbeat_is_fresh(path, now + 600)
 
 
 # -- The call -------------------------------------------------------------------------------------------------------
@@ -265,7 +292,7 @@ def test_a_job_is_called_as_vercel_cron_calls_it() -> None:
     ]
 
 
-@pytest.mark.parametrize("status", [401, 404, 409, 429, 500])
+@pytest.mark.parametrize("status", [302, 401, 404, 409, 429, 500])
 def test_a_job_that_does_not_answer_200_did_not_run(status: int, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, "scheduler")
     with api({"/j": (status, {})}) as (base, _):
@@ -302,6 +329,45 @@ def test_an_unreachable_api_is_logged_and_not_raised(caplog: pytest.LogCaptureFi
     assert not scheduler.run_job("http://127.0.0.1:1", "/j", SECRET)
     assert "failed" in caplog.text
     assert SECRET not in caplog.text
+
+
+@contextmanager
+def answering(answer: Callable[[BaseHTTPRequestHandler], None]) -> Iterator[str]:
+    """A local server that does with each request what ``answer`` does."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            answer(self)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_an_answer_that_is_no_http_is_a_failed_job(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.ERROR, "scheduler")
+    with answering(lambda request: request.wfile.write(b"not an answer\r\n\r\n")) as base:
+        assert not scheduler.run_job(base, "/j", SECRET)
+    assert "failed" in caplog.text
+
+
+def test_a_call_that_is_not_answered_in_time_is_given_up() -> None:
+    """The server holds its answer until the test lets it go, so only the call's own deadline can end the call."""
+    let_go = threading.Event()
+    with answering(lambda _: let_go.wait(30)) as base:
+        try:
+            with pytest.raises(OSError, match="timed out"):
+                scheduler.call(base, "/j", SECRET, timeout=0.2)
+        finally:
+            let_go.set()
+    assert scheduler.CALL_TIMEOUT_SECONDS >= 300  # as long as a function of Vercel may take to answer
 
 
 def test_only_http_addresses_are_called() -> None:
@@ -362,9 +428,51 @@ def test_once_calls_the_job_and_reports_it(tmp_path: Path) -> None:
     assert "job /api/v1/jobs/drain-outbox answered 200" in done.stdout
     assert SECRET not in done.stdout + done.stderr
     assert len(seen) == 1
-    refused = run_command("--crons", str(path), "--once", "../x", CRON_SECRET=SECRET)
-    assert refused.returncode != 0
-    assert "job name" in refused.stderr
+    for name in ("../x", "drain-outbox/../x"):
+        refused = run_command("--crons", str(path), "--once", name, CRON_SECRET=SECRET)
+        assert refused.returncode != 0
+        assert "job name" in refused.stderr
+    with api({}) as (base, _):  # no such job: 404
+        failed = run_command("--crons", str(path), "--base-url", base, "--once", "gone", CRON_SECRET=SECRET)
+    assert failed.returncode == 1, failed.stderr
+
+
+def test_the_health_check_reads_the_heartbeat_where_the_loop_writes_it(tmp_path: Path) -> None:
+    assert run_command("--healthy", TMPDIR=str(tmp_path)).returncode == 1
+    (tmp_path / "scheduler-heartbeat").touch()
+    assert run_command("--healthy", TMPDIR=str(tmp_path)).returncode == 0
+
+
+def test_the_running_scheduler_writes_its_heartbeat_and_runs_each_job_beside_its_loop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A slow job must not keep the loop from the next minute: each runs on a thread of its own."""
+    path = tmp_path / "vercel.json"
+    path.write_text(json.dumps({"crons": []}))
+    ran_on: list[threading.Thread] = []
+    ran = threading.Event()
+    given: dict[str, Any] = {}
+
+    def run_job(*_: str) -> bool:
+        ran_on.append(threading.current_thread())
+        ran.set()
+        return True
+
+    def run_forever(_crons: Any, fire: Callable[[Any], None], **options: Any) -> None:
+        given.update(options)
+        fire(scheduler.Cron("/api/v1/jobs/a", "* * * * *", scheduler.parse_expression("* * * * *")))
+
+    monkeypatch.setenv("CRON_SECRET", SECRET)
+    monkeypatch.setattr(scheduler, "run_job", run_job)
+    monkeypatch.setattr(scheduler, "run_forever", run_forever)
+    monkeypatch.setattr(scheduler.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(scheduler.logging, "basicConfig", lambda **_: None)
+
+    assert scheduler.main(["--crons", str(path)]) == 0
+
+    assert ran.wait(30)
+    assert ran_on != [threading.current_thread()]
+    assert given["beat"] == scheduler.HEARTBEAT.touch
 
 
 # -- The code itself ------------------------------------------------------------------------------------------------
