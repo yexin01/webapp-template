@@ -69,7 +69,23 @@ Rules for reading this record:
 
 ## G10 — Skills, entry files and a dev container
 
-*(The `agent-entry` lane fills this section.)*
+Adds REPO-18 to REPO-20. For an agent that is pointed at the repository, whatever tool it runs in, and for a contributor who wants the toolchain without installing it.
+
+1. **`AGENTS.md` stays the one source.** Two files only point to it, for tools that do not load it by themselves: `.gemini/settings.json` (`context.fileName`) and `.aider.conf.yml` (`read`). A test holds each to the pointer alone: no hook, command or server. No `CLAUDE.md`, `GEMINI.md`, `.cursor/rules/`, `.github/copilot-instructions.md` or the like ships: each would hide or outrank `AGENTS.md` in some agent, and a test fails on one. Not chosen: a short file per tool (more places to keep true). To reverse: add the file and its name to what the test allows.
+2. **The skills are three**, in the Agent Skills format with `name` and `description` alone: `new-app`, `take-feature` and `add-module`. Each says when to use it, the few steps and commands, and where the documents are, and restates no rule. `new-app` and `take-feature` need the template and are its tooling; an app keeps `add-module`. To reverse: delete a skill, or move it between the two groups in `scripts/lib/packs.mjs`.
+3. **`.claude/skills/` holds copies of `.agents/skills/`**, which a test holds equal. Not chosen: symbolic links. A checkout on Windows without link support turns a link into a file that holds a path, and a gate that copies the tracked files skips links (`scripts/test-vercel-build.mjs`). The cost: a change to a skill is made twice. To reverse: replace the copies with links and drop the comparison.
+4. **`llms.txt` follows revision 2.1 of its proposal** (read 2026-12-26). It names the ways to take a feature and the commands for them, lists every guide and skill (a test fails on a guide it does not list), and calls its last section by what it holds: the revision gives the name `Optional` no meaning any more. The root `AGENTS.md` opens by sending an agent that wants to reuse a feature there. The app's `AGENTS.md` opens with its own counterpart, the features' index and `add-module`, because an app has no `llms.txt`.
+5. **The footprint check reads `.gemini/` and "Gemini CLI" as a coding agent**, not as the language-model provider of the `llm` pack, so an app without that pack keeps the pointer. The cost: the check would not find the provider written in either of those two forms. To reverse: restore the pattern and give the pointer to the pack, which would leave such an app without it.
+6. **The dev container is an Ubuntu base image with Node, uv and gitleaks copied from their own images**, every image pinned by digest, and pnpm at the version of `package.json`. A test holds the four versions to the repository's pins. Python is not in the image: `pnpm bootstrap` downloads 3.12.13 with uv, as on any machine. Not chosen: the dev container image for Node (larger, and on a Debian release where the Docker feature refuses its default packages). To reverse: change `.devcontainer/Dockerfile`.
+7. **It has a Docker daemon of its own** (the `docker-in-docker` feature, pinned by version and digest), so that `pnpm db:up` works as it does on a machine. The cost: the container runs privileged, and the version of the engine inside is what the feature installs on the day of the build. Not chosen: mounting the host's Docker socket (control of the host's daemon, and paths that differ between the two), or a PostgreSQL service beside the container (a second definition of the database next to `docker-compose.yml`). To reverse: remove the feature and name a database some other way.
+8. **It runs two commands of the repository and no others**: `CI=true pnpm bootstrap` when it is created (without `CI`, pnpm stops to ask before it replaces the `node_modules` of another machine, and nothing can answer) and `.devcontainer/database.sh` at every start, which waits for the daemon and runs `pnpm db:up`. Migrations and the commit hook stay a person's commands, as in the quick start.
+9. **Dependabot proposes updates of the base image and of Node within its major**, each month. What follows another pin (Node's major, uv, gitleaks) is ignored there, and the test fails when one of them lags behind that pin. The feature's pin and pnpm's version move by hand, pnpm's with the test.
+
+Questions for the owner:
+
+- `.devcontainer/`, `.gemini/`, `.aider.conf.yml` and the skills say what runs on a contributor's machine or what an agent is told. `.github/CODEOWNERS` has no rule for them: add one (SEC-12)?
+
+Residual: that each agent loads these files is its own behavior, read from its documentation or source and not tried (`NOT VERIFIED`). The project file of one of them is read only in a folder its user trusts.
 
 ## G11 — The dependency refresh
 

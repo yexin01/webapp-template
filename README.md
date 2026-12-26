@@ -199,6 +199,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 - `proofs/`, `docs-notes/`: the template maintainers' records. `tools/factory/`: the factory's code, the command line of the autonomous development system ([specification §24](dev-docs/engineering-implementation-plan.md#24-developer-system-factory), [its README](tools/factory/README.md)). `pnpm init-template` removes them from your copy, and `tools/` as well when nothing else is left in it.
 <!-- template-only:end -->
 - `.github/`: CI, CodeQL, the **Database migrate** workflow, and the issue and pull request templates.
+- `.devcontainer/`: the quick start's toolchain and a database, for an editor or a hosted workspace that opens dev containers. `.agents/skills/` and `.claude/skills/`: short instructions for coding agents. `.gemini/settings.json` and `.aider.conf.yml`: pointers to `AGENTS.md` ([setup.md](docs/setup.md#an-agent-on-a-new-machine-or-in-a-sandbox)).
 - `vercel.json`: one Vercel project with Services (web and API together, and the crons). `docker-compose.yml`: the local database. `.env.example`: every setting, in tiers.
 
 ## Documentation

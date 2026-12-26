@@ -811,9 +811,9 @@ Since ADR-0003, the API layers below apply **inside every feature module** (`app
 - **REPO-15** *(The catalogue: the `agent-kit` lane.)*
 - **REPO-16** *(`pnpm pack:take`: the `agent-kit` lane.)*
 - **REPO-17** *(The toolkit's MCP server: the `agent-kit` lane.)*
-- **REPO-18** *(Entry files for coding agents: the `agent-entry` lane.)*
-- **REPO-19** *(Agent skills: the `agent-entry` lane.)*
-- **REPO-20** *(A dev container: the `agent-entry` lane.)*
+- **REPO-18** A coding agent pointed at the repository finds its rules and its features (since 2026-12-26; [ADR-0010](adr/0010-integrations-round.md), G10). `AGENTS.md` is the one instruction file: `.gemini/settings.json` and `.aider.conf.yml` only name it, and no file that would hide or outrank it (`CLAUDE.md`, `GEMINI.md`, `.cursor/rules/`, `.github/copilot-instructions.md` and the like) is tracked. The template's `AGENTS.md` opens by sending an agent that wants to reuse a feature to `llms.txt`; an app's opens with the features' index. `llms.txt` follows revision 2.1 of the llms.txt proposal, links only files that exist, and names every feature guide, every skill and the ways to take a feature. An app keeps the two pointers; `llms.txt` is the template's.
+- **REPO-19** Common tasks are skills in the Agent Skills format (since 2026-12-26; [ADR-0010](adr/0010-integrations-round.md), G10): `new-app` (an app from the template with chosen features), `take-feature` (one feature into another codebase, or into an app made from the template) and `add-module` (a tenant-scoped feature module), each `.agents/skills/<name>/SKILL.md` with an identical copy under `.claude/skills/`. A skill names its commands and points to the documents, and restates no rule. `pnpm init-template` keeps `add-module` in an app and removes the other two from both folders.
+- **REPO-20** A dev container gives a contributor or a cloud agent the quick start's toolchain and a database (since 2026-12-26; [ADR-0010](adr/0010-integrations-round.md), G10): Node and pnpm at the repository's versions, uv, gitleaks and a Docker daemon of its own, the images and the feature pinned by digest. Creating it runs the documented bootstrap and nothing else, and each start runs `pnpm db:up` once the daemon answers. [`docs/setup.md`](../docs/setup.md#an-agent-on-a-new-machine-or-in-a-sandbox) says how an agent on a new machine or in a sandbox starts, with or without it. An app keeps both.
 
 ---
 
@@ -1941,7 +1941,9 @@ The requirements are in §10.10 to §10.16 and REPO-15 to REPO-20, and the recor
 
 | Requirements | Summary | Verification | Gate | Blocked by | Status |
 |---|---|---|---|---|---|
-| *(the `agent-entry` lane)* | | | | | |
+| REPO-18 | Agents find the rules and the features | `scripts/tests/agent-entry.test.mjs` (the two pointers hold nothing else; no tracked file outranks `AGENTS.md`; the root `AGENTS.md` opens on `llms.txt`; `llms.txt` parsed against its format, its links resolved, every guide and skill named, its commands existing); `scripts/tests/agent-files.test.mjs` and `scripts/tests/adopter-agents.test.mjs`, kept in apps; `scripts/tests/packs.test.mjs` (a coding agent's `.gemini/` is not the `llm` pack); `scripts/test-init-template.mjs` (an app keeps the pointers, and its tests of them pass), `local` | A | That each agent loads them was read in its documentation or source, not tried | PARTIAL (local) |
+| REPO-19 | Skills for the three common tasks | `scripts/tests/agent-files.test.mjs` (front matter and the format's limits, equal copies, `add-module`'s commands exist); `scripts/tests/agent-entry.test.mjs` (the three in both folders); `scripts/test-init-template.mjs` (an app has `add-module` alone in both), `local`. The format's reference validator: NOT RUN | A | — | PARTIAL (local) |
+| REPO-20 | A dev container, and the start of an agent in a sandbox | `scripts/tests/dev-container.test.mjs` (pins by digest and equal to the repository's; the two commands and nothing else; `database.sh` waits for the daemon, run with stand-ins); `scripts/tests/agent-files.test.mjs` (the setup guide's commands and scanner image), `local`. The image was built from the `Dockerfile` and tried with the feature's install script: bootstrap, the database at start, migrations, `check:setup` ([evidence](evidence/2026-12-26-integrations-round.md#skills-entry-files-and-a-dev-container)). `devcontainer build` with the feature from its registry: NOT RUN | A | A machine that reaches the feature registry's downloads | PARTIAL (local) |
 
 ## 22. Required Handoff Report
 
