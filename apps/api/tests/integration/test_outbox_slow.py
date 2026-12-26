@@ -1107,7 +1107,8 @@ def test_the_outcome_of_a_handler_is_recorded_after_every_connection_was_held_lo
         try:
             request = app.request((own, event))
             assert running.wait(WAIT_SECONDS)
-            held = [pool.getconn() for _ in range(pool.max_size)]
+            # A connection that is slow to open has longer than the connect timeout.
+            held = [pool.getconn(timeout=WAIT_SECONDS) for _ in range(pool.max_size)]
             finish.set()
             with pytest.raises(TimeoutError):
                 request.result(2)  # longer than the connect timeout, and still waiting
@@ -1126,13 +1127,20 @@ def test_the_spared_connection_is_counted_per_thread_and_in_work_run_unattribute
     ones. A transaction inside another takes no second place, so a thread never waits for itself. A thread past a limit
     waits and then fails, with a line of its own, also for work run for nobody in particular. An unmarked thread is not
     counted at all."""
-    monkeypatch.setattr(db_module, "PASS_CONNECTION_WAIT_SECONDS", 0.5)
     database, store = harness.container.kernel.database, harness.container.kernel.store
     holding, release = threading.Semaphore(0), threading.Event()
 
     def open_one() -> None:
         with store.as_system() as t:
             t.repo.ping()
+
+    def assert_refused(work: Callable[[], None]) -> None:
+        """With a short wait, which is for this alone: what must succeed keeps the real one, because a busy machine can
+        take longer than half a second to open a connection."""
+        with monkeypatch.context() as patched:
+            patched.setattr(db_module, "PASS_CONNECTION_WAIT_SECONDS", 0.5)
+            with pytest.raises(DependencyUnavailableError):
+                work()
 
     def hold(slow: bool) -> None:
         with database.keeping_a_worker_connection_free(slow=slow), store.as_system():
@@ -1149,16 +1157,14 @@ def test_the_spared_connection_is_counted_per_thread_and_in_work_run_unattribute
             assert holding.acquire(timeout=WAIT_SECONDS)
             open_one()  # not after-response work
             with database.keeping_a_worker_connection_free(slow=True):
-                with pytest.raises(DependencyUnavailableError):
-                    open_one()
-                with pytest.raises(DependencyUnavailableError):
-                    run_unattributed(open_one)
+                assert_refused(open_one)
+                assert_refused(lambda: run_unattributed(open_one))
             with database.keeping_a_worker_connection_free():
                 open_one()  # the second place is not the slow threads'
             holders[1].start()
             assert holding.acquire(timeout=WAIT_SECONDS)
-            with database.keeping_a_worker_connection_free(), pytest.raises(DependencyUnavailableError):
-                open_one()
+            with database.keeping_a_worker_connection_free():
+                assert_refused(open_one)
     finally:
         release.set()
         for holder in holders:

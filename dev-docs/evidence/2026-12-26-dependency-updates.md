@@ -7,7 +7,7 @@
 | Method | Each branch compared with `main` by its commits. For each update: the release notes, the package's age, and what the template reads of it. The updates were applied by hand on `adv`, not by merging Dependabot's branches, so that they were tested together |
 | Environment | macOS 26.6 (Apple M5, 10 CPUs, 16 GB, shared with other work), Node 25.8.2, pnpm 10.34.9, uv 0.11.1, Python 3.12.13, PostgreSQL 17.12 with pgvector 0.8.7 |
 | Integration mode | `local`, providers `mocked`. Nothing is `sandbox` or `live` |
-| Remote actions | None. Reads only: GitHub's public API, the npm and PyPI registries |
+| Remote actions | None while the checks ran. Afterwards, on the owner's word, `main` was pushed and three old branches were deleted ("After the push"). Reads only: GitHub's public API, the npm and PyPI registries |
 
 `mocked`, `local` and `NOT RUN` mean what [the review's record](2026-12-25-adversarial-review.md#labels) says.
 
@@ -45,9 +45,9 @@ Two changes came with the npm group. The overrides for `@clerk/backend` and `@cl
 | `adv` (local) | The last record of the review, the check of the Claude setup, these updates | Merged into the local `main` by a fast-forward, then closed with its worktree |
 | 19 branches `adv-*` (local) | The parts of the review of 2026-12-25. Nothing that `main` lacks | Closed |
 | `r2` and 13 branches `r2-*` (local) | The second round of toolkits, still being built and checked by another session | Kept. That session merges them |
-| `claude/template-readiness-audit` (GitHub) | Nothing that `main` lacks | Not needed. Deleting it on GitHub waits for the owner's word |
+| `claude/template-readiness-audit` (GitHub) | Nothing that `main` lacks | Not needed. Deleted ("After the push") |
 | `claude/dependency-updates`, `claude/deps-verified` (GitHub) | One commit each: earlier forms of `10dbdfe4`, which is in `main` | The same |
-| Ten Dependabot branches (GitHub) | The pull requests above | Dependabot closes what `main` holds, once `main` is pushed |
+| Ten Dependabot branches (GitHub) | The pull requests above | Dependabot closes what `main` holds ("After the push") |
 
 ## Checks
 
@@ -66,7 +66,21 @@ Two changes came with the npm group. The overrides for `@clerk/backend` and `@cl
 | Secret scan of the commits since `b707dea9` and of the tree: gitleaks 8.30.1, the image the pre-commit hook pins, in a container with no network | No leak |
 | Audits | No known vulnerability in the production packages of npm and PyPI, no malware; 74 advisories in development packages (75 before). Licenses: 151 npm and 41 PyPI packages allowed |
 
+## After the push
+
+On 2026-12-26 the owner was asked whether to push `main` and delete the three old branches on GitHub, and answered "continue". `main` went from `b707dea9` to `1004dc5f`. The last commits of the deleted branches: `91ad2917` (`claude/template-readiness-audit`), `31906280` (`claude/dependency-updates`) and `f81b9c5d` (`claude/deps-verified`).
+
+| Check on `1004dc5f`, on GitHub's runners (Ubuntu 24.04, x86-64), providers `mocked` | Result |
+|---|---|
+| [CI](https://github.com/yexin01/webapp-template/actions/runs/51933203257), 23 minutes | **19 of 20 jobs passed**, so the new versions of the actions work on a runner. The selection `no-rag` failed in one API test, `test_the_spared_connection_is_counted_per_thread_and_in_work_run_unattributed` |
+| [CodeQL](https://github.com/yexin01/webapp-template/actions/runs/51933203264) | Passed. Its alerts need a sign-in and were not read |
+
+The API job and the 14 other selections passed the same test, and it has nothing to do with the knowledge base. Its weakness was its own: it set a wait to half a second to see it run out, and that wait covered what had to succeed as well, the opening of the first connection. With every new connection made 0.6 s slower, it fails here too. The job's log needs a sign-in and was not read, so a slow connection on the runner is the likely cause, not one that was seen.
+
+Repaired in `ccf6613f`: only what must be refused gets the short wait. The test passes with connections 3 s slower, and still fails when any of the three rules it guards is broken. Twelve test files shorten a wait for a connection or hold a pool's connections. They were run with every new connection 0.6 s or 1.2 s slower: two more tests had the weakness, with one second, and are repaired too; the tests of database faults still need a connection within one second, which is what they test. The selection `no-rag`, run here as on GitHub (`pnpm test:compose --selection no-rag --install --e2e`): PASS, API tests 10,247, web tests 2,879, browser tests 76. It began before the last of the three tests was changed; that file and the other one passed afterwards, 81 tests. CI on the repair: NOT RUN.
+
+Dependabot closed #41, #42 and #48 within minutes. #27, #29, #43 and #44 are still open although `main` holds them: Dependabot closes such pull requests on its weekly run. #51 is new, eight npm updates that are 15 days old now.
+
 ## Not run
 
-- CI on GitHub with the new versions of its actions: NOT RUN. It runs when `main` is pushed; only then is it seen that the actions work on a runner.
 - `pnpm test:stripe-sandbox`, `pnpm verify:sandbox` and every check against a provider: NOT RUN.
