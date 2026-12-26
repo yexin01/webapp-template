@@ -30,6 +30,8 @@
 .entry {
   padding: 0.75rem 0;
   border-bottom: 1px solid var(--border);
+  /* An action or an ID has no space to break at: without this, a long one widens a narrow page. */
+  overflow-wrap: anywhere;
 }
 .entry p {
   margin: 0.15rem 0;
@@ -42,7 +44,6 @@
 }
 .id {
   font-family: ui-monospace, monospace;
-  overflow-wrap: anywhere;
 }
 .refused {
   color: var(--danger-text);
