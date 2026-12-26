@@ -1132,3 +1132,19 @@ test("an app without API keys is not told of a key's lookup in the log events", 
   assert.match(operations, /^\| `database_admission_timeout` \|/m);
   assert.doesNotMatch(operations, /key's lookup|request with a key|a key is looked up/i);
 });
+
+// Every app loses the template's own pack. An import that only a region of that pack used fails the app's lint.
+test("removing the template's own material leaves no web file importing a name it no longer uses", () => {
+  const unused = [];
+  for (const [rel, text] of planRemoval(repoRoot, ["template"]).rewrites) {
+    if (!rel.startsWith("apps/web/") || !/\.(m?[jt]sx?)$/.test(rel)) continue;
+    for (const [statement, list] of text.matchAll(/^import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["'][^"']+["'];/gm)) {
+      const rest = text.replace(statement, "").replace(/"(?:\\.|[^"\\\n])*"/g, '""'); // a word in a string is no use of a name
+      for (const specifier of list.split(",").map((each) => each.trim()).filter(Boolean)) {
+        const name = specifier.replace(/^type\s+/, "").split(/\s+as\s+/).at(-1);
+        if (!new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(rest)) unused.push(`${rel}: ${name}`);
+      }
+    }
+  }
+  assert.deepEqual(unused, []);
+});
