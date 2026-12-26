@@ -34,6 +34,17 @@ vi.mock("./contract", async () => {
             },
             responses: { default: { description: "Anything", links: { next: {} } } },
           },
+          delete: {
+            tags: ["notes"],
+            summary: "Remove notes",
+            security: [{ apiKeyAuth: ["note:write"] }],
+            responses: {
+              "204": {
+                description: "Gone, as **asked**.",
+                headers: { "X-Left": { description: "How many `notes` remain." } },
+              },
+            },
+          },
           get: {
             tags: ["notes", "archive"],
             summary: "List notes",
@@ -82,6 +93,15 @@ describe("an operation written another way", () => {
     expect(article).toHaveTextContent("Also tagged: archive.");
     expect(article).toHaveTextContent("Needs a personal key with the scope note:read.");
     expect(written(article)).toContain("#/components/responses/Notes");
+  });
+
+  it("shows the Markdown of an answer's and a header's words as it does elsewhere", () => {
+    render(<ReferenceTag slug="notes" />);
+    const article = screen.getByRole("article", { name: "Remove notes" });
+    expect([...article.querySelectorAll("code")].map((code) => code.textContent)).toContain("notes");
+    expect(article).toHaveTextContent("Gone, as asked.");
+    expect(article).toHaveTextContent("How many notes remain.");
+    expect(article.textContent).not.toMatch(/\*\*|`/);
   });
 
   it("says on the first page what the document says beside it, and how it sends a key", () => {
