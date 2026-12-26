@@ -395,7 +395,7 @@ Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, s
 
 Optional. With `CONNECTORS_MODE=mock`, the default, the assistant has two made-up tools of a built-in server ("What are the office hours?" calls one). For servers of your own:
 
-1. **[YOU S18]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only.
+1. **[YOU S18]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only. Name only tools whose every answer any user of any organization may read: the server gets the same token for all of them and is not told who asks.
 2. Check: `pnpm check:setup` asks each server for its tools and says which listed ones are offered. It calls none. Then ask the assistant something one of them answers.
 
 <!-- pack:connectors:end -->

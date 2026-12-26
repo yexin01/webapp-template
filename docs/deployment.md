@@ -427,7 +427,7 @@ A knowledge base also needs an embedding model, or it can neither add nor search
 <!-- pack:connectors:start -->
 ### Tools of other systems in production
 
-**[YOU D24]** If the assistant uses tools of other systems, set `CONNECTORS_SERVERS` to the production servers (each `url` is `https`), `CONNECTORS_TOKENS` to tokens made for this deployment that can do no more than the listed tools need, and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled`. Then run the check of "Tools of other systems" on `/integrations`.
+**[YOU D24]** If the assistant uses tools of other systems, set `CONNECTORS_SERVERS` to the production servers (each `url` is `https`), `CONNECTORS_TOKENS` to tokens made for this deployment that can do no more than the listed tools need and read nothing that some user may not (every user of every organization calls with them), and `CONNECTORS_MODE=live`; else set `CONNECTORS_MODE=disabled`. Then run the check of "Tools of other systems" on `/integrations`.
 
 <!-- pack:connectors:end -->
 <!-- pack:scrape:start -->

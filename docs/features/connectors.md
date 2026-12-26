@@ -7,12 +7,14 @@ This is the other side of the `mcp` pack's server, and needs nothing of it: ther
 ## What it does
 
 - Asks each configured server for its tools at the start of every run of the assistant, and offers the model the listed, read-only ones, named `remote_<server>_<tool>`.
-- Calls one as the person who asks, after listing it again: a tool that changed since it was offered is not called.
+- Calls one while it answers a person who holds `connector:use` (every role does), after listing it again: a tool that changed since it was offered is not called.
 - Hands the model the result as untrusted text, cut to the assistant's limits. No address in it becomes one the assistant may open.
 - Says on `/integrations` which servers answer and which listed tools they offer, and why the others are not offered.
 - Works on a first run with no server: `mock` mode, the default, has two made-up tools built in.
 
 It has no page, table or route of its own, and nothing a user types adds a server.
+
+**A server cannot tell one person from another.** Every call, for every user of every organization, carries the server's one token and nothing about who asks. So name a tool only if everyone who can use the assistant may read whatever it can return with that token, another organization's records included: a search of your own ticket system or CRM with a token that sees all of it lets each of your customers' users read all of it by asking. A tool that must know whose data it reads needs a server of your own that is told, which this pack does not do (see Extend it).
 
 ## Use it
 
@@ -175,6 +177,7 @@ Around the files, do what the index lists under [What the template does around e
 - **Another server or tool:** a line of `CONNECTORS_SERVERS`, then the check on `/integrations`.
 - **A tool that changes something:** not offered, by design: the assistant changes nothing in this application, and calls only what a server says is read-only (DEC-017). Whether that may change is the owner's decision.
 - **Another way to sign in** (OAuth, signed requests): a new adapter of `ports.ToolServer`, picked in `module.py`.
+- **A server that knows who asks:** `ToolServer.session` takes a deadline and nothing about the caller. Telling a server a user or an organization means passing the `TenantContext` from `ConnectorsService.call` to the adapter, a credential the server can trust for it, and a change of what CONN-09 and the data inventory say is sent.
 - **Another transport** (a program on this machine, over its input and output): a new adapter too; `builtin.py` is the smallest one.
 
 ## Limits and cost
