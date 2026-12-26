@@ -260,7 +260,8 @@ finally:
     failures.push("the API database tests failed");
     return error.output ?? "";
   });
-  pytestSummary = output.trim().split("\n").filter(Boolean).at(-1) ?? "";
+  // The last line that counts tests, since a package may print after pytest does.
+  pytestSummary = output.split("\n").findLast((line) => /\b\d+ (passed|failed|error|skipped)/.test(line)) ?? "none counted";
 } catch (error) {
   failures.push(interrupted ? `interrupted by ${interrupted}` : String(error.output || error.message).slice(-1500));
 } finally {
