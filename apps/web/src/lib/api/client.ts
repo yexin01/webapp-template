@@ -287,7 +287,7 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
         }),
       ),
     backofficeJobs: (readOptions?: ReadOptions) =>
-      send(client.GET("/api/v1/backoffice/jobs", readInit(readOptions))),
+      send(client.GET("/api/v1/backoffice/job-runs", readInit(readOptions))),
     backofficeMigrations: (readOptions?: ReadOptions) =>
       send(client.GET("/api/v1/backoffice/migrations", readInit(readOptions))),
     // pack:backoffice:end

@@ -28,7 +28,7 @@ Every route takes the signed-in operator's Clerk session token as the bearer and
 |---|---|
 | `GET /api/v1/backoffice/outbox` | Counts by state and type, and the oldest pending event's age |
 | `GET /api/v1/backoffice/outbox/dead-events?limit=20&cursor=…` | A page of dead events, newest first |
-| `GET /api/v1/backoffice/jobs` | Each registered job and its last run |
+| `GET /api/v1/backoffice/job-runs` | Each registered job and its last run |
 | `GET /api/v1/backoffice/migrations` | The migrations applied, pending or not of this release |
 
 ```http
@@ -52,7 +52,7 @@ GET /api/v1/backoffice/outbox/dead-events
 ```
 
 ```http
-GET /api/v1/backoffice/jobs
+GET /api/v1/backoffice/job-runs
 
 200
 {"items": [{"name": "drain-outbox", "description": "…", "schedule": "*/5 * * * *", "state": "succeeded",

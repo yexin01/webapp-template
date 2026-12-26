@@ -181,7 +181,7 @@ test("integration diagnostics require authentication", async ({ request }) => {
 
 // pack:backoffice:start
 test("the operators' console requires authentication", async ({ request }) => {
-  for (const path of ["outbox", "outbox/dead-events", "jobs", "migrations"]) {
+  for (const path of ["outbox", "outbox/dead-events", "job-runs", "migrations"]) {
     expect((await request.get(`/api/v1/backoffice/${path}`)).status()).toBe(401);
   }
 });

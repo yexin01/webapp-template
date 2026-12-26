@@ -171,7 +171,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
     # pack:backoffice:start
-    for path in ("outbox", "outbox/dead-events", "jobs", "migrations"):
+    for path in ("outbox", "outbox/dead-events", "job-runs", "migrations"):
         sweep("GET", f"{api}/backoffice/{path}", 200, headers=a)
     # pack:backoffice:end
 
@@ -282,7 +282,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/diagnostics/integrations", 404, headers=b)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 404, headers=b)
     # pack:backoffice:start
-    for path in ("outbox", "outbox/dead-events", "jobs", "migrations"):
+    for path in ("outbox", "outbox/dead-events", "job-runs", "migrations"):
         sweep("GET", f"{api}/backoffice/{path}", 404, headers=b)
     sweep("GET", f"{api}/backoffice/outbox/dead-events?cursor=!!!", 400, headers=a)
     sweep("GET", f"{api}/backoffice/outbox/dead-events?limit=0", 422, headers=a)

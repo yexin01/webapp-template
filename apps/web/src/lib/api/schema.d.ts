@@ -76,7 +76,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/backoffice/jobs": {
+    "/api/v1/backoffice/job-runs": {
         parameters: {
             query?: never;
             header?: never;

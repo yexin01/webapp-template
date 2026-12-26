@@ -274,7 +274,7 @@ describe("api client", () => {
       "/api/v1/backoffice/outbox",
       "/api/v1/backoffice/outbox/dead-events?limit=20&cursor=c%20u",
       "/api/v1/backoffice/outbox/dead-events?limit=20",
-      "/api/v1/backoffice/jobs",
+      "/api/v1/backoffice/job-runs",
       "/api/v1/backoffice/migrations",
     ]);
   });

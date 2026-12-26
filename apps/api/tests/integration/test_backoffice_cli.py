@@ -193,7 +193,7 @@ def test_a_database_that_is_down_is_reported_with_the_url_the_api_uses() -> None
 def test_the_job_command_records_the_run_the_console_shows(operator: Harness) -> None:
     done = run(operator.database_url, "job", "prune-expired")
     assert done.returncode == 0, done.stderr
-    [job] = [j for j in read(operator, "/api/v1/backoffice/jobs")["items"] if j["name"] == "prune-expired"]
+    [job] = [j for j in read(operator, "/api/v1/backoffice/job-runs")["items"] if j["name"] == "prune-expired"]
     assert job["state"] == "succeeded"
     assert job["started_at"] is not None
     assert job["ended_at"] is not None

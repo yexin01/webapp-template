@@ -4149,7 +4149,7 @@
         ]
       }
     },
-    "/api/v1/backoffice/jobs": {
+    "/api/v1/backoffice/job-runs": {
       "get": {
         "description": "Each registered job, with its schedule and how its last run ended. Operators only.",
         "operationId": "list_job_outcomes",

@@ -188,7 +188,7 @@ def build_router(
             next_cursor=encode_cursor(last.occurred_at, last.id) if last else None,
         )
 
-    @router.get("/jobs", responses=reading, dependencies=[only_operators])
+    @router.get("/job-runs", responses=reading, dependencies=[only_operators])
     def list_job_outcomes(ctx: Operator) -> BackofficeJobs:
         """Each registered job, with its schedule and how its last run ended. Operators only."""
         return BackofficeJobs(items=[BackofficeJob.from_report(report) for report in service.jobs()])
