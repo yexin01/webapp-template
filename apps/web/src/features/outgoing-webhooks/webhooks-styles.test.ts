@@ -5,8 +5,8 @@ import path from "node:path";
 /**
  * Rules of webhooks.module.css that a narrow page needs (WCAG 1.4.10), which jsdom cannot lay out: an event's name is
  * one long word, and the box of the events to send is a row of a box and its words, where the words take their own
- * longest word unless they are told to give way. Without this an event such as knowledge.document_failed stood outside
- * its box at 320 px (measured in Chromium).
+ * longest word unless they are told to give way. Without this the longest names stood outside their box at 320 px
+ * (measured in Chromium).
  */
 const stylesheet = readFileSync(path.join(import.meta.dirname, "webhooks.module.css"), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,

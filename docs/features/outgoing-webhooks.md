@@ -359,6 +359,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_*_webhooks.py`, `tests/integration/test_packs_together.py` | The app harness, the database and the packs whose events are sent; an app without them has no such files | Each event of yours reaches its owner's endpoints and no other, with its ID and no content |
 | `tests/integration/test_outgoing_webhooks_model_tools.py` | The assistant and the harness | The tool gives the host of an address, never its path or query | <!-- pack:assistant -->
 | `features/outgoing-webhooks/webhooks-panel.test.tsx` | The template's web kit | The secret is hidden when the page is left or its tab hidden; a save after someone else's change is refused |
+| `features/outgoing-webhooks/webhooks-styles.test.ts` | Uses the test globals of the template's web kit | The longest event name stays inside the box of the events to send at 320 px |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Two rows differ here. The waiting for another server is on your queue's workers, not on request threads, so there is no `OwnThreads`. And `httpcore` must write warnings only: below that it writes the hosts of your customers' servers.
 
