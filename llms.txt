@@ -70,5 +70,6 @@ Short instructions in the Agent Skills format, under `.agents/skills/`; `.claude
 
 - [Specification](dev-docs/engineering-implementation-plan.md): every requirement with its ID, threats, and the tests that prove it
 - [What an app keeps](dev-docs/adr/0007-composable-integrations.md): the decisions that make the features selectable
-- [The second round of toolkit features](dev-docs/adr/0010-toolkit-round-2.md): its decisions, adopted by delegation and open until the owner confirms them
+- [The toolkit features](dev-docs/adr/0009-toolkit-features.md): how each is built and what else was looked at, adopted by delegation and open until the owner confirms them
+- [Their second round](dev-docs/adr/0010-toolkit-round-2.md): the same, for scholarly works, reranking, text operations, app search, feature flags, pages for search engines, first steps, CSV, API keys and scans
 - [The integrations round](dev-docs/adr/0011-integrations-round.md): its decisions, adopted by delegation and open until the owner confirms them

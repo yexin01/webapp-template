@@ -237,7 +237,8 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/integration/test_api_keys.py` | The app harness and the database | Every refusal is the same `401`; a key reads its context alone; a write through a route that takes it is refused; a removed member and a deleted user lose their keys; ten live keys, even with two creations at once |
-| `tests/integration/test_api_keys_notice.py`, `test_api_keys_notifications.py` | The app harness, the database and the outbox | A person is told once of a key made in their name, whoever recorded the event, and not of one that no longer works |
+| `tests/integration/test_api_keys_notice.py` | The app harness, the database and the outbox | A person is told once of a key made in their name, whoever recorded the event, and not of one that no longer works |
+| `tests/integration/test_api_keys_notifications.py` | The same, and the notifications | The notice is in its owner's list and in nobody else's, and has no switch | <!-- pack:notifications -->
 | `tests/integration/test_api_keys_bursts.py`, `tests/unit/test_api_keys_turns.py` | The app harness and the database; `KeySignIn` | While every connection is taken, many requests at once with one key, and with keys that were made up: a signed-in user's write still succeeds, and the one key is answered, not refused |
 | `tests/integration/test_api_keys_owner.py` | The app harness, the database and a fake provider | A barred owner's key is refused within the bound, and with `503` when the provider cannot be read past it |
 | `tests/unit/test_api_keys_account.py` | The template's Clerk adapter | Your provider's answer: a banned, deprovisioned or unknown user is barred, a locked one is not, and an answer that does not say is an outage |

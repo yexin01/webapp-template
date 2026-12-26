@@ -8,6 +8,7 @@
   - the design, [`00-brainstorming/2026-12-24-toolkit-round-2-design.md`](../00-brainstorming/2026-12-24-toolkit-round-2-design.md), and its plan, [`01-plans/2026-12-24-toolkit-round-2.md`](../01-plans/2026-12-24-toolkit-round-2.md);
   - [ADR-0009](0009-toolkit-features.md), whose rules these packs follow, and [ADR-0007](0007-composable-integrations.md), whose packs they are.
 - **Amends:** nothing. ADR-0009's F1 to F14 hold; where a pack of this round adds lines to a pack of the first, [G3](#g3--a-pack-that-makes-another-better) says how.
+- **Joined since:** the integrations round, built in the same days ([ADR-0011](0011-integrations-round.md#g13--two-rounds-at-once), G13). Where both rounds had built the same thing (API keys, feature flags, what search engines read), this record's version stands. ADR-0011 adds the reference of the API and the notice of a new key to G15, and builds three things that G17 left to the owner (items 1, 2 and 6): each is the owner's to confirm or refuse there.
 
 ## Context
 
@@ -104,7 +105,7 @@ Each is a question in [Open for the owner](#open-for-the-owner).
 2. Only the production deployment may be indexed: every other build disallows everything and marks every page `noindex`. Alternative: leave previews to the platform's own header, which holds only on Vercel.
 3. The card's image is made at build time from the app's name, with no font or picture fetched. Alternative: a picture file the adopter replaces.
 4. No new setting: the site's address is `APP_BASE_URL`, which every app has and the web build already validates. Alternative: a setting of the pack's own, for a site whose public address is not the app's (a marketing site on another host); an adopter with that case adds it. Not taken: two settings that say the same thing can disagree.
-5. It ships no marketing pages. A landing page, a pricing page and legal pages are each product's own words; the pack is what every one of them needs.
+5. It ships no marketing pages. A landing page, a pricing page and legal pages are each product's own words; the pack is what every one of them needs. Such pages, in placeholder words, are the `site` pack's ([ADR-0011](0011-integrations-round.md#g6--the-public-site), G6).
 
 ## G11 — `first-steps`
 
@@ -157,7 +158,7 @@ The owner's words name MCP ("mcp, etc."). The `mcp` pack served tools only; it n
 
 1. A key only reads, and only the routes that say so take one: the two project lists. Alternative: every read route takes a key; not taken, since each route is then a second door that nobody decided to open, and some reads cost money at a provider. A route is added by one argument and one line of the test that holds the list. There is no route that reads one project, and the pack adds none.
 2. Reading is held in two places: the permissions of a key are read permissions, and the request runs in read-only transactions, so a route that is declared wrongly cannot write either. A key that may write is a new decision (and a new confirmation, audit and idempotency story), not a setting.
-3. A key is the person's, never the organization's: each member makes and revokes their own, and an administrator sees none of another member's. Removing a member stops their keys at once or within the membership's bound; adding them back lets the keys work again, as their sessions do, until they are revoked or expire. Alternative: revoke on removal, which needs an event that the identity module does not publish.
+3. A key is the person's, never the organization's: each member makes and revokes their own, and an administrator sees none of another member's (with the `audit` pack, which joined later, they read in the audit log when a member's key was made, revoked, or refused after that, with its ID). Removing a member stops their keys at once or within the membership's bound; adding them back lets the keys work again, as their sessions do, until they are revoked or expire. Alternative: revoke on removal, which needs an event that the identity module does not publish.
 4. Every member may make a key of their own for an organization, since it can read no more than they can. Restricting it to administrators is one line of the permission.
 5. In production `API_KEYS_ENABLED` needs `CLERK_WEBHOOK_SIGNING_SECRET`: a key does not end by itself as a session does, and `user.deleted` is what marks a deleted user and deletes their keys (without it their keys are only refused, once Clerk is read again).
 6. No `Idempotency-Key` on a creation: the stored answer would hold the key's text for a day, and the key is shown once.
@@ -184,7 +185,8 @@ The owner's words name "document ingestions, pdf and other formats"; the `files`
 ## G17 — What was looked at and not built
 
 The design's waves name more than this round built. Each was held against the repository; the reason it is not
-built is below, and each stays a question for the owner.
+built is below, and each stays a question for the owner. The integrations round has built items 1, 2 and 6 since:
+[ADR-0011](0011-integrations-round.md#g13--two-rounds-at-once), G13, says what each is and is not, and asks the owner.
 
 1. A page for the audit log. The API's database role may insert into the audit log and not read it (migrations
    `20261014000001` and `20261212000100`). A page needs that role to read it: a row-level policy for an

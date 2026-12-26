@@ -166,6 +166,7 @@ Nothing else tells the API that a user was deleted ([operations.md](operations.m
 
 - If it is the session's active organization (`o.id` in Clerk's v2 session token, `org_id` in v1), the API re-reads the user's memberships from Clerk at once. An organization the user created or switched to a moment ago with `<OrganizationSwitcher>` therefore works on the first request. The claim only triggers the re-read: access still requires Clerk to list the membership.
 - Otherwise the miss is answered from the mirror (`404`) if the user's memberships were read successfully in the last 30 s. Beyond that, at most one such miss per user per 5-s window, across instances, calls Clerk; concurrent misses in the same window get `404`. A failed read (a Clerk outage, `503`) does not start the 30-s period. An organization that is not the session's active one (for example, opened from a link right after the user joined it) can therefore return `404` for up to 30 s, or until its membership webhook arrives.
+  A read made for one of the user's API keys counts here as any other. <!-- pack:api-keys -->
 - A session token can keep naming an organization the user was removed from a moment ago until Clerk refreshes the token (session tokens last 60 s by default). Each such request is one Clerk call, and is still denied.
 
 Membership read times and the staleness bound use each API instance's own clock. Keep instance clocks synchronized (managed platforms do this).
