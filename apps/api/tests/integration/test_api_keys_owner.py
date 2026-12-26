@@ -11,6 +11,7 @@ import threading
 from collections.abc import Callable
 from datetime import timedelta
 
+import anyio
 import pytest
 
 from app.kernel.tenancy import Role
@@ -25,12 +26,14 @@ from tests.integration.test_api_keys import (
     PERSONAL,
     PROJECTS,
     audit,
+    bearer,
     get,
     make_key,
     refusal,
     unknown_token_refusal,
     world,
 )
+from tests.integration.test_api_keys_bursts import client_of
 from tests.integration.test_platform import SVIX_SECRET, clerk_send
 from tests.waiting import wait_until
 
@@ -184,6 +187,51 @@ def test_keys_waiting_for_clerk_never_take_the_reads_kept_for_sessions(
             request.join(timeout=30)
     assert session.status_code == 200
     assert (held, refused) == (held_by_keys, {503})
+
+
+def test_a_key_whose_owner_was_read_is_served_while_others_wait_for_clerk(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clerk not answering for some owners holds the sign-ins of their keys, as many as may read it at once. There are
+    more places than those (KEY-07), so a key whose owner was read within the bound does not wait behind them."""
+    waiting = []
+    for user in ("user_dan", "user_eve", "user_fay"):
+        harness.directory.set(user, [])
+        waiting += [make_key(harness, harness.login(user))["key"]] * 5
+    harness.directory.set("user_carol", [])
+    known = make_key(harness, harness.login("user_carol"))["key"]
+    assert get(harness, PROJECTS, known).status_code == 200  # carol is read here, before Clerk stops answering
+    release = threading.Event()
+
+    def hung(external_user_id: str) -> bool:
+        assert release.wait(timeout=30)
+        return True
+
+    monkeypatch.setattr(harness.directory, "user_may_sign_in", hung)
+    slots = harness.container.identity.resolver._read_slots
+    answered: list[int] = []
+
+    async def together() -> int:
+        async with client_of(harness) as client:
+
+            async def ask(token: str) -> None:
+                answered.append((await client.get(PROJECTS, headers=bearer(token))).status_code)
+
+            with anyio.fail_after(60):  # only ends a broken test
+                async with anyio.create_task_group() as requests:
+                    for token in waiting:
+                        requests.start_soon(ask, token)
+                    while slots.in_use < 6:  # all that keys may hold of the eight: two requests of each of the three
+                        await anyio.sleep(0.01)
+                    status = (await client.get(PROJECTS, headers=bearer(known))).status_code
+                    release.set()
+        return status
+
+    try:
+        assert anyio.run(together) == 200
+    finally:
+        release.set()
+    assert answered == [200] * len(waiting)  # the others with the same keys waited for their turn, and none was refused
 
 
 def test_the_key_s_limit_comes_before_the_read(make_harness: Make) -> None:

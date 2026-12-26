@@ -82,7 +82,7 @@ Content-Type: application/json
 | `422` | `VALIDATION_FAILED` | A field is missing, too long or not of its type, or the expiry is out of range |
 | `429` | `RATE_LIMITED` | Your writes a minute, or a key past its own limit; `Retry-After` |
 | `503` | `NOT_CONFIGURED` | A new key while keys are off |
-| `503` | `DEPENDENCY_UNAVAILABLE` | A request with a key whose owner Clerk cannot be asked about (an outage, or no provider read to spare), past the bound below |
+| `503` | `DEPENDENCY_UNAVAILABLE` | A request with a key whose owner Clerk cannot be asked about (an outage, or no provider read to spare), past the bound below; or one that did not get [its turn](#how-it-works) in time while many came at once |
 
 ### What a key can do
 
@@ -203,7 +203,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `kernel/http/api_keys.py` and the sign-in (`modules/identity/routes.py`, under `apps/api/app/`) | FastAPI, `Requires` of `kernel/http/auth.py`, `read_only_transactions` | A sign-in that, before it looks at a session token, asks whether the token claims to be a key (`service.claims(token)`), and signs it in with `service.authenticate(token, required, external_org_id, request_id)`: `required` is the permission the route declared for keys, or `None`, and `external_org_id` the organization of the path, or `None`. Then everything the request does must run read-only, on every connection |
+| `kernel/http/api_keys.py` and the sign-in (`modules/identity/routes.py`, under `apps/api/app/`) | FastAPI, `Requires` of `kernel/http/auth.py`, `run_apart` of `kernel/http/own_threads.py`, `read_only_transactions` | A sign-in that, before it looks at a session token, asks whether the token claims to be a key (`service.claims(token)`), and signs it in with `service.authenticate(token, required, external_org_id, request_id)`: `required` is the permission the route declared for keys, or `None`, and `external_org_id` the organization of the path, or `None`. A key is looked up before anyone is known, so sign in only a few at a time, two of one key, and let the others wait where they hold neither a thread nor a connection that your signed-in users need. Then everything the request does must run read-only, on every connection |
 | `modules/identity/service.py` (`may_sign_in`), `modules/identity/adapters/clerk.py` (`user_may_sign_in`) and `supabase/migrations/20261225000310_api_keys_owner_sign_in.sql` | The template's Clerk adapter, its single-flight reads and the users table | A function that answers, from the user's ID in your database and at your provider, whether the user is not barred there (the template bars a banned, deprovisioned or unknown user, not a locked one), keeping the answer no longer than your staleness bound and raising when it cannot tell. `ApiKeyService` takes it as `may_sign_in` |
 | The read-only transactions | `read_only_transactions` in `kernel/infrastructure/db.py` | `BEGIN READ ONLY` for every transaction of such a request, so that the database, not your code, refuses a write |
 | `modules/api_keys/settings.py` | `CoreSettings` | `api_keys_enabled` (false) and `api_keys_requests_per_key_per_minute` (60); in production, refuse to start with keys on unless a deleted user reaches you |
@@ -231,6 +231,7 @@ Tests that stay behind, and what to test in their place:
 |---|---|---|
 | `tests/integration/test_api_keys.py` | The app harness and the database | Every refusal is the same `401`; a key reads its context alone; a write through a route that takes it is refused; a removed member and a deleted user lose their keys; ten live keys, even with two creations at once |
 | `tests/integration/test_api_keys_notice.py`, `test_api_keys_notifications.py` | The app harness, the database and the outbox | A person is told once of a key made in their name, whoever recorded the event, and not of one that no longer works |
+| `tests/integration/test_api_keys_bursts.py`, `tests/unit/test_api_keys_turns.py` | The app harness and the database; `KeySignIn` | While every connection is taken, many requests at once with one key, and with keys that were made up: a signed-in user's write still succeeds, and the one key is answered, not refused |
 | `tests/integration/test_api_keys_owner.py` | The app harness, the database and a fake provider | A barred owner's key is refused within the bound, and with `503` when the provider cannot be read past it |
 | `tests/unit/test_api_keys_account.py` | The template's Clerk adapter | Your provider's answer: a banned, deprovisioned or unknown user is barred, a locked one is not, and an answer that does not say is an outage |
 | `tests/integration/test_api_keys_command.py` | The template's command line | Your operator's command ends every key of one user, and no one else's |
@@ -245,7 +246,9 @@ Tests that stay behind, and what to test in their place:
 
 ## How it works
 
-A request with a key passes these, in this order, and every refusal but the limit's, and the `503` of a provider that cannot be read, is the same `401`:
+A request with a key first waits for its turn (`KeySignIn` in `app/kernel/http/api_keys.py`): a key is looked up before anyone is known, so whoever can reach the API can ask for as many lookups as they like, with keys they made up. Two requests with one key are signed in at once, and of all keys together as many as may read Clerk at once and as many more as the worker's pool has connections (`CLERK_MAX_CONCURRENT_READS` + `DATABASE_WORKER_POOL_MAX_SIZE`, 11 as shipped, in each process), on threads of their own. The others wait, holding neither a thread nor a connection, for at most `DATABASE_CONNECT_TIMEOUT_SECONDS` (5), and then get a `503`. So a burst of one key is answered, and however many keys come, they take neither a thread nor a place to wait for a connection from the requests of signed-in users.
+
+Then it passes these, in this order, and every refusal but the limit's, and the `503` of a provider that cannot be read, is the same `401`:
 
 1. The route takes a key (`requires(..., accepts_api_key=True)` on a `GET`). If not, the key is refused before anything is read.
 2. The token is the app's prefix and 49 characters with a right checksum. A token with a `.` is no key: it goes to the session verifier, so a session token is never taken for a key.
@@ -308,6 +311,9 @@ Tests are under `apps/api/tests/`, and those of the pages under `apps/web/src/`;
 | The MCP endpoint | Takes its own OAuth tokens only | `test_the_mcp_endpoint_never_takes_a_key` | <!-- pack:mcp -->
 | Keys off | Nothing is a key; none is made; old ones can be listed and revoked; a `user.updated` is ignored, as without the pack | `test_off_no_key_is_taken_and_none_is_made`; `integration/test_api_keys_owner.py`: `test_while_keys_are_off_a_user_updated_is_ignored_as_before` |
 | Many requests with one key | `429` past 60 a minute, for that key alone | `test_each_key_has_a_request_limit_of_its_own` |
+| Many requests at once, with one key or with keys that were made up, while every connection is taken | They wait for their turn, and none is refused for the others; the write of a signed-in user finds its place as ever | `integration/test_api_keys_bursts.py`: `test_a_burst_of_keys_is_answered_and_refuses_no_write_of_a_signed_in_user`; `unit/test_api_keys_turns.py`: `test_two_requests_of_one_key_have_a_turn_at_once_and_leave_the_rest_to_other_keys`, `test_all_keys_together_have_no_more_turns_than_places`, `test_a_key_leaves_nothing_behind_once_its_last_request_is_done` |
+| A turn that does not come within the connect timeout | `503`, logged as `api_key_admission_timeout`; sessions are served meanwhile | `integration/test_api_keys_bursts.py`: `test_past_the_places_a_key_waits_for_a_turn_no_longer_than_for_a_connection`; `unit/test_api_keys_turns.py`: `test_a_turn_that_does_not_come_in_time_is_a_503_and_leaves_nothing_taken` |
+| Clerk does not answer for some owners | Their keys wait for it; the key of an owner read within the bound is served | `integration/test_api_keys_owner.py`: `test_a_key_whose_owner_was_read_is_served_while_others_wait_for_clerk` |
 | Last used | Written at most once a minute; a failure to write it fails no request | `test_last_used_is_written_at_most_once_a_minute`, `test_a_failure_to_write_last_used_does_not_fail_the_request` |
 | A revoked key used | Refused; audited at most once a minute | `test_a_revoked_key_is_refused_and_its_use_audited_once_a_minute` |
 | Revoked while a request is under way | That request ends as it began, read-only; the next is refused | `test_a_revocation_ends_the_key_from_the_next_request` |
@@ -338,7 +344,7 @@ Tests are under `apps/api/tests/`, and those of the pages under `apps/web/src/`;
 
 ## Limits and cost
 
-No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read, one write of its limit's counter and the checks of a session (and, at most once a minute, the write of when it was last used), and now and then one read of the owner from Clerk: when what was read is older than 300 seconds, or Clerk has reported a change of them; a flood of made-up keys with a right checksum costs one indexed read each, and nothing limits that by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted. The reference costs a step of the web app's build, and no request to the API.
+No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read, one write of its limit's counter and the checks of a session (and, at most once a minute, the write of when it was last used), and now and then one read of the owner from Clerk: when what was read is older than 300 seconds, or Clerk has reported a change of them; a flood of made-up keys with a right checksum costs one indexed read each, a few at a time ([How it works](#how-it-works)), and keeps requests with real keys waiting meanwhile: nothing limits it by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted. The reference costs a step of the web app's build, and no request to the API.
 
 ## What it does not do
 
@@ -353,6 +359,6 @@ The reference sends no request (it is no console), is no client library, and is 
 `mocked` and `local`: session tokens, the membership directory, what Clerk says of a user, and its events are stubs of the tests (which changes Clerk reports with `user.updated` was never observed; its documentation names it for a deprovisioning); the rules, the table, its row-level security and the read-only transactions run against local PostgreSQL; the pages run with their test tools and axe. The reference was also looked at in Chromium, at 320 and 1280 pixels, light and dark, in a local production build that made its pages public for the run. **No key has been used against a deployed API** (`NOT RUN`).
 
 ```bash
-cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_account.py tests/integration/test_api_keys.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_notice.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
+cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_account.py tests/unit/test_api_keys_turns.py tests/integration/test_api_keys.py tests/integration/test_api_keys_bursts.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_notice.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
 cd ../.. && pnpm --filter web exec vitest run src/features/api-keys src/features/api-reference src/app/api-keys
 ```

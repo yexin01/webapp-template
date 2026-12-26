@@ -40,13 +40,26 @@ def off_the_request_threads() -> Iterator[None]:
         setattr(thread, _NO_REQUEST_THREAD, before)
 
 
-class OwnThreads:
-    """At most ``places`` pieces of blocking work at once, each on a thread the request pool does not lend.
+async def run_apart[T](work: Callable[[], T]) -> T:
+    """What ``work()`` returns or raises, run on a thread the request pool does not lend.
 
-    ``run`` keeps the request's context variables (the request ID in the logs, the record of what was authorized),
-    since anyio copies them into the thread. A client that goes away does not interrupt work under way: the place is
-    given back when the work ends, so ``places`` stays the bound on what this instance really does.
+    It keeps the request's context variables (the request ID in the logs, the record of what was authorized), since
+    anyio copies them into the thread. A client that goes away does not interrupt work under way. Nothing here bounds
+    how many run at once: the caller does, with ``OwnThreads`` or with a gate where the others wait
+    (``app.kernel.http.admission``).
     """
+
+    def apart() -> T:
+        with off_the_request_threads():
+            return work()
+
+    # A limiter of its own: the default one counts the request threads.
+    return await anyio.to_thread.run_sync(apart, limiter=anyio.CapacityLimiter(1))
+
+
+class OwnThreads:
+    """At most ``places`` pieces of blocking work at once, each run apart from the request threads (``run_apart``).
+    A place is given back when the work ends, so ``places`` stays the bound on what this instance really does."""
 
     def __init__(self, places: int) -> None:
         if places < 1:
@@ -57,13 +70,7 @@ class OwnThreads:
         """What ``work()`` returns or raises; ``RateLimitedError`` (429) while every place is taken."""
         if not self._places.acquire(blocking=False):
             raise RateLimitedError(retry_after_seconds=1)
-
-        def apart() -> T:
-            with off_the_request_threads():
-                return work()
-
         try:
-            # A limiter of its own: the default one counts the request threads.
-            return await anyio.to_thread.run_sync(apart, limiter=anyio.CapacityLimiter(1))
+            return await run_apart(work)
         finally:
             self._places.release()

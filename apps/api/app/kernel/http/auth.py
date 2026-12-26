@@ -50,6 +50,14 @@ class AuthDeps:
     organization: Callable[..., Any]
 
 
+def bearer_token(authorization: str) -> str | None:
+    """The token from an ``Authorization: Bearer`` header. Cookies are never accepted (API-04)."""
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    return token.strip()
+
+
 async def recording_request() -> AsyncIterator[None]:
     """Open the request's record before anything resolves a context for it (``AuthDeps.authenticate`` depends on
     this), and close it when the request is done.

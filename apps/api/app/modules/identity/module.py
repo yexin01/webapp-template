@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode
 from app.kernel.http.agent_tools import AgentAuth, AgentTokenVerifier  # pack:mcp
+from app.kernel.http.api_keys import KeySignIn  # pack:api-keys
 from app.kernel.http.auth import AuthDeps
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.jobs import Job
@@ -104,7 +105,7 @@ def build_identity(
         verifier,
         resolver,
         allow_actor_sessions=settings.clerk_allow_impersonation,
-        keys=kernel.api_keys,  # pack:api-keys
+        keys=_key_sign_in(settings, kernel),  # pack:api-keys
     )
 
     contribution.jobs.append(
@@ -136,6 +137,24 @@ def build_identity(
     )
 
 
+# pack:api-keys:start
+def _key_sign_in(settings: IdentitySettings, kernel: Kernel) -> KeySignIn | None:
+    """The sign-in with a key; None while keys are off.
+
+    It has as many places as requests may hold Clerk's reads, and as many more as the worker pool has connections: so
+    a Clerk that is slow to say whether some owners are barred never holds back the key of an owner it was asked about
+    within the staleness bound.
+    """
+    if kernel.api_keys is None:
+        return None
+    return KeySignIn(
+        kernel.api_keys,
+        places=settings.clerk_max_concurrent_reads + kernel.database.worker_pool_size,
+        wait_seconds=kernel.database.connect_timeout,
+    )
+
+
+# pack:api-keys:end
 def _verifier(settings: IdentitySettings, key_set: JwksKeySet | None = None) -> IdentityVerifier:
     issuer = settings.clerk_issuer
     if issuer is None or not settings.clerk_authorized_parties:

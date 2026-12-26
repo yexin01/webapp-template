@@ -45,8 +45,8 @@ from app.kernel.errors import (
     ProviderRejectedError,
 )
 from app.kernel.http.agent_tools import AgentAuth, AgentIdentity, AgentTool
-from app.kernel.http.app import API_PREFIX, bearer_token, build_fastapi
-from app.kernel.http.auth import Requires
+from app.kernel.http.app import API_PREFIX, build_fastapi
+from app.kernel.http.auth import Requires, bearer_token
 from app.kernel.http.schemas import StrictInput
 from app.kernel.infrastructure.config import AppEnv, ConfigError, CoreSettings
 from app.kernel.infrastructure.observability import JsonFormatter

@@ -816,7 +816,7 @@ export const PACKS = [
     // "apiKey" alone, which are every provider's credential, nor a provider's dashboard page of keys (Resend's address
     // ends in /api-keys), nor "api-reference" alone, a word of many addresses.
     identifiers:
-      /api_keys|(?<!\/(?:dashboard|api-reference)\/)\bapi-keys\b|\bfeatures\/api-reference\b|\bApiKeys?(?:Outlet|Identity|Service|Repository|Module|Settings|Created|Capabilities|List|Create|Record|Panel)\b|\baccepts_api_key\b|\bapiKeyAuth\b|\bKeyIdentity\b|\bapi_key:(?:read|create|revoke|use_revoked)\b|\bKEY-(?:0\d|1[0-2])\b|_apikey_|may_sign_in|sign_in_(?:barred|checked_at|generation|state)|\bSignInState\b/i,
+      /api_keys|(?<!\/(?:dashboard|api-reference)\/)\bapi-keys\b|\bfeatures\/api-reference\b|\bApiKeys?(?:Outlet|Identity|Service|Repository|Module|Settings|Created|Capabilities|List|Create|Record|Panel)\b|\baccepts_api_key\b|\bapiKeyAuth\b|\bKey(?:Identity|SignIn)\b|\bapi_key:(?:read|create|revoke|use_revoked)\b|\bapi_key_(?:request|refused|last_used_not_written|admission_timeout)\b|\bKEY-(?:0\d|1[0-2])\b|_apikey_|may_sign_in|sign_in_(?:barred|checked_at|generation|state)|\bSignInState\b/i,
   }),
   pack({
     name: "ocr",

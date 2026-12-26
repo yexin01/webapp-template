@@ -286,10 +286,10 @@ class Database:
     - The threads of the pass after a response
       (``keeping_a_worker_connection_free``) wait for
       ``PASS_CONNECTION_WAIT_SECONDS`` in all.
-    - A module's own threads (those of ``OwnThreads``, or one it starts
-      itself) and the readiness check, which say so
-      (``off_the_request_threads``), wait for the connect timeout, as a
-      request thread with a place does.
+    - A module's own threads (those of ``run_apart``, which
+      ``OwnThreads`` uses, or one it starts itself) and the readiness
+      check, which say so (``off_the_request_threads``), wait for the
+      connect timeout, as a request thread with a place does.
 
     Not counted:
 

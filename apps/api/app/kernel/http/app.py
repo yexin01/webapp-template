@@ -292,11 +292,3 @@ def build_fastapi(
     )
     app.add_middleware(RequestContextMiddleware, flush_telemetry=flush_telemetry)  # outermost: wraps every response
     return app
-
-
-def bearer_token(authorization: str) -> str | None:
-    """The token from an ``Authorization: Bearer`` header. Cookies are never accepted (API-04)."""
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        return None
-    return token.strip()

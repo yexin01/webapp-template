@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Path, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from app.kernel.api_keys import ApiKeysOutlet, KeyIdentity  # pack:api-keys
+from app.kernel.api_keys import KeyIdentity  # pack:api-keys
 from app.kernel.authorization import Access
 from app.kernel.errors import (
     AuthenticationError,
@@ -21,9 +21,8 @@ from app.kernel.errors import (
     NotFoundError,  # pack:mcp
 )
 from app.kernel.http.agent_tools import AgentAuth, AgentIdentity, AgentTokenVerifier  # pack:mcp
-from app.kernel.http.api_keys import key_identity, reading_only  # pack:api-keys
-from app.kernel.http.app import bearer_token
-from app.kernel.http.auth import AuthDeps, recording_request, requires
+from app.kernel.http.api_keys import KeySignIn  # pack:api-keys
+from app.kernel.http.auth import AuthDeps, bearer_token, recording_request, requires
 from app.kernel.http.schemas import WebhookAck, errors
 from app.kernel.request_context import bind_tenant
 from app.kernel.tenancy import TenantContext, VerifiedIdentity
@@ -48,7 +47,7 @@ def build_auth(
     resolver: ContextResolver,
     *,
     allow_actor_sessions: bool = False,
-    keys: ApiKeysOutlet | None = None,  # pack:api-keys
+    keys: KeySignIn | None = None,  # pack:api-keys
 ) -> AuthDeps:
     def authenticate(request: Request, _recording: Annotated[None, Depends(recording_request)]) -> VerifiedIdentity:
         """Verify the bearer token. Cookies are deliberately not accepted (API-04).
@@ -63,12 +62,6 @@ def build_auth(
         token = bearer_token(request.headers.get("authorization", ""))
         if token is None:
             raise AuthenticationError()
-        # pack:api-keys:start
-        # A key of this app signs the request in here (KEY-02): the session verifier never sees it, and no session
-        # token, which always holds a ".", is taken for one.
-        if keys is not None and keys.claims(token):
-            return key_identity(keys, request, token)
-        # pack:api-keys:end
         identity = verifier.verify(token)
         if identity.actor_external_id is not None:
             if not allow_actor_sessions:
@@ -80,8 +73,8 @@ def build_auth(
 
     signed_in: Callable[..., Any] = authenticate
     # pack:api-keys:start
-    if keys is not None:  # keys are on: what a key signs in runs read-only (KEY-03)
-        signed_in = reading_only(authenticate)
+    if keys is not None:  # keys are on: one signs its request in, which then runs read-only (KEY-02, KEY-03)
+        signed_in = keys.before(authenticate)
     # pack:api-keys:end
     Identity = Annotated[VerifiedIdentity, Depends(signed_in)]
 
