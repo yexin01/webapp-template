@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -72,4 +73,16 @@ test("the ruleset step names every job of CI, by the name GitHub shows", () => {
   const step = /Select "Require status checks before merging"[\s\S]*?\n {3}\d\. /.exec(setup)?.[0] ?? "";
   const named = [...step.replace("`ci.yml`", "").matchAll(/`([^`]+)`/g)].map(([, name]) => name);
   assert.deepEqual(named, jobs);
+});
+
+// What an adopter writes is theirs to license (Before you launch). A file left out of that step keeps saying
+// Apache-2.0 for the app, and the API's document is held to pyproject.toml by a test.
+test("the licence step names every file that declares the app's licence", () => {
+  const declares = `"license": "Apache-2.0"|^license = "Apache-2.0"|"identifier": "Apache-2.0"|[Ll]icensed under (the )?\\[Apache`;
+  // Not the guides, which speak of the template's code, the factory, which no app gets, or the generated contract.
+  const grep = spawnSync("git", ["grep", "-l", "-E", declares, "--", ":!docs", ":!dev-docs", ":!tools", ":!scripts", ":!packages"], { cwd: repo, encoding: "utf8" });
+  assert.equal(grep.error, undefined);
+  assert.ok(grep.status === 0 || grep.status === 1, grep.stderr);
+  const step = /^\d+\. The licence of your own code\..*$/m.exec(read("docs/deployment.md"))[0];
+  assert.deepEqual(grep.stdout.split("\n").filter((file) => file && !step.includes(`\`${file}\``)), []);
 });
