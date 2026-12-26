@@ -1105,3 +1105,12 @@ test("--help prints the usage and exits 0", () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage: node scripts\/check-packs\.mjs \[--root <dir>\] \[--pack <name>\]… \[--absent <names>\]/);
 });
+
+// What no identifier can see: a sentence that names, in words of its own, something only a pack gives.
+test("an app with API keys and no other pack is not told that its keys obtained what it cannot give", () => {
+  const { rewrites } = planRemoval(repoRoot, PACKS.map((each) => each.name).filter((name) => name !== "api-keys"));
+  for (const rel of ["docs/features/api-keys.md", "docs/limitations.md"]) {
+    assert.match(readFileSync(path.join(repoRoot, rel), "utf8"), /webhook's signing secret/, `${rel}: the complete template says it`);
+    assert.doesNotMatch(rewrites.get(rel), /download link|download or upload|checkout or portal|provider's page|webhook's signing secret|endpoint that it registered|endpoint it registered/, rel);
+  }
+});

@@ -340,7 +340,10 @@ Nine findings from the architecture review were deferred, with the reason; the l
 **API keys**
 
 - A key lives until its date or its revocation. A user the identity provider locks or bans keeps their keys until then, and nobody but that user revokes their personal keys in the app: an operator [revokes all of them from the command line](features/api-keys.md#stop-a-users-keys-at-once). Nothing revokes them by itself when the provider bans the user. A deleted user's keys die when the `user.deleted` event arrives: a session ends by itself, a personal key does not ask the provider, so without that webhook it works until it expires. A member who is removed and later added again finds their old keys working.
-- What a key obtained outlives it: a signed download or upload address, a link to a provider's page, a webhook's signing secret, an endpoint it registered. Revoking a key refuses its next request and stops nothing a request already started.
+- What a key obtained outlives it. Revoking a key refuses its next request and stops nothing a request already started.
+  A signed download or upload address is one such thing. <!-- pack:files -->
+  A link to a billing provider's page is such a thing. <!-- pack:stripe -->
+  A webhook's signing secret and an endpoint that it registered are such things. <!-- pack:outgoing-webhooks -->
 - Requests with keys that do not exist are not rate-limited by the application. A mistyped one is turned away without a query; one made up with a right checksum costs one lookup on the worker pool, so only the platform's per-IP rule holds back a flood of them.
 - The audit log names the user, not the key: the `key_request` log line with the same request ID names the key.
 - An organization's administrator sees each key's name, scopes and dates, and whether it is theirs, but not which member made it.
