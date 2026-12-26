@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { copyTrackedFiles } from "../lib/tracked-copy.mjs";
+
 const script = path.resolve(import.meta.dirname, "../new-module.mjs");
 
 function run(t, args) {
@@ -66,4 +68,15 @@ test("an edited migration that step 1 applied: the next steps and the guide both
   for (const [where, text] of [["docs/architecture.md, Adding a feature, step 3", adding.slice(adding.indexOf("3. Model your real fields"), adding.indexOf("4. Declare permissions"))], ["the next steps of new:module", printed]]) {
     assert.ok(text.includes("db:reset --yes"), `${where} does not say how to apply a changed migration locally`);
   }
+});
+
+// The heading is what the signed-in person reads: a name of two words must not show as one ("PurchaseOrders").
+test("the generated panel's heading is the module's name in words", (t) => {
+  const root = copyTrackedFiles(path.resolve(import.meta.dirname, "../.."), "new-module-heading-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { status, stderr } = spawnSync(process.execPath, [script, "purchase_orders"], { cwd: root, env: { PATH: process.env.PATH, TEMPLATE_ROOT: root }, encoding: "utf8" });
+  assert.equal(status, 0, stderr);
+  const web = (name) => readFileSync(path.join(root, "apps/web/src/features/purchase-orders", name), "utf8");
+  assert.match(web("purchase-orders-panel.tsx"), /<h2 [^>]*>\s*Purchase orders\s*<\/h2>/);
+  assert.match(web("purchase-orders-panel.test.tsx"), /name: "Purchase orders"/);
 });
