@@ -29,6 +29,8 @@ Requires Docker (Docker Desktop, or Docker Engine on Linux), uv, pnpm, Node, and
 
 The PgBouncer container joins the network of the database's own container and reaches it there, since PostgreSQL is published on `127.0.0.1` only. Steps 4 and 6 start the same job on the same database, and the job guard asks for a minute between two starts (SEC-09): the second waits for as long as the API's `429` says.
 
+In step 4 the request over the body limit declares its length and sends only its first byte. The API refuses it by that length, before it reads the body, and the router of `vercel dev` loses most answers that come while it is still writing one: of 120 such requests with their whole body, 12 got the API's `413`, the others a `500` or a reset connection. Next.js's own rewrite, which local development and the containers use, passed on all of 120. Step 6 sends the whole body.
+
 ## What each step shows
 
 | Step | What runs | What it shows | What it cannot show |

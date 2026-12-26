@@ -29,6 +29,7 @@ import asyncio
 import base64
 import hashlib  # pack:stripe
 import hmac  # pack:stripe
+import http.client
 import itertools
 import json
 import os
@@ -44,6 +45,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import jwt
@@ -666,6 +668,23 @@ def start_job(request: Callable[..., httpx.Response], path: str, secret: str) ->
     return response
 
 
+def begun(base: str, path: str, headers: dict[str, str], length: int) -> tuple[int, str]:
+    """The answer to a POST that declares ``length`` bytes of body and sends only the first.
+
+    The API refuses a declared length over its limit before it reads the body (SEC-09). While the router of
+    ``vercel dev`` is still writing a body to a server that has answered, it most often turns that ``413`` into a
+    ``500`` or a reset connection; with nothing left to write, it passes the answer on.
+    """
+    url = urlsplit(base)
+    connection = http.client.HTTPConnection(url.hostname or "", url.port, timeout=60)
+    try:
+        connection.request("POST", path, body=b"{", headers={**headers, "Content-Length": str(length)})
+        response = connection.getresponse()
+        return response.status, response.read().decode()
+    finally:
+        connection.close()
+
+
 def cmd_probe(args: argparse.Namespace) -> None:
     proof = json.loads(Path(args.proof_json).read_text())
     tokens = Tokens(proof)
@@ -797,19 +816,14 @@ def cmd_probe(args: argparse.Namespace) -> None:
     # Request body limit enforced by the app (MAX_REQUEST_BODY_BYTES; SEC-09).
     token = tokens.mint(sub)
     big = b'{"name": "' + b"x" * 1_500_000 + b'"}'
-    r = request(
-        "POST",
-        "/api/v1/projects",
-        content=big,
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-    )
-    checks.add("body_limit", r.status_code == 413, status=r.status_code, bytes=len(big))
-    r = request(
-        "POST",
-        "/api/v1/projects",
-        content=b'{"name": ',
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-    )
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    if args.dev_router:
+        status, text = begun(base, "/api/v1/projects", headers, len(big))
+        bodies.append(text)
+    else:
+        status = request("POST", "/api/v1/projects", content=big, headers=headers).status_code
+    checks.add("body_limit", status == 413, status=status, bytes=len(big))
+    r = request("POST", "/api/v1/projects", content=b'{"name": ', headers=headers)
     checks.add(
         "malformed_json_is_problem",
         400 <= r.status_code < 500 and r.headers.get("content-type", "").startswith("application/problem+json"),
@@ -1285,6 +1299,7 @@ def main() -> None:
     p.add_argument("--pooler-admin-url")
     p.add_argument("--users", type=int, default=40)
     p.add_argument("--web", action="store_true")
+    p.add_argument("--dev-router", action="store_true", help="the target is `vercel dev`: see begun()")
     p.add_argument("--vercel-ids", action="store_true", help="label requests as Vercel's proxy does")
     p.add_argument("--max-db-clients", type=int, required=True, help="both pool sizes of one instance")
     p.set_defaults(fn=cmd_probe)

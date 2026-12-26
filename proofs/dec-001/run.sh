@@ -143,7 +143,7 @@ mv "$WORK/repo/.vercel/project.json" "$WORK/repo/.vercel/project.build.json"
   > "$RESULTS/vercel-dev.log" 2>&1 &
 DEV_PID=$!
 wait_http "http://127.0.0.1:$DEV_PORT/api/v1/health" 300 "$DEV_PID"
-py probe --base-url "http://127.0.0.1:$DEV_PORT" --label vercel-dev --web --users "$USERS" \
+py probe --base-url "http://127.0.0.1:$DEV_PORT" --label vercel-dev --web --dev-router --users "$USERS" \
   --max-db-clients "$MAX_DB_CLIENTS" --proof-json "$WORK/keys/proof.json" --results "$RESULTS" \
   --database "$DB_NAME" --admin-url "$ADMIN_URL"
 stop_dev
