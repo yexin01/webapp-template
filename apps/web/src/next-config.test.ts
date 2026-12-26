@@ -263,9 +263,9 @@ describe("Next.js's MCP endpoint in next dev", () => {
 
 // pack:sentry:start
 /**
- * ADR-0004 §11: browser events go straight to Sentry. `tunnelRoute` makes Sentry add a same-origin rewrite that
- * forwards every header, so the relay would receive the visitor's cookies, Clerk's session cookie included.
- * Turning it on is a decision: change this test and the ADR together.
+ * ADR-0004 §11: browser events go straight to Sentry. `tunnelRoute` adds a same-origin relay, and so does saying nothing
+ * of it, in a build on Vercel (sentry.build.test.ts asks the SDK). Turning it on is a decision: change this test and the
+ * ADR together.
  */
 describe("the telemetry relay (ADR-0004 §11)", () => {
   afterEach(() => {
@@ -275,7 +275,7 @@ describe("the telemetry relay (ADR-0004 §11)", () => {
   it.each([
     ["without a source-map upload token", undefined],
     ["with a source-map upload token", "CANARYtoken0123456789"],
-  ])("does not enable Sentry's tunnelRoute %s", async (_case, token) => {
+  ])("turns Sentry's tunnelRoute off %s", async (_case, token) => {
     vi.stubEnv("SENTRY_AUTH_TOKEN", token ?? "");
     vi.resetModules();
     withSentryConfig.mockClear();
@@ -286,8 +286,8 @@ describe("the telemetry relay (ADR-0004 §11)", () => {
     expect(options, "next.config.ts hands withSentryConfig its build options").toBeDefined();
     expect(
       options?.tunnelRoute,
-      "tunnelRoute is a same-origin relay that receives the visitor's cookies: see ADR-0004 §11",
-    ).toBeFalsy();
+      "without `false`, Sentry's SDK adds a same-origin relay to a build on Vercel: see ADR-0004 §11",
+    ).toBe(false);
   });
 });
 // pack:sentry:end

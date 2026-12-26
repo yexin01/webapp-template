@@ -32,6 +32,10 @@ export function sourceMapUploadProblems(env: Source): string[] {
  * With a token the plugin also creates and finalizes the release and, on Vercel, records its deploy.
  * Its default would also run `sentry release set-commits` (the repository and commit IDs of the
  * build); that is opt-in here: `release: { setCommits: { auto: true } }` turns it on (ADR-0004 §25).
+ *
+ * `tunnelRoute: false` is what keeps the app without a relay to Sentry (ADR-0004 §11): left out, the SDK adds one to a
+ * build on Vercel by itself. The SDK calls the option deprecated, and says so in the log of a build with a token; it
+ * has no other word for "no".
  */
 export function sentryBuildOptions(env: Source) {
   const upload = Boolean(env.SENTRY_AUTH_TOKEN?.trim());
@@ -40,5 +44,6 @@ export function sentryBuildOptions(env: Source) {
     telemetry: false,
     sourcemaps: { disable: !upload },
     release: { setCommits: false },
+    tunnelRoute: false,
   } as const;
 }

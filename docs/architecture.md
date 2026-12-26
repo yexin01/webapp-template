@@ -499,7 +499,7 @@ The flush also sends the analytics events to PostHog. <!-- pack:posthog -->
   The error state shows the request ID of a failed API call to the user as `Reference: <request ID>`.
 - The browser's analytics allowlist is also enforced in PostHog's `before_send`, so a direct SDK call cannot send another event or property; `posthog-js` may be imported only from `apps/web/src/lib/analytics.ts`, and only lazily. The lint guard for that import is on since 2026-12-16, when the owner had the ESLint wiring applied (`apps/web/eslint.guards.mjs`, loaded by `eslint.config.mjs`). <!-- pack:posthog -->
 - The browser reports violations of the web app's CSP, and of its report-only Trusted Types policy, to the API itself (`POST /api/v1/csp-reports`, public, `204`): one sanitized log line per report (the directive, the disposition, the blocked origin or keyword, the document's path), nothing stored, never forwarded to a third party, within a per-instance budget ([operations.md](operations.md#limits), [data-inventory.md](data-inventory.md)).
-- There is no first-party relay for the telemetry providers, because the vendors' rewrite recipes would forward the Clerk session cookie ([ADR-0004 §11](../dev-docs/adr/0004-cycle-1-adopted-decisions.md)). `docs/data-inventory.md` lists what is sent.
+- There is no first-party relay for the telemetry providers: a rewrite forwards the Clerk session cookie with every event ([ADR-0004 §11](../dev-docs/adr/0004-cycle-1-adopted-decisions.md)). `docs/data-inventory.md` lists what is sent.
 
 ## Settings
 
@@ -799,7 +799,7 @@ The footprint check and the selection runs are the template's own tooling: an ap
 | A web unit test file that opens a connection to a host other than this machine fails (the connection is refused) | `apps/web/vitest.setup.ts` |
 | The API and web configuration validators agree | `apps/api/tests/unit/test_config_cases.py`, `apps/web/src/lib/env-cases.test.ts` |
 | Telemetry leaks no canary value | `tests/integration/test_telemetry_wire.py` |
-| No first-party telemetry relay: Sentry's `tunnelRoute` is not set | `apps/web/src/next-config.test.ts` | <!-- pack:sentry -->
+| No first-party telemetry relay: Sentry's `tunnelRoute` is `false`, and the installed SDK then adds none | `apps/web/src/next-config.test.ts`, `apps/web/src/sentry.build.test.ts` | <!-- pack:sentry -->
 | The security headers are exactly these, and the CSP is exactly this policy, token by token | `apps/web/src/lib/csp.test.ts`, `apps/web/src/next-config.test.ts`, `apps/web/e2e/http.spec.ts` |
 | Every browser spec that opens a page runs under the guard against an uncaught error, a violation of the enforced CSP (a report-only violation is an annotation on the test), and a failing request of the app's own | `apps/web/src/e2e-support.test.ts` |
 | Bounded statements per request; one transaction for request-scoped routes | query-count and request-scope tests |

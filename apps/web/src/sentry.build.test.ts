@@ -1,8 +1,15 @@
 // @vitest-environment node
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { withSentryConfig } from "@sentry/nextjs/config";
+
 import { sentryBuildOptions, sourceMapUploadProblems } from "./sentry.build";
 
+const TOKEN = "CANARYtoken0123456789";
+
 describe("source-map upload to Sentry", () => {
-  const TOKEN = "CANARYtoken0123456789";
   const ORG_TOKEN = `sntrys_${TOKEN}`;
 
   it("needs a project when a token is set, and names it without echoing the token", () => {
@@ -41,6 +48,7 @@ describe("source-map upload to Sentry", () => {
       telemetry: false,
       sourcemaps: { disable: false },
       release: { setCommits: false },
+      tunnelRoute: false,
     });
     for (const env of [
       {},
@@ -53,7 +61,53 @@ describe("source-map upload to Sentry", () => {
         telemetry: false,
         sourcemaps: { disable: true },
         release: { setCommits: false },
+        tunnelRoute: false,
       });
     }
+  });
+});
+
+/**
+ * ADR-0004 §11: browser events go straight to Sentry. In a build on Vercel the SDK adds a relay by itself, a route file
+ * in the source tree and a rewrite to it, unless its options say no. This asks the installed SDK, not a stand-in: a
+ * version that takes "no" in other words fails here.
+ */
+describe("the relay the SDK adds to a build on Vercel (ADR-0004 §11)", () => {
+  const argv = process.argv;
+  let project: string;
+
+  beforeEach(() => {
+    project = mkdtempSync(path.join(tmpdir(), "sentry-build-"));
+    mkdirSync(path.join(project, "src/app"), { recursive: true });
+    vi.spyOn(process, "cwd").mockReturnValue(project);
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("VERCEL_ENV", "production");
+    process.argv = [...argv, "build"];
+  });
+
+  afterEach(() => {
+    process.argv = argv;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    rmSync(project, { recursive: true, force: true });
+  });
+
+  async function relayOf(options: object) {
+    const config = withSentryConfig({}, options) as { rewrites?: () => Promise<unknown> };
+    return {
+      route: existsSync(path.join(project, "src/app/sentry-tunnel")),
+      rewrites: await config.rewrites?.(),
+    };
+  }
+
+  it("is not added with this app's options", async () => {
+    for (const env of [{}, { SENTRY_AUTH_TOKEN: TOKEN, SENTRY_ORG: "acme", SENTRY_PROJECT: "web" }]) {
+      expect(await relayOf(sentryBuildOptions(env))).toEqual({ route: false, rewrites: undefined });
+    }
+  });
+
+  it("is added when the options say nothing of it, so the test above sees what it is about", async () => {
+    const { route } = await relayOf({ silent: true });
+    expect(route, "the SDK adds no relay by itself any more: `tunnelRoute: false` may go").toBe(true);
   });
 });
