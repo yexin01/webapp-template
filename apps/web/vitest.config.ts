@@ -12,7 +12,7 @@ export default defineConfig({
       "server-only": path.resolve(
         import.meta.dirname,
         "node_modules/next/dist/compiled/server-only/empty.js",
-      ), // pack:api-keys
+      ),
     },
   },
   test: {
