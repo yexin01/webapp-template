@@ -385,7 +385,9 @@ def test_ten_keys_per_user_and_context(harness: Harness) -> None:
     response = harness.client.post(PERSONAL, json=body, headers=alice)
     assert (response.status_code, response.json()["code"]) == (409, "CONFLICT")
     assert "10" in response.json()["detail"]
-    make(harness, alice, READ, path=IN_ACME)  # another context has its own count
+    for _ in range(10):
+        make(harness, alice, READ, path=IN_ACME, days=1)  # another context has its own count
+    assert status(harness, "POST", IN_ACME, alice, json=body) == 409
     make(harness, bob, READ)  # and so does another user
     harness.clock.advance(days=2)  # expired keys count until they are deleted or revoked
     alice = harness.login("user_alice")
@@ -598,7 +600,10 @@ def test_nobody_reaches_the_keys_of_another_context(harness: Harness) -> None:
         ("DELETE", f"{in_other}/{shared['id']}", alice),
     ):
         assert status(harness, method, path, headers) == 404, path
-    assert status(harness, "GET", IN_ACME, harness.login("user_stranger")) == 404
+    stranger = harness.login("user_stranger")
+    assert status(harness, "GET", IN_ACME, stranger) == 404
+    body = {"name": "x", "scopes": [READ], "expires_in_days": 1}
+    assert status(harness, "POST", IN_ACME, stranger, json=body) == 404
     assert names_of(harness, alice) == ["alice personal"]
     assert names_of(harness, alice, IN_ACME) == ["alice acme"]
 
