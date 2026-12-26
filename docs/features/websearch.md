@@ -190,8 +190,8 @@ Write or adapt these:
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts. Nothing you copy calls it: run the limiter's `prune(60)` once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
 | `tests/architecture/test_http_clients.py`, with an empty `tests/architecture/__init__.py` (optional; without that file: `No module named 'app'`) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else. Put your source folders and your files in the lists at its top; `modules/websearch/adapters/http.py` builds one |
-| `modules/websearch/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
-| `modules/websearch/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
+| `modules/websearch/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Leave it out if you have no integration check |
+| `modules/websearch/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Leave it out if no model calls tools | <!-- pack:assistant -->
 
 The web part is under `apps/web/src/`, and every file of it uses the template's web kit:
 
