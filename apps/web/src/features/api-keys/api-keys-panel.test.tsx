@@ -262,7 +262,18 @@ describe("API keys panel", () => {
     api.createApiKey.mockRejectedValue(new ApiError(409, "CONFLICT", "At most 10 keys.", "req2"));
     await renderPanel();
     await makeKey();
-    expect(await screen.findByText("At most 10 keys.")).toBeInTheDocument();
+    const refusal = await screen.findByText("At most 10 keys.");
+    // Not the name's fault, so not under the name: the form is long, and there it stands out of sight of the button.
+    const name = screen.getByLabelText("Name of the new key");
+    expect(name).not.toHaveAttribute("aria-invalid");
+    expect(name).not.toHaveAccessibleDescription();
+    const button = screen.getByRole("button", { name: "Make key" });
+    expect(refusal.closest("[role=alert]")).not.toBeNull();
+    // Between the last choice of the form and the button that was pressed.
+    expect(screen.getByLabelText("Expires after").compareDocumentPosition(refusal)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(refusal.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("loads the next page", async () => {
