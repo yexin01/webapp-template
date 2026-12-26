@@ -38,16 +38,17 @@ Three waves. A wave is designed when it starts: this document holds the first, a
 | 1 | `nlp` | `text`, `text-tools` | Summarize, classify, extract fields from, translate and redact a text | The `llm` pack's model | `llm` | section 6 |
 | 1 | `app-search` | `find`, `command-palette` | One search box over the app's own rows | None: the app's own database | | section 7 |
 | 1 | `ocr` | `text-recognition`, `scans` | Text from scanned PDF files and pictures; the other formats are `files`' own (section 15) | Mistral OCR | `files` | section 17 |
-| 1 | a site into the knowledge base | | The pages of a site as documents, read again on a schedule | to be designed | `scrape`, `rag` | after the review round |
+| 1 | a site into the knowledge base | | The pages of a site as documents, read again on a schedule | | `scrape`, `rag` | not built: ADR-0010 G17, item 8 |
 | 2 | `feature-flags` | `flags`, `toggles` | Turn a feature on for everyone, a share of users, one organization or one user, without a deploy | None: the app's own database | | section 10 |
 | 2 | `first-steps` | `onboarding`, `getting-started`, `checklist` | What a new user or organization does first, as a list that knows what is done | None: the app's own rows | | section 12 |
 | 2 | `import-export` | `csv`, `import`, `export` | Rows out as a CSV file and rows in from one, for every module that says what its columns are | None | | section 13 |
 | 2 | `api-keys` | `api-tokens`, `personal-access-tokens` | A person's key with which a program reads the app's API | None: the app's own database | | section 16 |
-| 2 | the audit log's page, an operator's console, billing by use, live updates | | | to be designed | | later |
+| 2 | the audit log's page, an operator's console, billing by use, live updates | | | | | not built: ADR-0010 G17, items 1 to 4 |
 | 3 | `seo` | `sitemap`, `robots`, `open-graph` | What a public page needs to be found and shared | None | | section 11 |
-| 3 | several languages, the rest of a marketing site, a consent banner, MCP resources and prompts | | | to be designed | | later |
+| 3 | MCP resources and prompts | | Records an agent reads by address, and templates a user picks; part of `mcp`, not a pack of its own | | `mcp` | section 14 |
+| 3 | several languages, the rest of a marketing site, a consent banner | | | | | not built: ADR-0010 G17, items 5 to 7 |
 
-"After the review round": an adversarial review of everything built so far runs beside this work (branch `adv`). A pack that changes `files`, `rag`, `scrape`, the identity module or billing starts once that round's fixes are merged, so that it is built on the corrected code.
+An adversarial review of everything built before this round ran beside it (branch `adv`). `ocr`, which changes `files` and `rag`, was built once that review's fixes were merged, so that it is built on the corrected code.
 
 **Left out, because the owner decided otherwise before:** deleting an account and exporting its data (DEC-004: each adopter's), tools of an MCP client that change something (DEC-016: deferred on 2026-12-12 and 2026-12-16), tools of the assistant that change something (DEC-017, question 3), a plan for an organization (ADR-0002), and email for notifications (DEC-015 blocks every product email). Each needs the owner's word first.
 

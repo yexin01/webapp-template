@@ -181,6 +181,35 @@ The owner's words name "document ingestions, pdf and other formats"; the `files`
 9. No record of a call is kept: a worker stopped during one, or a result that cannot be written, has the file read again, and the provider may bill both calls; the pages of the day bound it. Alternative: a row for each call, which needs a table (the pack has none). Cost of reversal: a migration.
 10. `mistral` is the language-model pack's word and this pack's provider. The footprint check now lets a pack name words it shares with another (`SHARED_WORDS` in `scripts/lib/packs.mjs`), in its own files and lines only. Alternative: make `ocr` require `llm`, which has nothing it needs. Cost of reversal: the list and one function of the check.
 
+## G17 — What was looked at and not built
+
+The design's waves name more than this round built. Each was held against the repository; the reason it is not
+built is below, and each stays a question for the owner.
+
+1. A page for the audit log. The API's database role may insert into the audit log and not read it (migrations
+   `20261014000001` and `20261212000100`). A page needs that role to read it: a row-level policy for an
+   organization's admins, and a decision about what an admin may see of other members' actions (ADM-01). That
+   widens what the running app can do to the database, which is not a feature to adopt by delegation.
+2. An operator's console, with impersonation. Any operator capability needs a register entry and approval
+   (ADM-02), DEC-014 is open, and a session someone else started is refused by default (ADM-03).
+3. Billing by use. Subscriptions belong to individuals (ADR-0002) and the plan-change policy is decided
+   (DEC-010); billing by use changes both.
+4. Live updates. A push needs a channel between the API's instances: PostgreSQL's `LISTEN` needs a session of
+   its own, which the pooled connection the app is deployed with does not give, so it needs a broker or a hosted
+   realtime service that the template does not have. No page needs it: they read on demand, and the assistant
+   already streams its answer.
+5. Several languages. Every text of the web app and every error message of the API would move to catalogues:
+   a change to all features at once, not a pack that can be added or removed.
+6. The rest of a marketing site. It is a product's own words and pictures; the `seo` pack covers what a public
+   page needs to be found and shared.
+7. A consent banner. Which consent a product must ask for, and when, depends on its law and its data: each
+   adopter's (DEC-004). The analytics code already has the call to make for a person who declines
+   (`discardPendingEvents`).
+8. A whole site into the knowledge base. The parts exist: `scrape` lists a site's pages and `rag` adds one page
+   by its address, so adding many is a loop over the two. Reading them again on a schedule would act with a
+   person's rights while they are not there (a removed member, a lowered role), which is a decision about
+   delegated rights and not one to adopt.
+
 ## Open for the owner
 
 1. Are the packs of the three waves the right ones, and is the first wave first (G1)?
@@ -197,3 +226,4 @@ The owner's words name "document ingestions, pdf and other formats"; the `files`
 12. `mcp`: should an agent be able to read documents' and files' texts at all, and should their scopes be asked for at the first consent (G13, items 3 and 6)?
 13. `api-keys`: which routes should take a key besides the two project lists (G15, item 1), should a key ever write (item 2), should an organization's administrators see and revoke their members' keys (item 3), and should a lock at Clerk, which ends no session, bar a key too (item 9)?
 14. `ocr`: every uploaded scan and picture goes to Mistral once reading is on. Is that the provider and the default you want (G16, items 2 and 5), and are 100 pages a day per user and 1,000 for everyone right?
+15. Which of the things looked at and not built (G17) do you want? Each needs a decision of yours first, is the adopter's, or changes every feature at once.
