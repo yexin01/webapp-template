@@ -8,10 +8,11 @@
  *   pnpm check:placeholders
  */
 import { existsSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs"; // pack:site
 import path from "node:path";
 
 import { ORIGINAL_SLUG, PLACEHOLDERS } from "./lib/template.mjs";
-import { SITE_PLACEHOLDERS } from "./lib/template.mjs"; // pack:site
+import { SITE_PAGES, SITE_PLACEHOLDER_MARK, SITE_PLACEHOLDERS } from "./lib/template.mjs"; // pack:site
 
 const root = process.env.TEMPLATE_ROOT ?? path.resolve(import.meta.dirname, "..");
 const packageName = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).name;
@@ -35,10 +36,19 @@ if (packageName === ORIGINAL_SLUG) {
 
 // So is the text of the public site (SITE-10): an app must not publish placeholder legal pages, or a home page that
 // does not say what it is. No option of init-template writes that text.
-const unwritten = SITE_PLACEHOLDERS.filter(({ file, token }) => {
+const holds = ({ file, token }) => {
   const target = path.join(root, file);
   return existsSync(target) && readFileSync(target, "utf8").includes(token);
-});
+};
+// A page copied from a legal page, or one that moved, brings placeholders to a file no list names: every other page of
+// the app is read too. A test may quote the words.
+const pages = path.join(root, SITE_PAGES);
+const otherPages = (existsSync(pages) ? readdirSync(pages, { recursive: true }) : [])
+  .map((name) => `${SITE_PAGES}/${String(name).split(path.sep).join("/")}`)
+  .filter((file) => /(?<!\.test|\.testing)\.tsx?$/.test(file) && !SITE_PLACEHOLDERS.some((listed) => listed.file === file))
+  .map((file) => ({ file, token: SITE_PLACEHOLDER_MARK }))
+  .sort((a, b) => a.file.localeCompare(b.file));
+const unwritten = [...SITE_PLACEHOLDERS, ...otherPages].filter(holds);
 
 if (unwritten.length && packageName === ORIGINAL_SLUG) {
   console.log(`The public site's text is placeholder, as expected in the template: ${unwritten.map(({ file }) => file).join(", ")}.`);

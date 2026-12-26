@@ -22,7 +22,10 @@ function check(name, text, others = {}) {
       mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
       writeFileSync(path.join(root, file), `const text = "${text(token)}";\n`);
     }
-    for (const [file, held] of Object.entries(others)) writeFileSync(path.join(root, file), held);
+    for (const [file, held] of Object.entries(others)) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), held);
+    }
     return spawnSync(process.execPath, [path.join(repo, "scripts/check-placeholders.mjs")], { env: { PATH: process.env.PATH, TEMPLATE_ROOT: root }, encoding: "utf8" });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -43,6 +46,17 @@ test("a project with a community placeholder too is told of both at once", () =>
   assert.equal(result.status, 1);
   assert.ok(result.stderr.includes("- SECURITY.md: {{SECURITY_CONTACT}}"), result.stderr);
   for (const { file } of SITE_PLACEHOLDERS) assert.ok(result.stderr.includes(`- ${file}:`), `not named: ${file}\n${result.stderr}`);
+});
+
+// A page written by copying a legal page brings its placeholders to a file that no list names.
+test("a placeholder in any other page of the app fails a renamed project, and a test that quotes one does not", () => {
+  const written = () => "What we do.";
+  const page = "apps/web/src/app/legal/cookies/page.tsx";
+  const copied = check("acme-cloud", written, { [page]: `const text = "${placeholder("[Placeholder:")}";` });
+  assert.equal(copied.status, 1);
+  assert.ok(copied.stderr.includes(`- ${page}: [Placeholder:`), copied.stderr);
+  const quoted = check("acme-cloud", written, { "apps/web/src/app/public-pages.test.tsx": 'expect("[Placeholder:");' });
+  assert.equal(quoted.status, 0, quoted.stderr);
 });
 
 test("it passes once the text is written, and the template itself passes with the placeholders in place", () => {
