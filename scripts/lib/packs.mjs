@@ -139,8 +139,6 @@ export const PACKS = [
     edits: [
       { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["ERROR_REPORTING_MODE"] },
       { file: "packages/contracts/config-cases.json", op: "deleteWhere", at: ["cases"], match: { pack: "sentry" } },
-      // The floor for a dependency of Sentry's bundler plugin, which nothing else installs.
-      { file: "package.json", op: "deleteKeys", at: ["pnpm", "overrides"], keys: ["@sentry/bundler-plugins>glob"] },
     ],
     // Sentry by name (`sentry_sdk`, `@sentry/nextjs`, `SENTRY_*`, `withSentryConfig`), its mode and the error-reporting
     // integration of /integrations (`ERROR_REPORTING_MODE`, `errorReporting`, `IntegrationKey.ERROR_REPORTING`, the probe),
