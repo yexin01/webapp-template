@@ -58,7 +58,7 @@ Keys that programs send in place of a session token (the `api-keys` pack, KEY-01
 **Questions for the owner:**
 
 - Should some permissions never be a scope (billing, webhooks), or should routes opt in (item 4)?
-- A user whom the identity provider locks or bans keeps their keys until they expire: should the Clerk webhook's ban revoke them (not built: the template does not read it)?
+- A user whom the identity provider locks or bans keeps their keys until they expire, and nobody else can revoke their personal ones in the app (an operator [deletes them in the database](../../docs/features/api-keys.md#stop-a-users-keys-at-once)): should the Clerk webhook's ban revoke them (not built: the template does not read it), or an operator get a command for it?
 - A member who is removed and later added again finds their keys working: should removal delete them?
 
 ## G3 — Reading the audit log

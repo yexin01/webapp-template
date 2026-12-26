@@ -34,6 +34,21 @@ curl -H "Authorization: Bearer $API_KEY" http://localhost:3000/api/v1/api-keys/c
 curl -H "Authorization: Bearer $API_KEY" http://localhost:3000/api/v1/projects
 ```
 
+### Stop a user's keys at once
+
+For a user who must lose access now, one the identity provider has banned or whose account was taken over:
+
+1. Delete their keys in the database, as its owner and a role that bypasses row-level security (Supabase's SQL editor runs as one). `user_…` is the identity provider's ID of the user:
+
+   ```sql
+   DELETE FROM app.api_keys WHERE user_id = (SELECT id FROM app.users WHERE clerk_user_id = 'user_…');
+   ```
+
+   The next request with any of those keys is refused. The statement says how many rows it deleted; a role that does not bypass row-level security deletes none and says `0`. It writes no audit entry: note what you did.
+2. Ban or delete the user at the identity provider as well: while they can still sign in, their session makes new keys.
+
+`API_KEYS_ENABLED=false` instead refuses every key of everybody, from the next start of the API. Deleting the user at the identity provider stops theirs too, once the `user.deleted` webhook has arrived.
+
 ### HTTP
 
 The key goes where the session token goes, in `Authorization: Bearer`. Nothing else is read: not a query parameter, not a cookie, not another header.
@@ -261,7 +276,8 @@ A request role cannot call the lookup: `app.find_api_key` runs as `app_api_key_l
 
 ## What it does not do
 
-- **A key is not made shorter-lived by anything but its date and revocation.** A user whom the identity provider locks or bans keeps their keys until they expire: revoke them, or delete the user. A personal key does not ask the provider about its user, so a deletion counts once the `user.deleted` webhook arrives. A member who is removed and added again finds their keys working again.
+- **A key is not made shorter-lived by anything but its date and revocation.** A user whom the identity provider locks or bans keeps their keys until they expire. A personal key does not ask the provider about its user, so a deletion counts once the `user.deleted` webhook arrives. A member who is removed and added again finds their keys working again.
+- **Nobody revokes another user's personal keys in the app.** An organization's administrator revokes that organization's keys, any member's; a user's personal keys only that user, so [stopping them](#stop-a-users-keys-at-once) is an operator's work.
 - **What a key was used to create stays.** A download link, a checkout or portal address, or a webhook's signing secret that a key obtained outlives the key.
 - No refresh, no rotation in place: make a new key, switch the program, revoke the old one.
 - No key for an application of its own (a "service account"): a key is always a user's.
