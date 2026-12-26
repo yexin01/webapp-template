@@ -254,7 +254,7 @@ packages:
   anyio
   cryptography
   httpcore>=1.0.9,<2
-  httpx>=0.28,<0.29
+  httpx>=0.29,<0.30
   psycopg[binary]>=3.3,<3.4
   pydantic>=2.14,<3
   pypdf>=7.3.1,<8

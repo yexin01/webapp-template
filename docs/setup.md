@@ -114,14 +114,14 @@ You get: dependencies installed, a migrated local database, a passing test suite
 | Tool | Version | Where it is pinned | Check |
 |---|---|---|---|
 | Node.js | 24 LTS recommended; 22.12 or newer works | `.nvmrc` (`24`), `engines.node` in `package.json` (`>=22.12`) | `node --version` |
-| pnpm | 10.34.9 | `packageManager` in `package.json`; `.npmrc` makes pnpm 9.7 or later run it | `pnpm --version` in the repository |
+| pnpm | 10.34.10 | `packageManager` in `package.json`; `.npmrc` makes pnpm 9.7 or later run it | `pnpm --version` in the repository |
 | [uv](https://docs.astral.sh/uv/) | 0.11 or newer (CI uses 0.11.1) | `.github/workflows/ci.yml` | `uv --version` |
 | Python | 3.12 (`>=3.12,<3.13`); `pnpm api:sync` installs 3.12.13, the release CI runs (uv downloads it when missing) | `requires-python` in `apps/api/pyproject.toml`, `apps/api/.python-version`; the release in `api:sync` (`package.json`), each workflow's `setup-uv` step, and `CI_PYTHON` (`scripts/lib/verify.mjs`) | After `pnpm bootstrap`: `cd apps/api && uv run python --version` |
 | Docker | Recent; runs the local PostgreSQL 17 container | `docker-compose.yml` | `docker compose version` |
 | git | Any recent version | | `git --version` |
 
 - `.python-version` says only `3.12`: the deployment platform reads it too, documents major.minor there, and runs its own 3.12 release. Developers and CI share one patch release because the standard library's answers can differ between releases; `pnpm verify` names the interpreter it ran on. To move to another release, change the four places above together (tests name them). Where uv cannot download it, `cd apps/api && uv sync --locked` uses an installed 3.12.
-- Any pnpm from 9.7 on works: `.npmrc` makes it download the pinned release (10.34.9) once, into pnpm's home folder, and hand every command in the repository to it. `pnpm --version` in the repository prints `10.34.9`; your global pnpm does not change. Without pnpm: on Node 24 and earlier, `corepack enable` (Corepack reads `packageManager`). Node 25 and later no longer distribute Corepack ([Node.js 25.0.0 release notes](https://nodejs.org/en/blog/release/v25.0.0)): run `npm install -g pnpm@10.34.9`, or `npm install -g corepack` first.
+- Any pnpm from 9.7 on works: `.npmrc` makes it download the pinned release (10.34.10) once, into pnpm's home folder, and hand every command in the repository to it. `pnpm --version` in the repository prints `10.34.10`; your global pnpm does not change. Without pnpm: on Node 24 and earlier, `corepack enable` (Corepack reads `packageManager`). Node 25 and later no longer distribute Corepack ([Node.js 25.0.0 release notes](https://nodejs.org/en/blog/release/v25.0.0)): run `npm install -g pnpm@10.34.10`, or `npm install -g corepack` first.
 - pnpm installs no dependency version younger than 15 days (`minimumReleaseAge` in `pnpm-workspace.yaml`, SEC-04; decided by the owner on 2026-12-16), and runs no dependency's install script unless `pnpm.onlyBuiltDependencies` in `package.json` allows it (it allows none).
 - Optional, installed when you reach the step that needs them: Playwright's Chromium for the end-to-end tests (`pnpm --filter web exec playwright install chromium`), and `gitleaks` for the pre-commit hook (the hook falls back to a pinned container image when Docker is running).
   With billing, the Stripe CLI (S7) too. <!-- pack:stripe -->
@@ -530,8 +530,8 @@ Without Vercel, the app runs in containers on a host of your own: [features/dock
 | "Integrations page: diagnostics are not available" | Add your Clerk user ID to `DIAGNOSTICS_OPERATOR_IDS`, or use `APP_ENV=local`. In production also set `DIAGNOSTICS_ENABLED=true` |
 | A check is "Skipped" | That integration is in `mock` or `disabled` mode: set it to `sandbox` in `.env` |
 | `pnpm verify:sandbox` or `E2E_SANDBOX=1 pnpm test:e2e` stops "pending ... choose-organization" | Membership required: set **Membership optional** (S2) |
-| `corepack: command not found` | Node 25 and later: `npm install -g pnpm@10.34.9`, or `npm install -g corepack` |
-| `pnpm --version` in the repository prints 9.x or older | Your pnpm is older than 9.7, or `.npmrc` is missing: install pnpm 10.34.9 ([Prerequisites](#prerequisites)) |
+| `corepack: command not found` | Node 25 and later: `npm install -g pnpm@10.34.10`, or `npm install -g corepack` |
+| `pnpm --version` in the repository prints 9.x or older | Your pnpm is older than 9.7, or `.npmrc` is missing: install pnpm 10.34.10 ([Prerequisites](#prerequisites)) |
 | `ERR_PNPM_NO_MATURE_MATCHING_VERSION` ... does not meet the minimumReleaseAge constraint | The version asked for is younger than 15 days (`minimumReleaseAge` in `pnpm-workspace.yaml`, SEC-04). Ask for an older one, or wait. A security fix that cannot wait goes into `minimumReleaseAgeExclude` as `name@version`, with its reason, recorded as a decision |
 | `pnpm install` warns `Ignored build scripts: <name>@<version>` | A dependency has an install script nobody decided about (pnpm 10 runs none by default). Decide: add it to `pnpm.ignoredBuiltDependencies`, or, if it must run, to `pnpm.onlyBuiltDependencies`, with its reason in `scripts/tests/install-scripts.test.mjs` |
 | `401` on every request after a user was deleted in Clerk; the API logs `identity_refused` with cause `user_deleted` | The user was deleted: their remaining tokens are refused (AUTH-07). Sign in as a user that exists |
