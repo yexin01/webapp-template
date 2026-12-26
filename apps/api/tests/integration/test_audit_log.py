@@ -479,6 +479,7 @@ def test_your_own_export_is_recorded_in_your_log(app: Harness) -> None:
         "a; +1",
         "x;y;@z",
         ';="',
+        'x;"=1+1;y',  # where a line is split at ";", the quote opens a cell, and the formula starts that cell
         "|=1",  # not a formula: left alone
         "a=b",
     ],
@@ -486,10 +487,14 @@ def test_your_own_export_is_recorded_in_your_log(app: Harness) -> None:
 def test_no_cell_of_an_exported_file_starts_a_formula(app: Harness, value: str) -> None:
     write(app, value, target_type=value, target_id=value, request_id=value)
 
-    [row] = rows(exported(app)["content"])
+    content = exported(app)["content"]
+    [row] = rows(content)
 
     for cell in row.values():
         assert not any(FORMULA.match(part) for part in cell.split(";")), cell
+    # The file as a spreadsheet that splits its lines at ";" reads it.
+    for cells in csv.reader(io.StringIO(content), delimiter=";"):
+        assert not [cell for cell in cells if FORMULA.match(cell)], cells
     # Nothing is lost: the value is the cell with the quotes it was given taken out again.
     assert row["action"].replace("'", "") == value.replace("'", "")
     assert row["target_id"] == row["target_type"] == row["request_id"] == row["action"]

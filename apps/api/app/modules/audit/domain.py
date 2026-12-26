@@ -142,8 +142,9 @@ COLUMNS = (
     "impersonated",
 )
 # Where a spreadsheet would read a formula: at the start of a cell, or after a ";" (where some split a line), past any
-# space. The signs are those of OWASP's note on CSV injection, their full-width forms included.
-_FORMULA = re.compile(r"(^|;)(?=\s*[=+\-@\t\r\n\uff1d\uff0b\uff0d\uff20])")
+# space and any double quote. A quote there opens a cell of its own, whose formula starts after it. The signs are those
+# of OWASP's note on CSV injection, their full-width forms included.
+_FORMULA = re.compile(r'(^|;)(?=[\s"]*[=+\-@\t\r\n\uff1d\uff0b\uff0d\uff20])')
 
 
 def csv_cell(value: str) -> str:

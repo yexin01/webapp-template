@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import itertools
 import json
 import uuid
 from datetime import UTC, datetime
@@ -37,6 +39,9 @@ from app.modules.audit.domain import (
         ("a;=1", "a;'=1"),
         ("a;  -1;+2", "a;'  -1;'+2"),
         (";=1", ";'=1"),
+        # A quote after a ";" opens a cell of its own where a line is split there: what follows it is what would run.
+        ('a;"=1', "a;'\"=1"),
+        ('a; " -1', "a;' \" -1"),
         ("a=1", "a=1"),
         ("project:create", "project:create"),
         ("", ""),
@@ -44,6 +49,21 @@ from app.modules.audit.domain import (
 )
 def test_a_quote_stands_before_what_a_spreadsheet_would_run(value: str, cell: str) -> None:
     assert csv_cell(value) == cell
+
+
+@pytest.mark.parametrize("separator", [",", ";"])
+def test_no_cell_of_the_file_starts_a_formula_wherever_a_spreadsheet_splits_its_lines(separator: str) -> None:
+    """The file is read whole, as a spreadsheet of either separator reads it: a cell of its own is what would run."""
+    pieces = ['"', ";", " ", "=", "a", ",", "'"]
+    values = ["".join(chosen) for length in range(1, 5) for chosen in itertools.product(pieces, repeat=length)]
+    # Two text cells beside each other, since a quote that one value leaves open reaches into the next.
+    entries = [entry(n, action=value, target_id=values[-n - 1]) for n, value in enumerate(values)]
+    content, count = render(AuditExportFormat.CSV, entries)
+    assert count == len(entries)
+
+    for line in content.split("\r\n"):
+        cells = next(csv.reader([line], delimiter=separator), [])
+        assert not [cell for cell in cells if cell.lstrip().startswith("=")], line
 
 
 def entry(number: int, **values: object) -> Entry:
