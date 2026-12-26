@@ -75,8 +75,8 @@ describe("the committed document", () => {
     expect(code?.constraints.join()).toContain('"UNAUTHENTICATED"');
   });
 });
-
 // pack:template:start
+
 /** Every place where the page falls back on the document's own JSON, or makes no example. */
 function fallbacks(reference: Reference): string[] {
   const places: string[] = [];

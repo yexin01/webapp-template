@@ -396,6 +396,20 @@ try {
     "init did not write bootstrap.py first and package.json last",
   );
 
+  // 1c. With every integration kept the run calls no formatter (11f), so each file it wrote must already stand as
+  // `pnpm verify` wants it: a marked region taken from between two blank lines leaves both, and a new app's first run of
+  // the format check fails.
+  for (const { of, tool, args, cwd } of [
+    { of: /^apps\/web\//, tool: "apps/web/node_modules/.bin/prettier", args: ["--check", "--ignore-unknown"], cwd: "apps/web" },
+    { of: /^(apps\/api|perf)\/.*\.py$/, tool: "apps/api/.venv/bin/ruff", args: ["format", "--check"], cwd: "apps/api" },
+  ]) {
+    const files = written.filter((rel) => of.test(rel)).map((rel) => path.join(dir, rel));
+    check(files.length > 0, `init wrote no file that ${tool} formats: this check looks in the wrong place`);
+    const ran = spawnSync(path.join(repo, tool), [...args, ...files], { cwd: path.join(dir, cwd), encoding: "utf8" });
+    check(!ran.error, `${tool} did not run (run \`pnpm bootstrap\` first): ${ran.error?.message}`);
+    check(ran.error || ran.status === 0, `init left files that the format check of \`pnpm verify\` refuses:\n${ran.stdout}${ran.stderr}`);
+  }
+
   // Once the run's timestamps are read (1b): writing what only the owner can write changes them.
   writeSiteText(dir, "after init"); // pack:site
   check(checkPlaceholders(dir) === 0, "check-placeholders failed after init");
