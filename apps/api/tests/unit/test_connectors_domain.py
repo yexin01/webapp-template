@@ -123,6 +123,19 @@ def test_a_description_that_is_not_text_keeps_the_tool_from_being_offered(descri
     assert reasons(["search"], declaration("search", description=description)) == {"search": domain.NO_DESCRIPTION_TEXT}
 
 
+# -- The bounds ------------------------------------------------------------------------------
+
+
+def test_the_bounds_are_those_the_guide_states() -> None:
+    """CONN-02 to CONN-04, docs/features/connectors.md. The tests below write each bound by its name, so that a bound
+    changed would take its test along with it."""
+    assert domain.MAX_DESCRIPTION_CHARS == 1_000
+    assert (domain.MAX_SCHEMA_CHARS, domain.MAX_SCHEMA_DEPTH, domain.MAX_SCHEMA_VALUES) == (8_000, 10, 1_000)
+    assert domain.MAX_SCHEMA_MINIMUM == 1_000
+    assert (domain.MAX_ARGUMENT_BYTES, domain.MAX_ARGUMENT_DEPTH) == (8_000, 10)
+    assert domain.MAX_RESULT_CHARACTERS == 18_000
+
+
 # -- Schemas ---------------------------------------------------------------------------------
 
 
@@ -449,6 +462,10 @@ def test_a_result_with_no_content_reads_its_structured_content() -> None:
     assert result_text({"structuredContent": {"open": 3}}) == ('{"open": 3}', False)
     assert result_text({"content": []}) == ("The tool returned nothing.", False)
     assert result_text({"content": "text"}) == ("The tool returned nothing.", False)
+
+
+def test_a_result_as_long_as_the_bound_is_not_cut() -> None:
+    assert result_text(said("y" * domain.MAX_RESULT_CHARACTERS)) == ("y" * domain.MAX_RESULT_CHARACTERS, False)
 
 
 def test_a_result_that_says_it_failed_is_told_apart() -> None:
