@@ -124,6 +124,16 @@ def test_a_guide_says_that_the_routes_one_writes_answer_the_refusals(guide: str)
     assert [row for row in rows if "DomainError" in row and pointer in row]
 
 
+def test_the_index_says_how_a_transaction_names_its_user_to_the_copied_policies() -> None:
+    """The migrations a guide says to copy read the user and the organization from settings that the template's
+    transactions set. An app that copies them and sets none reads nothing, and no error says so."""
+    index = (GUIDES / "README.md").read_text(encoding="utf-8")
+    section = index.split("## What the template does around every feature", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("|") and "app.ctx_" in line]
+
+    assert [row for row in rows if "app.user_id" in row and "app.org_id" in row and "UUID" in row]
+
+
 @pytest.mark.parametrize("guide", [page for page in PAGES if page not in WITHOUT_BLOCK])
 def test_a_guide_names_what_the_copied_code_asks_of_a_transaction_to_count(guide: str) -> None:
     """``RateLimiter.count`` adds its hit through ``Tx.count_hit`` of the caller's own transaction, not through the
