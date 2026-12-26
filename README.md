@@ -11,6 +11,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **Reading a web page**, or a site's pages, as Markdown, without reaching your own network | `scrape` | [Reading web pages](docs/features/scrape.md) | <!-- pack:scrape -->
 | **Uploads** straight to an S3-compatible store, with each file's text read in the background | `files` | [Files](docs/features/files.md) | <!-- pack:files -->
 | **Notifications** inside the app: a bell, a list, each user's switches | `notifications` | [Notifications](docs/features/notifications.md) | <!-- pack:notifications -->
+| **A public side**: sections on the home page and legal pages to write, and what search engines and link previews read | `site` | [Public site](docs/features/site.md) | <!-- pack:site -->
 | **Outgoing webhooks**: your customers register an address and are sent your app's events, signed | `outgoing-webhooks` | [Outgoing webhooks](docs/features/outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->

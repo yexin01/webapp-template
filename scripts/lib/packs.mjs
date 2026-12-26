@@ -492,6 +492,8 @@ export const PACKS = [
       "apps/web/src/app/opengraph-image.alt.txt",
       "apps/web/src/app/public-pages.test.tsx",
       "scripts/tests/site-placeholders.test.mjs",
+      "apps/web/e2e/site.spec.ts",
+      "docs/features/site.md",
     ],
     // The feature and its names, the legal pages' and metadata files' paths, the origin the web build derives, the
     // placeholders of its text, its requirements and the pack by name. Never "site" alone, which is prose and what the
@@ -555,6 +557,7 @@ export const PACKS = [
       "scripts/tests/compose.test.mjs",
       "scripts/test-recipe.mjs",
       "scripts/tests/recipe.test.mjs",
+      "scripts/tests/site-removal.test.mjs",
       // What a feature guide says to copy, and the code it shows, are checked where the guides are written, not in an app.
       "apps/api/tests/feature_guides.py",
       "apps/api/tests/unit/test_feature_guides.py",

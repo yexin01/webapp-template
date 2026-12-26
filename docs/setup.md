@@ -152,6 +152,8 @@ You get: dependencies installed, a migrated local database, a passing test suite
 
    Success: it prints a JSON report with `"envCreated": true`. It renamed the product, filled in `SECURITY.md`, `CODE_OF_CONDUCT.md` and `.github/CODEOWNERS`, named the Docker Compose project after the slug, created `.env` from `.env.example` (no credential is copied), and removed the template's own records (`proofs/`, `docs-notes/`, the template's evidence files) and the factory's code (`tools/factory/`, and `tools/` when nothing else is left in it). The specification and the ADRs stay as inherited reference. Pass `--keep-template-material` to keep the removed records.
 
+   With the public site, its text is yours to write: `pnpm check:placeholders`, a step of `pnpm verify`, names the files and fails until you have ([Public site](features/site.md#write-your-text)). <!-- pack:site -->
+
    The rename adds one file, `dev-docs/evidence/README.md`, and stages it (`git add`), because `pnpm verify` stops, naming the file, at any file git does not track yet: its generator check works on a copy of the files git tracks. Commit when you like.
 
    Otherwise: the error names the option and its rule (a name of up to 60 characters; a lowercase slug; both contacts and the code owners while the placeholders remain). Re-running with the same values changes nothing; re-running with different values is refused. To try the template without renaming it, run `cp .env.example .env` instead of this step.

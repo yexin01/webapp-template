@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 
-import { LegalPage, SiteFooter } from "@/features/site";
+import { SiteFooter } from "@/features/site";
 import { accessibilityFindings } from "@/ui/axe.testing";
 
 import HomePage from "./page";
@@ -72,20 +72,6 @@ describe.each([
   it("passes axe", async () => {
     const { container } = render(<Page />);
     expect(await accessibilityFindings(container)).toEqual([]);
-  });
-});
-
-describe("a legal page that has been written", () => {
-  it("no longer says that it is a placeholder", () => {
-    render(<LegalPage title="Terms" sections={[{ heading: "Use", paragraphs: ["Be kind."] }]} />);
-    expect(screen.getByRole("article")).not.toHaveTextContent("placeholder");
-    expect(screen.getByText("Be kind.")).toBeInTheDocument();
-  });
-
-  it("says so while one paragraph of it is still a placeholder", () => {
-    const sections = [{ heading: "Use", paragraphs: ["Be kind.", `${PLACEHOLDER_MARK} the rest.]`] }];
-    render(<LegalPage title="Terms" sections={sections} />);
-    expect(screen.getByRole("article")).toHaveTextContent("This page is a placeholder.");
   });
 });
 

@@ -21,6 +21,7 @@ If you were asked to build a feature with this repository as the reference, read
 - [Reading web pages](docs/features/scrape.md): a page as Markdown, safe against server-side request forgery <!-- pack:scrape -->
 - [Files](docs/features/files.md): uploads straight to an S3-compatible store, and each file's text read in the background <!-- pack:files -->
 - [Notifications](docs/features/notifications.md): a bell, a list and each user's switches, inside the app <!-- pack:notifications -->
+- [Public site](docs/features/site.md): landing sections, legal pages, and what search engines and link previews read <!-- pack:site -->
 - [Outgoing webhooks](docs/features/outgoing-webhooks.md): your app's events sent to your customers' servers, signed and retried <!-- pack:outgoing-webhooks -->
 - [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->
 - [Stripe](docs/integrations.md#stripe): Free and Pro subscriptions, a customer portal and a paywall <!-- pack:stripe -->
