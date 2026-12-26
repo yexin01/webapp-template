@@ -5,8 +5,8 @@
  * On a copy of the tracked files it builds the images of docker/compose.yaml, starts the stack with random secrets,
  * and checks: the refusal of a missing secret and of a development APP_ENV, health and readiness through the web app,
  * the applied migrations, a job called over HTTP by the scheduler, the home page, a signed webhook through the web app,
- * that the processes are not root and their file systems read-only, that the database is not published, that the API
- * and the service that holds the network can restart, and that no layer, setting or history of an image holds an
+ * that the processes are not root and their file systems read-only, that the database is not published, that the stack,
+ * the API and the service that holds the network can restart, and that no layer, setting or history of an image holds an
  * environment file, a secret, a certificate or a proxy address. It then removes what it made, whatever happened.
  *
  *   pnpm test:docker
@@ -324,6 +324,9 @@ async function main() {
     }
 
     console.log("\n== Restarts");
+    const restarted = await compose(["restart"]).then(() => "", (error) => error.output);
+    expect("`docker compose restart` restarts the whole stack", restarted === "", restarted.trim().split("\n").at(-1));
+    expect("and the web app reaches the API again", await until(ready200));
     await compose(["restart", "api"]);
     expect("after a restart of the API, the web app reaches it again", await until(ready200));
     // The service that holds the network: alone, the others find no route left, end, and join its new namespace.

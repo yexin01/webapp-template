@@ -120,7 +120,7 @@ Another application needs what the stack expects of it:
 | The database or the API reachable from outside | `test_only_the_web_port_is_published_on_the_loopback_address_by_default`; `pnpm test:docker` |
 | A secret, a certificate, a proxy address or an `.env` file in an image | `pnpm test:docker`; its search: `scripts/tests/docker-stack.test.mjs` |
 | A provider's webhook through the web app, body unchanged | `pnpm test:docker` |
-| A restart of the API, or of the service that holds the network | `pnpm test:docker` |
+| A restart of the whole stack, of the API, or of the service that holds the network | `pnpm test:docker`, `test_a_restart_of_the_stack_restarts_each_service_after_the_one_it_joins` |
 | A build argument or a mode that the stack's files forget | `test_the_web_build_takes_every_setting_it_bakes_in_and_no_secret`, `test_the_stacks_settings_file_names_every_integration_mode` |
 | Versions that drift from the rest of the repository | `test_the_api_image_runs_the_python_that_ci_runs` and its neighbours |
 

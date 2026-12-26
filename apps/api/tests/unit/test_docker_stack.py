@@ -92,6 +92,17 @@ def test_the_api_the_web_app_and_the_jobs_share_one_network_namespace() -> None:
     assert services()["migrate"]["network_mode"] == "service:postgres"
 
 
+def test_a_restart_of_the_stack_restarts_each_service_after_the_one_it_joins() -> None:
+    """`docker compose restart` restarts the migration step too. Without the order, it restarts while the database
+    whose network it joins is down, and the command fails (seen on this machine, 2026-12-26)."""
+    for name, service in services().items():
+        mode = service.get("network_mode", "")
+        if not mode.startswith("service:"):
+            continue
+        holder = mode.removeprefix("service:")
+        assert service["depends_on"][holder].get("restart") is True, f"{name} restarts with {holder}, not after it"
+
+
 def test_a_container_cut_off_from_the_network_ends_itself() -> None:
     """Should the service that holds the namespace restart alone, the others are left with no route and would answer
     nobody while looking healthy: their checks end their process, and the restart policy brings them back."""
