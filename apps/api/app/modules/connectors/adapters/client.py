@@ -10,9 +10,9 @@ Left out, on purpose: no stream is opened to listen on, none is resumed, a reque
 answered (no capability is declared), no authorization flow is followed (a fixed token or none), no redirect is
 followed, and an answer that asks for input is a failure.
 
-One deadline for the whole operation: every read and write of its connection gets only the time left. Looking the
-host up is bounded by the system's resolver, as for every client here. No answer is read past its bound. Nothing
-here logs anything: an address, a token, an argument and a result are all somebody's.
+One deadline for the whole operation: looking the host up, and every read and write of its connection, get only the
+time left. No answer is read past its bound. Nothing here logs anything: an address, a token, an argument and a
+result are all somebody's.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 
 import httpcore
 
-from app.kernel.infrastructure.public_http import BoundedStream, OutOfTimeError, resolve_host, time_left
+from app.kernel.infrastructure.public_http import BoundedStream, OutOfTimeError, look_up, time_left
 from app.modules.connectors.ports import Failure, ServerError
 
 REVISION = "2026-07-28"
@@ -256,7 +256,7 @@ class _Backend(httpcore.NetworkBackend):
         # Address by address, each within the time that is left. Given the name, the system's ``create_connection``
         # gives every address the whole time it was given, so three that do not answer would take three deadlines.
         try:
-            addresses = resolve_host(host, port)
+            addresses = look_up(host, port, self._deadline)
         except (OSError, UnicodeError):  # a name that is not found, or cannot be looked up
             raise httpcore.ConnectError from None
         direct = httpcore.SyncBackend()
