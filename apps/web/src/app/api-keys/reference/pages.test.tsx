@@ -183,4 +183,13 @@ describe("the first page", () => {
     // The example of asking what a key is comes from that operation.
     expect(text).toContain('curl "$APP_URL/api/v1/api-keys/current"');
   });
+
+  it("gives a setup that can be pasted as it stands into zsh, the shell of macOS", () => {
+    const { container } = render(<ApiReferencePage />);
+    // zsh takes a "#" typed after a command for words of that command, and an apostrophe in such a "comment" leaves the
+    // shell waiting for its closing quote. So the block holds the commands alone, and the words stand beside it.
+    const setup = container.querySelector("pre")?.textContent ?? "";
+    expect(setup.split("\n")).toEqual([`export APP_URL=${window.location.origin}`, "read -rs API_KEY"]);
+    expect(container.textContent).toContain("paste the key and press Enter");
+  });
 });
