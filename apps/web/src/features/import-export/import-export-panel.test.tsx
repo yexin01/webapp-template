@@ -120,6 +120,8 @@ it("shows why the list could not be read, and reads it again", async () => {
 
   await actor.click(await screen.findByRole("button", { name: "Try again" }));
 
+  // The button goes with its message: the heading takes the keyboard, not the page's body (FE-09).
+  expect(screen.getByRole("heading", { level: 1, name: "Import and export" })).toHaveFocus();
   expect(await screen.findByRole("region", { name: "Projects" })).toBeInTheDocument();
 });
 

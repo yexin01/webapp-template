@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useRef } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
@@ -32,6 +32,7 @@ export function ImportExportPanel() {
 
 function Kinds({ orgId }: { orgId: string | null }) {
   const api = useApi();
+  const heading = useRef<HTMLHeadingElement>(null);
   const formats = useResource(
     (signal) => api.rowFormats(orgId, { signal }),
     `row-formats:${orgId ?? "personal"}`,
@@ -39,13 +40,17 @@ function Kinds({ orgId }: { orgId: string | null }) {
   return (
     <div className="stack">
       <div className="page-heading">
-        <h1>Import and export</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          Import and export
+        </h1>
       </div>
       <p>
         Rows in and out as CSV files, for {orgId === null ? "your personal workspace" : "this organization"}.
       </p>
       {formats.loading && <LoadingState label="Loading import and export…" />}
-      {formats.error !== undefined && <ErrorState error={formats.error} onRetry={formats.reload} />}
+      {formats.error !== undefined && (
+        <ErrorState error={formats.error} onRetry={formats.reload} retryFocus={heading} />
+      )}
       {formats.data && formats.data.formats.length === 0 && (
         <EmptyState title="Nothing to import or export here" />
       )}

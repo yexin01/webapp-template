@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useRef } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -137,9 +138,22 @@ describe("what is offered", () => {
   it("says that it could not be loaded, and tries again", async () => {
     api.rowFormats.mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null));
     const actor = userEvent.setup();
-    render(<ImportExportButtons orgId={null} kind="projects" onImported={onImported} />);
+    function List() {
+      const heading = useRef<HTMLHeadingElement>(null);
+      return (
+        <>
+          <h2 ref={heading} tabIndex={-1}>
+            Projects
+          </h2>
+          <ImportExportButtons orgId={null} kind="projects" onImported={onImported} retryFocus={heading} />
+        </>
+      );
+    }
+    render(<List />);
     expect(await screen.findByText("Export and import could not be loaded.")).toBeInTheDocument();
     await actor.click(screen.getByRole("button", { name: "Try again" }));
+    // The button goes with its message: the list's heading takes the keyboard, not the page's body (FE-09).
+    expect(screen.getByRole("heading", { name: "Projects" })).toHaveFocus();
     expect(await screen.findByRole("button", { name: "Export CSV: Projects" })).toBeInTheDocument();
   });
 });

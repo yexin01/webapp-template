@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { ErrorState, LoadingState } from "@/ui/state-views";
@@ -15,15 +15,18 @@ const LOADING = "Loading your feature flags…";
  * it gets as children stands below the list (the page puts there the line that the pack's own flag switches).
  */
 export function FeatureFlagsPanel({ children }: { children?: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <div className="stack">
       <div className="page-heading">
-        <h1>Feature flags</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          Feature flags
+        </h1>
       </div>
       <TenantScope loading={LOADING}>
         {() => (
           <PanelBoundary>
-            <Values />
+            <Values heading={heading} />
           </PanelBoundary>
         )}
       </TenantScope>
@@ -32,9 +35,9 @@ export function FeatureFlagsPanel({ children }: { children?: ReactNode }) {
   );
 }
 
-function Values() {
+function Values({ heading }: { heading: RefObject<HTMLElement | null> }) {
   const { values, error, reload } = useFlags();
-  if (error !== undefined) return <ErrorState error={error} onRetry={reload} />;
+  if (error !== undefined) return <ErrorState error={error} onRetry={reload} retryFocus={heading} />;
   if (values === undefined) return <LoadingState label={LOADING} />;
   const flags = Object.entries(values);
   return (

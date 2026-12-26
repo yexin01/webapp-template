@@ -182,8 +182,10 @@ The types of a column, as a file writes them and as an import reads them:
 On a list, one line:
 
 ```tsx
-<ImportExportButtons orgId={orgId} kind="tasks" onImported={list.restart} />
+<ImportExportButtons orgId={orgId} kind="tasks" onImported={list.restart} retryFocus={headingRef} />
 ```
+
+`retryFocus` is an element of the list that stays, its heading as a rule (with `tabIndex={-1}`): where the buttons could not be read, the keyboard goes there when **Try again** is pressed.
 
 It shows what `row-formats` says the caller may do: **Export CSV** saves the file (and offers **Download the next file** while there are more rows), **Import CSV** opens a dialog. In the dialog a person chooses a file, reads what the check says (the rows that are ready, or the problems in a table by row and column), and presses **Import N rows**. The page `/import-export`, in the Tools menu, lists every kind with its columns, what each holds, and **Download an empty file**: the header row of the columns an import reads.
 
