@@ -1,7 +1,8 @@
 """Managing flags (FLAG-04): for operators only, and each route answers 404 to everyone else.
 
-The policy runs before anything the request sends is validated, so that someone who is no operator learns nothing
-from a bad input. A change is counted against the operator's write limit after it, not by the router's
+The policy runs before the path's key or the body's fields are validated, so that someone who is no operator learns
+nothing from a bad input. (A body that is not JSON at all never gets that far: the framework refuses it first, as on
+every route that takes one.) A change is counted against the operator's write limit after it, not by the router's
 ``limit_writes``: a 429 would tell anyone else that the route is there.
 """
 

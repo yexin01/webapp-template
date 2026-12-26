@@ -284,6 +284,19 @@ def test_the_operator_routes_answer_404_to_everyone_else_before_anything_sent_is
     assert rows(h) == []
 
 
+def test_a_body_that_is_not_json_is_refused_like_on_any_route_with_one(make_harness: Make) -> None:
+    """The framework reads the body before any dependency runs, so this refusal comes before the operator policy, as
+    it comes before the session check on every route with a body. It names nothing of a flag, and changes nothing."""
+    h = world(make_harness)
+    json_type = {"Content-Type": "application/json"}
+    for content, status in ((b"{", 422), (b'{"everyone": "\xff"}', 400)):
+        flags = h.client.put(f"{RULES}/tests.shown", content=content, headers={**h.login("user_b"), **json_type})
+        other = h.client.post("/api/v1/projects", content=content, headers=json_type)  # not even signed in
+        assert (flags.status_code, other.status_code) == (status, status)
+        assert "tests." not in flags.text
+    assert (rows(h), audit(h)) == ([], [])
+
+
 def test_every_change_and_every_refusal_is_audited_with_its_request(make_harness: Make) -> None:
     h = world(make_harness)
     a = h.login(OPERATOR)
