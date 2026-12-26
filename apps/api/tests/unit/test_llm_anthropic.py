@@ -6,13 +6,19 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any, ClassVar
+from uuid import uuid4
 
 import pytest
+from pydantic import BaseModel
 
 from app.kernel.errors import BudgetExceededError, DomainError, ProviderRejectedError
+from app.modules.llm.adapters.errors import ProviderError, refused_part
 from app.modules.llm.adapters.translate import anthropic_schema, json_words
+from app.modules.llm.api import LanguageModelService
 from app.modules.llm.domain import (
+    Caller,
     ChatRequest,
+    Effort,
     Message,
     Role,
     StopReason,
@@ -237,6 +243,110 @@ def test_a_schema_the_api_refuses_is_said_the_same_way() -> None:
     assert result.message.raw is None
 
 
+def refusing(said: str) -> Reply:
+    return Reply(status=400, body={"type": "error", "error": {"type": "invalid_request_error", "message": said}})
+
+
+class TestEffort:
+    """LLM-16: how much the model thinks. The newer models take no other setting for it."""
+
+    NUMBER: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {"n": {"type": "integer"}},
+        "required": ["n"],
+    }
+    GOOD: ClassVar[Reply] = ANTHROPIC.reply(Answer(text='{"n": 1}'), stream=False)
+
+    @pytest.mark.parametrize("effort", list(Effort))
+    def test_it_is_sent_as_the_api_names_it(self, effort: Effort) -> None:
+        _result, [sent] = answered(ChatRequest((Message.user("x"),), effort=effort))
+        assert sent.json()["output_config"] == {"effort": effort.value}
+        assert [level.value for level in Effort] == ["low", "medium", "high", "xhigh", "max"]
+
+    def test_it_stands_beside_a_schema_in_one_field(self) -> None:
+        request = ChatRequest((Message.user("x"),), effort=Effort.LOW, output_schema=self.NUMBER)
+        _result, [sent] = answered(request, self.GOOD)
+        assert sent.json()["output_config"] == {
+            "effort": "low",
+            "format": {"type": "json_schema", "schema": anthropic_schema(self.NUMBER)},
+        }
+
+    @pytest.mark.parametrize("schema", [None, NUMBER], ids=["alone", "beside a schema"])
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "output_config.effort 'xhigh' is not supported when thinking is disabled on this model. Use effort 'high' "
+            "or below, or enable thinking.",
+            "This model does not support the effort parameter.",
+            "output_config.effort: Extra inputs are not permitted",
+            "output_config.effort: Input should be 'low', 'medium' or 'high'",
+        ],
+        ids=["as the reference words it", "as a user reported it", "a server's validation", "a level it does not know"],
+    )
+    def test_a_model_that_refuses_it_is_asked_without_from_then_on(
+        self, said: str, schema: dict[str, Any] | None, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An older model has no such setting, or fewer levels. How the answer is asked for otherwise stays."""
+        request = ChatRequest((Message.user("x"),), effort=Effort.XHIGH, output_schema=schema)
+        with provider_stub(refusing(said), self.GOOD) as stub:
+            model = ANTHROPIC.model(stub.url)
+            with caplog.at_level(logging.WARNING, logger="app.modules.llm"):
+                assert model.complete(request).text == '{"n": 1}'
+            model.complete(request)
+        first, second, third = stub.bodies
+        without = {key: value for key, value in first["output_config"].items() if key != "effort"}
+        rest = {key: value for key, value in first.items() if key != "output_config"}
+        assert first["output_config"]["effort"] == "xhigh"
+        assert second == (rest | {"output_config": without} if without else rest)
+        assert third == second  # remembered
+        [record] = [r for r in caplog.records if r.getMessage() == "llm_parameter_dropped"]
+        assert record.__dict__["parameter"] == "effort"
+
+    def test_an_endpoint_without_the_field_loses_the_effort_before_the_schema(self) -> None:
+        """The schema changes how the answer is asked for, and is asked for again the next time; the effort is not."""
+        refused = refusing("output_config: Extra inputs are not permitted")
+        request = ChatRequest((Message.user("x"),), effort=Effort.LOW, output_schema=self.NUMBER)
+        with provider_stub(refused, refused, self.GOOD) as stub:
+            model = ANTHROPIC.model(stub.url)
+            model.complete(request)
+            model.complete(request)
+        assert [sorted(body.get("output_config", {})) for body in stub.bodies] == [
+            ["effort", "format"],
+            ["format"],
+            [],
+            ["format"],
+        ]
+
+    def test_a_refused_schema_leaves_it_as_it_is(self) -> None:
+        refused = refusing("output_config.format.schema: it is too complex.")
+        request = ChatRequest((Message.user("x"),), effort=Effort.HIGH, output_schema=self.NUMBER)
+        _result, [_first, again] = answered(request, refused, self.GOOD)
+        assert again.json()["output_config"] == {"effort": "high"}
+
+    @pytest.mark.parametrize(
+        ("field", "dropped"),
+        [("output_config.effort", "effort"), ("output_config", "effort"), ("output_config.format.schema", "schema")],
+    )
+    def test_a_refusal_that_names_its_field_is_told_by_the_name(self, field: str, dropped: str) -> None:
+        """A gateway may name the field beside the message, which then says little."""
+        error = ProviderError(400, param=field, message="Invalid value: effort.")
+        assert refused_part(error, frozenset({"effort", "schema"})) == dropped
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "messages.0.content: the text 'effort is not supported' is too odd",
+            "The word effort is not permitted in this text.",
+        ],
+        ids=["quoted", "in a sentence"],
+    )
+    def test_a_refusal_that_only_holds_the_word_is_a_refusal(self, said: str) -> None:
+        """It is a word people write, and a refusal may quote them."""
+        with provider_stub(refusing(said)) as stub, pytest.raises(ProviderRejectedError):
+            ANTHROPIC.model(stub.url).complete(ChatRequest((Message.user("x"),), effort=Effort.LOW))
+        assert len(stub.requests) == 1
+
+
 @pytest.mark.parametrize("foreign", ["call:1", "fc.2", "functions.weather:0"])
 def test_an_id_the_api_does_not_take_is_mapped(foreign: str) -> None:
     history = (
@@ -337,6 +447,23 @@ class TestStructuredOutput:
             ChatRequest((Message.user("x"),), tools=TOOLS), answer_with(content, "schema_enforcement_failed")
         )
         assert (result.stop_reason, result.tool_calls, result.message.raw) == (StopReason.OTHER, (), None)
+
+    @pytest.mark.parametrize("written", [[], [{"type": "text", "text": '{"n": '}]], ids=["nothing", "a part of it"])
+    def test_an_object_the_api_could_not_hold_to_the_schema_is_asked_for_once_more(
+        self, written: list[dict[str, Any]]
+    ) -> None:
+        """The reference says to discard such an answer, and that sending the request again can succeed."""
+
+        class Count(BaseModel):
+            n: int
+
+        discarded = answer_with(written, "schema_enforcement_failed")
+        with provider_stub(discarded, ANTHROPIC.reply(Answer(text='{"n": 1}'), stream=False)) as stub:
+            service = LanguageModelService(ANTHROPIC.model(stub.url))
+            asked = ChatRequest((Message.user("How many?"),))
+            assert service.generate_object(Caller(uuid4(), None, "test"), asked, Count) == Count(n=1)
+        first, second = stub.bodies
+        assert second["output_config"] == first["output_config"]
 
 
 def test_a_filtered_stream_counts_the_tokens_it_had_reported() -> None:

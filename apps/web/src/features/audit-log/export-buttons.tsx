@@ -12,7 +12,9 @@ import { download, type Filters } from "./words";
 
 type Wanted = Schemas["AuditLogExportRequest"];
 
-const day = (moment: string) => new Date(moment).toLocaleDateString();
+const day = (moment: number | string) => new Date(moment).toLocaleDateString();
+/** The last day of a range, whose end is left out: that of the instant before it, not of a midnight it ends at. */
+const lastDay = (until: string) => day(Date.parse(until) - 1);
 
 /**
  * Exports what the applied filters show, as a file of the reader's computer. A range with more entries than one file
@@ -74,7 +76,7 @@ export function ExportButtons({ orgId, filters }: { orgId: string | null; filter
           : done &&
             !failure &&
             `Downloaded ${done.answer.filename}: ${done.answer.entries} ${done.answer.entries === 1 ? "entry" : "entries"}` +
-              ` from ${day(done.answer.since)} to ${day(done.answer.until)}.` +
+              ` from ${day(done.answer.since)} to ${lastDay(done.answer.until)}.` +
               (done.answer.more ? " The range holds more: download the next part." : "")}
       </p>
       {failure && <ErrorState error={failure.error} />}
