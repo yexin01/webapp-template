@@ -241,7 +241,7 @@ The rules are in `AGENTS.md`. `.gemini/settings.json` (read by Gemini CLI, in a 
 
 5. `pnpm hooks:install`.
 
-Then run one gate at a time: `pnpm verify`, `pnpm test:init-template` and the like each take every core, and two runs in one checkout share its build folders. On a small machine, `PYTEST_XDIST_AUTO_NUM_WORKERS=2` lowers the number of the API tests' workers. None of this needs an account or a key; [the checklist](#manual-steps-checklist) has what does.
+Then run one gate at a time: `pnpm verify`, `pnpm test:init-template` and the like are heavy, and two runs in one checkout share its build folders. On a small machine, `PYTEST_XDIST_AUTO_NUM_WORKERS=2` lowers the number of the API tests' workers. None of this needs an account or a key; [the checklist](#manual-steps-checklist) has what does.
 
 ### Optional: connect a coding agent to the dev server
 
