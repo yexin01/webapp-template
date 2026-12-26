@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "docker"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -84,6 +84,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
+      ["docker", ["self-host", "container"], "Run the app in containers, without Vercel", "None: Docker on your own host"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -103,6 +104,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None of its own (the llm pack's)",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
+      "None",
       "",
     ],
   );

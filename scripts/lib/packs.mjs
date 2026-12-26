@@ -535,7 +535,7 @@ export const PACKS = [
     ],
     edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["test:docker"] }],
     // The pack's own names and paths. Never "Docker" alone: every app runs its development database in it.
-    identifiers: /test[:-]docker\b|\bdocker-stack\b|\bdocker\/(?:api|web|compose\.yaml|\.env)|\btest_docker_|\bHOST-\d\d\b|features\/docker\b|`docker` pack|\bno-docker\b|\bself-host\b/i,
+    identifiers: /test[:-]docker\b|\bdocker-stack\b|\bdocker\/(?:api|web|compose\.yaml|\.env)|\btest_docker_|\bHOST-\d\d\b|features\/docker\b(?!-in-docker)|`docker` pack|\bno-docker\b|\bself-host\b/i,
   }),
   pack({
     name: TEMPLATE,

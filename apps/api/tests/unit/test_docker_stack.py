@@ -301,20 +301,31 @@ def test_the_web_app_gets_clerks_secret_key_only_when_it_runs() -> None:
 # -- docker/.env.example -------------------------------------------------------------------------------------------
 
 
+def region_packs(text: str) -> dict[str, str]:
+    """Each variable of an environment file and the pack whose marked region it is in, or ""."""
+    found: dict[str, str] = {}
+    pack = ""
+    for line in text.splitlines():
+        if marker := re.match(r"^# pack:([\w-]+):(start|end)$", line):
+            pack = marker[1] if marker[2] == "start" else ""
+        elif match := re.match(r"^([A-Z][A-Z0-9_]*)=", line):
+            found[match[1]] = pack
+    return found
+
+
 def test_the_stacks_settings_file_names_every_integration_mode() -> None:
-    """A deployment names each *_MODE (ENV-03), so a mode the root example gains must be in this one too, under
-    the same pack, so that removing the pack removes it here."""
+    """A deployment names each *_MODE (ENV-03), so a mode the root example gains must be in this one too, in a
+    region of the same pack, so that removing the pack removes it here and `pack:show` lists the lines."""
     text = (REPO_ROOT / ".env.example").read_text()
     root = tagged_variables(text)
-    stack = tagged_variables((DOCKER / ".env.example").read_text())
+    stack = region_packs((DOCKER / ".env.example").read_text())
     modes = {name for name in root if name.endswith("_MODE")}
     # An app that kept no integration has none: what is held is that no line of the root example is overlooked.
     assert modes == set(re.findall(r"(?m)^(?:# ?)?([A-Z][A-Z0-9_]*_MODE)=", text))
     assert modes <= set(stack), f"missing from docker/.env.example: {sorted(modes - set(stack))}"
     for name in modes:
         wanted = re.search(r"pack=(\S+)", root[name])
-        got = re.search(r"pack=(\S+)", stack[name])
-        assert (wanted and wanted[1]) == (got and got[1]), name
+        assert stack[name] == (wanted[1] if wanted else ""), name
 
 
 def test_the_stacks_settings_file_holds_no_secret() -> None:
