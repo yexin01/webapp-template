@@ -696,7 +696,7 @@ export const PACKS = [
     provider: "None: the app itself",
     keys: "None (APP_BASE_URL)",
     // The web app alone: the feature, the three metadata files of src/app and their tests, the build helper that
-    // reads the app's name, and the guide.
+    // reads the app's name, the browser tests of what is served, and the guide.
     owns: [
       "apps/web/src/features/seo/",
       "apps/web/src/app/robots.ts",
@@ -706,6 +706,7 @@ export const PACKS = [
       "apps/web/src/app/seo-pages.test.ts",
       "apps/web/src/seo.build.ts",
       "apps/web/src/seo.build.test.ts",
+      "apps/web/e2e/seo.spec.ts",
       "docs/features/seo.md",
     ],
     // The pack by name, what it names in code and settings, and its files of src/app by their names. Never "robots"

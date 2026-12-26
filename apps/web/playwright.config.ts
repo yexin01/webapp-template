@@ -113,6 +113,11 @@ export default defineConfig({
           ? { APP_BASE_URL: webOrigin, CLERK_AUTHORIZED_PARTIES: webOrigin }
           : {
               APP_ENV: "test",
+              // pack:seo:start
+              // Canonical addresses, cards, structured data and the sitemap are built with this origin
+              // (e2e/seo.spec.ts). Unset, it is http://localhost:3000, where nothing of this run listens.
+              APP_BASE_URL: webOrigin,
+              // pack:seo:end
               FILES_MODE: "mock", // pack:files
               ANALYTICS_MODE: "disabled", // pack:posthog
               ERROR_REPORTING_MODE: "disabled", // pack:sentry
