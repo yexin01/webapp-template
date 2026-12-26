@@ -211,7 +211,7 @@ The dependencies were brought up to date within SEC-04: every release taken had 
 6. **Three development-only packages moved past their advisories** (`cross-spawn`, `parse5`, `glob`), each inside the range its dependents declare.
 7. **The Python packages inside their declared ranges.** Two of the transitive ones are new majors: `cryptography` 51 and `python-dateutil` 4. ruff 0.17.7 reports a nested condition in a test helper, now one condition.
 8. **Four Python ranges moved:** FastAPI 0.167, httpx 0.29, Uvicorn 0.56 and squawk 2.75. The OpenAPI document did not change, and FastAPI's new limits on a request's body are unset by default. `scripts/tests/uv-lock.test.mjs` names the new httpx range.
-9. **pnpm 10.34.10**, which fixes a command injection on Windows (GHSA-ghv9-86vm-4v8m).
+9. **pnpm 10.34.10**, which fixes a command injection on Windows (GHSA-ghv9-86vm-4v8m). The web image and the dev container pin the same release.
 10. **The Vercel CLI 65.17.0**, with the builders it pins.
 
 **Left, and why** (nothing here is a decision that these stay):

@@ -331,13 +331,25 @@ Commands, with their last lines. Those of the whole tree ran on the lane's final
 | `pnpm security:licenses` | the final lockfiles | "License check passed (150 npm, 40 PyPI packages)." |
 | Publish dates, read from the registries | the final lockfiles | 142 npm versions new in `pnpm-lock.yaml` and 87 packages of `uv.lock`: none published less than 15 days before |
 
+After the merge of the integration branch into the lane, where the other lanes' pins follow the refresh (pnpm in `docker/web/Dockerfile`, with its tarball's hash, and in `.devcontainer/Dockerfile`; Uvicorn in the `container` dependency group; the versions `docs/features/site.md` lists):
+
+| Command on the merged tree | Last lines |
+|---|---|
+| `uv run mypy` | "Success: no issues found in 295 source files" |
+| `ruff check`, `ruff format --check`, `lint-imports` | "All checks passed!", "634 files already formatted", "Contracts: 8 kept, 0 broken." |
+| `pnpm --filter web typecheck`, `lint`, `test` | exit 0 each; "Test Files 113 passed (113)", "Tests 3203 passed (3203)" |
+| `pytest` on the feature guides, update pins, container stack, pnpm release and `.env.example` tests | "168 passed, 1 warning" |
+| `pnpm test:scripts` | 791 passed, 0 failed |
+| `pnpm catalog --check`, `pnpm contracts:check`, `pnpm check:packs` | exit 0; "API contracts are up to date."; "packs: footprint clean (1265 files, 3511 markers)" |
+| `pnpm security:audit`, `pnpm security:licenses` | no known vulnerability in production dependencies, 70 advisories in development-only packages; "License check passed (150 npm, 40 PyPI packages)." |
+
 Observed on the way:
 
 - One web test, `scrape-panel.test.tsx` ("runs one request at a time, …"), failed once in the first full run after Next.js 16.5.1, then passed three times alone and in the next full run. No change was made for it.
 - What the Sentry web SDK sends was compared by building both versions with reporting on against a local sink (`local`): the same spans and addresses, and one planted value found by both, a path segment in a request's address. No query string, cookie, authorization header, referrer or client address was among what either sent.
 - `pnpm security:audit` reports 70 advisories in development-only packages (75 before), none in production.
 
-`NOT RUN` on the lane's own tree; run on the merged tree, see The final runs: `pnpm verify`, the browser tests (`pnpm verify --only e2e`), `pnpm test:supabase`.
+`NOT RUN` on the lane's own tree; run on the merged tree, see The final runs: `pnpm verify`, the browser tests (`pnpm verify --only e2e`), `pnpm test:supabase`, and `pnpm test:vercel-build` after the merge. No `docker build` was run by this lane.
 
 ### Optimizations that a measurement justified
 
