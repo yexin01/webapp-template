@@ -760,6 +760,7 @@ The footprint check and the selection runs are the template's own tooling: an ap
 - **No caching yet.** Adding a cache requires an ADR with its invalidation and consistency rules.
 - **A cold start loads only what it needs.** A serverless instance imports and builds everything `index.py` reaches before its first answer. An SDK that only one route or one mode needs is imported where it is needed: `svix` at the first Clerk webhook delivery (`apps/api/tests/unit/test_startup_imports.py`). A problem is declared with `errors()`, which names the `Problem` schema instead of building a model for each status of each route (`apps/api/tests/unit/test_error_response_models.py`). What was measured, and left alone, is in [ADR-0011](../dev-docs/adr/0011-integrations-round.md), G12.
   The PostHog SDK is imported where its client is built, so an app with analytics off does not pay for it. <!-- pack:posthog -->
+  The library that reads a PDF is imported by the child process that reads a file, not by the API's start. <!-- pack:files -->
 - **Evidence.** Local PERF-01 to PERF-07 results are in `dev-docs/evidence/`. The run plan and targets worksheet for real environments is `perf/run-plan-template.md`.
 
 ## Fitness functions
