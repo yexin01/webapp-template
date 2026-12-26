@@ -91,7 +91,8 @@ class KeySignIn:
     most ``places`` requests are signed in at once, two of one key, each on a thread of its own: however many keys
     come, they take from the requests of sessions neither a request thread nor a place to wait for a connection
     (``Database``, "The thread budget"). The others wait here, holding nothing, for at most ``wait_seconds``, and then
-    get a ``503``: a burst of one key is answered, not refused (KEY-07).
+    get a ``503``: a burst of one key is answered, not refused (KEY-07). What needs no lookup, a route that takes no key
+    or a token that has not the form of one, is refused before any wait.
     """
 
     def __init__(self, keys: ApiKeys, *, places: int, wait_seconds: float) -> None:
@@ -116,8 +117,9 @@ class KeySignIn:
             if token is None or not self._keys.claims(token):
                 yield await run_in_threadpool(authenticate, request, recording)
                 return
+            required = self._keys.admit(token, accepted_permission(request.scope.get("route")))
             async with self._turn(token):
-                identity = await run_apart(partial(self._signed_in, request, token))
+                identity = await run_apart(partial(self._signed_in, request, token, required))
             with read_only_transactions("A request made with an API key"):
                 yield identity
 
@@ -145,14 +147,10 @@ class KeySignIn:
             self._gates.set(gates)
             return gates
 
-    def _signed_in(self, request: Request, token: str) -> KeyIdentity:
-        """The identity of a request with the key ``token``, for the route and the organization it is served on."""
-        return self._keys.authenticate(
-            token,
-            accepted_permission(request.scope.get("route")),
-            request.path_params.get("org_id"),
-            request_id_var.get(),
-        )
+    def _signed_in(self, request: Request, token: str, required: Permission) -> KeyIdentity:
+        """The identity of a request with the key ``token``, for a route that takes one for ``required`` and the
+        organization of its path."""
+        return self._keys.authenticate(token, required, request.path_params.get("org_id"), request_id_var.get())
 
 
 def routes_taking_keys(routers: Iterable[APIRouter]) -> dict[str, Permission]:

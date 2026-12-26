@@ -108,12 +108,58 @@ def test_a_burst_of_keys_is_answered_and_refuses_no_write_of_a_signed_in_user(
     assert Counter(read) == {answer: count}
 
 
+def test_a_key_that_nothing_has_to_be_read_for_is_refused_without_a_turn(
+    make_harness: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A key on a route that takes none, and a mistyped one, are refused before anything is read (KEY-02): at once
+    too while made-up keys have every place and wait for the database."""
+    harness = make_harness({**ON, "clerk_max_concurrent_reads": 3, "database_connect_timeout_seconds": 30})
+    alice, _ = world(harness)
+    key = make_key(harness, alice)["key"]
+    mistyped = key[:-1] + ("0" if key[-1] != "0" else "1")
+    database = harness.container.kernel.database
+    places = 3 + database.worker_pool_size
+    pool = database._pool(WORKER_ROLE)
+    held = [pool.getconn() for _ in range(pool.max_size)]
+    caplog.set_level(logging.INFO)
+    looked_up: list[int] = []
+
+    async def together() -> tuple[int, int, int]:
+        async with client_of(harness) as client:
+
+            async def ask() -> None:
+                made_up = keys_domain.new_key(API_KEY_PREFIX)
+                looked_up.append((await client.get(PROJECTS, headers=bearer(made_up))).status_code)
+
+            with anyio.fail_after(CEILING_SECONDS):
+                async with anyio.create_task_group() as requests:
+                    for _ in range(places):
+                        requests.start_soon(ask)
+                    while waiting_for_a_connection(database) < places:
+                        await anyio.sleep(0.01)
+                    no_key_here = await client.get("/api/v1/me", headers=bearer(key))
+                    wrong_form = await client.get(PROJECTS, headers=bearer(mistyped))
+                    still_waiting = waiting_for_a_connection(database)
+                    while held:
+                        pool.putconn(held.pop())
+        return no_key_here.status_code, wrong_form.status_code, still_waiting
+
+    try:
+        assert anyio.run(together) == (401, 401, places)
+    finally:
+        while held:
+            pool.putconn(held.pop())
+    assert looked_up == [401] * places
+    causes = Counter(getattr(r, "cause", None) for r in caplog.records if r.getMessage() == "api_key_refused")
+    assert causes == {"route": 1, "malformed": 1, "unknown": places}
+
+
 def test_past_the_places_a_key_waits_for_a_turn_no_longer_than_for_a_connection(
     make_harness: Make, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Sign-ins that do not end hold every place: one more key is refused with ``503`` after the connect timeout, and
     said so in the log. None of them holds a request thread, so the sessions' requests are served."""
-    harness = make_harness({**ON, "database_connect_timeout_seconds": 0.2, "clerk_max_concurrent_reads": 3})
+    harness = make_harness({**ON, "database_connect_timeout_seconds": 1, "clerk_max_concurrent_reads": 3})
     alice, _ = world(harness)
     places = 3 + harness.container.kernel.database.worker_pool_size
     release, inside = threading.Event(), []
@@ -124,7 +170,11 @@ def test_past_the_places_a_key_waits_for_a_turn_no_longer_than_for_a_connection(
         def claims(self, token: str) -> bool:
             return token.startswith(API_KEY_PREFIX)
 
-        def authenticate(self, token: str, required: Permission | None, *_: Any) -> KeyIdentity:
+        def admit(self, token: str, accepted: Permission | None) -> Permission:
+            assert accepted is not None
+            return accepted
+
+        def authenticate(self, token: str, *_: Any) -> KeyIdentity:
             inside.append(token)
             release.wait(CEILING_SECONDS)
             raise AuthenticationError()
@@ -135,7 +185,7 @@ def test_past_the_places_a_key_waits_for_a_turn_no_longer_than_for_a_connection(
     caplog.set_level(logging.WARNING)
     answers: list[int] = []
 
-    async def together() -> tuple[int, int, int]:
+    async def together() -> tuple[int, int, int, float]:
         async with client_of(harness) as client:
 
             async def ask() -> None:
@@ -148,15 +198,19 @@ def test_past_the_places_a_key_waits_for_a_turn_no_longer_than_for_a_connection(
                     while len(inside) < places:
                         await anyio.sleep(0.01)
                     lent = anyio.to_thread.current_default_thread_limiter().borrowed_tokens
+                    before = anyio.current_time()
                     one_more = await client.get(PROJECTS, headers=bearer(f"{API_KEY_PREFIX}{uuid4()}"))
+                    waited = anyio.current_time() - before
                     session = await client.get(PROJECTS, headers=alice)
                     release.set()
-        return int(lent), one_more.status_code, session.status_code
+        return int(lent), one_more.status_code, session.status_code, waited
 
     try:
-        assert anyio.run(together) == (0, 503, 200)
+        *answered, waited = anyio.run(together)
     finally:
         release.set()
+    assert answered == [0, 503, 200]
+    assert 1 <= waited < 10  # the connect timeout, and room for a slow machine
     assert answers == [401] * places
     noted = [getattr(r, "limit", None) for r in caplog.records if r.getMessage() == "api_key_admission_timeout"]
     assert noted == [places]

@@ -8,6 +8,7 @@ mocked (Clerk, tokens, identity events), local (PostgreSQL).
 """
 
 import threading
+from collections import Counter
 from collections.abc import Callable
 from datetime import timedelta
 
@@ -187,6 +188,94 @@ def test_keys_waiting_for_clerk_never_take_the_reads_kept_for_sessions(
             request.join(timeout=30)
     assert session.status_code == 200
     assert (held, refused) == (held_by_keys, {503})
+
+
+@pytest.mark.parametrize("mirror", ["stale", "without them"])
+@pytest.mark.parametrize(("size", "held_by_keys"), [(8, 6), (3, 2)])
+def test_reads_of_key_owners_memberships_leave_the_reads_kept_for_sessions_too(
+    make_harness: Make, monkeypatch: pytest.MonkeyPatch, size: int, held_by_keys: int, mirror: str
+) -> None:
+    """The same for the other read that a key may need: of its owner's memberships, once those the API holds are older
+    than the bound, or do not name the key's organization."""
+    harness = make_harness({**ON, "clerk_max_concurrent_reads": size})
+    world(harness)
+    owners = [f"user_owner{n}" for n in range(size)]  # each with a read of its own: together they ask for every slot
+    keys = []
+    for owner in owners:
+        harness.directory.set(owner, [ExternalMembership(ACME, Role.MEMBER)])
+        keys.append(make_key(harness, harness.login(owner), IN_ACME)["key"])
+        if mirror == "without them":
+            harness.directory.set(owner, [])
+    harness.clock.advance(seconds=BOUND + (mirror == "without them"))
+    first = {get(harness, ACME_PROJECTS, key).status_code for key in keys}  # each owner's sign-in is read here
+    assert first == {200 if mirror == "stale" else 401}
+    harness.clock.advance(seconds=1 if mirror == "stale" else 31)  # past the bound, or a miss's cooldown
+    harness.directory.set("user_carol", [ExternalMembership(ACME, Role.MEMBER)])
+    carol = harness.login("user_carol")
+    real, release = harness.directory.list_user_memberships, threading.Event()
+
+    def hung(external_user_id: str) -> list[ExternalMembership]:  # Clerk not answering for the owners of the keys
+        assert external_user_id not in owners or release.wait(timeout=30)
+        return real(external_user_id)
+
+    monkeypatch.setattr(harness.directory, "list_user_memberships", hung)
+    slots = harness.container.identity.resolver._read_slots
+    answers: list[int] = []
+    requests = [
+        threading.Thread(target=lambda key=key: answers.append(get(harness, ACME_PROJECTS, key).status_code))
+        for key in keys
+    ]
+    try:
+        for request in requests:
+            request.start()
+        wait_until(lambda: slots.in_use + len(answers) == size, "each key request holds a slot or is refused")
+        held = slots.in_use
+        session = harness.client.get(ACME_PROJECTS, headers=carol)  # carol's membership is not mirrored yet
+    finally:
+        release.set()
+        for request in requests:
+            request.join(timeout=30)
+    assert session.status_code == 200
+    assert held == held_by_keys
+    assert Counter(answers) == {200 if mirror == "stale" else 401: held, 503: size - held}
+
+
+def test_a_session_does_not_wait_behind_a_read_that_its_owner_s_keys_began(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Requests of one user share a read of their memberships, but no session shares one that a key began: Clerk not
+    answering it, or its two places to wait taken by keys, is nothing to the owner's own session."""
+    _, bob = world(harness)
+    token = make_key(harness, bob, IN_ACME)["key"]
+    harness.clock.advance(seconds=BOUND)
+    assert get(harness, ACME_PROJECTS, token).status_code == 200  # whether Clerk bars bob is read here
+    harness.clock.advance(seconds=1)  # his memberships are now older than the bound
+    real, asked, release = harness.directory.list_user_memberships, [], threading.Event()
+
+    def first_hangs(external_user_id: str) -> list[ExternalMembership]:
+        asked.append(external_user_id)
+        assert len(asked) > 1 or release.wait(timeout=30)
+        return real(external_user_id)
+
+    monkeypatch.setattr(harness.directory, "list_user_memberships", first_hangs)
+    slots = harness.container.identity.resolver._read_slots
+    answers: list[int] = []
+    requests = [
+        threading.Thread(target=lambda: answers.append(get(harness, ACME_PROJECTS, token).status_code))
+        for _ in range(3)
+    ]
+    try:
+        for request in requests:
+            request.start()
+        wait_until(lambda: slots.in_use == 3, "one request with the key reads, and two wait for that read")
+        session = harness.client.get(ACME_PROJECTS, headers=bob)
+    finally:
+        release.set()
+        for request in requests:
+            request.join(timeout=30)
+    assert session.status_code == 200
+    assert answers == [200, 200, 200]
+    assert asked == ["user_bob", "user_bob"]
 
 
 def test_a_key_whose_owner_was_read_is_served_while_others_wait_for_clerk(

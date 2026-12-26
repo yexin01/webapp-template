@@ -538,7 +538,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             kernel,
             identity.auth,
             personal=identity.resolver.personal,
-            organization=identity.resolver.organization,
+            organization=identity.resolver.organization_for_a_key,
             may_sign_in=identity.resolver.may_sign_in,
             prefix=API_KEY_PREFIX,
         )

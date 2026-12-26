@@ -26,7 +26,7 @@ There is no provider: the keys are rows in your database, stored as hashes.
 | Variable | Default | What it is |
 |---|---|---|
 | `API_KEYS_ENABLED` | `false` | `true` makes keys and takes them. While it is `false` no token is a key, and a new key is refused with `503 NOT_CONFIGURED`; keys already made can still be listed and revoked. The API reads it when it starts: turning keys off stops them once it has restarted, or once the deployment that has the new value is out |
-| `API_KEYS_REQUESTS_PER_KEY_PER_MINUTE` | `60` | Each key's own limit, from 1 to 6000; past it, `429` with `Retry-After` |
+| `API_KEYS_REQUESTS_PER_KEY_PER_MINUTE` | `60` | Each key's own limit, from 1 to 6000; past it, `429` with `Retry-After`. Each API process signs two requests with one key in at once, so a high limit may be out of reach: a program that sends more than about 2 ÷ (the seconds one sign-in takes) requests a second to a process has them wait, and gets a `503` for each that waits longer than `DATABASE_CONNECT_TIMEOUT_SECONDS` |
 
 **In production, keys need `CLERK_WEBHOOK_SIGNING_SECRET`.** A key, unlike a session, does not end by itself: Clerk's `user.deleted` event is what marks a deleted user and deletes their keys, so the API refuses to start with keys on and no secret. Subscribe `user.updated` too ([integrations](../integrations.md#clerk)): a change that Clerk reports with it, such as a deprovisioning, then reaches a key at its next request, instead of within 300 seconds.
 
@@ -86,7 +86,7 @@ Content-Type: application/json
 | `422` | `VALIDATION_FAILED` | A field is missing, too long or not of its type, or the expiry is out of range |
 | `429` | `RATE_LIMITED` | Your writes a minute, or a key past its own limit; `Retry-After` |
 | `503` | `NOT_CONFIGURED` | A new key while keys are off |
-| `503` | `DEPENDENCY_UNAVAILABLE` | A request with a key whose owner Clerk cannot be asked about (an outage, or no provider read to spare), past the bound below; or one that did not get [its turn](#how-it-works) in time while many came at once |
+| `503` | `DEPENDENCY_UNAVAILABLE` | A request with a key whose owner Clerk cannot be asked about (an outage, or no provider read to spare), past the bound below; or one that did not get [its turn](#how-it-works) in time while many came at once. Try again after a moment |
 
 ### What a key can do
 
@@ -254,17 +254,18 @@ Tests that stay behind, and what to test in their place:
 
 ## How it works
 
-A request with a key first waits for its turn (`KeySignIn` in `app/kernel/http/api_keys.py`): a key is looked up before anyone is known, so whoever can reach the API can ask for as many lookups as they like, with keys they made up. Two requests with one key are signed in at once, and of all keys together as many as may read Clerk at once and as many more as the worker's pool has connections (`CLERK_MAX_CONCURRENT_READS` + `DATABASE_WORKER_POOL_MAX_SIZE`, 11 as shipped, in each process), on threads of their own. The others wait, holding neither a thread nor a connection, for at most `DATABASE_CONNECT_TIMEOUT_SECONDS` (5), and then get a `503`. So a burst of one key is answered, and however many keys come, they take neither a thread nor a place to wait for a connection from the requests of signed-in users.
-
-Then it passes these, in this order, and every refusal but the limit's, and the `503` of a provider that cannot be read, is the same `401`:
+A request with a key passes these, in this order. Every refusal is the same `401`, but the limit's (`429`), and the `503` of a turn that does not come and of a provider that cannot be read:
 
 1. The route takes a key (`requires(..., accepts_api_key=True)` on a `GET`). If not, the key is refused before anything is read.
 2. The token is the app's prefix and 49 characters with a right checksum. A token with a `.` is no key: it goes to the session verifier, so a session token is never taken for a key.
-3. Its hash is found.
-4. It has not expired, the path names its context, its owner and organization are not deleted, and it is not revoked (a revoked key that would otherwise have worked is audited, once a minute).
-5. Its own limit is counted (`429` past it).
-6. Its owner is not barred (banned, deprovisioned or unknown to Clerk): as Clerk said, no longer ago than the bound of memberships (`503` when it cannot be read past that).
-7. The owner's membership and role are resolved as for a session, and the key's permissions intersected with them.
+3. It gets its turn (`KeySignIn` in `app/kernel/http/api_keys.py`): a key is looked up before anyone is known, so whoever can reach the API can ask for as many lookups as they like, with keys they made up. Two requests with one key are signed in at once, and of all keys together as many as may read Clerk at once and as many more as the worker's pool has connections (`CLERK_MAX_CONCURRENT_READS` + `DATABASE_WORKER_POOL_MAX_SIZE`, 11 as shipped, in each process), on threads of their own. The others wait, holding neither a thread nor a connection, for at most `DATABASE_CONNECT_TIMEOUT_SECONDS` (5), and then get a `503`. So a burst of one key is answered, and however many keys come, they take neither a thread nor a place to wait for a connection from the requests of signed-in users.
+4. Its hash is found.
+5. It has not expired, the path names its context, its owner and organization are not deleted, and it is not revoked (a revoked key that would otherwise have worked is audited, once a minute).
+6. Its own limit is counted (`429` past it).
+7. Its owner is not barred (banned, deprovisioned or unknown to Clerk): as Clerk said, no longer ago than the bound of memberships (`503` when it cannot be read past that).
+8. The owner's membership and role are resolved as for a session, and the key's permissions intersected with them.
+
+What 7 and 8 have to read from Clerk leaves the last quarter (at least one) of `CLERK_MAX_CONCURRENT_READS` to sessions, and no session waits for it. A request that finds no read to spare gets `503` at once. As shipped, at most six requests with keys read Clerk, or wait for another's read of the same owner, at a time: programs that start in the same minute should try again.
 
 Then the request runs in read-only transactions, and whatever it may do is what the route's `requires` and the services' `authorize` allow to that intersection. What the sign-in itself writes (the count of the limit, what Clerk said of the owner, "last used" once a minute, a refreshed membership, the audit entry of a revoked key) is written before, as for any request.
 
@@ -290,8 +291,8 @@ Tests are under `apps/api/tests/`, and those of the pages under `apps/web/src/`;
 
 | Case | What happens | Test |
 |---|---|---|
-| A key on a route that takes none, or `POST`, `DELETE`, `/me` | `401`, nothing looked up | `test_a_key_is_refused_on_every_other_route_without_a_lookup`, `test_a_key_manages_no_keys` |
-| A key cut, lengthened, mistyped or with a changed checksum | `401`, nothing looked up | `test_a_mistyped_key_is_refused_without_a_lookup`; `unit/test_api_keys_domain.py`: `test_every_single_changed_character_is_caught` |
+| A key on a route that takes none, or `POST`, `DELETE`, `/me` | `401`, nothing looked up, and no turn waited for | `test_a_key_is_refused_on_every_other_route_without_a_lookup`, `test_a_key_manages_no_keys`; `integration/test_api_keys_bursts.py`: `test_a_key_that_nothing_has_to_be_read_for_is_refused_without_a_turn` |
+| A key cut, lengthened, mistyped or with a changed checksum | `401`, nothing looked up, and no turn waited for | `test_a_mistyped_key_is_refused_without_a_lookup`; `unit/test_api_keys_domain.py`: `test_every_single_changed_character_is_caught` |
 | Unknown, expired, revoked, another context, removed member, a route that takes none | One and the same `401` | `test_every_refusal_reads_like_an_unknown_token` |
 | Another organization's path, a personal path for an organization's key | `401` | `test_a_key_works_only_on_the_paths_of_its_own_context` |
 | Expired | `401` from the second it expires | `test_an_expired_key_is_refused` |
@@ -302,8 +303,9 @@ Tests are under `apps/api/tests/`, and those of the pages under `apps/web/src/`;
 | The owner locked at Clerk, as after failed sign-ins | Keys go on: a lock ends no session | `unit/test_api_keys_account.py`: `test_a_lock_bars_no_key` |
 | Clerk cannot be read past the bound | `503`, never a key honoured on an old answer | `integration/test_api_keys_owner.py`: `test_clerk_unreachable_past_the_bound_refuses_a_key_with_503` |
 | An answer of Clerk's that does not say (a redirect, another user, too large, compressed, not JSON, a missing flag), or that has not ended within the timeout | `503`, never a yes | `unit/test_api_keys_account.py`: `test_an_answer_that_does_not_say_is_an_outage_never_a_yes`, `test_an_answer_that_comes_slower_than_the_timeout_is_an_outage` |
-| Clerk fails to answer for a key's owner, or does not answer | Keys wait out a breaker of their own, and their reads take no provider read slot among the last quarter (at least one) of `CLERK_MAX_CONCURRENT_READS`: sessions' membership reads go on | `unit/test_api_keys_account.py`: `test_a_failing_user_read_never_holds_back_the_reads_a_session_needs`; `integration/test_api_keys_owner.py`: `test_keys_waiting_for_clerk_never_take_the_reads_kept_for_sessions` |
-| Requests of one user at once, or within the bound | One read of Clerk | `integration/test_api_keys_owner.py`: `test_concurrent_requests_of_one_user_share_one_read`, `test_requests_share_one_read_until_it_is_stale`, `test_the_key_s_limit_comes_before_the_read` |
+| Clerk fails to answer for a key's owner, or does not answer | Keys wait out a breaker of their own, and their reads, of the user and of their memberships, take no provider read slot among the last quarter (at least one) of `CLERK_MAX_CONCURRENT_READS`: sessions' membership reads go on | `unit/test_api_keys_account.py`: `test_a_failing_user_read_never_holds_back_the_reads_a_session_needs`; `integration/test_api_keys_owner.py`: `test_keys_waiting_for_clerk_never_take_the_reads_kept_for_sessions`, `test_reads_of_key_owners_memberships_leave_the_reads_kept_for_sessions_too` |
+| The owner's own session, while Clerk does not answer for their key | It reads its memberships itself, and is served | `integration/test_api_keys_owner.py`: `test_a_session_does_not_wait_behind_a_read_that_its_owner_s_keys_began` |
+| Requests with one user's keys at once, or within the bound | One read of Clerk | `integration/test_api_keys_owner.py`: `test_concurrent_requests_of_one_user_share_one_read`, `test_requests_share_one_read_until_it_is_stale`, `test_the_key_s_limit_comes_before_the_read` |
 | Clerk's `user.updated` | The next request reads Clerk again, and keeps what it reads; nothing the event says is believed | `integration/test_api_keys_owner.py`: `test_a_user_updated_webhook_makes_the_next_request_read_again`, `test_what_a_user_updated_webhook_says_is_not_believed`, `test_a_report_discards_a_read_of_the_same_instant_and_the_next_read_is_kept`, `test_a_webhook_discards_a_stored_answer_stamped_by_a_clock_ahead` |
 | A `user.updated` while Clerk is being read | What was read is not kept, and the request that read it gets `503`, however the instances' clocks stand | `integration/test_api_keys_owner.py`: `test_a_webhook_during_a_read_discards_what_the_read_saw` |
 | Two instances read the user around a ban | The answer that bars the user is the one kept, whichever writes last | `integration/test_api_keys_owner.py`: `test_of_two_reads_the_barred_one_is_kept` |

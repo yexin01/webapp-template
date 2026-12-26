@@ -22,6 +22,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar  # pack:api-keys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -90,9 +91,27 @@ _TOO_LARGE_RETRY_AFTER = timedelta(seconds=60)
 _TOO_LARGE_REMEMBERED = 1_024  # users; bounds the memory this takes
 _DIRECTORY_BUSY = "Organization directory is busy. Retry shortly."
 _DIRECTORY_UNAVAILABLE = "Organization directory is unavailable."
-# The key, in place of an organization, of a shared read of whether the provider bars the user (no organization ID
-# looks like it).  # pack:api-keys
-_SIGN_IN = "sign-in"  # pack:api-keys
+# pack:api-keys:start
+# The keys, in place of an organization, of the shared reads made for API keys: whether the provider bars the user, and
+# the user's memberships. No organization ID looks like either.
+_SIGN_IN = "sign-in"
+_FOR_KEYS = "keys"
+# Whether what runs now signs a request in with an API key.
+_FOR_A_KEY: ContextVar[bool] = ContextVar("identity_for_a_key", default=False)
+
+
+@contextmanager
+def _for_a_key() -> Iterator[None]:
+    """Every provider read made in this block leaves the slots kept for sessions' reads (``_ReadSlots.take``), and no
+    session waits for it (``_shared_refresh``): keys take nothing from the requests of sessions (KEY-05)."""
+    before = _FOR_A_KEY.set(True)
+    try:
+        yield
+    finally:
+        _FOR_A_KEY.reset(before)
+
+
+# pack:api-keys:end
 
 
 @dataclass(slots=True)
@@ -117,6 +136,10 @@ class _ReadSlots:
 
     def take(self, keep_free: int = 0) -> bool:
         """Take a slot if at least ``keep_free`` others stay free."""
+        # pack:api-keys:start
+        if _FOR_A_KEY.get():
+            keep_free += max(1, self.reserve)
+        # pack:api-keys:end
         with self._lock:
             if self.in_use + keep_free >= self.size:
                 return False
@@ -225,16 +248,23 @@ class ContextResolver:
         For what acts for a user without a session. The answer was read from the provider no longer before this call
         than the staleness bound (DEC-009), and is kept with the user, so requests share one read. Raises
         ``DependencyUnavailableError`` (503) when nothing that fresh is stored and the provider cannot be read, or this
-        instance has no provider read in flight to spare for it (``_join_shared_read``).
+        instance has no provider read to spare for it (``_for_a_key``).
         """
         checked_at = self._clock.now()
         barred = self._stored_sign_in(user_id, checked_at)
         if barred is None:
-            self._share((user_id, _SIGN_IN), checked_at, lambda: self._read_sign_in(user_id, external_user_id))
+            with _for_a_key():
+                self._share((user_id, _SIGN_IN), checked_at, lambda: self._read_sign_in(user_id, external_user_id))
             barred = self._stored_sign_in(user_id, checked_at)
             if barred is None:
                 raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
         return not barred
+
+    def organization_for_a_key(self, owner: VerifiedIdentity, external_org_id: str) -> TenantContext:
+        """``organization``, for a request with a key of ``owner``: a membership that must be read from the provider is
+        refused (503) while this instance has no provider read to spare for it (``_for_a_key``)."""
+        with _for_a_key():
+            return self.organization(owner, external_org_id)
 
     def _stored_sign_in(self, user_id: UUID, at: datetime) -> bool | None:
         """Whether the user was barred when last read, if that is fresh enough for a request checking ``at``."""
@@ -309,6 +339,10 @@ class ContextResolver:
             if claim is None or self._claim(claim, _ACTIVE_REFRESH_CLAIMS):
                 self._read_and_apply(personal.user_id, personal.external_user_id)
 
+        # pack:api-keys:start
+        if _FOR_A_KEY.get():
+            org = _FOR_KEYS
+        # pack:api-keys:end
         self._share((personal.user_id, org), checked_at, read)
 
     def _share(self, key: tuple[UUID, str | None], checked_at: datetime, read: Callable[[], None]) -> None:
@@ -351,18 +385,13 @@ class ContextResolver:
         """
         with self._shared_reads_lock:
             shared = self._shared_reads.get(key)
-            spare = 0  # the slots a request for this read leaves free
-            # pack:api-keys:start
-            if key[1] == _SIGN_IN:  # a key's read of its owner never takes the slots kept for sessions' reads (KEY-05)
-                spare = max(1, self._read_slots.reserve)
-            # pack:api-keys:end
             if shared is None or checked_at - shared.started_at > self._max_staleness:
                 # None in flight, or one too old to answer this request (TEN-07).
-                if not self._read_slots.take(spare):
+                if not self._read_slots.take():
                     raise self._busy()
                 shared = self._shared_reads[key] = _SharedRead(started_at=checked_at)
                 return shared, True
-            keep_free = spare if shared.waiters < _MAX_WAITERS_PER_READ else spare + self._read_slots.reserve
+            keep_free = 0 if shared.waiters < _MAX_WAITERS_PER_READ else self._read_slots.reserve
             if not self._read_slots.take(keep_free):
                 raise self._busy()
             shared.waiters += 1

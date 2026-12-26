@@ -38,7 +38,8 @@ def build_api_keys(
     prefix: str,
 ) -> ApiKeysModule:
     """``personal`` and ``organization`` resolve a key's context as identity resolves a session's, and ``may_sign_in``
-    says whether the provider still lets its owner sign in (KEY-05)."""
+    says whether the provider still lets its owner sign in (KEY-05). Neither of the last two takes a provider read that
+    a session needs."""
     service = ApiKeyService(
         kernel.transactions(PgApiKeyRepository),
         kernel.clock,

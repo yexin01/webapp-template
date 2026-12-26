@@ -43,13 +43,19 @@ class ApiKeys(Protocol):
         """Whether ``token`` is offered as a key. Such a token is never checked as a session token."""
         ...
 
+    def admit(self, token: str, accepted: Permission | None) -> Permission:
+        """What can be said of a request with ``token`` before anything is read. ``accepted`` is the permission its
+        route takes a key for, None for a route that takes none: it is returned, or ``AuthenticationError`` is raised
+        for such a route and for a token that has not the form of a key. It never waits."""
+        ...
+
     def authenticate(
-        self, token: str, required: Permission | None, external_org_id: str | None, request_id: str | None
+        self, token: str, required: Permission, external_org_id: str | None, request_id: str | None
     ) -> KeyIdentity:
-        """The identity of a request made with ``token``, or ``AuthenticationError`` for every refusal but the key's own
-        limit (``RateLimitedError``). ``required`` is the permission of a route that takes a key for this request, None
-        for any other; ``external_org_id`` is the organization of the request's path, None for none; ``request_id``
-        names the request in the audit log."""
+        """The identity of a request made with ``token``, which ``admit`` took for ``required``, or
+        ``AuthenticationError`` for every refusal but the key's own limit (``RateLimitedError``). ``external_org_id``
+        is the organization of the request's path, None for none; ``request_id`` names the request in the audit
+        log."""
         ...
 
 
@@ -65,8 +71,13 @@ class ApiKeysOutlet:
     def claims(self, token: str) -> bool:
         return self._keys is not None and self._keys.claims(token)
 
+    def admit(self, token: str, accepted: Permission | None) -> Permission:
+        if self._keys is None:
+            raise AuthenticationError()
+        return self._keys.admit(token, accepted)
+
     def authenticate(
-        self, token: str, required: Permission | None, external_org_id: str | None, request_id: str | None
+        self, token: str, required: Permission, external_org_id: str | None, request_id: str | None
     ) -> KeyIdentity:
         if self._keys is None:
             raise AuthenticationError()

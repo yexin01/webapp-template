@@ -2,10 +2,11 @@
 KEY-12).
 
 A request with a key is refused, one after another, for a route that takes none, a token of the wrong form (both
-without the database), an unknown, expired or revoked key, a key of another context, its own limit (429), and an owner
-whom the provider has barred, is gone or, for an organization's key, is no longer its member: every refusal but
-the limit's is the same ``AuthenticationError`` as an unknown token, and one that the provider cannot answer for is a
-503. What a key may then do is what both its permissions and the owner's role grant at that moment.
+without the database, and before it waits for its turn to be signed in), an unknown, expired or revoked key, a key of
+another context, its own limit (429), and an owner whom the provider has barred, is gone or, for an organization's key,
+is no longer its member: every refusal but the limit's is the same ``AuthenticationError`` as an unknown token, and one
+that the provider cannot answer for is a 503. What a key may then do is what both its permissions and the owner's role
+grant at that moment.
 """
 
 from __future__ import annotations
@@ -96,13 +97,16 @@ class ApiKeyService:
     def claims(self, token: str) -> bool:
         return domain.claims(token, self._prefix)
 
-    def authenticate(
-        self, token: str, required: Permission | None, external_org_id: str | None, request_id: str | None
-    ) -> KeyIdentity:
-        if required is None:
+    def admit(self, token: str, accepted: Permission | None) -> Permission:
+        if accepted is None:
             raise self._refused("route")
         if not domain.well_formed(token, self._prefix):
             raise self._refused("malformed")
+        return accepted
+
+    def authenticate(
+        self, token: str, required: Permission, external_org_id: str | None, request_id: str | None
+    ) -> KeyIdentity:
         with self._tx.as_system() as t:
             key = t.repo.find_by_hash(domain.key_hash(token))
         if key is None:

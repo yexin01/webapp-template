@@ -21,6 +21,9 @@ class NoKeys:
     def claims(self, token: str) -> bool:
         raise AssertionError("not asked")
 
+    def admit(self, *_: Any) -> Any:
+        raise AssertionError("not asked")
+
     def authenticate(self, *_: Any) -> Any:
         raise AssertionError("not asked")
 
