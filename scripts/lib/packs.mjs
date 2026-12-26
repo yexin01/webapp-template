@@ -516,6 +516,28 @@ export const PACKS = [
       /outgoing[_ -]?webhook|webhook_?(?:endpoint|deliver(?:y|ies))|\/webhook-endpoints\b|webhook:manage|\bWEBHOOK_MANAGE\b|public_?events?\b|\bWebhooksPanel\b/i,
   }),
   pack({
+    name: "docker",
+    aliases: ["self-host", "container"],
+    job: "Run the app in containers, without Vercel",
+    provider: "None: Docker on your own host",
+    keys: "None",
+    // The stack (images, compose file, settings, the job scheduler), the command that builds and checks it, its tests
+    // and its guide. The dependency group `container` of apps/api/pyproject.toml (the server Vercel brings itself) is
+    // a marked region there, as is the CI job.
+    owns: [
+      "docker/",
+      "scripts/test-docker.mjs",
+      "scripts/lib/docker-stack.mjs",
+      "scripts/tests/docker-stack.test.mjs",
+      "apps/api/tests/unit/test_docker_scheduler.py",
+      "apps/api/tests/unit/test_docker_stack.py",
+      "docs/features/docker.md",
+    ],
+    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["test:docker"] }],
+    // The pack's own names and paths. Never "Docker" alone: every app runs its development database in it.
+    identifiers: /test[:-]docker\b|\bdocker-stack\b|\bdocker\/(?:api|web|compose\.yaml|\.env)|\btest_docker_|\bHOST-\d\d\b|features\/docker\b|`docker` pack|\bno-docker\b|\bself-host\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",

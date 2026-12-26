@@ -1,0 +1,214 @@
+# The whole app in containers (docs/features/docker.md, spec §10.16): the database, the migrations as a step that
+# ends, the API, the web app and the scheduled jobs. Settings: docker/.env (copy docker/.env.example).
+#
+#   docker compose -f docker/compose.yaml up --build --wait
+#
+# Only the web app is published, on 127.0.0.1 unless WEB_BIND says otherwise: put a TLS proxy in front of it. The API,
+# the web app and the jobs share one network namespace (the `app` service's), so the web app reaches the API at
+# http://127.0.0.1:8000, as in local development, and nothing else can reach it.
+name: saas-template-stack
+
+# What a build behind a company proxy or with its own certificate authority needs, off unless the environment sets it:
+# the proxy variables are Docker's own build arguments, which it keeps out of an image's history, and
+# DOCKER_BUILD_CA_FILE names a certificate bundle that the build reads as a secret, never copied into a layer.
+# DOCKER_BUILD_NETWORK=host lets a build reach a proxy that listens on this machine's loopback.
+x-proxy-args: &proxy-args
+  HTTP_PROXY:
+  HTTPS_PROXY:
+  NO_PROXY:
+  http_proxy:
+  https_proxy:
+  no_proxy:
+
+x-api-build: &api-build
+  context: ..
+  dockerfile: docker/api/Dockerfile
+  target: api
+  network: ${DOCKER_BUILD_NETWORK:-default}
+  args:
+    <<: *proxy-args
+  secrets:
+    - extra-ca
+
+# Every service: a read-only root file system (what a process writes goes to a tmpfs or a volume), no capability, no
+# new privilege, and logs that do not fill the disk.
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  postgres:
+    <<: *hardening
+    # PostgreSQL 17 with pgvector, the development database's image (docker-compose.yml), pinned by digest.
+    image: pgvector/pgvector:0.8.7-pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    user: postgres
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in docker/.env (openssl rand -hex 32)}
+      POSTGRES_DB: app
+    volumes:
+      - database:/var/lib/postgresql/data
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    # No published port, and no way out of this network.
+    networks: [database]
+    healthcheck:
+      # Over TCP: the server the image starts to set itself up listens on its socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+  # Applies the migrations and ends. It shares the database's network namespace, so it reaches the database on the
+  # loopback address, as the migration commands require of a database that is not named with --allow-remote.
+  migrate:
+    <<: *hardening
+    build:
+      <<: *api-build
+      target: migrate
+    network_mode: "service:postgres"
+    environment:
+      MIGRATION_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/app
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set it in docker/.env (openssl rand -hex 32)}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?set it in docker/.env (openssl rand -hex 32)}
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Holds the network namespace of the app and publishes the web port; it runs nothing that could stop, so that a
+  # restart of the API or the web app does not take the others' network with it.
+  app:
+    <<: *hardening
+    image: python:3.12.13-slim-trixie@sha256:229a2c5bfa27522db7815ea81f9bed70af17ccb9de9fc7ad142b1877b5830d36
+    command: ["sleep", "infinity"]
+    init: true
+    user: "10001:10001"
+    networks: [default, database]
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    restart: unless-stopped
+
+  api:
+    <<: *hardening
+    build: *api-build
+    network_mode: "service:app"
+    init: true
+    # Every setting of the API may go in docker/.env. The two database passwords do not reach it (below).
+    env_file:
+      - .env
+    environment:
+      APP_ENV: ${APP_ENV:?set it in docker/.env (preview or production)}
+      APP_BASE_URL: ${APP_BASE_URL:?set it in docker/.env (the address browsers use)}
+      CRON_SECRET: ${CRON_SECRET:?set it in docker/.env (openssl rand -hex 32)}
+      # The restricted login of the migrations (DB-02), never the owner. The database is on a private network of this
+      # host, without TLS.
+      DATABASE_URL: postgresql://app_login@postgres:5432/app?sslmode=disable
+      PGPASSWORD: ${API_DB_PASSWORD:?set it in docker/.env (openssl rand -hex 32)}
+      UVICORN_HOST: 127.0.0.1
+      POSTGRES_PASSWORD: ""
+      API_DB_PASSWORD: ""
+      MIGRATION_DATABASE_URL: ""
+    tmpfs:
+      - /tmp
+    depends_on:
+      app:
+        condition: service_started
+        restart: true
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  web:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: docker/web/Dockerfile
+      network: ${DOCKER_BUILD_NETWORK:-default}
+      # Public values only: each is fixed into the image (a change needs a new build) and may be read by anyone.
+      args:
+        <<: *proxy-args
+        APP_ENV: ${APP_ENV:?set it in docker/.env (preview or production)}
+        APP_BASE_URL: ${APP_BASE_URL:?set it in docker/.env (the address browsers use)}
+        CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES:-}
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:?set it in docker/.env (Clerk Dashboard, API keys)}
+        CLERK_JWT_KEY: ${CLERK_JWT_KEY:-}
+        API_ORIGIN: ${API_ORIGIN:-}
+        # pack:stripe:start
+        STRIPE_CUSTOM_DOMAIN: ${STRIPE_CUSTOM_DOMAIN:-}
+        # pack:stripe:end
+        # pack:files:start
+        FILES_MODE: ${FILES_MODE:-}
+        NEXT_PUBLIC_FILES_ORIGIN: ${NEXT_PUBLIC_FILES_ORIGIN:-}
+        # pack:files:end
+        # pack:posthog:start
+        ANALYTICS_MODE: ${ANALYTICS_MODE:-}
+        NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}
+        NEXT_PUBLIC_POSTHOG_HOST: ${NEXT_PUBLIC_POSTHOG_HOST:-}
+        # pack:posthog:end
+        # pack:sentry:start
+        ERROR_REPORTING_MODE: ${ERROR_REPORTING_MODE:-}
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-}
+        # pack:sentry:end
+      secrets:
+        - extra-ca
+    network_mode: "service:app"
+    init: true
+    environment:
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:?set it in docker/.env (Clerk Dashboard, API keys)}
+    tmpfs:
+      - /tmp
+      - /srv/apps/web/.next/cache
+    depends_on:
+      app:
+        condition: service_started
+        restart: true
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The crons of vercel.json, on their schedule, by calling the job route with CRON_SECRET (docker/api/scheduler.py).
+  jobs:
+    <<: *hardening
+    build: *api-build
+    network_mode: "service:app"
+    init: true
+    command: ["python", "/srv/scheduler.py"]
+    environment:
+      CRON_SECRET: ${CRON_SECRET:?set it in docker/.env (openssl rand -hex 32)}
+    healthcheck:
+      test: ["CMD", "python", "/srv/scheduler.py", "--healthy"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    tmpfs:
+      - /tmp
+    depends_on:
+      app:
+        condition: service_started
+        restart: true
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  database:
+
+secrets:
+  extra-ca:
+    file: ${DOCKER_BUILD_CA_FILE:-/dev/null}

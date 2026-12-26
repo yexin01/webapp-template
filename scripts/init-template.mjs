@@ -134,6 +134,7 @@ const IDENTIFIER_FILES = [
   "apps/web/src/app/layout.tsx",
   "apps/web/src/ui/site-header.tsx",
   "packages/contracts/openapi.json",
+  "docker/compose.yaml", // pack:docker
 ];
 
 /** Files that contain the local PostgreSQL port. */
