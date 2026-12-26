@@ -232,6 +232,12 @@ describe("what a value is shown as", () => {
     ["any object", { type: "object" }, "object", []],
     ["any value", {}, "any value", []],
     ["null", { type: "null" }, "null", []],
+    [
+      "a string of one length",
+      { type: "string", minLength: 3, maxLength: 3 },
+      "string",
+      ["exactly 3 characters"],
+    ],
     ["a value with examples", { type: "string", examples: ["a", "b"] }, "string", ['for example "a", "b"']],
   ])("says what %s is", (_case, schema, type, constraints) => {
     const shape = shown(schema);
@@ -368,6 +374,39 @@ describe("an operation", () => {
     expect(operation.refusals[0]!.contents[0]!.shape?.fields?.[0]?.name).toBe("holder");
   });
 
+  it.each<[string, Json]>([
+    ["an example beside it", { "application/problem+json": { schema: ref("Problem"), example: { a: 1 } } }],
+    ["another body beside it", { "application/problem+json": { schema: ref("Problem") }, "text/plain": {} }],
+  ])("shows a refusal as it is written when the error's form has %s", (_case, content) => {
+    const [refusal] = only(
+      fixture({ operation: { responses: { "409": { description: "Conflict", content } } } }),
+    ).refusals;
+    expect(refusal!.form).toBeUndefined();
+    expect(refusal!.contents.map((one) => one.media)).toEqual(Object.keys(content));
+  });
+
+  it("counts a server's failure among what it refuses with", () => {
+    const operation = only(
+      fixture({
+        operation: {
+          responses: { "200": { description: "d" }, "503": { description: "Later" }, ...problem },
+        },
+      }),
+    );
+    expect(operation.answers.map((one) => one.status)).toEqual(["200"]);
+    expect(operation.refusals.map((one) => one.status)).toEqual(["404", "503"]);
+  });
+
+  it("says once what a parameter's description and its schema both say", () => {
+    const schema = { type: "string", description: "Since when." };
+    const [parameter] = only(
+      fixture({
+        operation: { parameters: [{ in: "query", name: "since", description: "Since when.", schema }] },
+      }),
+    ).parameters;
+    expect([parameter!.description, parameter!.shape?.description]).toEqual(["Since when.", undefined]);
+  });
+
   it.each([
     ["/api/v1/notes", ["note:read"], "own"],
     ["/api/v1/orgs/{org_id}/notes", ["note:read"], "organization"],
@@ -393,6 +432,7 @@ describe("an operation", () => {
     document.paths = {
       "/api/v1/orgs/{org_id}/notes": op("list_org_notes", "notes"),
       "/api/v1/notes": op("list_notes", "notes"),
+      "/api/v1/projects": op("list_projects", "notes"),
       "/api/v1/audit": op("list_audit", "audit log"),
     };
     const reference = buildReference(document);
@@ -402,6 +442,7 @@ describe("an operation", () => {
     ]);
     expect(reference.tags[1]!.operations.map((one) => one.path)).toEqual([
       "/api/v1/notes",
+      "/api/v1/projects",
       "/api/v1/orgs/{org_id}/notes",
     ]);
   });
@@ -512,6 +553,30 @@ describe("the curl example", () => {
     expect(sent({ type: "object" })).toBe(`'{}'`);
   });
 
+  it("stays under a ceiling that is not itself allowed, and passes over a null that comes first", () => {
+    const owner = { type: "object", properties: { name: { type: "string" } }, required: ["name"] };
+    expect(
+      sent({
+        type: "object",
+        required: ["n", "owner"],
+        properties: {
+          n: { type: "integer", exclusiveMaximum: 1 },
+          owner: { anyOf: [{ type: "null" }, owner] },
+        },
+      }),
+    ).toBe(`'{"n":0,"owner":{"name":"<name>"}}'`);
+  });
+
+  it("is made of the JSON body where there are others too", () => {
+    const content = {
+      "multipart/form-data": { schema: { type: "object" } },
+      ...json({ type: "object", required: ["q"], properties: { q: { type: "boolean" } } }),
+    };
+    const { example } = only(fixture({ method: "post", operation: { requestBody: { content } } }));
+    expect(example).toContain('-H "Content-Type: application/json"');
+    expect(example).toContain(`-d '{"q":true}'`);
+  });
+
   it("keeps a quote from ending the body it is in", () => {
     expect(
       sent({ type: "object", required: ["q"], properties: { q: { type: "string", enum: ["it's"] } } }),
@@ -561,6 +626,7 @@ describe("a schema the page has no words for", () => {
     ["items of what is no array", { type: "string", items: { type: "string" } }],
     ["a bound that is no number", { type: "number", exclusiveMinimum: true }],
     ["a required field without a schema", { type: "object", required: ["a"], properties: {} }],
+    ["required fields it says nothing of", { type: "object", required: ["a"] }],
     ["a union with fields of its own", { oneOf: [{}], properties: { a: { type: "string" } } }],
     ["a discriminator said another way", { oneOf: [{}, {}], discriminator: { propertyName: "k", x: 1 } }],
   ])("is shown as its JSON where the shape would stand: %s", (_case, schema) => {
@@ -646,10 +712,15 @@ describe("an operation written another way", () => {
 
   it("gives every operation an anchor of its own, with or without an operation ID", () => {
     const reference = tagged(
-      [["a"], ["a"], ["a"]],
-      ["list notes", "list notes", undefined as unknown as string],
+      [["a"], ["a"], ["a"], ["a"]],
+      ["list notes", "list notes", "list notes", undefined as unknown as string],
     );
-    expect(operationsOf(reference).map((one) => one.id)).toEqual(["list-notes", "list-notes-2", "op_2"]);
+    expect(operationsOf(reference).map((one) => one.id)).toEqual([
+      "list-notes",
+      "list-notes-2",
+      "list-notes-3",
+      "op_3",
+    ]);
     const bare = only(fixture({ operation: { operationId: undefined } }));
     expect(bare.id).toBe("get-api-v1-notes");
   });
@@ -708,6 +779,7 @@ describe("an operation written another way", () => {
 
   it.each<[string, unknown]>([
     ["two schemes at once", [{ bearerAuth: [], apiKeyAuth: ["a"] }]],
+    ["two schemes at once, the key's first", [{ apiKeyAuth: ["a"], bearerAuth: [] }]],
     ["another scheme beside the key's", [{ apiKeyAuth: ["a"] }, { oauth: [] }]],
     ["two requirements of a key", [{ apiKeyAuth: ["a"] }, { apiKeyAuth: ["b"] }]],
   ])("does not guess what a key needs from %s", (_case, security) => {
@@ -756,6 +828,22 @@ describe("an operation written another way", () => {
     expect(operation!.scopes).toEqual(["note:read"]);
     expect(operation!.parameters).toMatchObject([{ name: "since", required: true }]);
     expect(operation!.other).toEqual({ "path item": { summary: "All notes" } });
+  });
+
+  it("lets an operation say a parameter of its path its own way", () => {
+    const since = { in: "query", name: "since", schema: { type: "string" } };
+    const document = fixture({ operation: { parameters: [{ ...since, required: true }] } });
+    (document.paths["/api/v1/notes"] as Json).parameters = [since];
+    expect(only(document).parameters).toMatchObject([{ name: "since", required: true }]);
+  });
+
+  it("says how a key is sent when that is not as a bearer token", () => {
+    const document = fixture();
+    const scheme = { type: "http", scheme: "basic" };
+    const components = { ...document.components, securitySchemes: { apiKeyAuth: scheme } };
+    const reference = buildReference({ ...document, components });
+    expect(reference.keyScheme).toEqual(scheme);
+    expect(operationsOf(reference)[0]!.example).not.toContain("Bearer");
   });
 
   it("keeps what the document says beside its operations", () => {
