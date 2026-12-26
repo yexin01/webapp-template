@@ -16,6 +16,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
 | Read-only access for AI agents outside the app, over **MCP** | `mcp` | [MCP clients](docs/integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
+| **API keys** your users make, so that a program can call the API in their name: scopes and an expiry each | `api-keys` | [API keys](docs/features/api-keys.md) | <!-- pack:api-keys -->
 | Error monitoring with **Sentry** | `sentry` | [Sentry](docs/integrations.md#sentry) | <!-- pack:sentry -->
 | Product analytics with **PostHog** | `posthog` | [PostHog](docs/integrations.md#posthog) | <!-- pack:posthog -->
 
@@ -72,6 +73,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | - | The files module: signed uploads and downloads, text extraction, the S3 adapter and the local store of `mock`; the `/files` page; its tables; the `sweep-files` job and its cron; tools for the assistant to list and read files | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_REGION` (not for R2), `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY`, `NEXT_PUBLIC_FILES_ORIGIN` |
 | `rag` | `knowledge`, `knowledge-base` | A knowledge base: documents in, passages and cited answers out | PostgreSQL with pgvector, and the llm pack's models | `llm`, `files` | The rag module: add a text, a file or, with `scrape`, a web page; search the passages; get an answer that cites them; `search_knowledge` for the assistant; its tables under row-level security; the `reindex-knowledge` job | None of its own (the llm pack's) |
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
+| `api-keys` | `keys`, `personal-access-tokens` | Programs call the API in a user's name, with a key the user made | None | - | The api_keys module; `/api-keys`; keys with scopes, an expiry and one context each, taken by every route that declares a permission; the `prune-api-keys` job and its cron; the table and its lookup role | `API_KEYS_ENABLED` (no account) | <!-- pack:api-keys -->
 | `websearch` | `search`, `web-search` | Search the web | Tavily, Brave or Exa | - | The websearch module (its port, the three adapters and the mock), the `/web-search` page, the `web_search` tool and the check | `WEBSEARCH_PROVIDER`, `WEBSEARCH_API_KEY` |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
@@ -182,6 +184,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `email`: transactional email <!-- pack:resend -->
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
+  - `api_keys`: keys a user makes, so that a program can call the API in their name <!-- pack:api-keys -->
   - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
   - `rag`: the knowledge base: documents, search, cited answers <!-- pack:rag -->
   - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->
