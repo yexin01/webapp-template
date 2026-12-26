@@ -44,6 +44,9 @@ The authoritative engineering specification is [`dev-docs/engineering-implementa
 
 Prerequisites: Node.js 24 LTS (22.12 or newer works), pnpm 10.34.10 (any pnpm from 9.7 on fetches and runs it), [uv](https://docs.astral.sh/uv/) 0.11 or newer, and Docker. Versions, install notes and what to do on Node 25: [docs/setup.md](docs/setup.md#prerequisites).
 
+<!-- pack:template:start -->
+Make your app from the template, once:
+
 ```bash
 git clone <repository-url> your-product && cd your-product &&
 pnpm init-template --name "Your Product" --slug your-product \
@@ -52,6 +55,13 @@ pnpm init-template --name "Your Product" --slug your-product \
   --code-owners "@your-org/your-team"   # renames the template and creates .env
                            # add --db-port 54330 to run several projects side by side
                            # add --with <names> to keep only some of the integrations
+```
+<!-- pack:template:end -->
+
+Then install and run it:
+
+```bash
+test -f .env || cp .env.example .env   # a new clone of an app has no .env
 pnpm bootstrap             # install JavaScript and Python dependencies from the lockfiles
 pnpm db:up && pnpm db:migrate   # local PostgreSQL in Docker (127.0.0.1:54329), then the schema
 pnpm check:setup           # validate the configuration; no account needed
@@ -65,7 +75,7 @@ pnpm dev                   # API on :8000, web on :3000
 mkdir your-product && curl -fsSL https://codeload.github.com/<owner>/<repository>/tar.gz/refs/heads/main | tar -xz -C your-product --strip-components=1 && cd your-product
 ```
 
-`<owner>/<repository>` is this repository's address; the archive of a private one needs your GitHub sign-in. Then go on from `pnpm bootstrap`. The new app's `AGENTS.md` records the commit the archive was made from. Before `pnpm verify` and `pnpm hooks:install`, which need a repository, run `git init && git add -A`.
+`<owner>/<repository>` is this repository's address; the archive of a private one needs your GitHub sign-in. Then go on with the second block. The new app's `AGENTS.md` records the commit the archive was made from. Before `pnpm verify` and `pnpm hooks:install`, which need a repository, run `git init && git add -A`.
 <!-- pack:template:end -->
 
 Everything up to `pnpm check:setup` needs no account and no key. `pnpm dev` needs the two keys of a free Clerk development instance, with Organizations enabled and **Membership optional**: until you paste them it stops with a message, because the web app cannot show a page without a Clerk instance. Then open http://localhost:3000 and http://localhost:3000/integrations.
