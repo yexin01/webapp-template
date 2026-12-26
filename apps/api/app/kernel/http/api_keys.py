@@ -117,9 +117,10 @@ class KeySignIn:
             if token is None or not self._keys.claims(token):
                 yield await run_in_threadpool(authenticate, request, recording)
                 return
-            required = self._keys.admit(token, accepted_permission(request.scope.get("route")))
+            accepted = accepted_permission(request.scope.get("route"))
+            self._keys.admit(token, accepted)
             async with self._turn(token):
-                identity = await run_apart(partial(self._signed_in, request, token, required))
+                identity = await run_apart(partial(self._signed_in, request, token, accepted))
             with read_only_transactions("A request made with an API key"):
                 yield identity
 
@@ -147,10 +148,10 @@ class KeySignIn:
             self._gates.set(gates)
             return gates
 
-    def _signed_in(self, request: Request, token: str, required: Permission) -> KeyIdentity:
-        """The identity of a request with the key ``token``, for a route that takes one for ``required`` and the
+    def _signed_in(self, request: Request, token: str, accepted: Permission | None) -> KeyIdentity:
+        """The identity of a request with the key ``token``, for a route that takes one for ``accepted`` and the
         organization of its path."""
-        return self._keys.authenticate(token, required, request.path_params.get("org_id"), request_id_var.get())
+        return self._keys.authenticate(token, accepted, request.path_params.get("org_id"), request_id_var.get())
 
 
 def routes_taking_keys(routers: Iterable[APIRouter]) -> dict[str, Permission]:

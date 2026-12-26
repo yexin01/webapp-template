@@ -105,8 +105,9 @@ class ApiKeyService:
         return accepted
 
     def authenticate(
-        self, token: str, required: Permission, external_org_id: str | None, request_id: str | None
+        self, token: str, accepted: Permission | None, external_org_id: str | None, request_id: str | None
     ) -> KeyIdentity:
+        required = self.admit(token, accepted)
         with self._tx.as_system() as t:
             key = t.repo.find_by_hash(domain.key_hash(token))
         if key is None:

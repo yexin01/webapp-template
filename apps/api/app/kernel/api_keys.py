@@ -50,12 +50,11 @@ class ApiKeys(Protocol):
         ...
 
     def authenticate(
-        self, token: str, required: Permission, external_org_id: str | None, request_id: str | None
+        self, token: str, accepted: Permission | None, external_org_id: str | None, request_id: str | None
     ) -> KeyIdentity:
-        """The identity of a request made with ``token``, which ``admit`` took for ``required``, or
-        ``AuthenticationError`` for every refusal but the key's own limit (``RateLimitedError``). ``external_org_id``
-        is the organization of the request's path, None for none; ``request_id`` names the request in the audit
-        log."""
+        """The identity of a request made with ``token``, or ``AuthenticationError`` for every refusal but the key's
+        own limit (``RateLimitedError``); what ``admit`` refuses, it refuses too. ``external_org_id`` is the
+        organization of the request's path, None for none; ``request_id`` names the request in the audit log."""
         ...
 
 
@@ -77,8 +76,8 @@ class ApiKeysOutlet:
         return self._keys.admit(token, accepted)
 
     def authenticate(
-        self, token: str, required: Permission, external_org_id: str | None, request_id: str | None
+        self, token: str, accepted: Permission | None, external_org_id: str | None, request_id: str | None
     ) -> KeyIdentity:
         if self._keys is None:
             raise AuthenticationError()
-        return self._keys.authenticate(token, required, external_org_id, request_id)
+        return self._keys.authenticate(token, accepted, external_org_id, request_id)

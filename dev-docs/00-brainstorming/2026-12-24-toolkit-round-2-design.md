@@ -249,7 +249,7 @@ A second way into the API: a person makes a key, and a program that sends it rea
 | A key of a user removed from the organization, or deleted | Checked on each request, within DEC-009's 300 s; `user.deleted` deletes the user's keys |
 | A key of a user banned or deprovisioned at Clerk, whose sessions it revoked | Clerk is read before the key is honoured, at most DEC-009's 300 s old; `503` when it cannot be read past that |
 | A lock forced by failed sign-ins, to stop a user's keys | Nothing to stop: a lock bars no key, as it ends no session; a compromised account is cut off by a ban or `api-keys revoke --user` |
-| A key whose owner Clerk fails to answer for, taking sessions down with it | The read for keys opens a breaker of its own, so a session's membership read is never refused for it; a key's read takes one of the provider reads in flight only while a quarter of them, at least one, stays free, so a read that hangs leaves sessions theirs |
+| A key whose owner Clerk fails to answer for, taking sessions down with it | The reads for keys open a breaker of their own, so a session's membership read is never refused for them; they leave three of the provider reads in flight free, or a quarter if that is more, so a read that hangs leaves sessions theirs |
 | A role that grows or shrinks | The intersection at use |
 | A key on another organization's path, or a personal one on an organization's | The same `401` |
 | A route that does not take keys; a write on a route that does | The same `401` without a lookup; PostgreSQL refuses the write |

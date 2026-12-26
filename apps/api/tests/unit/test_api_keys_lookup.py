@@ -48,7 +48,7 @@ def key_of_an_organization() -> domain.SignInKey:
     )
 
 
-def signed_in(key: domain.SignInKey, resolved_user=USER, resolved_org=ORG) -> None:
+def signed_in(key: domain.SignInKey, resolved_user=USER, resolved_org=ORG, *, token=TOKEN, accepted=READ) -> None:
     """Sign ``key`` in with a service whose database, limit, provider and membership all say yes."""
 
     @contextmanager
@@ -68,11 +68,23 @@ def signed_in(key: domain.SignInKey, resolved_user=USER, resolved_org=ORG) -> No
         organization=lambda *_: context,
         may_sign_in=lambda *_: True,
     )
-    service.authenticate(TOKEN, READ, "org_a", None)
+    service.authenticate(token, accepted, "org_a", None)
 
 
 def test_a_key_with_nothing_against_it_is_taken() -> None:
     signed_in(key_of_an_organization())
+
+
+@pytest.mark.parametrize(
+    ("token", "accepted"),
+    [(TOKEN, None), (TOKEN[:-1] + ("1" if TOKEN[-1] == "0" else "0"), READ)],
+    ids=["a route that takes none", "a mistyped key"],
+)
+def test_what_is_refused_before_a_turn_is_refused_without_one_too(token: str, accepted: Permission | None) -> None:
+    """The sign-in asks ``admit`` first, to refuse without a wait. ``authenticate`` alone, as whoever copies the pack may
+    call it, refuses the same."""
+    with pytest.raises(AuthenticationError):
+        signed_in(key_of_an_organization(), token=token, accepted=accepted)
 
 
 @pytest.mark.parametrize("mark", ["owner_deleted", "organization_deleted"])
