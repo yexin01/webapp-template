@@ -40,6 +40,7 @@ function Integrations() {
   const api = useApi();
   const readReport = (signal: AbortSignal) => api.integrations({ signal });
   const { data: report, error, reload } = useResource(readReport, "integrations");
+  const heading = useRef<HTMLHeadingElement>(null);
   const [runs, setRuns] = useState<Partial<Record<Key, Run>>>({});
   // What the running check was started from, for the labels: a card's button, or Run all. Read only while one runs.
   const [target, setTarget] = useState<Key | "all">("all");
@@ -95,13 +96,29 @@ function Integrations() {
       </div>
     );
   }
-  if (error) return <ErrorState error={error} onRetry={reload} />;
-  if (!report) return <LoadingState label="Loading integrations…" />;
+  // The heading stands in every state (FE-01), in one place, so that it keeps the focus Try again gives it.
+  const title = (
+    <h1 ref={heading} tabIndex={-1}>
+      Integrations
+    </h1>
+  );
+  if (error || !report) {
+    return (
+      <div className="stack">
+        <div className="page-heading">{title}</div>
+        {error ? (
+          <ErrorState error={error} onRetry={reload} retryFocus={heading} />
+        ) : (
+          <LoadingState label="Loading integrations…" />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="stack">
       <div className="page-heading">
-        <h1>Integrations</h1>
+        {title}
         <span className="badge">Environment: {report.environment}</span>
       </div>
       <p className="muted">

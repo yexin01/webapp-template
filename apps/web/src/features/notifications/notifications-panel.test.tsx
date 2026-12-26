@@ -427,6 +427,7 @@ describe("notification preferences", () => {
     const alert = await screen.findByRole("alert");
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("checkbox", { name: "Something happened" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What to tell you about" })).toHaveFocus();
   });
 });
 

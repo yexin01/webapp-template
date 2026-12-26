@@ -447,6 +447,14 @@ describe("billing page accessibility: one h1 in every state (FE-01), focus after
     expectOnePageHeading(container);
   });
 
+  it("keeps the keyboard at the page's heading when the plan is read again", async () => {
+    api.billingStatus.mockRejectedValueOnce(stripeDown()).mockResolvedValue(pro);
+    render(<BillingPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Manage billing" })).toBeEnabled();
+    expect(screen.getByRole("heading", { level: 1, name: "Billing" })).toHaveFocus();
+  });
+
   describe("keyboard focus after a redirect that failed (FE-09)", () => {
     it.each([
       ["Checkout", "Pro — monthly", free],

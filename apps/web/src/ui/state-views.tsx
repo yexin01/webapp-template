@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode, Ref } from "react";
+import type { MouseEvent, ReactNode, Ref, RefObject } from "react";
 
 import { ApiError, presentError } from "@/lib/api/errors";
 import { signInUrlFor } from "@/lib/page-access";
@@ -33,15 +33,19 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
  * `heading`: as for LoadingState, the title is the page's h1 when the state stands in for a whole page.
  * `ref`: given one, the message can take focus from script (tabIndex -1, never a stop in the tab order), for a
  * caller to move focus to it when the control the user was on is gone (FE-09). Focused, it is read out whole.
+ * `retryFocus`: Try again goes away with its message, and the focus it has would fall to the page (FE-09). It goes to
+ * this element instead, a heading that stays as a rule. A caller that moves the focus itself gives none.
  */
 export function ErrorState({
   error,
   onRetry,
+  retryFocus,
   heading = false,
   ref,
 }: {
   error: unknown;
-  onRetry?: () => void;
+  onRetry?: (event: MouseEvent<HTMLButtonElement>) => void;
+  retryFocus?: RefObject<HTMLElement | null>;
   heading?: boolean;
   ref?: Ref<HTMLDivElement>;
 }) {
@@ -68,7 +72,15 @@ export function ErrorState({
       )}
       {/* pack:stripe:end */}
       {view.action === "retry" && onRetry && (
-        <button type="button" className="button" onClick={onRetry}>
+        <button
+          type="button"
+          className="button"
+          onClick={(event) => {
+            // Not after a press that never focused the button, as in Safari: focus stays where the user has it.
+            if (event.currentTarget === document.activeElement) retryFocus?.current?.focus();
+            onRetry(event);
+          }}
+        >
           Try again
         </button>
       )}

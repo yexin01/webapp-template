@@ -293,6 +293,7 @@ function FileForm({ ref, orgId, onStart, onAdded, onRefused }: Forms & { ref: Re
   const api = useApi();
   const selectId = useId();
   const errorId = useId();
+  const form = useRef<HTMLFormElement>(null);
   const select = useRef<HTMLSelectElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -374,14 +375,17 @@ function FileForm({ ref, orgId, onStart, onAdded, onRefused }: Forms & { ref: Re
 
   const loaded = files.first.data !== undefined;
   return (
-    <form className="inline-form" onSubmit={onSubmit} noValidate>
+    <form ref={form} tabIndex={-1} className="inline-form" onSubmit={onSubmit} noValidate>
       {gone && (
         <p ref={note} className="notice notice-warning" role="alert" tabIndex={-1}>
           {FILE_GONE}
         </p>
       )}
       {files.first.loading && ready.length === 0 && <LoadingState label="Loading files…" />}
-      {files.first.error !== undefined && <ErrorState error={files.first.error} onRetry={files.restart} />}
+      {files.first.error !== undefined && (
+        // No control of the form is there until the files are: the form keeps the focus, and Tab goes on into it.
+        <ErrorState error={files.first.error} onRetry={files.restart} retryFocus={form} />
+      )}
       {loaded && ready.length === 0 && !files.cursor && <p role="status">No file is ready to add.</p>}
       {ready.length > 0 && (
         <div className={styles.field}>
@@ -428,7 +432,9 @@ function FileForm({ ref, orgId, onStart, onAdded, onRefused }: Forms & { ref: Re
           </button>
         )}
       </p>
-      {moreFailed !== null && <ErrorState error={moreFailed} onRetry={() => void loadMore()} />}
+      {moreFailed !== null && (
+        <ErrorState error={moreFailed} onRetry={() => void loadMore()} retryFocus={more} />
+      )}
       <Failed
         error={refusal.failure}
         onRetry={() => {

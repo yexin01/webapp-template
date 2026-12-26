@@ -332,8 +332,19 @@ describe("operators' console", () => {
     await within(section("Migrations")).findByText("All migrations");
     await userEvent.click(within(section("Jobs")).getByRole("button", { name: "Try again" }));
     await screen.findByText("drain-outbox");
+    expect(screen.getByRole("heading", { name: "Jobs" })).toHaveFocus();
     await userEvent.click(within(section("Outbox")).getByRole("button", { name: "Try again" }));
     await within(section("Outbox")).findByText("Leased by a worker");
+    // The outbox is read before the rest is asked for, so the whole page waits for it: only its own heading stays.
+    expect(screen.getByRole("heading", { level: 1, name: "Operations" })).toHaveFocus();
+  });
+
+  it("keeps the keyboard at the migrations when they are read again", async () => {
+    api.backofficeMigrations.mockRejectedValueOnce(unavailable);
+    render(<BackofficePanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await within(section("Migrations")).findByText("All migrations");
+    expect(screen.getByRole("heading", { name: "Migrations" })).toHaveFocus();
   });
 
   it("starts over for another user: nothing of the previous one stays", async () => {

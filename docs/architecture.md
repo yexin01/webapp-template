@@ -523,6 +523,8 @@ How a configuration is validated (ENV-09):
   - `useAction` (`src/ui/use-action.ts`) runs Create. It lives in `src/ui`, not `src/lib`, because it moves focus with `src/ui/use-focus-after-render.ts` and `lib` may not import `ui`.
   - `TextField` (`src/ui/text-field.tsx`) is the form's text input; `inputErrors(error, fields, main)` places a rejected submission's messages: the API's issue for a field next to it, any other issue in `FormError`, an input error without issues next to the main field. When it returns null, the error is shown with `ErrorState`.
 
+  A panel that reads once and has no list uses `useResource`, and gives `ErrorState` a `retryFocus`: its heading (`tabIndex={-1}`), where the keyboard goes when Try again leaves with its message (FE-09).
+
   The panel keeps its copy, its columns and its form. The integrations page wraps itself in `PanelBoundary` too, and its boundary starts over with the signed-in user.
   The LLM check wraps itself in `PanelBoundary` too. <!-- pack:llm -->
 - **Operator tools.** The header's Integrations link and the home page's check button render through `OperatorOnly`, which asks `GET /api/v1/diagnostics/access` once per page load for a signed-in user.

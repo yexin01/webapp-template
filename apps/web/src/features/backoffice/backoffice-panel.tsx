@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -33,6 +33,7 @@ export function BackofficePanel() {
 function Backoffice() {
   const api = useApi();
   const outbox = useResource((signal) => api.backofficeOutbox({ signal }), "backoffice-outbox");
+  const heading = useRef<HTMLHeadingElement>(null);
 
   // The API answers 404 to anyone who may not use the console, as for the diagnostics. Nothing else is asked then.
   if (outbox.error instanceof ApiError && outbox.error.code === "NOT_FOUND") {
@@ -46,7 +47,9 @@ function Backoffice() {
 
   return (
     <div className="stack">
-      <h1>Operations</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        Operations
+      </h1>
       <p className="muted">
         What the system is doing: no one’s data, and nothing here changes anything. Reload the page for the
         latest.
@@ -60,7 +63,7 @@ function Backoffice() {
             {outbox.data ? (
               <Outbox summary={outbox.data} />
             ) : (
-              <ErrorState error={outbox.error} onRetry={outbox.reload} />
+              <ErrorState error={outbox.error} onRetry={outbox.reload} retryFocus={heading} />
             )}
           </section>
           <PanelBoundary>
@@ -158,11 +161,14 @@ function Outbox({ summary }: { summary: Schemas["BackofficeOutbox"] }) {
 function Jobs() {
   const api = useApi();
   const { data, error, reload } = useResource((signal) => api.backofficeJobs({ signal }), "backoffice-jobs");
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <section aria-labelledby="jobs-title">
-      <h2 id="jobs-title">Jobs</h2>
+      <h2 id="jobs-title" ref={heading} tabIndex={-1}>
+        Jobs
+      </h2>
       {error ? (
-        <ErrorState error={error} onRetry={reload} />
+        <ErrorState error={error} onRetry={reload} retryFocus={heading} />
       ) : !data ? (
         <LoadingState label="Loading jobs…" />
       ) : (
@@ -226,11 +232,14 @@ function Migrations() {
     (signal) => api.backofficeMigrations({ signal }),
     "backoffice-migrations",
   );
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <section aria-labelledby="migrations-title">
-      <h2 id="migrations-title">Migrations</h2>
+      <h2 id="migrations-title" ref={heading} tabIndex={-1}>
+        Migrations
+      </h2>
       {error ? (
-        <ErrorState error={error} onRetry={reload} />
+        <ErrorState error={error} onRetry={reload} retryFocus={heading} />
       ) : !data ? (
         <LoadingState label="Loading migrations…" />
       ) : (

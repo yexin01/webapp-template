@@ -163,6 +163,17 @@ describe("integrations panel", () => {
     expect(screen.queryByText(/user_a/)).toBeNull();
   });
 
+  it("keeps its heading while it loads and when it fails, and the keyboard there on Try again", async () => {
+    api.integrations.mockRejectedValueOnce(ApiError.network());
+    render(<IntegrationsPanel />);
+    const heading = screen.getByRole("heading", { level: 1, name: "Integrations" });
+    expect(screen.getByRole("status")).toHaveTextContent("Loading integrations…");
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(heading).toHaveFocus();
+    expect(await screen.findByRole("button", { name: "Run all server checks" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Integrations" })).toHaveFocus();
+  });
+
   it("explains when diagnostics are unavailable without naming internal configuration", async () => {
     api.integrations.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
     const { container } = render(<IntegrationsPanel />);

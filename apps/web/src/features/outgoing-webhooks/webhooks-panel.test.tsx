@@ -167,6 +167,14 @@ describe("the list of endpoints", () => {
     expect(api.listWebhookEndpoints).toHaveBeenCalledWith("org_1", { signal: expect.any(AbortSignal) });
   });
 
+  it("reads again on Try again, and keeps the keyboard at the page's heading", async () => {
+    api.listWebhookEndpoints.mockRejectedValueOnce(ApiError.network());
+    render(<WebhooksPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Address to send to")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Webhooks" })).toHaveFocus();
+  });
+
   it("says that nothing is sent in mock mode, and hides what cannot be done when sending is off", async () => {
     api.listWebhookEndpoints.mockResolvedValue(listing([endpoint()], { sending: "mock" }));
     const { unmount } = render(<WebhooksPanel />);

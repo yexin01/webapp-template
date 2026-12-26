@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useRef, useState } from "react";
 
 import { ApiError } from "@/lib/api/errors";
 
@@ -58,6 +59,36 @@ describe("state views", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it("gives the keyboard to the heading it is told of when Try again takes the focused button away (FE-09)", async () => {
+    function Page() {
+      const heading = useRef<HTMLHeadingElement>(null);
+      const [failed, setFailed] = useState(true);
+      return (
+        <>
+          <h1 ref={heading} tabIndex={-1}>
+            A page
+          </h1>
+          <button type="button">Elsewhere</button>
+          {failed && (
+            <ErrorState error={ApiError.network()} onRetry={() => setFailed(false)} retryFocus={heading} />
+          )}
+        </>
+      );
+    }
+    const { unmount } = render(<Page />);
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("heading", { name: "A page" })).toHaveFocus();
+    unmount();
+
+    // A press that did not focus the button, as in Safari, or by a script, leaves the focus where it is.
+    render(<Page />);
+    act(() => screen.getByRole("button", { name: "Elsewhere" }).focus());
+    act(() => screen.getByRole("button", { name: "Try again" }).click());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Elsewhere" })).toHaveFocus();
   });
 
   it("shows the API's request ID as a reference for a server error, never for a rejected request", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
@@ -21,6 +21,7 @@ export function NotificationPreferences() {
   const [changed, setChanged] = useState<Readonly<Record<string, boolean>>>({});
   const [failure, setFailure] = useState<unknown>();
   const [announcement, setAnnouncement] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
   const save = useAction((kind: string, enabled: boolean) => api.setNotificationPreference(kind, enabled));
 
   async function choose(preference: Schemas["NotificationPreference"], enabled: boolean) {
@@ -41,14 +42,16 @@ export function NotificationPreferences() {
   const items = preferences.data?.items;
   return (
     <section className="card" aria-labelledby="notification-preferences-title">
-      <h2 id="notification-preferences-title">What to tell you about</h2>
+      <h2 id="notification-preferences-title" ref={heading} tabIndex={-1}>
+        What to tell you about
+      </h2>
       <p className="visually-hidden" role="status" aria-live="polite">
         {announcement}
       </p>
       {failure !== undefined && <ErrorState error={failure} />}
       {preferences.loading && <LoadingState label="Loading preferences…" />}
       {preferences.error !== undefined && (
-        <ErrorState error={preferences.error} onRetry={preferences.reload} />
+        <ErrorState error={preferences.error} onRetry={preferences.reload} retryFocus={heading} />
       )}
       {items && items.length === 0 && <p className="muted">Nothing in this app sends notifications yet.</p>}
       {items && items.length > 0 && (

@@ -68,7 +68,9 @@ function Flags() {
       ) : (
         <>
           {report.loading && <LoadingState label="Loading flags…" />}
-          {report.error !== undefined && <ErrorState error={report.error} onRetry={report.reload} />}
+          {report.error !== undefined && (
+            <ErrorState error={report.error} onRetry={report.reload} retryFocus={heading} />
+          )}
           {data && (
             <section className="card">
               <p className="muted">

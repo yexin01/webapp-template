@@ -113,6 +113,7 @@ describe("the page", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await card("flags.preview")).toBeDefined();
     expect(api.listFlagOverrides).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("heading", { level: 1, name: "Feature flags" })).toHaveFocus();
   });
 });
 
