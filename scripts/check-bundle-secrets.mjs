@@ -171,6 +171,23 @@ function urlPasswords(value) {
   }
 }
 
+/**
+ * The ways a value can stand in a build besides as it is: inside a string literal, its quotes and backslashes escaped;
+ * and, where the value is a JSON object (a token for each server), each string in it, which code that read the object
+ * would hold alone.
+ */
+function otherForms(value) {
+  let held = [];
+  try {
+    const parsed = JSON.parse(value);
+    if (parsed && typeof parsed === "object") held = Object.values(parsed).filter((each) => typeof each === "string");
+  } catch {
+    // Not JSON: the value is all there is.
+  }
+  const forms = [value, ...held].flatMap((each) => [each, JSON.stringify(each).slice(1, -1)]);
+  return [...new Set(forms)].filter((form) => form !== value);
+}
+
 function serverOnlyValues(envText, environment) {
   const values = [];
   for (const [name, candidates] of parseEnvFile(envText)) {
@@ -180,6 +197,7 @@ function serverOnlyValues(envText, environment) {
   for (const [name, value] of [...values]) {
     if (URL_NAMES.includes(name)) for (const password of urlPasswords(value)) values.push([name, password]);
     for (const line of pemLines(value)) values.push([name, line]);
+    for (const form of otherForms(value)) values.push([name, form]);
   }
   // Ignore empty and very short values to avoid meaningless matches.
   return values.filter(([, value]) => value.length >= 12);
@@ -259,6 +277,11 @@ function selfTest() {
     const migrationPassword = token(24);
     const encodedPassword = `${token(10)}@${token(10)}/${token(4)}`;
     const publicKey = ["-----BEGIN PUBLIC KEY-----", token(64), token(64), token(40), "-----END PUBLIC KEY-----"];
+    // pack:connectors:start
+    // The one setting whose value is JSON: a bundle holds it as a string with its quotes escaped, or one token of it.
+    const connectorToken = token(40);
+    const connectorTokens = JSON.stringify({ tickets: connectorToken });
+    // pack:connectors:end
     const envText = [
       `export CRON_SECRET=${cronSecret}   # set by the operator`,
       `API_DB_PASSWORD="${dbPassword}"`,
@@ -278,6 +301,8 @@ function selfTest() {
       "value of DATABASE_URL ": encodedPassword,
       // A bundle holds a PEM on one line with escaped breaks (or on several, in prerendered output).
       "value of CLERK_JWT_KEY": publicKey.join("\n"),
+      "value of CONNECTORS_TOKENS": connectorTokens, // pack:connectors
+      "value of CONNECTORS_TOKENS ": connectorToken, // pack:connectors
       "sk-ant-": `sk-${"ant"}-api03-${token(40)}`,
       "sk-proj-": `sk-${"proj"}-${token(40)}`,
       sntrys_: `${"sntrys"}_${token(40)}`,
@@ -297,6 +322,7 @@ function selfTest() {
       MIGRATION_DATABASE_URL: `postgresql://postgres.ref:${migrationPassword}@pooler.example.internal:5432/postgres`,
       DATABASE_URL: `postgresql://app_login.ref:${encodeURIComponent(encodedPassword)}@pooler.example.internal/postgres`,
       CLERK_JWT_KEY: publicKey.join("\n"),
+      CONNECTORS_TOKENS: connectorTokens, // pack:connectors
     });
 
     writeFileSync(path.join(staticDir, "chunks", "clean.js"), 'console.log("process.env.CLERK_SECRET_KEY");\n');

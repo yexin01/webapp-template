@@ -15,6 +15,7 @@ Each integration has a mode in `.env`:
 
 | Variable | local, test | preview | production |
 |---|---|---|---|
+| none: Clerk has no mode | on (tests use fakes) | on | on |
 | `BILLING_MODE` | `mock`, `sandbox` | `mock`, `sandbox` | `live` | <!-- pack:stripe -->
 | `EMAIL_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:resend -->
 | `LLM_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:llm -->

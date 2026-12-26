@@ -76,11 +76,11 @@ The command line runs as the worker role of the database in `DATABASE_URL`, so i
 
 ```bash
 cd apps/api
-uv run python -m app.cli outbox dead            # at most 20; --limit 1..100
-uv run python -m app.cli outbox retry <ID> ...  # at most 100 IDs
+uv run python -m app.cli outbox dead
+uv run python -m app.cli outbox retry <ID> ...
 ```
 
-Each command answers on the last line of its output, as JSON; the lines before it are its log, JSON too. `dead` answers `{"events": [...], "more": false}`. `retry` answers `{"retried": [...], "not_dead": [...]}` and exits 1 when an ID was not put back. A retried event is pending again, due at once, with all its attempts, and **every handler of it runs again**, those that succeeded before too, as after any retry.
+`dead` lists at most 20 events (`--limit` takes 1 to 100), and `retry` takes at most 100 IDs. Each command answers on the last line of its output, as JSON; the lines before it are its log, JSON too. `dead` answers `{"events": [...], "more": false}`. `retry` answers `{"retried": [...], "not_dead": [...]}` and exits 1 when an ID was not put back. A retried event is pending again, due at once, with all its attempts, and **every handler of it runs again**, those that succeeded before too, as after any retry.
 
 Each event put back is logged (`outbox_event_retried`: its ID and type, and the attempts, the class of failure and the handlers that the retry clears from its row) and audited (`outbox:retry`, with no actor, since nobody is signed in on the command line). The entry names no user and no organization, so no route of the application gives it to anyone: the database's owner reads it, `SELECT occurred_at, target_id FROM app.audit_log WHERE action = 'outbox:retry'`. Note who ran the command, and why, where you record your changes: the application cannot.
 

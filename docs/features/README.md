@@ -71,29 +71,33 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    **a. What the app is.** `AGENTS.md`, "Integrations in this app", names the features the app has (the line `<!-- packs: ... -->`) and `<commit>`, the template's commit it was made from.
 
    ```bash
-   git status --short                                   # must print nothing: what is in no commit can be lost
+   git status --short
    git switch -c take-update &&
    sed -n '/<!-- packs:/,/<!-- packs:end -->/p' AGENTS.md &&
-   git -C ../template cat-file -e '<commit>^{commit}'   # must print nothing
+   git -C ../template cat-file -e '<commit>^{commit}'
    ```
 
-   An `AGENTS.md` without that section belongs to an app that is older than the choice of integrations, or that kept all of the template: ask your owner for the features; the commands below find the commit. If the last command prints an error, the record names a commit of the app itself (GitHub's "Use this template", or commits made before `init-template`). `<commit>` is then what this prints; if it prints nothing, ask your owner:
+   The first command must print nothing: what is in no commit can be lost. So must the last.
+
+   An `AGENTS.md` without that section belongs to an app that is older than the choice of integrations, or that kept all of the template: ask your owner for the features; the commands below find the commit. If the last command prints an error, the record names a commit of the app itself (GitHub's "Use this template", or commits made before `init-template`). `<commit>` is then what this prints (the first line finds it for an app that began as a clone); if it prints nothing, ask your owner:
 
    ```bash
-   git fetch -q ../template HEAD && git merge-base HEAD FETCH_HEAD ||   # for an app that began as a clone
+   git fetch -q ../template HEAD && git merge-base HEAD FETCH_HEAD ||
      git -C ../template log --format='%h %T' | awk -v tree="$(git rev-parse "$(git rev-list --max-parents=0 HEAD | tail -1)^{tree}")" '$2 == tree { print $1; exit }'
    ```
 
    **b. The template twice: as this app was made, and as it would be made now.** Read the options of `init-template` from the app's files:
 
    ```bash
-   grep '^API_TITLE' apps/api/app/bootstrap.py   # --name, without the " API"
-   grep -m1 '"name"' package.json                # --slug
-   grep 'privately to' SECURITY.md               # --security-contact
-   grep 'maintainers at' CODE_OF_CONDUCT.md      # --conduct-contact
-   grep -m1 '^/' .github/CODEOWNERS              # --code-owners: what follows the path
-   grep ':5432' docker-compose.yml               # --db-port: the number before :5432
+   grep '^API_TITLE' apps/api/app/bootstrap.py
+   grep -m1 '"name"' package.json
+   grep 'privately to' SECURITY.md
+   grep 'maintainers at' CODE_OF_CONDUCT.md
+   grep -m1 '^/' .github/CODEOWNERS
+   grep ':5432' docker-compose.yml
    ```
+
+   In that order they hold `--name` (without the " API"), `--slug`, `--security-contact`, `--conduct-contact`, `--code-owners` (what follows the path) and `--db-port` (the number before `:5432`).
 
    Give both runs the same options: only `--with` differs, and without `--with` every feature comes in. Where the first run stops at `Unknown option`, the app is older than that option: leave it out of that run only. Where a `grep` prints nothing, because you rewrote the file, any value will do, the same in both. If the app has `scripts/check-packs.mjs`, it kept the template's material: add `--keep-template-material` to both. Run this as one block, so that nothing runs after a step that failed, or in the wrong folder. If it stops, delete the folders it made, and none that was there before, then run it again. `init-template` ends by saying what comes next for a new app: that is not for these two.
 
@@ -146,29 +150,31 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    ```bash
    pnpm install && pnpm api:lock && pnpm bootstrap && pnpm format && pnpm contracts &&
-   (cd apps/api && uv run ruff check --fix app tests) &&   # sorts the imports of lists that both added to
+   (cd apps/api && uv run ruff check --fix app tests) &&
    git add -A
    git show HEAD:apps/api/app/kernel/http/app.py | grep '^API_VERSION'
    grep '^API_VERSION' apps/api/app/kernel/http/app.py
    ```
 
-   If yours was the higher of the two versions, put it back and run `pnpm contracts` again: a client must never see the version go down. Your own packages were resolved anew: look in `git diff --cached -- pnpm-lock.yaml apps/api/uv.lock` for versions you did not mean to change. The template's new decision records in `dev-docs/adr/` came too: give a record of yours that now shares a number the next free one.
+   `ruff check --fix` sorts the imports of lists that both sides added to. The last two lines print the API's version: yours, then the merged one. If yours was the higher of the two versions, put it back and run `pnpm contracts` again: a client must never see the version go down. Your own packages were resolved anew: look in `git diff --cached -- pnpm-lock.yaml apps/api/uv.lock` for versions you did not mean to change. The template's new decision records in `dev-docs/adr/` came too: give a record of yours that now shares a number the next free one.
 
    **e. Number the new migrations after yours.** `pnpm db:migrate` refuses a file numbered before one the database has applied, and the template's are numbered by the day they were written.
 
    ```bash
-   from=HEAD   # on a second run, after the commit: the branch you merged, such as main
-   git ls-tree --name-only $from supabase/migrations/ | tail -1                             # its latest
-   git diff --cached --no-renames --name-only --diff-filter=A $from -- supabase/migrations  # what came
-   git diff --cached --no-renames --name-only --diff-filter=M $from -- supabase/migrations  # what came changed
+   from=HEAD
+   git ls-tree --name-only $from supabase/migrations/ | tail -1
+   git diff --cached --no-renames --name-only --diff-filter=A $from -- supabase/migrations
+   git diff --cached --no-renames --name-only --diff-filter=M $from -- supabase/migrations
    ```
+
+   They print your latest migration, those that came, and those that came changed. On a second run, after the commit, `from` is the branch you merged, such as `main`: here and in the next block.
 
    A database refuses a file it has applied if its text changed. Put each that came changed back as it was: `git checkout HEAD -- <file>`. The next update's list then calls it `not yours`, and may.
 
    If one that came has a lower number than the latest, give all that came later numbers, in their order, before any database applies one of them. Their names also stand in `scripts/lib/packs.mjs` and in the features' guides, which change with them:
 
    ```bash
-   from=HEAD   # on a second run, after the commit: the branch you merged, such as main
+   from=HEAD
    last=$(git ls-tree --name-only $from supabase/migrations/ | tail -1 | sed 's:.*/::; s:_.*::')
    next=$(date -u +%Y%m%d%H%M%S); [ "$next" -gt "$last" ] || next=$((last + 1))
    for file in $(git diff --cached --no-renames --name-only --diff-filter=A $from -- supabase/migrations); do
@@ -189,12 +195,14 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    **f. Check, then commit.**
 
    ```bash
-   git diff --cached --no-renames --name-only --diff-filter=D   # what goes: nothing you wrote, and no whole feature (a file or two may have moved)
-   grep '<!-- packs: ' AGENTS.md                                # must name every feature the app had, and the new ones
+   git diff --cached --no-renames --name-only --diff-filter=D
+   grep '<!-- packs: ' AGENTS.md
    pnpm db:up && pnpm db:migrate
    pnpm check:setup
    pnpm verify
    ```
+
+   The first command lists what goes: nothing you wrote, and no whole feature (a file or two may have moved). The second must name every feature the app had, and the new ones.
 
    What fails here and did not fail before is for you to fix: your own code and the newer template meet for the first time. Until you commit, `git add -A && git reset --merge` gives you the app back as it was. Then commit, your fixes with it:
 
@@ -211,24 +219,24 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    **Copying by hand** fits an app whose core is at the same commit as `../template` (its record names what `git -C ../template rev-parse HEAD` prints), and shows what a feature consists of. In `../template`:
 
    ```bash
-   pnpm --silent pack:show <name> --summary   # what to copy, and which lines of shared files to merge
-   pnpm --silent pack:show <name> <path>      # one shared file's regions, with their text
+   pnpm --silent pack:show <name> --summary
+   pnpm --silent pack:show <name> <path>
    ```
 
-   Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm format`, `(cd apps/api && uv run ruff check --fix app tests)` (merged imports may not be in order), `pnpm contracts` and `pnpm verify`.
+   The first says what to copy, and which lines of shared files to merge; the second prints one shared file's regions, with their text. Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm format`, `(cd apps/api && uv run ruff check --fix app tests)` (merged imports may not be in order), `pnpm contracts` and `pnpm verify`.
 
 3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import.
 
    From a clone of this repository, one command takes them, with what each block needs:
 
    ```bash
-   pnpm pack:take <name ...> --to <folder> --dry-run   # what it would copy; then without --dry-run
+   pnpm pack:take <name ...> --to <folder> --dry-run
    ```
 
-   API files go to `<folder>/api/` and web files to `<folder>/web/` (`--api-dir` and `--web-dir` name other folders inside `<folder>`). A file that is already there is left and named; nothing is written outside `<folder>`, or inside this repository. It ends with the packages to install and what the guides say is left to write (`--json` for data, run as `pnpm --silent pack:take`, so that pnpm adds no lines of its own). A relative `<folder>` is meant from where you run the command. Without Node, these commands copy one guide's block:
+   With `--dry-run` it says what it would copy; run it again without. API files go to `<folder>/api/` and web files to `<folder>/web/` (`--api-dir` and `--web-dir` name other folders inside `<folder>`). A file that is already there is left and named; nothing is written outside `<folder>`, or inside this repository. It ends with the packages to install and what the guides say is left to write (`--json` for data, run as `pnpm --silent pack:take`, so that pnpm adds no lines of its own). A relative `<folder>` is meant from where you run the command. Without Node, these commands copy one guide's block:
 
    ```bash
-   take() {  # take <api|web> <your folder>
+   take() {
      awk -v part="apps/$1/" '/^```take$/{on=1;next} /^```$/{on=0} on && index($0,"  " part)==1 {sub(/ *<!--.*/,""); print substr($0,length(part)+3)}' \
        "<clone>/docs/features/<name>.md" |
        while IFS= read -r file; do
@@ -239,11 +247,11 @@ You are asked to "build <feature>" with this repository as the reference. Take t
          fi
        done
    }
-   take api "<your-api>"   # the folder of your API, which holds app/
-   take web "<your-web>"   # the folder of your web app, which holds src/; copies nothing if the block has no web files
+   take api "<your-api>"
+   take web "<your-web>"
    ```
 
-   A file you already have at one of these paths is left as it is, and named: compare it with ours, since the copied code imports names from ours. Where a block says `needs:`, do the same with that guide first. Then install the packages, write what the tables name, and run `pytest tests/unit`. For the routes you write, the ranges of FastAPI and the rest that this repository is tested with are in [apps/api/pyproject.toml](../../apps/api/pyproject.toml).
+   `<your-api>` is the folder of your API, which holds `app/`, and `<your-web>` the folder of your web app, which holds `src/`; the last line copies nothing where the block has no web files. A file you already have at one of these paths is left as it is, and named: compare it with ours, since the copied code imports names from ours. Where a block says `needs:`, do the same with that guide first. Then install the packages, write what the tables name, and run `pytest tests/unit`. For the routes you write, the ranges of FastAPI and the rest that this repository is tested with are in [apps/api/pyproject.toml](../../apps/api/pyproject.toml).
 
    Two things come with the copy:
 

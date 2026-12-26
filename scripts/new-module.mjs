@@ -246,6 +246,7 @@ const tokens = {
   __module__: name,
   __path__: name.replaceAll("_", "-"),
   __label__: name.replaceAll("_", " "),
+  __Heading__: name[0].toUpperCase() + name.slice(1).replaceAll("_", " "),
   __Label__: name[0].toUpperCase() + name.slice(1).replaceAll("_", " "), // pack:app-search
   __Title__: name[0].toUpperCase() + name.slice(1).replaceAll("_", " "), // pack:import-export
 };

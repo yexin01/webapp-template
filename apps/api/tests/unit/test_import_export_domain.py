@@ -168,6 +168,14 @@ def test_the_file_stops_before_the_byte_limit_but_always_holds_a_first_row() -> 
     assert not small.add({"name": "x"})
 
 
+def test_a_file_that_refused_a_row_takes_no_shorter_one_after_it() -> None:
+    writer = FileWriter(NAME, len("\ufeffname\r\n".encode()) + 2 * len('"aaaa"\r\n'))
+
+    assert writer.add({"name": "aaaa"})
+    assert not writer.add({"name": "too long for what is left"})
+    assert not writer.add({"name": "b"})  # it would fit, and the file would have skipped a row of the list
+
+
 # ------------------------------------------------------------------------------------------ nothing is evaluated (CSV-04)
 
 
@@ -479,6 +487,8 @@ def test_a_value_is_read_by_its_column_s_type(column: Any, cell: str, value: Any
         ("integer", "\u0661", "Use a whole number, without a thousands separator, as 1234 or -5."),
         ("integer", "9223372036854775808", "This whole number is too large."),
         ("integer", "-9223372036854775809", "This whole number is too large."),
+        # Longer than Python turns into a number at all: refused by its length, before it is one.
+        pytest.param("integer", "9" * 5_000, "This whole number is too large.", id="integer-of-5000-digits"),
         ("number", "1,5", "Use a number with a point for decimals and no thousands separator, as 1234.5."),
         ("number", "1e3", "Use a number with a point for decimals and no thousands separator, as 1234.5."),
         ("number", ".5", "Use a number with a point for decimals and no thousands separator, as 1234.5."),
@@ -490,6 +500,7 @@ def test_a_value_is_read_by_its_column_s_type(column: Any, cell: str, value: Any
         ("datetime", "2026-12-25T10:30", "Use a time with its offset from UTC, as 2026-12-31T13:45:00+01:00."),
         ("datetime", "2026-12-25 10:30Z", "Use a time with its offset from UTC, as 2026-12-31T13:45:00+01:00."),
         ("datetime", "2026-12-25T25:00Z", "That time does not exist."),
+        ("datetime", "2026-12-25T10:30+01:75", "That time does not exist."),
         ("datetime", "9999-12-31T23:59:59-01:00", "That time does not exist."),
         ("datetime", "0001-01-01T00:00:00+01:00", "That time does not exist."),
     ],

@@ -181,12 +181,14 @@ export function NextWeek() {
 ```bash rollout
 cd apps/api
 uv run python -m app.cli flags list
-uv run python -m app.cli flags set projects.preview on --user "$USER_ID"   # one person, you for instance
-uv run python -m app.cli flags set projects.preview on --org "$ORG_ID"     # one organization
-uv run python -m app.cli flags set projects.preview on --percent 10        # a tenth of the users
-uv run python -m app.cli flags set projects.preview on --percent 50        # half, the first tenth among them
-uv run python -m app.cli flags set projects.preview on                     # everyone
+uv run python -m app.cli flags set projects.preview on --user "$USER_ID"
+uv run python -m app.cli flags set projects.preview on --org "$ORG_ID"
+uv run python -m app.cli flags set projects.preview on --percent 10
+uv run python -m app.cli flags set projects.preview on --percent 50
+uv run python -m app.cli flags set projects.preview on
 ```
+
+After the list, they turn it on for one person (you, for instance), one organization, a tenth of the users, half of them (the first tenth among them), and everyone. Run each when you are ready for it.
 
 `$USER_ID` is the person's ID in the app, the `user_id` of `GET /api/v1/me`. `$ORG_ID` is the organization's Clerk ID (`org_…`), as the API's paths show it, or its ID in `app.organizations`. An organization the app has not seen yet is refused.
 
@@ -206,8 +208,8 @@ Once everyone has the feature:
 
 ```bash removal
 cd apps/api
-uv run python -m app.cli flags list                                              # says "undeclared"
-uv run python -m app.cli flags clear projects.preview --undeclared               # everyone's rule
+uv run python -m app.cli flags list
+uv run python -m app.cli flags clear projects.preview --undeclared
 uv run python -m app.cli flags clear projects.preview --org "$ORG_ID" --undeclared
 uv run python -m app.cli flags clear projects.preview --user "$USER_ID" --undeclared
 ```

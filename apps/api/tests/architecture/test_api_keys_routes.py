@@ -11,7 +11,7 @@ import inspect
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
 
 from app.bootstrap import build_container, create_app
@@ -89,6 +89,25 @@ def test_an_operation_that_says_nothing_of_itself_still_names_the_permission_a_k
     assert item["get"]["security"] == [{API_KEY_AUTH: []}]
     assert "description" not in item["post"]
     assert "security" not in item["post"]
+
+
+def test_a_key_is_taken_only_by_a_get_alone_that_says_so_once() -> None:
+    read = Permission("probe:read", personal=True)
+    taking = requires(read, accepts_api_key=True)
+    again = requires(Permission("other:read", personal=True), accepts_api_key=True)
+    router = APIRouter()
+    for path, methods, declarations in (
+        ("/get", ["GET"], [taking]),
+        ("/silent", ["GET"], [requires(read)]),
+        ("/post", ["POST"], [taking]),
+        ("/get-and-post", ["GET", "POST"], [taking]),
+        ("/twice", ["GET"], [taking, again]),
+    ):
+        router.add_api_route(path, lambda: None, methods=methods, dependencies=declarations)
+
+    taken = {route.path: accepted_permission(route) for route in router.routes if isinstance(route, APIRoute)}
+
+    assert taken == {"/get": read, "/silent": None, "/post": None, "/get-and-post": None, "/twice": None}
 
 
 def test_while_keys_are_off_the_sign_in_is_the_session_s_own() -> None:

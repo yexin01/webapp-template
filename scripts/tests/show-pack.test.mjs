@@ -8,7 +8,7 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PACKS, PYTHON_MANIFEST, dependentsOf, linePacks, ownedBy, planRemoval, pythonDependencyLines, removalWrites, resolveSelection, syntaxFor, trackedFiles } from "../lib/packs.mjs";
+import { PACKS, PYTHON_MANIFEST, dependentsOf, linePacks, ownedBy, packsMeantBy, planRemoval, pythonDependencyLines, removalWrites, resolveSelection, syntaxFor, trackedFiles } from "../lib/packs.mjs";
 import { describePack, main, renderSummary, renderText } from "../show-pack.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -556,9 +556,10 @@ test("the template pack owns pack:show and its test, and removes the package.jso
 
 test("a word that is no pack's name is answered with the packs that do it, before the names", () => {
   // The repository's own manifest: the words are each pack's keywords and job.
-  for (const [word, meant] of [["command palette", "app-search"], ["translate", "nlp"], ["rollout", "feature-flags"]]) {
+  for (const [word, meant] of [["command palette", "app-search"], ["translate", "nlp"], ["rollout", "feature-flags"], ["pdfs", "ocr"]]) {
     const err = [];
     assert.equal(main([word], { log: () => {}, error: (text) => err.push(text) }), 2, word);
     assert.match(err.join("\n"), new RegExp(`does not know "${word}"\\. By what it does: ${meant}\\b`), word);
   }
+  assert.deepEqual(packsMeantBy("??"), []); // no word in it: it means no pack, not every pack
 });

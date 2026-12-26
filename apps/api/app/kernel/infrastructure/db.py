@@ -64,6 +64,7 @@ import logging
 import math
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from typing import TypeVar
@@ -221,6 +222,42 @@ PASS_CONNECTION_WAIT_SECONDS = 60.0
 _NO_REQUEST_THREAD = "takes_no_request_thread"
 
 
+class _Turns:
+    """``places`` to hold, given to the threads that wait in the order they asked.
+
+    ``threading.Semaphore`` lets a thread that gives a place back take it again before the one it woke has run, so a
+    thread that opens one transaction after another, as a run over a backlog does, can keep another waiting until it
+    gives up. Here a place that is given back goes to whoever has waited longest, and is never free while one waits.
+    """
+
+    def __init__(self, places: int) -> None:
+        self._free = places
+        self._lock = threading.Lock()
+        self._waiting: deque[threading.Event] = deque()
+
+    def acquire(self, *, timeout: float) -> bool:
+        """Take a place, waiting ``timeout`` seconds for one at most; False if none came."""
+        with self._lock:
+            if self._free and not self._waiting:
+                self._free -= 1
+                return True
+            turn = threading.Event()
+            self._waiting.append(turn)
+        turn.wait(timeout)
+        with self._lock:
+            if turn.is_set():  # also when it was handed over just as the wait ended
+                return True
+            self._waiting.remove(turn)
+            return False
+
+    def release(self) -> None:
+        with self._lock:
+            if self._waiting:
+                self._waiting.popleft().set()
+            else:
+                self._free += 1
+
+
 class UnsafeLoginRoleError(DependencyUnavailableError):
     """The login role could skip row-level security in a query that switches role, so no database work runs."""
 
@@ -348,8 +385,8 @@ class Database:
         # See ``keeping_a_worker_connection_free``. The mark is the thread's and not a context variable: work run in a
         # context of its own (``run_unattributed``) stays marked.
         self._pass_limit, self._slow_limit = max(1, worker_pool_size - 1), max(1, worker_pool_size - 2)
-        self._pass_places = threading.BoundedSemaphore(self._pass_limit)
-        self._slow_places = threading.BoundedSemaphore(self._slow_limit)
+        self._pass_places = _Turns(self._pass_limit)
+        self._slow_places = _Turns(self._slow_limit)
         self._thread = threading.local()
         self._pools: dict[str, ConnectionPool[BoundedConnection]] = {}
         self._lock = threading.Lock()
@@ -487,7 +524,7 @@ class Database:
         ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` worker connections, so one stays free for readiness and rate limits.
         Those of the threads marked ``slow`` hold at most one fewer still (one, at least), so that database work of
         slow events leaves a connection to the others. With a pool of two there is only the one, and the others wait
-        for it.
+        for it. A place goes to the thread that has waited longest (``_Turns``).
 
         The mark is this thread's. A system transaction past a limit waits for a place, then for its connection in the
         pool, ``PASS_CONNECTION_WAIT_SECONDS`` for both together, then fails (``DependencyUnavailableError``; past a

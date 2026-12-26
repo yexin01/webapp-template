@@ -67,28 +67,28 @@ The authoritative engineering specification is [`dev-docs/engineering-implementa
 Prerequisites: Node.js 24 LTS (22.12 or newer works), pnpm 10.34.10 (any pnpm from 9.7 on fetches and runs it), [uv](https://docs.astral.sh/uv/) 0.11 or newer, and Docker. Versions, install notes and what to do on Node 25: [docs/setup.md](docs/setup.md#prerequisites).
 
 <!-- pack:template:start -->
-Make your app from the template, once:
+Make your app from the template, once. The second command renames it and creates `.env`. Add `--with <names>` to keep only some of the integrations, and `--db-port 54330` to run several projects side by side:
 
 ```bash
 git clone https://github.com/yexin01/webapp-template.git your-product && cd your-product &&
 pnpm init-template --name "Your Product" --slug your-product \
   --security-contact security@your-product.example \
   --conduct-contact conduct@your-product.example \
-  --code-owners "@your-org/your-team"   # renames the template and creates .env
-                           # add --db-port 54330 to run several projects side by side
-                           # add --with <names> to keep only some of the integrations
+  --code-owners "@your-org/your-team"
 ```
 <!-- pack:template:end -->
 
 Then install and run it:
 
 ```bash
-test -f .env || cp .env.example .env   # a new clone of an app has no .env
-pnpm bootstrap             # install JavaScript and Python dependencies from the lockfiles
-pnpm db:up && pnpm db:migrate   # local PostgreSQL in Docker (127.0.0.1:54329), then the schema
-pnpm check:setup           # validate the configuration; no account needed
-pnpm dev                   # API on :8000, web on :3000
+test -f .env || cp .env.example .env
+pnpm bootstrap
+pnpm db:up && pnpm db:migrate
+pnpm check:setup
+pnpm dev
 ```
+
+In turn, they make the `.env` that a new clone of an app lacks, install the JavaScript and Python dependencies from the lockfiles, start PostgreSQL in Docker (127.0.0.1:54329) and create its schema, check the configuration, and serve the API on :8000 and the web app on :3000.
 
 <!-- pack:template:start -->
 **Without git.** A download of the repository is enough to start, in two commands. This one takes the place of the `git clone` line above; the second is the `pnpm init-template` command above, with `--with <names>` added to keep only the integrations you name ([Choose your integrations](#choose-your-integrations)).
@@ -193,7 +193,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | Command | Purpose |
 |---|---|
 | `pnpm check:setup [--send-test-events]` | Validate the configuration and run the checks of the Integrations page without signing in |
-| `pnpm verify` | The checks of CI's api, web and secrets jobs, in CI's order, ending with a PASS/FAIL table; a step that cannot run is SKIPPED, and a run in which nothing passed ends NOTHING RAN (`--help` lists the options). It stops first at a file git does not track yet (`git add -A`: the generator step copies tracked files). Two more of CI's jobs are `pnpm test:vercel-build` and `pnpm test:supabase` |
+| `pnpm verify` | The checks of CI's api, web and secrets jobs, in CI's order, ending with a PASS/FAIL table; a step that cannot run is SKIPPED, and a run in which nothing passed ends NOTHING RAN (`--help` lists the options). It stops first at a file git does not track yet (`git add -A`: the generator step copies tracked files). CI's other jobs have commands of their own, listed in the tables below: `pnpm test:vercel-build` and `pnpm test:supabase` among them |
 | `pnpm verify:quick` | Lint, format, types, and the API and web tests |
 | `pnpm verify:quick`, in the template | Also the footprint check of the integration packs (`pnpm check:packs`) | <!-- pack:template -->
 | `pnpm test:recipe`, in the template | The one check of CI's web job that `pnpm verify` leaves out: the worked example of the recipes, applied to a copy (needs PostgreSQL) | <!-- pack:template -->

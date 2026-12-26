@@ -16,7 +16,13 @@ Requirements: HOST-01 to HOST-08 ([specification §10.24](../../dev-docs/enginee
 
 ### Settings
 
-Copy `docker/.env.example` to `docker/.env` (git ignores it) and set:
+Copy the settings file, once: a second copy would overwrite what you set.
+
+```bash
+cp docker/.env.example docker/.env
+```
+
+Then set in `docker/.env`, which git ignores:
 
 | Variable | What it is |
 |---|---|
@@ -36,7 +42,6 @@ Every other variable of the root `.env.example` may be added to `docker/.env`, a
 Start it:
 
 ```bash
-cp docker/.env.example docker/.env     # then set the secrets and the Clerk keys
 docker compose -f docker/compose.yaml up --build --wait
 ```
 
@@ -160,6 +165,8 @@ It runs the stack with every integration that has one in its account-free mode, 
 - The database connection stays on a private Docker network, unencrypted. Back up the `database` volume yourself ([operations.md](../operations.md)).
 - `FILES_MODE=mock`, a mode for trying the app, keeps files in the API container's `/tmp`, which is memory: a restart of the API loses them while their records stay. Keep files with `sandbox` or `live` and a store. <!-- pack:files -->
 - Whoever can use Docker on the host can read every secret of the containers.
+- The images hold other people's software under their own licences, which apply to an image you hand to others: among them, under the GNU Lesser General Public License, the PostgreSQL driver psycopg in the API's image and the image library libvips in the web app's.
+- The web image also holds the Sentry CLI, a tool of the build that is source-available, not open source (FSL-1.1-Apache-2.0: no competing use). <!-- pack:sentry -->
 
 ## What it does not do
 

@@ -16,7 +16,7 @@
 //         This tree is hundreds of transitive packages that never ship, and their
 //         advisories often have no fix short of an override. Review the report.
 //   - PyPI, blocking: every version pinned in apps/api/uv.lock, runtime and
-//     development (a small, directly pinned set).
+//     development (a small, directly pinned set), and the uv that CI installs.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 

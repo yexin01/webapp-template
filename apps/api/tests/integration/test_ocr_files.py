@@ -23,6 +23,7 @@ from app.kernel.errors import (
     DomainError,
     InvalidRequestError,
     ProviderRejectedError,
+    RateLimitedError,
 )
 from app.kernel.tenancy import Role
 from app.modules.files.adapters.extraction import extract
@@ -347,6 +348,17 @@ def test_a_day_whose_pages_are_used_up_says_so_and_the_file_can_be_uploaded_agai
     assert status_of(h, alice, again["id"]) == ("ready", None)
 
 
+def test_the_pages_of_an_organizations_file_count_against_whoever_uploaded_it(
+    scans: Callable[..., Harness],
+) -> None:
+    h = scans()
+    h.directory.set("user_bob", [ExternalMembership(ACME, Role.MEMBER)])
+    bob = h.login("user_bob")
+    file = put_file(h, bob, base=ORG_FILES, name="b.png", media_type="image/png", content=png())
+    assert status_of(h, bob, file["id"], base=ORG_FILES) == ("ready", None)
+    assert pages_used(h, bob) == 1
+
+
 def test_everyones_pages_of_the_day_are_one_count(scans: Callable[..., Harness]) -> None:
     h = scans(ocr_max_pages_per_file=2, ocr_pages_per_user_per_day=2, ocr_pages_global_per_day=2)
     alice, bob = h.login("user_alice"), h.login("user_bob")
@@ -486,6 +498,18 @@ def test_a_scan_that_waits_is_not_sent_once_its_owner_is_deleted(
     assert superuser_query(h.database_url, state, (file["id"],)) == [("unsupported", "unsupported_type")]
     assert outbox_of(h, "files.uploaded") == [{"status": "processed", "attempts": 1}]
     assert pages_counted(h) == 0
+
+
+def test_a_recognizer_with_no_room_is_not_asked_again_within_half_a_minute(scans: Callable[..., Harness]) -> None:
+    """However soon it says to come back: a worker that asks again at once finds no room again."""
+    recognizer = Scripted(RateLimitedError(retry_after_seconds=1), ("read now",))
+    h = scans(recognizer)
+    alice = h.login("user_alice")
+    file = put_file(h, alice, name="photo.png", media_type="image/png", content=png())
+    drain_later(h, seconds=29)
+    assert (len(recognizer.calls), status_of(h, alice, file["id"])) == (1, ("processing", None))
+    drain_later(h, seconds=2)
+    assert (len(recognizer.calls), status_of(h, alice, file["id"])) == (2, ("ready", None))
 
 
 def test_a_file_deleted_while_it_is_recognized_leaves_nothing(scans: Callable[..., Harness]) -> None:

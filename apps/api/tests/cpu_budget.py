@@ -15,13 +15,19 @@ ever adds time, so the least of the attempts is the nearest to what the work cos
 
 All times are processor time of the calling thread (``time.thread_time``): waiting, and what other threads and
 processes do, is not counted.
+
+Coverage is paused while the limited work runs (``pnpm test:coverage``). It traces the application and not the
+yardstick, so the work would take several times longer while the limit did not stretch with it. What the work alone
+runs is therefore not counted as covered.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 # What the yardstick takes on the machine the limits of the tests were measured on (Apple M5, CPython 3.12). A limit
 # is never shortened: a machine on which the yardstick is faster gets what the limit says.
@@ -65,6 +71,23 @@ def slowness() -> float:
     return max(1.0, min(_seconds_of(_yardstick) for _ in range(3)) / REFERENCE_SECONDS)
 
 
+@contextmanager
+def _untraced() -> Iterator[None]:
+    # Taken from the run that has loaded it, never imported: this file goes with a feature's tests into codebases that
+    # do not have the package.
+    coverage = sys.modules.get("coverage")
+    running = coverage.Coverage.current() if coverage else None
+    if running is None:
+        yield
+        return
+    running.stop()
+    try:
+        yield
+    finally:
+        running.start()
+
+
+@_untraced()
 def within[T](seconds: float, work: Callable[[], T]) -> T:
     """What ``work()`` returns, once it took no more processor time than ``seconds`` of the reference machine allow on
     this one. Otherwise an ``AssertionError`` that says what it took and what was allowed.

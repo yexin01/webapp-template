@@ -54,6 +54,7 @@ class Things:
     checked: list[str] = field(default_factory=list)
     created: list[str] = field(default_factory=list)
     refusals: dict[str, Exception] = field(default_factory=dict)
+    read: Permission = THING_READ
 
     def row(self, place: int) -> Row:
         return Row({"name": self.names[place]}, PageCursor(NOW - timedelta(seconds=place), UUID(int=place + 1)))
@@ -79,7 +80,7 @@ class Things:
             kind=kind,
             label="Things",
             columns=(Column("name", "string", required=True),),
-            read_permission=THING_READ,
+            read_permission=self.read,
             page=self.page,
             create_permission=THING_CREATE if create else None,
             check=self.check if create else None,
@@ -328,6 +329,27 @@ def test_who_may_not_export_is_refused_before_any_row_is_read(monkeypatch: pytes
     with pytest.raises(ForbiddenError):
         made(things).export(member(), "things", None)
     assert things.asked == []
+
+
+def test_who_may_not_read_the_rows_is_not_offered_their_export_and_is_refused_it() -> None:
+    """CSV-01: ``rows:export`` alone exports nothing; the format's own list says who reads."""
+    things = Things(["a"], read=Permission("things:read", personal=True, org_roles=ADMIN_ONLY))
+    service = made(things)
+
+    assert service.usable(member()) == []  # creating them is for admins too, so nothing is left to offer
+    with pytest.raises(ForbiddenError):
+        service.export(member(), "things", None)
+    assert things.asked == []
+
+
+def test_a_module_that_answers_with_more_rows_than_asked_loses_none_to_the_cut() -> None:
+    service = made(Things(["t0", "t1", "t2"], more_than_asked=1), max_export_rows=2)
+
+    first = service.export(personal(), "things", None)
+    assert first.next is not None
+    second = service.export(personal(), "things", first.next)
+
+    assert (names_of(first.content), names_of(second.content), second.next) == (["t0", "t1"], ["t2"], None)
 
 
 # ------------------------------------------------------------------------------------------------------------ limits

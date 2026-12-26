@@ -31,12 +31,13 @@ Instructions for AI coding agents and for contributors. Add this project's own c
 ## Verify before claiming anything works
 
 ```bash
-pnpm db:up            # local PostgreSQL; the API tests fail without a database
-pnpm verify           # the checks of CI's api, web, and secrets jobs, in CI's order, ending in a PASS/FAIL table (`pnpm test:vercel-build` and `pnpm test:supabase` cover two more of its jobs)
-pnpm verify:quick     # while iterating: lint, format, types, and the API and web tests
-pnpm hooks:install    # once per clone: scans staged changes for secrets before each commit (Docker is enough without gitleaks)
+pnpm db:up
+pnpm verify
+pnpm verify:quick
+pnpm hooks:install
 ```
 
+- `pnpm db:up` starts the local PostgreSQL: the API tests fail without a database. `pnpm verify` runs the checks of CI's api, web, and secrets jobs, in CI's order, and ends in a PASS/FAIL table (`pnpm test:vercel-build` and `pnpm test:supabase` cover two more of its jobs). `pnpm verify:quick` is for while you iterate: lint, format, types, and the API and web tests. `pnpm hooks:install`, once per clone, scans staged changes for secrets before each commit (Docker is enough without gitleaks).
 - First-time setup, from clone to a running app, is in [`docs/setup.md`](docs/setup.md).
 - `pnpm verify --help` lists its options and `pnpm verify --list` its steps. A step that cannot run (gitleaks not installed, no secret scanner for the self-test, no earlier contract to compare with, `--offline`) is reported as SKIPPED with the reason, never as PASS; `--no-db` skips the steps that need PostgreSQL, and the API tests still run, with the database tests not required. `pnpm verify` and `pnpm test:new-module` copy the files git tracks and stop at a file git neither tracks nor ignores: run `git add -A` after you create files (`pnpm new:module`).
 - CI's `docker` job runs `pnpm test:docker`: it builds the container images and runs the stack (needs Docker and the network; `SKIPPED` without Docker). <!-- pack:docker -->

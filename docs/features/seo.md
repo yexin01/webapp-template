@@ -151,7 +151,7 @@ web packages:
   vitest@5.1.2
 ```
 
-The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data run in `jsdom`, as their first line says, so it is a development dependency.
+The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. In an app without a `src` folder, put them beside `app/`, where `@/` stands for the app's own folder. The tests of the sitemap and of the structured data run in `jsdom`, as their first line says, so it is a development dependency.
 
 Write or adapt these:
 

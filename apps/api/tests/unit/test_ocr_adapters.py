@@ -235,6 +235,13 @@ def test_an_answer_numbered_from_one_that_left_a_page_out_keeps_its_numbering() 
     assert read(answer("one", "two", "three", start=1), 1).pages == ("one",)
 
 
+def test_an_answer_numbered_from_zero_that_left_the_first_page_out_keeps_its_numbering() -> None:
+    """Pages 0 to 2 were asked for and no page 3 is answered, so nothing says the numbers start at 1."""
+    body = answer("one", "two", "three")
+    del body["pages"][0]
+    assert read(body).pages == ("", "two", "three")
+
+
 def test_pages_the_provider_left_out_are_empty() -> None:
     body = answer("one", "two", "three")
     del body["pages"][1]

@@ -69,10 +69,17 @@ This skips `pnpm perf:run`'s target and credential guards, so use it for the loc
 
 ## Commands
 
+In one terminal, the server, which seeds `app_perf` and listens on 127.0.0.1:8001:
+
 ```bash
 pnpm db:up
-pnpm perf:server                      # terminal 1: seeds app_perf and serves on 127.0.0.1:8001
-SCENARIO=baseline pnpm perf:run       # terminal 2
+pnpm perf:server
+```
+
+In another, a scenario:
+
+```bash
+SCENARIO=baseline pnpm perf:run
 ```
 
 | Scenario | ID | Command | Default shape |

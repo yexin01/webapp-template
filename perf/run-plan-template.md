@@ -25,11 +25,11 @@ Performance targets are an **adopter decision** (DEC-003, [ADR-0002](../dev-docs
 | Request seed | `SEED` value (default `1`) |
 | Approved by / date | |
 
-Run against a deployed URL only after the plan is approved:
+Run against a deployed URL only after the plan is approved. The second line is for protected previews only, and keeps the secret out of the shell's history:
 
 ```bash
 export PERF_USERS_FILE=/path/outside/the/repo/perf-users.json
-read -rs VERCEL_AUTOMATION_BYPASS_SECRET && export VERCEL_AUTOMATION_BYPASS_SECRET   # protected previews only; stays out of shell history
+read -rs VERCEL_AUTOMATION_BYPASS_SECRET && export VERCEL_AUTOMATION_BYPASS_SECRET
 BASE_URL=https://<preview-host> PERF_ALLOW_REMOTE=1 SEED=1 SCENARIO=... pnpm perf:run
 ```
 

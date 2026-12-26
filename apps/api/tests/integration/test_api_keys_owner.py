@@ -417,6 +417,7 @@ def test_the_key_s_limit_comes_before_the_read(make_harness: Make) -> None:
     token = make_key(harness, alice)["key"]
 
     assert get(harness, PROJECTS, token).status_code == 200
+    harness.clock.advance(seconds=1)  # what was read is stale now: a request that got so far would read again
     assert get(harness, PROJECTS, token).status_code == 429
     assert harness.directory.account_reads == 1
 

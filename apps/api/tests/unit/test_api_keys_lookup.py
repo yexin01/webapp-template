@@ -110,3 +110,20 @@ def test_a_key_answers_the_resolution_of_its_own_context_alone() -> None:
     for other in (None, "org_b"):
         with pytest.raises(AuthenticationError):
             identity.context_for(other)
+
+
+def test_a_new_key_is_offered_only_what_its_maker_holds() -> None:
+    admins_only = Permission("report:read", personal=False, org_roles=(Role.ADMIN,))
+    service = ApiKeyService(
+        *[SimpleNamespace()] * 4,
+        prefix=PREFIX,
+        requests_per_minute=60,
+        enabled=True,
+        personal=lambda _: None,
+        organization=lambda *_: None,
+        may_sign_in=lambda *_: True,
+    )
+    service.offer([READ, admins_only])
+    member = TenantContext(USER, "user_a", ContextKind.ORGANIZATION, ORG, "org_a", Role.MEMBER)
+
+    assert service.grantable(member) == ["note:read"]

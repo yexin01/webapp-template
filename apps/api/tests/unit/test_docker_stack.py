@@ -247,8 +247,10 @@ def test_the_build_context_lets_in_only_what_is_listed(name: str) -> None:
     assert lines.index("**/.env*") > last_let_in, "a later line could let an environment file back in"
 
 
-# What .gitignore keeps out of the repository as a secret.
+# What .gitignore keeps out of the repository as a secret, and, last, the raw outputs it keeps out because they can
+# hold tokens: the web image serves public/ as it is.
 SECRET_FILES = (".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.crt", "*.jks", "*.keystore", ".secrets", "secrets")
+SECRET_FILES += ("*.har", "*.trace.zip", "*.log")
 
 
 @pytest.mark.parametrize("name", DOCKERFILES)
@@ -340,6 +342,20 @@ def test_the_web_build_takes_every_setting_it_bakes_in_and_no_secret() -> None:
         "http_proxy", "https_proxy", "no_proxy", "all_proxy", "ftp_proxy",
     }  # fmt: skip
     assert given == args, "compose gives the build exactly what the image takes"
+
+
+def test_every_setting_of_a_deployment_of_the_web_app_reaches_its_container() -> None:
+    """The web container is given only what is named (the API alone reads docker/.env whole). A setting that the web
+    server reads when it runs, and that is not baked, would be set in docker/.env and never arrive."""
+    example = tagged_variables((REPO_ROOT / ".env.example").read_text())
+    deployed = {
+        name
+        for name, tag in example.items()
+        if re.search(r"apps=(web|both)\b", tag) and re.search(r"scopes=(all|production|preview\+production)\b", tag)
+    }
+    assert "CLERK_SECRET_KEY" in deployed
+    missing = deployed - web_build_args() - set(services()["web"]["environment"])
+    assert not missing, sorted(missing)
 
 
 def test_only_the_api_is_given_the_whole_settings_file() -> None:

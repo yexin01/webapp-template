@@ -89,6 +89,10 @@ def test_anything_else_is_nothing_a_recognizer_is_given(data: bytes) -> None:
         b"II*\x00" + struct.pack("<I", 8) + struct.pack("<H", 0) + b"\x00" * 16,  # a directory of nothing
         b"II*\x00",
         b"MM\x00*\x00\x00\x00\x08\x00\x09",  # nine entries in ten bytes
+        b"\xff\xd8\xff\xda\x00\x02" + jpeg()[2:],  # the picture's data begins, and only then a frame
+        webp()[:18],  # it names its chunk and ends within that chunk's length
+        b"II*\x00" + struct.pack("<I", 4) + b"\x00" * 60,  # its directory would be inside the header
+        b"\xff\xd8\xff\xc0\x00\x00\x08\x00\x01\x00\x01",  # a frame header that says it has no length
     ],
     ids=[
         "png signature and garbage",
@@ -107,6 +111,10 @@ def test_anything_else_is_nothing_a_recognizer_is_given(data: bytes) -> None:
         "tiff directory of nothing",
         "tiff header alone",
         "tiff cut off",
+        "jpeg data before a frame that follows",
+        "webp cut off after the chunk's name",
+        "tiff directory inside the header",
+        "jpeg frame of no length",
     ],
 )
 def test_bytes_that_only_begin_like_a_picture_are_not_one(data: bytes) -> None:

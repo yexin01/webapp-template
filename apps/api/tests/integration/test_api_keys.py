@@ -6,6 +6,7 @@ literal. Evidence: mocked (tokens, the membership directory, the identity events
 
 # No ``from __future__ import annotations``: FastAPI must evaluate the probe routes' dependency annotations.
 
+import asyncio
 import logging
 import threading
 import uuid
@@ -22,7 +23,7 @@ from app.kernel.authorization import ADMIN_ONLY, Permission, authorize
 from app.kernel.http.auth import requires
 from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.ports import AuditEntry
-from app.kernel.tenancy import ContextKind, Role, TenantContext
+from app.kernel.tenancy import ContextKind, Role, TenantContext, VerifiedIdentity
 from app.modules.api_keys import domain as keys_domain
 from app.modules.api_keys.adapters import PgApiKeyRepository
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
@@ -315,7 +316,15 @@ def test_a_removed_member_s_key_stops_within_the_bound_of_their_session(harness:
     assert harness.client.get(ACME_PROJECTS, headers=bob).status_code == 404
 
 
-def test_a_deleted_user_s_keys_are_refused_at_once_and_then_removed(make_harness: Make) -> None:
+def refused_for(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Why each refused key was refused, as the operator reads it: two checks can refuse one key, and this names which."""
+    return [record.cause for record in caplog.records if record.getMessage() == "api_key_refused"]  # type: ignore[attr-defined]
+
+
+def test_a_deleted_user_s_keys_are_refused_at_once_and_then_removed(
+    make_harness: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
     harness = make_harness(ON, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
     alice, bob = world(harness)
     kept = make_key(harness, alice)["key"]
@@ -328,6 +337,7 @@ def test_a_deleted_user_s_keys_are_refused_at_once_and_then_removed(make_harness
     unknown = unknown_token_refusal(harness)
     assert refusal(get(harness, PROJECTS, gone[0])) == unknown
     assert refusal(get(harness, ACME_PROJECTS, gone[1])) == unknown
+    assert refused_for(caplog) == ["owner_gone", "owner_gone"]  # the key's own row says so, before anything is resolved
 
     assert clerk_send(harness, "user.deleted", {"id": "user_bob", "deleted": True}).status_code == 200
     harness.clock.advance(hours=2)
@@ -336,7 +346,8 @@ def test_a_deleted_user_s_keys_are_refused_at_once_and_then_removed(make_harness
     assert get(harness, PROJECTS, kept).status_code == 200
 
 
-def test_a_deleted_organization_s_keys_are_refused(make_harness: Make) -> None:
+def test_a_deleted_organization_s_keys_are_refused(make_harness: Make, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
     harness = make_harness(ON, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
     alice, _ = world(harness)
     acme = make_key(harness, alice, IN_ACME)["key"]
@@ -344,6 +355,7 @@ def test_a_deleted_organization_s_keys_are_refused(make_harness: Make) -> None:
 
     assert clerk_send(harness, "organization.deleted", {"id": ACME, "deleted": True}).status_code == 200
     assert refusal(get(harness, ACME_PROJECTS, acme)) == unknown_token_refusal(harness)
+    assert refused_for(caplog)[:1] == ["owner_gone"]
     assert get(harness, PROJECTS, personal).status_code == 200
 
 
@@ -410,6 +422,27 @@ def test_a_token_with_the_prefix_and_a_dot_is_a_session_token(harness: Harness) 
     jwt_like = f"{API_KEY_PREFIX}header.payload.signature"
     harness.verifier.tokens[jwt_like] = "user_alice"
     assert get(harness, "/api/v1/me", jwt_like).status_code == 200
+
+
+def test_a_sessions_token_is_verified_off_the_event_loop_while_keys_are_on(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifying a session may wait for the identity provider's signing keys: on the event loop, every request waits."""
+    alice, _ = world(harness)
+    on_the_loop: list[bool] = []
+    verify = harness.verifier.verify
+
+    def recorded(token: str) -> VerifiedIdentity:
+        try:
+            asyncio.get_running_loop()
+            on_the_loop.append(True)
+        except RuntimeError:
+            on_the_loop.append(False)
+        return verify(token)
+
+    monkeypatch.setattr(harness.verifier, "verify", recorded)
+    assert harness.client.get("/api/v1/me", headers=alice).status_code == 200
+    assert on_the_loop == [False]
 
 
 def test_a_browser_on_another_origin_gets_nothing_more_for_a_key(harness: Harness) -> None:
