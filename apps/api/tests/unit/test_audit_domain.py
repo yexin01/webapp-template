@@ -134,11 +134,17 @@ def test_text_that_is_no_position_is_refused(cursor: str) -> None:
 
 def test_an_export_of_very_long_values_takes_work_that_grows_with_their_length_only() -> None:
     """What a row holds is a writer's, with no bound in the database. Cleaning it and guarding it against formulas go
-    over it once: a guard that went over a run of spaces and quotes again for each place in it would take minutes."""
-    value = ";" + ' "' * 200_000  # no sign at the end: every place in the run is one the guard could start from
+    over it once: a step that went over a run of spaces and quotes again for each place in it would take minutes.
+    ``shown`` cuts a value before the guard sees it, so the guard is also given one whole: it does not lean on the cut."""
+    long = ";" + ' "' * 200_000  # no sign at the end: every place in the run is one the guard could start from
+    uncut = ";" + ' "' * 20_000  # short enough that a guard with the square of it fails in seconds, not hours
 
-    def work() -> str:
-        hostile = entry(1, action=value, target_type=value, target_id=value, request_id=value)
-        return render(AuditExportFormat.CSV, [domain.shown(hostile)])[0]
+    def work() -> tuple[str, str]:
+        cleaned = entry(1, action=long, target_type=long, target_id=long, request_id=long)
+        whole = entry(1, action=uncut, target_type=uncut, target_id=uncut, request_id=uncut)
+        return (
+            render(AuditExportFormat.CSV, [domain.shown(cleaned)])[0],
+            render(AuditExportFormat.CSV, [whole])[0],
+        )
 
-    assert within(1.0, work).count("\r\n") == 2
+    assert [content.count("\r\n") for content in within(1.0, work)] == [2, 2]
