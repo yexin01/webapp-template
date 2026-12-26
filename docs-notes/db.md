@@ -156,8 +156,9 @@ The old advice "do not pass `--no-owner`" fails on a non-superuser target (`perm
 - No hosted Supabase project was contacted: hosted behaviour (Supavisor user routing `app_login.<ref>`, the shared
   pooler with SCRAM verifiers, supautils on the hosted image) is `NOT VERIFIED`.
 - The Supabase image tested is `17.6.1.106` (the tag the installed Supabase CLI runs), which still has the supautils
-  crash; `17.11.0.004` (the current CLI pin) was not pulled. Try it with `SUPABASE_POSTGRES_IMAGE`.
-- 5 database tests are skipped on the Supabase image because they create or alter a SUPERUSER role, which `postgres` there
+  crash. A newer one without it, `17.12.0.013`, passed all of `pnpm test:supabase` on 2026-12-26; `17.11.0.004` (the
+  CLI's pin when this was written) was not tried. Try another with `SUPABASE_POSTGRES_IMAGE`.
+- 10 database tests (2026-12-26) are skipped on the Supabase image because they create or alter a SUPERUSER role, which `postgres` there
   cannot do; they run in the plain-PostgreSQL jobs.
 - `CREATE INDEX CONCURRENTLY` is impossible in the runner (see above); there is no no-transaction migration mode.
 - Squawk exits non-zero ("Failed to find files") if every migration is excluded; harmless while the new migrations exist.
