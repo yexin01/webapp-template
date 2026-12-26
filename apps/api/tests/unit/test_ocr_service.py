@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -327,6 +328,21 @@ def test_a_call_past_the_places_is_refused_before_it_is_counted() -> None:
     first.join(10)
     assert raised.value.retry_after_seconds == 1
     assert limiter.counts == {MINE: 1, GLOBAL: 1}
+
+
+def test_a_request_past_the_places_does_not_wait_for_one() -> None:
+    recognizer = Holding()
+    built = service(recognizer, max_concurrent_calls=1, wait_seconds=30.0)  # what the worker would wait
+    first = threading.Thread(target=built.recognize, args=(person(), png()))
+    first.start()
+    assert recognizer.entered.acquire(timeout=10)
+    started = time.monotonic()
+    with pytest.raises(RateLimitedError):
+        built.recognize(person(), png())
+    waited = time.monotonic() - started
+    recognizer.release.set()
+    first.join(10)
+    assert waited < 10
 
 
 def test_a_reading_for_the_worker_waits_for_a_place() -> None:
