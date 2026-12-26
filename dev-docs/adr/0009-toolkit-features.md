@@ -1,7 +1,7 @@
 # ADR-0009 — Toolkit Features: Common Features, Ready Made, as Packs
 
-- **Status:** The features are the owner's (2026-12-22). How each is built was handed over, so the choices below are **adopted by delegation** and `OPEN` until the owner confirms them (AGENTS.md rule 3; DEC-017 in the specification's register). [Open for the owner](#open-for-the-owner) lists what to confirm and the questions the work raised. A review on 2026-12-24 and 2026-12-25 changed some of the choices and added a few: [What the review of 2026-12-25 changed](#what-the-review-of-2026-12-25-changed) lists them as R1 to R15, as open as the rest.
-- **Date:** 2026-12-22 (the review's changes: 2026-12-25)
+- **Status:** The features are the owner's (2026-12-22). How each is built was handed over, so the choices below are **adopted by delegation** and `OPEN` until the owner confirms them (AGENTS.md rule 3; DEC-017 in the specification's register). [Open for the owner](#open-for-the-owner) lists what to confirm and the questions the work raised. A review on 2026-12-24 and 2026-12-25 changed some of the choices and added a few: [What the review of 2026-12-25 changed](#what-the-review-of-2026-12-25-changed) lists them as R1 to R15, as open as the rest. A check of the Claude and agent setup on 2026-12-26 added [R16](#what-the-check-of-2026-12-26-added).
+- **Date:** 2026-12-22 (the review's changes: 2026-12-25; the check's: 2026-12-26)
 - **Decided by:** The owner asked for the features and named most of them. Agents chose the details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
 - **Relates to:**
   - specification §2, DEC-017 (§3), §10.1 and §10.3 to §10.9 (the requirements LLM-11 to LLM-17, WEB, SCR, FILE, RAG, AST, NTF and HOOK), SEC-01, the threats T-28 to T-34 (§13.2), §15.3, §16.4, REPO-14, D-004 (§18) and §21;
@@ -98,6 +98,7 @@ Rules for reading this record:
 7. A budget is read before a call and not reserved, so calls under way may pass it by their own size. A reservation would refuse calls that would have fitted.
 8. Embeddings share the places of the calls in flight with the answers. Vectors are handed over one request at a time, so that whoever stores each part before asking for the next never pays for a text twice.
 9. A request that offers tools asks Anthropic to cache what stands before each step, because every step of a run repeats the whole conversation; an endpoint that refuses the field is asked without it from then on. A request without tools does not: it would pay for writing what nobody reads again.
+10. (Added on 2026-12-26, [R16](#what-the-check-of-2026-12-26-added).) How much a Claude model thinks is a setting, `LLM_EFFORT`, which one request can name for itself.
 
 ## F8 — Web search
 
@@ -185,13 +186,22 @@ On 2026-12-24 the owner asked for an adversarial review of the features, each to
 14. **R14, on F13, item 1: a notice sent inside a request's transaction is refused.** What stores a notice commits on its own, so the notice would stay when the request rolled back, and would not find a user or a membership that the request has not committed yet. `notify` raises there, with the pack or without it, and the message says what to do: record an event, and notify from its handler.
 15. **R15, on F14, item 6: an endpoint that answers `429`, `502` or `504` rests 30 seconds, however quickly it answered.** These are the statuses with which the Standard Webhooks specification asks a sender to slow down. Without the rest, every delivery waiting for that endpoint was sent against its limit and spent an attempt there.
 
+## What the check of 2026-12-26 added
+
+On 2026-12-25 the owner asked that the Claude and agent setups be checked and tuned for the new models. What was checked, found and repaired is in [the check's record](../evidence/2026-12-26-claude-setup-audit.md). One choice came of it, adopted by delegation and `OPEN` like the others:
+
+1. **R16, on F7: how much a Claude model thinks is a setting, and only Anthropic is sent it.** The newest Claude models always think and refuse the older controls (a budget of tokens, switching it off). What is left is the level of effort, which no request could name. `LLM_EFFORT` names it for the app, and a request can name its own.
+   - Empty by default, so nothing changes until somebody sets it: each model has a level of its own, older ones take fewer levels or none, and which level is worth its price has to be measured on an app's own questions.
+   - A model that refuses the level is asked without it from then on, as with a temperature. With another provider the setting stops the start, because it would change nothing without a word.
+   - Not chosen: a level for each feature (the assistant, the knowledge base), which nobody has measured; and the same for the other four providers, whose controls this check did not read.
+
 ## What was not built, on purpose
 
 Tools of the assistant that change something; a choice of model for the end user; images, audio and video; reading text out of scanned pages; crawls on a schedule; a browser of our own; sharing a conversation; permissions per file or per document; a queue beside the outbox.
 
 ## Open for the owner
 
-1. **Confirm or reverse the choices adopted by delegation**, item by item: F1 to F14, and R1 to R15 of [the review](#what-the-review-of-2026-12-25-changed). Until confirmed, each stays `OPEN` and stands as built.
+1. **Confirm or reverse the choices adopted by delegation**, item by item: F1 to F14, R1 to R15 of [the review](#what-the-review-of-2026-12-25-changed), and [R16](#what-the-check-of-2026-12-26-added). Until confirmed, each stays `OPEN` and stands as built.
 2. **Answer the questions of [DEC-017](../engineering-implementation-plan.md#33-decision-entries).** What stands meanwhile follows each.
    1. **Providers.** Are the defaults right (Anthropic, Tavily, the API's own fetcher)? They stand.
    2. **Budgets.** Are the daily budgets of §15.3 right? They stand; each is a setting.
@@ -207,3 +217,6 @@ Tools of the assistant that change something; a choice of model for the end user
    4. **The knowledge base after a change of model.** Documents of the earlier model are left out of the search by words too (RAG-06), and the job takes on 100 a run. Should they stay searchable by words until they are embedded again?
    5. **A file whose reading the system killed.** It is marked `too_large` for good, also when the instance and not the file ran out of memory. Should reading be tried again instead?
    6. **The numbers of R3** (an hour, 7 days), and whether a handler removed by a rollback should keep its work, which needs a state per handler and a migration.
+5. **The questions the check of 2026-12-26 raised.** Nothing was changed for them; what stands follows each.
+   1. **The length of an answer.** `LLM_MAX_OUTPUT_TOKENS` is 8,192 for every provider, and a model that thinks spends part of it before its first word. Should it be higher? That also raises what one call can cost. It stands until somebody measures an app's own questions.
+   2. **A second model for a declined request.** Anthropic can pass a request that its safety check declined to another Claude model by itself (`fallbacks`, a beta). Should the template ask for that? It does not: a declined answer is shown as declined.
