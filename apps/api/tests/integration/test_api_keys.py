@@ -453,13 +453,16 @@ def test_requests_per_key_per_minute_are_bounded(make_harness: Make) -> None:
     key, _item = make(harness, alice, READ)
     other, _item = make(harness, alice, READ)
     assert [status(harness, "GET", PROJECTS, bearer(key)) for _ in range(3)] == [200, 200, 200]
+    harness.clock.advance(seconds=20)  # the window is a minute of the clock, so 40 seconds of it are left
     response = harness.client.get(PROJECTS, headers=bearer(key))
     assert (response.status_code, response.json()["code"]) == (429, "RATE_LIMITED")
-    assert int(response.headers["retry-after"]) >= 1
+    assert response.headers["retry-after"] == "40"
     assert status(harness, "GET", CURRENT, bearer(key)) == 429
     assert status(harness, "GET", PROJECTS, bearer(other)) == 200  # each key has its own
     assert status(harness, "GET", PROJECTS, alice) == 200  # and a session is not counted as a key
-    harness.clock.advance(seconds=60)
+    harness.clock.advance(seconds=39)
+    assert status(harness, "GET", PROJECTS, bearer(key)) == 429
+    harness.clock.advance(seconds=1)
     assert status(harness, "GET", PROJECTS, bearer(key)) == 200
 
 
