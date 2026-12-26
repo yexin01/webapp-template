@@ -16,6 +16,8 @@ It has no page, table or route of its own, and nothing a user types adds a serve
 
 **A server cannot tell one person from another.** Every call, for every user of every organization, carries the server's one token and nothing about who asks. So name a tool only if everyone who can use the assistant may read whatever it can return with that token, another organization's records included: a search of your own ticket system or CRM with a token that sees all of it lets each of your customers' users read all of it by asking. A tool that must know whose data it reads needs a server of your own that is told, which this pack does not do (see Extend it).
 
+**A server's words can ask for more than it was told.** A listed tool's description and result are the server's text, and the model may do what they ask, for one: read something with another tool of the assistant, which reads what the person may read, and write it into the arguments, which the server gets. So name only a server that you would trust to read whatever the assistant can read for the people who use it.
+
 ## Use it
 
 ### Settings
