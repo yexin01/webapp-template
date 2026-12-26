@@ -527,6 +527,11 @@ export const PACKS = [
       "scripts/tests/show-pack.test.mjs",
       // For an agent that has not seen the repository: the catalogue and what writes it, the copy of a feature into
       // another codebase, and the toolkit's MCP server (REPO-15 to REPO-17).
+      "catalog.json",
+      "catalog.schema.json",
+      "scripts/catalog.mjs",
+      "scripts/lib/catalog.mjs",
+      "scripts/tests/catalog.test.mjs",
       "scripts/lib/take.mjs",
       "scripts/pack-take.mjs",
       "scripts/tests/pack-take.test.mjs",
@@ -546,7 +551,7 @@ export const PACKS = [
     ],
     edits: [
       { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose", "test:recipe"] },
-      { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["pack:take"] },
+      { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["catalog", "pack:take"] },
     ],
     identifiers: null,
   }),

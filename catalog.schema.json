@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The catalogue of this toolkit's features (catalog.json)",
+  "description": "schemaVersion goes up when a field is removed or changes its meaning; a new field does not raise it. Paths are relative to the repository's root.",
+  "type": "object",
+  "required": ["$schema", "schemaVersion", "about", "commands", "with", "docs", "core", "packs"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "const": "./catalog.schema.json" },
+    "schemaVersion": { "const": 1 },
+    "about": { "type": "string", "minLength": 1 },
+    "commands": {
+      "type": "object",
+      "required": ["newApp", "takeIntoAnotherCodebase", "show", "verify", "mcpServer"],
+      "additionalProperties": false,
+      "properties": {
+        "newApp": { "description": "In this order, in a clone or an unpacked archive; <names> are the features to keep.", "$ref": "#/$defs/strings" },
+        "takeIntoAnotherCodebase": { "type": "string" },
+        "show": { "type": "string" },
+        "verify": { "type": "string" },
+        "mcpServer": { "type": "string" }
+      }
+    },
+    "with": {
+      "type": "object",
+      "required": ["about", "names", "core", "none"],
+      "additionalProperties": false,
+      "properties": {
+        "about": { "type": "string" },
+        "names": { "description": "The names of the packs and their aliases.", "$ref": "#/$defs/strings" },
+        "core": { "description": "Accepted and always included.", "$ref": "#/$defs/strings" },
+        "none": { "const": "none" }
+      }
+    },
+    "docs": {
+      "type": "object",
+      "required": ["features"],
+      "additionalProperties": false,
+      "properties": {
+        "features": { "$ref": "#/$defs/path" },
+        "recipes": { "$ref": "#/$defs/path" },
+        "workedExample": { "$ref": "#/$defs/path" },
+        "architecture": { "$ref": "#/$defs/path" }
+      }
+    },
+    "core": {
+      "description": "What every app has.",
+      "type": "object",
+      "required": ["names", "features", "pages", "api", "settings", "migrations"],
+      "additionalProperties": false,
+      "properties": {
+        "names": { "$ref": "#/$defs/strings" },
+        "features": { "type": "array", "items": { "$ref": "#/$defs/feature" } },
+        "pages": { "$ref": "#/$defs/webPaths" },
+        "api": { "type": "array", "items": { "$ref": "#/$defs/operation" } },
+        "settings": { "type": "array", "items": { "$ref": "#/$defs/setting" } },
+        "migrations": { "$ref": "#/$defs/paths" }
+      }
+    },
+    "packs": {
+      "description": "The optional integrations, by name.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/pack" }
+    }
+  },
+  "$defs": {
+    "strings": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "path": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$" },
+    "paths": { "type": "array", "items": { "$ref": "#/$defs/path" }, "uniqueItems": true },
+    "webPaths": { "description": "Paths the web app serves: pages and route handlers.", "type": "array", "items": { "type": "string", "pattern": "^/" }, "uniqueItems": true },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "names": { "type": "array", "items": { "$ref": "#/$defs/name" }, "uniqueItems": true },
+    "feature": {
+      "description": "A row of the table in docs/features/README.md.",
+      "type": "object",
+      "required": ["feature", "inApp", "reach", "docs"],
+      "additionalProperties": false,
+      "properties": {
+        "feature": { "type": "string", "minLength": 1 },
+        "inApp": { "description": "Where a person finds it in the running app.", "type": "string" },
+        "reach": { "description": "How code reaches it.", "type": "string" },
+        "docs": { "$ref": "#/$defs/paths" }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "required": ["method", "path", "contract"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "enum": ["GET", "PUT", "POST", "PATCH", "DELETE"] },
+        "path": { "type": "string", "pattern": "^/api/v1/" },
+        "contract": { "description": "Whether packages/contracts/openapi.json describes it.", "type": "boolean" }
+      }
+    },
+    "setting": {
+      "description": "A variable of .env.example, whose comments say what it is for. `need` is its tag there: always, deployed, mode (needed when the pack's *_MODE turns it on) or optional.",
+      "type": "object",
+      "required": ["name", "commentedOut"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "kind": { "enum": ["secret", "config", "public"] },
+        "need": { "enum": ["always", "deployed", "mode", "optional"] },
+        "apps": { "enum": ["api", "web", "both", "cli"] },
+        "default": { "description": "The value .env.example writes; never given for a secret.", "type": "string" },
+        "commentedOut": { "type": "boolean" }
+      }
+    },
+    "pack": {
+      "type": "object",
+      "required": ["name", "aliases", "job", "provider", "keys", "requires", "keeps", "requiredBy", "features", "guide", "pages", "api", "settings", "migrations", "dependencies", "take", "commands"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "aliases": { "$ref": "#/$defs/names" },
+        "job": { "type": "string", "minLength": 1 },
+        "provider": { "type": "string", "minLength": 1 },
+        "keys": { "description": "The keys a person brings, in words.", "type": "string" },
+        "requires": { "description": "The packs it names as needed.", "$ref": "#/$defs/names" },
+        "keeps": { "description": "Every pack an app that keeps this one keeps too.", "$ref": "#/$defs/names" },
+        "requiredBy": { "description": "Every pack an app that leaves this one out loses.", "$ref": "#/$defs/names" },
+        "features": { "type": "array", "items": { "$ref": "#/$defs/feature" } },
+        "guide": { "description": "Its page under docs/features/, or null.", "type": ["string", "null"], "pattern": "^docs/features/[a-z0-9-]+\\.md$" },
+        "pages": { "$ref": "#/$defs/webPaths" },
+        "api": { "type": "array", "items": { "$ref": "#/$defs/operation" } },
+        "settings": { "type": "array", "items": { "$ref": "#/$defs/setting" } },
+        "migrations": { "$ref": "#/$defs/paths" },
+        "dependencies": {
+          "description": "The packages it adds to the core's, by name; the ranges are in the files named and in apps/api/pyproject.toml.",
+          "type": "object",
+          "required": ["python", "npm"],
+          "additionalProperties": false,
+          "properties": {
+            "python": { "$ref": "#/$defs/strings" },
+            "npm": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["file", "names"],
+                "additionalProperties": false,
+                "properties": { "file": { "$ref": "#/$defs/path" }, "names": { "$ref": "#/$defs/strings" } }
+              }
+            }
+          }
+        },
+        "take": {
+          "description": "Null when its guide has no list of files to copy into another codebase.",
+          "type": ["object", "null"],
+          "required": ["needs"],
+          "additionalProperties": false,
+          "properties": { "needs": { "description": "Guides whose lists come with it.", "$ref": "#/$defs/names" } }
+        },
+        "commands": {
+          "type": "object",
+          "required": ["newApp", "show"],
+          "additionalProperties": false,
+          "properties": { "newApp": { "type": "string" }, "show": { "type": "string" }, "take": { "type": "string" } }
+        }
+      }
+    }
+  }
+}
