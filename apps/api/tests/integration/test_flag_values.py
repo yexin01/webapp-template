@@ -1,6 +1,5 @@
-"""The values a browser may see (FLAG-05), by request. These routes are in every app, so the tests use nothing of the
-``flags`` pack: they declare flags of their own, and nothing overrides them, so each answers its default with the pack
-and without it."""
+"""The values a browser may see (FLAG-05), by request. These routes are in every app: the tests declare flags of
+their own, and nothing overrides them, so each answers its default whether or not an app stores overrides."""
 
 from __future__ import annotations
 

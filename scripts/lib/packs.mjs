@@ -474,6 +474,28 @@ export const PACKS = [
       /modules[./]notifications\b|features\/notifications\b|(?<![\w.-])\/notifications\b|\bapp\.notification(?:s|_preferences)\b|\btest_notifications|\bprune[-_]notifications\b|\bbuild_notifications\b|\bNotifications(?:Module|Panel)\b|\bNotification(?:Bell|Page|Service|Preferences?|Repository)\b|\b(?:list|unread)Notifications\b|\bmark(?:All)?Notifications?Read\b|\b(?:set)?[nN]otificationPreferences?\b|\bno-notifications\b|`notifications`/i,
   }),
   pack({
+    name: "flags",
+    aliases: ["feature-flags", "toggles"],
+    job: "Feature flags: on or off, a percentage, or chosen users",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (its table, the operators' routes, the handler that forgets a deleted user, and the adapter of the
+    // kernel's Flags port), its migration and tests, the operators' page and the guide. The port itself
+    // (app/kernel/flags.py), the adapter that answers each default, the routes that answer a user's own values and
+    // useFlag stay in every app.
+    owns: [
+      "apps/api/app/modules/flags/",
+      "apps/api/tests/integration/test_flags_api.py",
+      "apps/api/tests/unit/test_flag_rules.py",
+      "supabase/migrations/20261226000300_flags.sql",
+    ],
+    // The module, the feature and its guide, the page's link and the operator routes' paths, the table, the names the
+    // web app calls, and the pack by name. Never what every app keeps: `Flag`, `kernel.flags`, `useFlag`, the path
+    // /flags of a user's own values, nor the word alone.
+    identifiers:
+      /modules[./]flags\b|features\/flags\b|href[=:]\s*"\/flags"|\/flags\/overrides\b|\bapp\.flag_overrides\b|\bflag_overrides\b|\btest_flags_api\b|\btest_flag_rules\b|\bbuild_flags\b|\b(?:Pg)?Flag(?:sModule|Service|sPanel|Repository)\b|\bflags\.(?:preview|forget_user)\b|\b(?:list|set|delete)FlagOverrides?\b|\bno-flags\b|`flags` pack|\bflags pack\b/i,
+  }),
+  pack({
     name: "outgoing-webhooks",
     aliases: ["webhooks"],
     job: "Signed events to your customers' servers",

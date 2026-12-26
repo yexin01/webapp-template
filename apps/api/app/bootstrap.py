@@ -70,6 +70,7 @@ from app.modules.billing.module import BillingModule, build_billing  # pack:stri
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.files.module import FilesModule, build_files  # pack:files
+from app.modules.flags.module import FlagsModule, build_flags  # pack:flags
 from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
@@ -104,6 +105,7 @@ class Container:
     email: EmailModule  # pack:resend
     files: FilesModule  # pack:files
     projects: ProjectsModule
+    flags: FlagsModule  # pack:flags
     llm: LLMModule  # pack:llm
     rag: RagModule  # pack:rag
     websearch: WebSearchModule  # pack:websearch
@@ -395,6 +397,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # No container exists yet to close what a builder opens (pools, threads, clients): ``built`` keeps each module, so
     # that a later failure closes it.
     identity = built.add(build_identity(settings, settings, kernel, overrides))
+    # Bound below. What asks it for the operator policy does so only once requests arrive.
+    container: Container
     # pack:notifications:start
     notifications = built.add(build_notifications(kernel, identity.auth))
     notices.connect(notifications.service)
@@ -403,11 +407,21 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     email = built.add(build_email(settings, overrides))  # pack:resend
     files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
     projects = built.add(build_projects(kernel, identity.auth))
+    # pack:flags:start
+    flags = built.add(
+        build_flags(
+            kernel,
+            identity.auth,
+            # Diagnostics are built after the modules, since they collect their probes, so the policy is asked late.
+            may_use_operator_tools=lambda ctx: container.diagnostics.service.may_use(ctx),
+        )
+    )
+    flag_outlet.connect(flags.service)
+    # pack:flags:end
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     # new:module:build
     # pack:llm:start
-    container: Container  # bound below; the checks run only once requests arrive
     llm = built.add(
         build_llm(
             settings,
@@ -449,6 +463,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         email=email,  # pack:resend
         files=files,  # pack:files
         projects=projects,
+        flags=flags,  # pack:flags
         llm=llm,  # pack:llm
         rag=rag,  # pack:rag
         websearch=websearch,  # pack:websearch

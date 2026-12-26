@@ -66,6 +66,9 @@ class FlagRegistry:
         """Every declared flag, by key."""
         return [self._flags[key] for key in sorted(self._flags)]
 
+    def get(self, key: str) -> Flag | None:
+        return self._flags.get(key)
+
     def require(self, key: str) -> Flag:
         """The flag of that key. Asking for one nobody declared is a mistake in the module that asks."""
         if (flag := self._flags.get(key)) is None:

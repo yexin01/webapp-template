@@ -385,6 +385,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/flags/overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Flag Overrides
+         * @description Every declared flag with what operators override of it. Operators only: 404 for others.
+         */
+        get: operations["list_flag_overrides"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/flags/overrides/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Flag Override
+         * @description Set the whole rule of a flag. Operators only: 404 for others, and for a flag no module declares.
+         */
+        put: operations["set_flag_override"];
+        post?: never;
+        /**
+         * Delete Flag Override
+         * @description Delete the rule of a flag, which then answers its default. Operators only: 404 for others.
+         */
+        delete: operations["delete_flag_override"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -1983,6 +2027,37 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** FlagReport */
+        FlagReport: {
+            /** Flags */
+            flags: components["schemas"]["OperatedFlag"][];
+        };
+        /**
+         * FlagRule
+         * @description What an operator says about a flag, all of it: nothing is left over from the rule before.
+         */
+        FlagRule: {
+            /**
+             * Everyone
+             * @description On or off for everyone, or null to leave it to what follows
+             */
+            everyone: boolean | null;
+            /**
+             * Organizations
+             * @description Organizations that get it, by their internal IDs
+             */
+            organizations: string[];
+            /**
+             * Percentage
+             * @description The share that gets it, of organizations in an organization's context and of users in the personal one, or null
+             */
+            percentage: number | null;
+            /**
+             * Users
+             * @description Users who get it, by their internal IDs
+             */
+            users: string[];
+        };
         /** FlagValues */
         FlagValues: {
             /**
@@ -2260,6 +2335,23 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** OperatedFlag */
+        OperatedFlag: {
+            /** Browser Visible */
+            browser_visible: boolean | null;
+            /**
+             * Declared
+             * @description False for a rule whose flag no module declares any more
+             */
+            declared: boolean;
+            /** Default */
+            default: boolean | null;
+            /** Description */
+            description: string | null;
+            /** Key */
+            key: string;
+            override: components["schemas"]["StoredFlagRule"] | null;
+        };
         /**
          * Outcome
          * @enum {string}
@@ -2457,6 +2549,22 @@ export interface components {
              * Format: uuid
              */
             user_message_id: string;
+        };
+        /** StoredFlagRule */
+        StoredFlagRule: {
+            /**
+             * Changed At
+             * Format: date-time
+             */
+            changed_at: string;
+            /** Everyone */
+            everyone: boolean | null;
+            /** Organizations */
+            organizations: string[];
+            /** Percentage */
+            percentage: number | null;
+            /** Users */
+            users: string[];
         };
         /** TextEvent */
         TextEvent: {
@@ -4504,6 +4612,237 @@ export interface operations {
             /** @description Forbidden */
             403: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_flag_overrides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagReport"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_flag_override: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `<module>.<name>` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagRule"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatedFlag"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_flag_override: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `<module>.<name>` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {

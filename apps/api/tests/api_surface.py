@@ -27,6 +27,9 @@ SURFACE = Counter(
 # pack:notifications:start
 SURFACE += Counter(operations=5, secured=5, declares_401=5, pairs=33, declares_422=4, served=5)
 # pack:notifications:end
+# pack:flags:start
+SURFACE += Counter(operations=3, secured=3, declares_401=3, pairs=20, declares_422=2, served=3, personal_routes=3)
+# pack:flags:end
 # pack:stripe:start
 SURFACE += Counter(
     operations=9,

@@ -151,6 +151,18 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/notifications/read-all", 404, json={"up_to": UNKNOWN}, headers=a)
     sweep("PUT", f"{api}/notifications/preferences/tests.nobody", 404, json={"enabled": True}, headers=a)
     # pack:notifications:end
+    # pack:flags:start
+    rules = f"{api}/flags/overrides"
+    rule = {"everyone": None, "percentage": 50, "users": [], "organizations": []}
+    sweep("PUT", f"{rules}/flags.preview", 200, json=rule, headers=a)
+    sweep("GET", rules, 200, headers=a)
+    sweep("DELETE", f"{rules}/flags.preview", 204, headers=a)
+    sweep("GET", rules, 404, headers=b)  # no operator
+    sweep("PUT", f"{rules}/tests.nobody", 404, json=rule, headers=a)
+    sweep("DELETE", f"{rules}/tests.nobody", 404, headers=a)
+    unreadable = {**a, "Content-Type": "application/json"}
+    sweep("PUT", f"{rules}/flags.preview", 400, content=b'{"everyone": "\xff"}', headers=unreadable)
+    # pack:flags:end
     # pack:outgoing-webhooks:start
     # The default mode is mock: a delivery is recorded and nothing is sent.
     subscription = {"url": "https://example.com/hooks", "events": ["project.created"]}

@@ -1,6 +1,6 @@
 """The kernel's flag port (FLAG-01): what a module declares, and what answers in an app that stores no override.
 
-It is in every app, with or without the ``flags`` pack, so these tests use nothing of the pack.
+It is in every app, whatever stores the overrides, so these tests store nothing.
 """
 
 from __future__ import annotations
