@@ -516,6 +516,34 @@ export const PACKS = [
       /outgoing[_ -]?webhook|webhook_?(?:endpoint|deliver(?:y|ies))|\/webhook-endpoints\b|webhook:manage|\bWEBHOOK_MANAGE\b|public_?events?\b|\bWebhooksPanel\b/i,
   }),
   pack({
+    name: "api-keys",
+    aliases: ["keys", "personal-access-tokens"],
+    job: "Programs call the API in a user's name, with a key the user made",
+    provider: "None",
+    keys: "API_KEYS_ENABLED (no account)",
+    // The module, its table and the lookup's role, the page /api-keys and their tests. The kernel's contract for a key
+    // (app.kernel.access_keys, `requires`) stays in every app: without this pack nothing issues one.
+    owns: [
+      "apps/api/app/modules/api_keys/",
+      "apps/api/tests/integration/test_api_keys.py",
+      "apps/api/tests/integration/test_api_keys_document.py",
+      "apps/api/tests/integration/test_api_keys_rls.py",
+      "apps/api/tests/integration/test_api_keys_sweep.py",
+      "apps/api/tests/unit/test_api_keys_domain.py",
+      "supabase/migrations/20261226000100_api_keys.sql",
+      "apps/web/src/features/api-keys/",
+      "apps/web/src/app/api-keys/",
+      "docs/features/api-keys.md",
+    ],
+    // The job that deletes long-expired keys is one of the root vercel.json's crons, which list the registered jobs.
+    edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-api-keys" } }],
+    // The module, the page, the table, the role, the settings, the permissions and the shape of a key. Never a bare
+    // "API key": a provider's (`LLM_API_KEY`, `RESEND_API_KEY`) is the pack's that calls it, and `apiKeyAuth`, the
+    // document's way of saying that an operation takes a key, is the kernel's.
+    identifiers:
+      /modules[./]api_keys\b|features\/api-keys\b|(?<![\w.-])\/api-keys\b|\/api\/v1\/(?:orgs\/[^/\s"'`]+\/)?api-keys\b|\bapi_keys\b|`api-keys`|\bbuild_api_keys\b|\bApiKey(?:s|sModule|sPanel|Settings|Service|Repository|Created|Abilities|Page|View|Create)\b|API_KEY(?:S_ENABLED|_REQUESTS)|\bapi_key_requests|\bprune[-_]api[-_]keys\b|\b(?:app_api_key_lookup|find_api_key)\b|uak_|\bapi_key:(?:create|manage_all|delete)\b|\bAPI_KEY_(?:CREATE|MANAGE_ALL|CREATED)\b|\bno-api-keys\b|\btest_api_keys|\btemplate-user-api-key\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",
@@ -613,7 +641,7 @@ export const ALLOW = [
   { path: "tools/factory/", packs: ["mcp", "stripe"], reason: "the template's own factory, which init-template removes from an app: billing is one of its classes of risky change, whatever the app holds, and its prose and examples name an agent's fence and features of apps it builds" },
   { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
-  { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog", "stripe"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
+  { path: "scripts/check-secret-scan.mjs", packs: ["api-keys", "resend", "posthog", "stripe"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
   { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend", "posthog", "stripe"], reason: "the test of the secret rules' self-test, which every app keeps" },
   { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry", "stripe"], reason: "it tests eslint.guards.mjs, whose posthog-js guard, stripe and @stripe/* ban, and src/sentry.*.ts server files every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },

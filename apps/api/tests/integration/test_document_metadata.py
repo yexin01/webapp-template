@@ -67,7 +67,7 @@ def operation_id_problems(app: Any) -> list[str]:
 
 
 def _session_security(operation: dict[str, Any]) -> list[dict[str, list[str]]]:
-    """The operation's security without what a key adds, which test_api_keys_document.py holds exactly."""
+    """The operation's security without what a key adds: the module that issues keys has a test of its own for that."""
     security: list[dict[str, list[str]]] = operation["security"]
     # pack:api-keys:start
     return [alternative for alternative in security if list(alternative) != [API_KEY_AUTH]]

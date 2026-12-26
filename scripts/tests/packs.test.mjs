@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "api-keys"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -84,6 +84,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
+      ["api-keys", ["keys", "personal-access-tokens"], "Programs call the API in a user's name, with a key the user made", "None"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -103,6 +104,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None of its own (the llm pack's)",
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
+      "API_KEYS_ENABLED (no account)",
       "",
     ],
   );
@@ -496,6 +498,40 @@ test("outgoing-webhooks' identifiers match its module, settings and names, and n
     "def receive_clerk_webhook(request: Request) -> None:",
   ]) {
     assert.doesNotMatch(miss, webhooks, miss);
+  }
+});
+
+test("api-keys' identifiers match its module, page, table and key shape, and never a provider's API key", () => {
+  const keys = PACKS.find((p) => p.name === "api-keys").identifiers;
+  for (const hit of [
+    "from app.modules.api_keys.module import ApiKeysModule, build_api_keys",
+    "API_KEYS_ENABLED=true",
+    "API_KEY_REQUESTS_PER_MINUTE=120",
+    'import { ApiKeysPanel } from "@/features/api-keys";',
+    "CREATE TABLE app.api_keys (",
+    'ROLE_NAMES.push("app_api_key_lookup");',
+    'client.GET("/api/v1/api-keys"',
+    "/api/v1/orgs/{org_id}/api-keys",
+    "`/api-keys`",
+    'Schemas["ApiKeyPage"]',
+    'Permission("api_key:create", personal=True)',
+    '"path": "/api/v1/jobs/prune-api-keys",',
+    "r\"\\buak_[A-Za-z0-9]{16,}\",",
+    'id = "template-user-api-key"',
+  ]) {
+    assert.match(hit, keys, hit);
+  }
+  for (const miss of [
+    "LLM_API_KEY=",
+    "resend_api_key: SecretStr | None = None",
+    'API_KEY_AUTH = "apiKeyAuth"',
+    "An operation that also lists `apiKeyAuth` takes a key of the application.",
+    "from app.kernel.access_keys import AccessKeys, NoAccessKeys",
+    "def headers(self, api_key: str) -> dict[str, str]:",
+    'const SECURITY_SCHEME_TYPES = new Set(["apiKey", "http"]);',
+    "Ask before you create an API key in an account.",
+  ]) {
+    assert.doesNotMatch(miss, keys, miss);
   }
 });
 

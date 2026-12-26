@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import tomllib
 import zlib
 from datetime import UTC, datetime
 from typing import Any
@@ -14,6 +15,7 @@ import pytest
 
 from app.kernel.authorization import ADMIN_ONLY, ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
+from app.kernel.infrastructure.migrations import repository_file
 from app.kernel.infrastructure.redaction import REDACTED, redact_text
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.api_keys import domain
@@ -98,8 +100,12 @@ def test_what_is_stored_of_a_key_is_its_sha256() -> None:
 
 def test_the_shape_is_no_provider_key_of_this_repository_and_the_logs_redact_it() -> None:
     """The prefix shares no start with a provider's, so no rule takes one for the other, and a key in a log line is
-    taken out (KEY-02)."""
-    for other in ("sk_", "pk_", "rk_", "sk-", "whsec_", "sbp_", "sb_secret_", "re_", "phx_", "phs_", "AIza", "tvly-"):
+    taken out (KEY-02). The providers' are read from the repository's own secret-scan rules, beside the prefixes that
+    the scanner's default rules know."""
+    rules = tomllib.loads(repository_file(".gitleaks.toml").read_text(encoding="utf-8"))["rules"]
+    providers = [word for rule in rules if rule["id"] != "template-user-api-key" for word in rule["keywords"]]
+    assert providers
+    for other in [*providers, "sk_", "pk_", "rk_", "sk-"]:
         assert not PREFIX.startswith(other)
         assert not other.startswith(PREFIX)
     key = a_key(9)

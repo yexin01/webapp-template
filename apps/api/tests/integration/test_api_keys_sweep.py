@@ -191,8 +191,13 @@ class Attacked(conformance.Sweep):
             self.problems.append(f"{what}: a request that names another's was not refused")
         declared = requirement_of(self.harness, method, template)
         takes_none = declared is not None and isinstance(declared.requirement, Access) and not declared.answers_keys
+        refusal = 403
+        # pack:mcp:start
         # Agent access signs in on its own, and answers a key as any other credential it does not know.
-        if takes_none and response.status_code != (401 if template == f"{API}/mcp" else 403):
+        if template == f"{API}/mcp":
+            refusal = 401
+        # pack:mcp:end
+        if takes_none and response.status_code != refusal:
             self.problems.append(f"{what}: a route that declares no permission took a key")
 
 

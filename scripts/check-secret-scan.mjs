@@ -259,6 +259,14 @@ const FORMATS = [
     make: (r) => token(`fc-${r.chars(HEX, 32)}`),
   },
   {
+    id: "user-api-key",
+    label: "API key of the application, uak_ and 49 characters",
+    env: "APP_API_KEY",
+    rule: "template-user-api-key",
+    floor: 3.5,
+    make: (r) => token(`uak_${r.chars(BASE62, 49)}`),
+  },
+  {
     // A default rule covers it: the control that shows the scan itself works.
     id: "stripe-sk-live",
     label: "Stripe secret key (sk_live_), a default rule",
@@ -451,6 +459,13 @@ const FORMATS = [
     env: "CRAWL_LABEL",
     near: "template-fc-api-key",
     make: (r) => token(`fc-${r.chars(HEX, 31)}`),
+  },
+  {
+    id: "user-api-key-48",
+    label: "uak_ and 48 characters, one under a key of the application",
+    env: "APP_LABEL",
+    near: "template-user-api-key",
+    make: (r) => token(`uak_${r.chars(BASE62, 48)}`),
   },
   {
     // Code that checks a key's type may name this constant, and the generic rule flags it by its entropy.
