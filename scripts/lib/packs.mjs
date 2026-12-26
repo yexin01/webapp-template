@@ -257,7 +257,8 @@ export const PACKS = [
     // (`fullmatch`, `restoreAllMocks`), the providers by name, and what other modules use of it: the services and ports
     // for a chat, an embedding or a language model, and the error for a text that is too long for one.
     identifiers:
-      /(?<![a-z0-9])llm|anthropic|openai|gemini|mistral|(?:chat|embedding|language)[ _]?model|\bEmbeddingService\b|Context_?Too_?Long/i,
+      // Not the folder `.gemini/` nor "Gemini CLI": an agent that reads this repository, not a provider the app calls.
+      /(?<![a-z0-9])llm|anthropic|openai|(?!(?<=\.)gemini\/|gemini[ -]cli\b)gemini|mistral|(?:chat|embedding|language)[ _]?model|\bEmbeddingService\b|Context_?Too_?Long/i,
   }),
   pack({
     name: "scrape",
@@ -534,6 +535,13 @@ export const PACKS = [
       "apps/api/tests/unit/test_feature_guides.py",
       "apps/api/tests/unit/test_feature_guide_code.py",
       "llms.txt",
+      // The skills that need the template (REPO-19), in both folders, and the check of what only the template offers a
+      // coding agent. An app keeps add-module and the entry files (scripts/tests/agent-files.test.mjs).
+      ".agents/skills/new-app/",
+      ".agents/skills/take-feature/",
+      ".claude/skills/new-app/",
+      ".claude/skills/take-feature/",
+      "scripts/tests/agent-entry.test.mjs",
       "docs/features/recipes.md",
       "docs/features/worked-example.md",
       "dev-docs/00-brainstorming/",
