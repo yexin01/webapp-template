@@ -161,6 +161,8 @@ class ApiKeyService:
         if ctx.actor_external_id is not None:
             # A key outlives the session that made it: one someone else started must not leave access behind.
             logger.warning("key_creation_refused", extra={"cause": "actor_session", "user_id": str(ctx.user_id)})
+            with self._tx.as_tenant(ctx) as t:  # KEY-09: the attempt is audited, with who made it
+                t.audit(self._entry(ctx, API_KEY_CREATE.name, None, "denied", request_id))
             raise ForbiddenError("A key cannot be made in a session that someone else started.")
         if not self.enabled:
             raise NotConfiguredError(_OFF)

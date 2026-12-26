@@ -574,6 +574,13 @@ def test_a_session_someone_else_started_cannot_make_a_key(make_harness: Make) ->
         assert (response.status_code, response.json()["code"]) == (403, "FORBIDDEN")
     assert listed(harness, support)["can"]["create"] is False
     assert names_of(harness, support) == ["ci"]
+    # KEY-09: the attempt is in the audit log of the context it was made in, with who made it.
+    denied = superuser_query(
+        harness.database_url,
+        "SELECT o.clerk_org_id, a.action, a.impersonator_clerk_id, a.target_id FROM app.audit_log a "
+        "LEFT JOIN app.organizations o ON o.id = a.org_id WHERE a.outcome = 'denied' ORDER BY a.id",
+    )
+    assert denied == [(None, "api_key:create", "user_support", None), (ACME, "api_key:create", "user_support", None)]
     assert status(harness, "DELETE", f"{PERSONAL}/{item['id']}", support) == 204  # revoking takes access away
 
 
