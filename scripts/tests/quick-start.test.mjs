@@ -154,6 +154,22 @@ test("in an app, README.md's quick start runs no init-template and makes the .en
   assert.match(quickStart, /^test -f \.env \|\| cp \.env\.example \.env\b/m);
 });
 
+// The first command of a new adopter: asking it what it takes is no mistake of theirs.
+test("init-template --help prints its usage and exits 0, changing nothing", () => {
+  const root = placeholderRoot();
+  try {
+    const before = contents(root);
+    const env = { PATH: process.env.PATH, TEMPLATE_ROOT: root };
+    const result = spawnSync(process.execPath, [path.join(repo, "scripts/init-template.mjs"), "--help"], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^Usage: pnpm init-template --name /);
+    assert.match(result.stdout, /pnpm init-template --list/);
+    assert.equal(JSON.stringify(contents(root)), JSON.stringify(before));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("shellWords reads the documented form: quotes, continued lines, and a comment after the command", () => {
   const command = 'pnpm init-template --name "Your Product" \\\n  --code-owners "@org/team a@b.example"   # comment\n  # a second comment\nnext';
   assert.deepEqual(shellWords(command), ["pnpm", "init-template", "--name", "Your Product", "--code-owners", "@org/team a@b.example"]);
