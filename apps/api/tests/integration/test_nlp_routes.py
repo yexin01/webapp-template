@@ -10,10 +10,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError
+from app.kernel.infrastructure.db import API_ROLE
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
 from app.modules.llm.api import ChatRequest, ChatResult, StopReason
@@ -29,6 +31,7 @@ from app.modules.nlp.domain import (
 from tests.conftest import Harness
 from tests.llm_fakes import ScriptedChatModel, Step, says
 from tests.openapi_contract import Contract
+from tests.waiter_places import waiting_for_a_connection
 
 pytestmark = pytest.mark.db
 
@@ -216,6 +219,55 @@ def test_the_languages_are_listed_for_whoever_is_signed_in(harness: Harness) -> 
     assert listed.status_code == 200
     assert listed.json() == {"languages": [{"tag": language.tag, "name": language.name} for language in LANGUAGES]}
     assert problem(harness.client.get(f"{API}/nlp/languages")) == (401, "UNAUTHENTICATED")
+
+
+def test_a_burst_for_the_languages_waits_its_turn_and_none_is_refused(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The route only asks who the caller is, a read of the database. More requests at once than there are places to
+    wait for a connection must queue on the event loop, not be refused (ARCH-08)."""
+    h = make_harness({"database_connect_timeout_seconds": 30})  # only ends a broken test
+    alice = h.login("user_alice")
+    assert h.client.get(f"{API}/nlp/languages", headers=alice).status_code == 200  # the user is known from here
+    database = h.container.kernel.database
+    burst = 3 * database.role_waiters_limits[API_ROLE]
+
+    gates: list[anyio.Semaphore] = []
+    semaphore = anyio.Semaphore
+
+    def recorded(initial_value: int) -> anyio.Semaphore:
+        gates.append(semaphore(initial_value))
+        return gates[-1]
+
+    monkeypatch.setattr(anyio, "Semaphore", recorded)
+    pool = database._pool(API_ROLE)
+    held = [pool.getconn() for _ in range(pool.max_size)]
+    answered: list[int] = []
+
+    async def together() -> None:
+        transport = httpx.ASGITransport(app=h.client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
+            async def ask() -> None:
+                answered.append((await client.get(f"{API}/nlp/languages", headers=alice)).status_code)
+
+            with anyio.fail_after(60):  # only ends a broken test
+                async with anyio.create_task_group() as group:
+                    for _ in range(burst):
+                        group.start_soon(ask)
+                    # Each request is answered, waits for a connection, or waits for its turn.
+                    queued = lambda: sum(gate.statistics().tasks_waiting for gate in gates)  # noqa: E731
+                    while len(answered) + waiting_for_a_connection(database, API_ROLE) + queued() < burst:
+                        await anyio.sleep(0.01)
+                    while held:
+                        pool.putconn(held.pop())
+
+    try:
+        anyio.run(together)
+    finally:
+        while held:
+            pool.putconn(held.pop())
+    assert answered == [200] * burst
 
 
 def test_the_largest_texts_are_read_in_parts_on_the_mock(harness: Harness) -> None:

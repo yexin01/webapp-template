@@ -424,8 +424,10 @@ class LanguageList(BaseModel):
     languages: list[LanguageOut]
 
 
-def build_router(texts: TextService, auth: AuthDeps, threads: OwnThreads) -> APIRouter:
+def build_router(texts: TextService, auth: AuthDeps, threads: OwnThreads, request_transaction: Any) -> APIRouter:
     # The operations wait for a model, so each runs on a thread of its own and holds no request-scoped transaction.
+    # The list of languages only asks the database who the caller is, so it runs in one: a burst then waits at the
+    # request transactions' gate instead of being refused a connection.
     # The service counts the caller's operations of the minute and the model's budgets, so the routes are not
     # counted as writes (SEC-09).
     router = APIRouter(tags=["nlp"], dependencies=[Depends(auth.authenticate)])
@@ -464,7 +466,7 @@ def build_router(texts: TextService, auth: AuthDeps, threads: OwnThreads) -> API
         "/nlp/languages",
         response_model=LanguageList,
         responses=LANGUAGE_ERRORS,
-        dependencies=[requires(NLP_RUN)],
+        dependencies=[Depends(request_transaction, scope="function"), requires(NLP_RUN)],
     )
     def list_languages(ctx: Personal) -> LanguageList:
         """The languages a text can be translated to or summarized in, each with the tag to ask for it with."""
