@@ -171,6 +171,18 @@ SELF["properties"]["again"] = {"$ref": "#"}
         (with_schema(a={"enum": []}), domain.MALFORMED),
         (with_schema(a={"anyOf": {}}), domain.MALFORMED),
         (with_schema(a={"items": [{}]}), domain.MALFORMED),
+        ({"type": "object", "anyOf": [{"required": ["a"]}, {"required": ["b"]}]}, domain.NOT_ONE_OBJECT),
+        ({"type": "object", "oneOf": [{}]}, domain.NOT_ONE_OBJECT),
+        ({"type": "object", "allOf": [{}]}, domain.NOT_ONE_OBJECT),
+        ({"type": "object", "not": {}}, domain.NOT_ONE_OBJECT),
+        ({"type": "object", "enum": [{}]}, domain.NOT_ONE_OBJECT),
+        (with_schema(**{"user id": {}}), domain.ARGUMENT_NAMES),
+        (with_schema(**{"filter[status]": {}}), domain.ARGUMENT_NAMES),
+        (with_schema(**{"x" * 65: {}}), domain.ARGUMENT_NAMES),
+        (
+            with_schema(a={"type": "array", "items": {"type": "object", "properties": {"caf\u00e9": {}}}}),
+            domain.ARGUMENT_NAMES,
+        ),
         (with_schema(a={"maxLength": "10"}), domain.MALFORMED),
         (with_schema(a={"maxItems": -1}), domain.MALFORMED),
         (with_schema(a={"minimum": "1"}), domain.MALFORMED),
@@ -212,6 +224,9 @@ def test_a_schema_that_a_model_cannot_be_given_keeps_the_tool_from_being_offered
             anything=True,
             list={"type": "array", "minItems": 1, "maxItems": 20, "items": True},
             text={"type": "string", "minLength": 20, "maxLength": 10_000},
+            # What is no name of an argument may be written as the server likes.
+            value={"type": "object", "default": {"properties": {"two words": 1}}, "anyOf": [{}]},
+            **{"Content-Type.v2_": {"type": "string"}},
         ),
     ],
 )

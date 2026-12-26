@@ -45,6 +45,8 @@ SAME_NAME = "another listed tool of this server has the same name once written f
 NOT_READ_ONLY = "the server does not declare it read-only"
 NO_DESCRIPTION_TEXT = "its description is not text"
 NOT_AN_OBJECT = "its input schema does not describe an object"
+NOT_ONE_OBJECT = "its input schema offers alternatives at its top level, which a model's provider may refuse"
+ARGUMENT_NAMES = "its input schema names an argument as a model's provider may refuse"
 REFERENCES = "its input schema refers to another schema or to itself"
 TOO_DEEP = "its input schema is nested too deeply"
 TOO_LARGE = "its input schema is too large"
@@ -53,6 +55,9 @@ MALFORMED = "its input schema is malformed"
 BAD_HEADERS = "it declares a header parameter in a way the protocol does not allow"
 
 _TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_ARGUMENT_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
+# The keywords a provider takes inside an argument, and may refuse beside the object the arguments are.
+_NOT_AT_THE_TOP = frozenset({"anyOf", "oneOf", "allOf", "enum", "not"})
 _TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")  # an HTTP field name (RFC 9110 section 5.1)
 _JSON_TYPES = frozenset({"array", "boolean", "integer", "null", "number", "object", "string"})
 _REFERENCE_KEYS = frozenset({"$ref", "$dynamicRef", "$recursiveRef"})
@@ -169,6 +174,8 @@ def schema_problem(schema: object) -> str | None:
     takes longer than its size is done with it."""
     if not isinstance(schema, dict) or schema.get("type") != "object":
         return NOT_AN_OBJECT
+    if _NOT_AT_THE_TOP & schema.keys():
+        return NOT_ONE_OBJECT
     pending: list[tuple[object, int]] = [(schema, 1)]
     values = characters = 0
     while pending:
@@ -200,6 +207,8 @@ def schema_problem(schema: object) -> str | None:
         return TOO_LARGE
     if not _shaped(schema):
         return MALFORMED
+    if not _named(schema):
+        return ARGUMENT_NAMES
     return TOO_LARGE if _least(schema) > MAX_SCHEMA_MINIMUM else None
 
 
@@ -235,14 +244,26 @@ def _shaped(node: object) -> bool:
         return False
     if "enum" in node and not (isinstance(node["enum"], list) and node["enum"]):
         return False
-    inner = list(properties.values())
+    if not all(isinstance(node[key], list) and node[key] for key in ("anyOf", "oneOf", "allOf") if key in node):
+        return False
+    return all(_shaped(each) for each in _inner(node))
+
+
+def _inner(node: Mapping[str, Any]) -> list[object]:
+    """The schemas that stand in a schema."""
+    inner = list(node.get("properties", {}).values())
     inner += [node[key] for key in ("items", "additionalProperties", "not") if key in node]
     for key in ("anyOf", "oneOf", "allOf"):
-        if key in node:
-            if not isinstance(node[key], list) or not node[key]:
-                return False
-            inner += node[key]
-    return all(_shaped(each) for each in inner)
+        inner += node.get(key, [])
+    return inner
+
+
+def _named(node: object) -> bool:
+    """Whether every argument of a schema of the right shape, however deep, has a name every provider takes."""
+    if not isinstance(node, dict):
+        return True
+    names = node.get("properties", {})
+    return all(_ARGUMENT_NAME.fullmatch(name) for name in names) and all(map(_named, _inner(node)))
 
 
 def _least(node: object) -> int:
