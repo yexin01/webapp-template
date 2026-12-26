@@ -9,7 +9,7 @@
 # A build behind a company proxy or with its own certificate authority: the standard proxy variables are build
 # arguments, and the certificates are the secret `extra-ca`. Neither reaches a layer of an image (see compose.yaml).
 
-FROM python:3.12.13-slim-trixie@sha256:229a2c5bfa27522db7815ea81f9bed70af17ccb9de9fc7ad142b1877b5830d36 AS base
+FROM python:3.12.16-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # A numeric user, so that a platform can tell it is not root. It owns nothing: the code is read-only to it.
 RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home --home-dir /nonexistent app

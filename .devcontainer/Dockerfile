@@ -1,6 +1,6 @@
 # The development container (REPO-20): the toolchain the quick start asks for. devcontainer.json adds a Docker
 # daemon of its own (the docker-in-docker feature), which `pnpm db:up` needs, and runs `pnpm bootstrap`, with which
-# uv downloads Python 3.12.13. Every image is pinned by digest, and scripts/tests/dev-container.test.mjs holds the
+# uv downloads Python 3.12.16. Every image is pinned by digest, and scripts/tests/dev-container.test.mjs holds the
 # versions to the repository's own pins: .nvmrc, package.json, CI's uv and the commit hook's gitleaks.
 FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS node
 # The same image as ghcr.io/astral-sh/uv, which uv's documentation names, under one digest (checked 2026-12-26).

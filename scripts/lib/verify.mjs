@@ -113,7 +113,7 @@ export function parseArguments(argv) {
  * it downloads one, so without this pin CI ran Ubuntu's 3.12.3 while a developer ran 3.12.13.
  * apps/api/tests/unit/test_ci_workflows.py and scripts/tests/uv-lock.test.mjs hold the places that name it together.
  */
-export const CI_PYTHON = "3.12.13";
+export const CI_PYTHON = "3.12.16";
 
 /** The release of the interpreter in apps/api/.venv, which the uv steps run on; null when there is none to ask. */
 export function apiPython(root, run = spawnSync) {
