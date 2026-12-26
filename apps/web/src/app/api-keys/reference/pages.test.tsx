@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { cleanup, render, screen, within } from "@testing-library/react";
 
+import { referenceTags } from "@/features/api-reference";
+
 import ApiReferenceTagPage, * as tagRoute from "./[tag]/page";
 import ApiReferencePage, { metadata } from "./page";
 
@@ -16,7 +18,7 @@ type Operation = {
   parameters?: { name: string }[];
   requestBody?: { content: Record<string, { schema: { $ref?: string; properties?: object } }> };
   responses: Record<string, { content?: Record<string, { schema: { $ref?: string } }> }>;
-  tags: string[];
+  tags?: string[];
 };
 
 const root = path.resolve(import.meta.dirname, "../../../../../..");
@@ -34,6 +36,10 @@ const keyOperations = Object.entries(contract.paths).flatMap(([route, item]) =>
   }),
 );
 
+const endpoint = (operation: { method: string; route: string }) => `${operation.method} ${operation.route}`;
+/** The group an operation stands in: its first tag, or the group of those without one. */
+const groupOf = (operation: Operation) => operation.tags?.[0] ?? "other operations";
+
 const fieldsOf = (schema?: { $ref?: string; properties?: object }) => {
   const named = schema?.$ref && contract.components.schemas[schema.$ref.split("/").at(-1)!];
   return Object.keys((named ? named.properties : schema?.properties) ?? {});
@@ -47,11 +53,13 @@ async function tagPage(tag: string) {
 
 /** Every operation shown on every tag page, with the text of its entry. */
 async function shown() {
-  const entries: { id: string; page: string; text: string }[] = [];
+  const entries: { endpoint: string; text: string }[] = [];
   for (const slug of slugs()) {
     const { container } = await tagPage(slug);
     for (const article of container.querySelectorAll("article")) {
-      entries.push({ id: article.id, page: slug, text: article.textContent ?? "" });
+      // The first code of an entry is its method and path.
+      const named = article.querySelector("code")?.textContent ?? "";
+      entries.push({ endpoint: named, text: article.textContent ?? "" });
     }
     cleanup();
   }
@@ -65,15 +73,13 @@ afterEach(() => {
 describe("the pages of the reference", () => {
   it("show each operation that takes a key once, and no other", async () => {
     const entries = await shown();
-    expect(entries.map((entry) => entry.id).sort()).toEqual(
-      keyOperations.map((operation) => `op-${operation.operationId}`).sort(),
-    );
+    expect(entries.map((entry) => entry.endpoint).sort()).toEqual(keyOperations.map(endpoint).sort());
   });
 
   it("show each operation with its method, path, scopes, parameters, fields and statuses", async () => {
-    const entries = new Map((await shown()).map((entry) => [entry.id, entry]));
+    const entries = new Map((await shown()).map((entry) => [entry.endpoint, entry]));
     const missing = keyOperations.flatMap((operation) => {
-      const entry = entries.get(`op-${operation.operationId}`)!;
+      const entry = entries.get(endpoint(operation))!;
       const answers = Object.entries(operation.responses).flatMap(([status, response]) => {
         const schema = Object.values(response.content ?? {})[0]?.schema;
         // A refusal's form is shown once, on the first page.
@@ -94,8 +100,13 @@ describe("the pages of the reference", () => {
   });
 
   it("are one per tag of those operations, and no other address answers", () => {
-    const tags = [...new Set(keyOperations.flatMap((operation) => operation.tags))];
-    expect(slugs().sort()).toEqual(tags.map((tag) => tag.replace(/ /g, "-")).sort());
+    const groups = [...new Set(keyOperations.map(groupOf))];
+    expect(
+      referenceTags()
+        .map((tag) => tag.name)
+        .sort(),
+    ).toEqual(groups.sort());
+    expect(slugs()).toEqual(referenceTags().map((tag) => tag.slug));
     expect(tagRoute.dynamicParams).toBe(false);
   });
 
@@ -147,12 +158,16 @@ describe("the pages of the reference", () => {
 describe("the first page", () => {
   it("links every operation on its tag's page, without fetching the pages ahead", () => {
     const { container } = render(<ApiReferencePage />);
-    const hrefs = [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    const links = [...container.querySelectorAll("a")].map((link) => ({
+      href: link.getAttribute("href") ?? "",
+      text: link.textContent,
+    }));
     for (const operation of keyOperations) {
-      const slug = operation.tags[0]!.replace(/ /g, "-");
-      expect(hrefs).toContain(`/api-keys/reference/${slug}#op-${operation.operationId}`);
+      const page = `/api-keys/reference/${referenceTags().find((tag) => tag.name === groupOf(operation))!.slug}`;
+      const found = links.find((link) => link.text === endpoint(operation));
+      expect(found?.href.startsWith(`${page}#op-`), endpoint(operation)).toBe(true);
     }
-    expect(hrefs).toContain("/api-keys");
+    expect(links.map((link) => link.href)).toContain("/api-keys");
   });
 
   it("says once how to call the API: the address, the header, errors, limits, pages and idempotency", () => {
