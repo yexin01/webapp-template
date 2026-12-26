@@ -114,6 +114,14 @@ for (const file of DOCUMENTS) {
   });
 }
 
+// What follows the report speaks of a run that happened: after a dry run it read as if the app had been made.
+test("a dry run says that nothing was written, and names no next step", () => {
+  const result = dryRun(documentedOptions(DOCUMENTS[0]));
+  assert.equal(result.status, 0, result.stderr);
+  const after = result.stdout.slice(result.stdout.lastIndexOf("}") + 1);
+  assert.match(after, /^\s*Dry run: nothing was written\.\s*$/);
+});
+
 // Whoever runs the command as it is printed has example contacts in SECURITY.md: the placeholder check knows them.
 for (const file of DOCUMENTS) {
   test(`the contacts and owners of the command of ${file} are the examples that check:placeholders refuses`, () => {
