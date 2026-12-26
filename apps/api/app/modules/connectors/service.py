@@ -9,10 +9,12 @@ own names.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -75,6 +77,7 @@ class ConnectorsService:
         rate_limiter: RateLimiter,
         *,
         timeout_seconds: float,
+        listing_timeout_seconds: float,
         calls_per_user_per_minute: int,
         calls_per_user_per_day: int,
         max_concurrent_calls: int,
@@ -82,6 +85,7 @@ class ConnectorsService:
         self._servers = {server.name: server for server in servers}
         self._rate_limiter = rate_limiter
         self._timeout = timeout_seconds
+        self._listing_timeout = min(listing_timeout_seconds, timeout_seconds)
         self._per_user = calls_per_user_per_minute
         self._per_user_day = calls_per_user_per_day
         # Calls in flight, per instance, whoever makes them.
@@ -89,11 +93,11 @@ class ConnectorsService:
 
     def offers(self, ctx: TenantContext, seconds_left: float) -> list[Offer]:
         """The tools the caller's run may be offered now, servers in the order configured. It takes no longer than
-        the timeout or than the run has left, and is no call: it counts against no limit."""
+        the listing's timeout or than the run has left, and is no call: it counts against no limit."""
         if not is_allowed(ctx, CONNECTOR_USE) or seconds_left <= 0:
             return []
         found: list[Offer] = []
-        for listing in self.listings(min(self._timeout, seconds_left)):
+        for listing in self.listings(min(self._listing_timeout, seconds_left)):
             if listing.failure is not None:
                 _say_failed(listing.server, listing.failure, listing.status)
             for refused in listing.not_offered:
@@ -104,14 +108,18 @@ class ConnectorsService:
             found += listing.offers
         return found
 
-    def listings(self, seconds: float | None = None) -> Iterator[Listing]:
-        """Every server asked for its tools, all within ``seconds``, the timeout unless said. Each has an equal share
-        of the time that is left, so that a slow one does not take what the next needs."""
-        deadline = time.monotonic() + (self._timeout if seconds is None else seconds)
-        for index, server in enumerate(self._servers.values()):
-            now = time.monotonic()
-            share = (deadline - now) / (len(self._servers) - index)
-            yield self._listing(server, now + share)
+    def listings(self, seconds: float | None = None) -> list[Listing]:
+        """Every server asked for its tools, all at once and each within ``seconds``, the listing's timeout unless
+        said, so that a slow one takes nothing from the others and whoever waits, waits for the slowest alone. In the
+        order configured."""
+        deadline = time.monotonic() + (self._listing_timeout if seconds is None else seconds)
+        servers = list(self._servers.values())
+        if len(servers) < 2:
+            return [self._listing(server, deadline) for server in servers]
+        # Each on a thread of its own, with the caller's context, so that what it logs names the request.
+        contexts = [contextvars.copy_context() for _ in servers]
+        with ThreadPoolExecutor(len(servers), thread_name_prefix="connectors-list") as pool:
+            return list(pool.map(lambda context, each: context.run(self._listing, each, deadline), contexts, servers))
 
     def call(self, ctx: TenantContext, offer: Offer, arguments: Mapping[str, Any]) -> str:
         """What the tool returns, as text from outside.

@@ -109,6 +109,27 @@ for (const file of DOCUMENTS) {
   });
 }
 
+// Whoever runs the command as it is printed has example contacts in SECURITY.md: the placeholder check knows them.
+for (const file of DOCUMENTS) {
+  test(`the contacts and owners of the command of ${file} are the examples that check:placeholders refuses`, () => {
+    const options = documentedOptions(file);
+    const root = placeholderRoot();
+    try {
+      for (const { file: target, option, example } of PLACEHOLDERS) {
+        assert.equal(options[options.indexOf(`--${option}`) + 1], example, `--${option}`);
+        writeFileSync(path.join(root, target), `Write to ${example}.\n`);
+      }
+      writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "acme-cloud" }));
+      const env = { PATH: process.env.PATH, TEMPLATE_ROOT: root };
+      const result = spawnSync(process.execPath, [path.join(repo, "scripts/check-placeholders.mjs")], { env, encoding: "utf8" });
+      assert.equal(result.status, 1, result.stdout);
+      for (const { file: target, example, option } of PLACEHOLDERS) assert.ok(result.stderr.includes(`- ${target}: ${example} (--${option})`), result.stderr);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 // The control: the check sees a command that lacks an option the script requires, and one it does not know.
 test("a documented command without --code-owners, or with an unknown option, fails the check", () => {
   const options = documentedOptions("README.md");

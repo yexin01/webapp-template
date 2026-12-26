@@ -61,6 +61,29 @@ _NOT_AT_THE_TOP = frozenset({"anyOf", "oneOf", "allOf", "enum", "not"})
 _TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")  # an HTTP field name (RFC 9110 section 5.1)
 _JSON_TYPES = frozenset({"array", "boolean", "integer", "null", "number", "object", "string"})
 _REFERENCE_KEYS = frozenset({"$ref", "$dynamicRef", "$recursiveRef"})
+# The form the meta-schema of JSON Schema 2020-12 gives each keyword that it constrains: a schema that breaks one of
+# them is no schema, and a provider that checks a tool's schema against it refuses the whole request.
+_ONE_SCHEMA = (
+    "items",
+    "additionalProperties",
+    "not",
+    "contains",
+    "propertyNames",
+    "if",
+    "then",
+    "else",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+    "contentSchema",
+)
+_LISTS_OF_SCHEMAS = ("anyOf", "oneOf", "allOf", "prefixItems")  # none of them empty
+_NAMED_SCHEMAS = ("properties", "patternProperties", "dependentSchemas", "$defs", "definitions")
+_TEXT = ("description", "title", "$schema", "$comment", "pattern", "format", "contentEncoding", "contentMediaType")
+_FLAGS = ("uniqueItems", "deprecated", "readOnly", "writeOnly")
+_LEAST = ("minLength", "minItems", "minProperties", "minContains")  # what an argument has to hold, so bounded
+_MOST = ("maxLength", "maxItems", "maxProperties", "maxContains")
+_BOUNDS = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
+_ANCHOR = re.compile(r"[A-Za-z_][-A-Za-z0-9._]*")
 _UNREADABLE = {
     "audio": "[audio, which the assistant cannot read]",
     "image": "[an image, which the assistant cannot read]",
@@ -213,47 +236,84 @@ def schema_problem(schema: object) -> str | None:
 
 
 def _shaped(node: object) -> bool:
-    """Whether the keywords that say what an argument is have the form JSON Schema gives them, so that no server can
-    make a model's provider refuse the whole request. ``schema_problem`` bounded the depth first."""
+    """Whether the keywords of a schema have the forms of the dialect, so that no server can make a model's provider
+    refuse the whole request. ``schema_problem`` bounded the depth first."""
     if isinstance(node, bool):
         return True
     if not isinstance(node, dict):
         return False
     kind = node.get("type", "object")
     kinds = kind if isinstance(kind, list) else [kind]
-    if not kinds or not all(isinstance(each, str) and each in _JSON_TYPES for each in kinds):
+    if not (_different_texts(kinds) and kinds and _JSON_TYPES.issuperset(kinds)):
         return False
-    properties = node.get("properties", {})
-    required = node.get("required", [])
-    if not isinstance(properties, dict) or not isinstance(required, list):
+    if not all(isinstance(node.get(word, ""), str) for word in _TEXT):
         return False
-    if not all(isinstance(name, str) for name in required):
+    if not all(isinstance(node.get(word, False), bool) for word in _FLAGS):
         return False
-    if not all(isinstance(node.get(word, ""), str) for word in ("description", "title")):
-        return False
-    for least in ("minLength", "minItems", "minProperties"):
+    for least in _LEAST:
         value = node.get(least, 0)
         if type(value) is not int or not 0 <= value <= MAX_SCHEMA_MINIMUM:
             return False
-    for most in ("maxLength", "maxItems", "maxProperties"):
+    for most in _MOST:
         value = node.get(most, 0)
         if type(value) is not int or value < 0:
             return False
-    bounds = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
-    if not all(isinstance(node.get(word, 0), int | float) for word in bounds):
+    # By type, since ``True`` is an integer to Python, and draft 4 wrote ``"exclusiveMinimum": true``.
+    if not all(type(node.get(word, 0)) in (int, float) for word in _BOUNDS):
+        return False
+    multiple = node.get("multipleOf", 1)
+    if type(multiple) not in (int, float) or multiple <= 0:
         return False
     if "enum" in node and not (isinstance(node["enum"], list) and node["enum"]):
         return False
-    if not all(isinstance(node[key], list) and node[key] for key in ("anyOf", "oneOf", "allOf") if key in node):
+    if not (isinstance(node.get("examples", []), list) and _different_texts(node.get("required", []))):
+        return False
+    return _identified(node) and _dependencies_shaped(node) and _holds_schemas(node)
+
+
+def _different_texts(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(each, str) for each in value) and len(set(value)) == len(value)
+
+
+def _identified(node: Mapping[str, Any]) -> bool:
+    """The keywords that name a schema or its dialect. Nothing may refer to it here, but the forms still hold."""
+    identifier = node.get("$id", "")
+    if not isinstance(identifier, str) or "#" in identifier.removesuffix("#"):
+        return False
+    anchors = (node[key] for key in ("$anchor", "$dynamicAnchor") if key in node)
+    if not all(isinstance(each, str) and _ANCHOR.fullmatch(each) for each in anchors):
+        return False
+    vocabulary = node.get("$vocabulary", {})
+    return isinstance(vocabulary, dict) and all(isinstance(each, bool) for each in vocabulary.values())
+
+
+def _dependencies_shaped(node: Mapping[str, Any]) -> bool:
+    """``dependentRequired``, and the older ``dependencies``, which takes a schema for a name too (``_inner``)."""
+    required = node.get("dependentRequired", {})
+    either = node.get("dependencies", {})
+    return (
+        isinstance(required, dict)
+        and all(map(_different_texts, required.values()))
+        and isinstance(either, dict)
+        and all(_different_texts(each) for each in either.values() if isinstance(each, list))
+    )
+
+
+def _holds_schemas(node: Mapping[str, Any]) -> bool:
+    """Whether every keyword that holds schemas holds them as it should, and each of them is shaped."""
+    if not all(isinstance(node.get(key, {}), dict) for key in _NAMED_SCHEMAS):
+        return False
+    if not all(isinstance(node[key], list) and node[key] for key in _LISTS_OF_SCHEMAS if key in node):
         return False
     return all(_shaped(each) for each in _inner(node))
 
 
 def _inner(node: Mapping[str, Any]) -> list[object]:
-    """The schemas that stand in a schema."""
-    inner = list(node.get("properties", {}).values())
-    inner += [node[key] for key in ("items", "additionalProperties", "not") if key in node]
-    for key in ("anyOf", "oneOf", "allOf"):
+    """The schemas that stand in a schema of the right shape."""
+    inner = [node[key] for key in _ONE_SCHEMA if key in node]
+    inner += [each for key in _NAMED_SCHEMAS for each in node.get(key, {}).values()]
+    inner += [each for each in node.get("dependencies", {}).values() if not isinstance(each, list)]
+    for key in _LISTS_OF_SCHEMAS:
         inner += node.get(key, [])
     return inner
 

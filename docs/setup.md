@@ -114,14 +114,14 @@ You get: dependencies installed, a migrated local database, a passing test suite
 | Tool | Version | Where it is pinned | Check |
 |---|---|---|---|
 | Node.js | 24 LTS recommended; 22.12 or newer works | `.nvmrc` (`24`), `engines.node` in `package.json` (`>=22.12`) | `node --version` |
-| pnpm | 10.34.9 | `packageManager` in `package.json`; `.npmrc` makes pnpm 9.7 or later run it | `pnpm --version` in the repository |
+| pnpm | 10.34.10 | `packageManager` in `package.json`; `.npmrc` makes pnpm 9.7 or later run it | `pnpm --version` in the repository |
 | [uv](https://docs.astral.sh/uv/) | 0.11 or newer (CI uses 0.11.1) | `.github/workflows/ci.yml` | `uv --version` |
 | Python | 3.12 (`>=3.12,<3.13`); `pnpm api:sync` installs 3.12.13, the release CI runs (uv downloads it when missing) | `requires-python` in `apps/api/pyproject.toml`, `apps/api/.python-version`; the release in `api:sync` (`package.json`), each workflow's `setup-uv` step, and `CI_PYTHON` (`scripts/lib/verify.mjs`) | After `pnpm bootstrap`: `cd apps/api && uv run python --version` |
 | Docker | Recent; runs the local PostgreSQL 17 container | `docker-compose.yml` | `docker compose version` |
 | git | Any recent version | | `git --version` |
 
 - `.python-version` says only `3.12`: the deployment platform reads it too, documents major.minor there, and runs its own 3.12 release. Developers and CI share one patch release because the standard library's answers can differ between releases; `pnpm verify` names the interpreter it ran on. To move to another release, change the four places above together (tests name them). Where uv cannot download it, `cd apps/api && uv sync --locked` uses an installed 3.12.
-- Any pnpm from 9.7 on works: `.npmrc` makes it download the pinned release (10.34.9) once, into pnpm's home folder, and hand every command in the repository to it. `pnpm --version` in the repository prints `10.34.9`; your global pnpm does not change. Without pnpm: on Node 24 and earlier, `corepack enable` (Corepack reads `packageManager`). Node 25 and later no longer distribute Corepack ([Node.js 25.0.0 release notes](https://nodejs.org/en/blog/release/v25.0.0)): run `npm install -g pnpm@10.34.9`, or `npm install -g corepack` first.
+- Any pnpm from 9.7 on works: `.npmrc` makes it download the pinned release (10.34.10) once, into pnpm's home folder, and hand every command in the repository to it. `pnpm --version` in the repository prints `10.34.10`; your global pnpm does not change. Without pnpm: on Node 24 and earlier, `corepack enable` (Corepack reads `packageManager`). Node 25 and later no longer distribute Corepack ([Node.js 25.0.0 release notes](https://nodejs.org/en/blog/release/v25.0.0)): run `npm install -g pnpm@10.34.10`, or `npm install -g corepack` first.
 - pnpm installs no dependency version younger than 15 days (`minimumReleaseAge` in `pnpm-workspace.yaml`, SEC-04; decided by the owner on 2026-12-16), and runs no dependency's install script unless `pnpm.onlyBuiltDependencies` in `package.json` allows it (it allows none).
 - Optional, installed when you reach the step that needs them: Playwright's Chromium for the end-to-end tests (`pnpm --filter web exec playwright install chromium`), and `gitleaks` for the pre-commit hook (the hook falls back to a pinned container image when Docker is running).
   With billing, the Stripe CLI (S7) too. <!-- pack:stripe -->
@@ -229,13 +229,13 @@ In the template itself, CI's web job also runs `pnpm test:recipe`, which `pnpm v
 
 The rules are in `AGENTS.md`. `.gemini/settings.json` (read by Gemini CLI, in a folder you trust) and `.aider.conf.yml` (read by Aider, started at the repository's root) only point to it; an agent that reads `AGENTS.md` needs no file of its own.
 
-**With the dev container** (`.devcontainer/`, for an editor or a hosted workspace that opens dev containers): Node, pnpm, uv, gitleaks and a Docker daemon of its own are there. When it is created it runs `pnpm bootstrap`, with which uv downloads Python 3.12.13, and at every start it runs `pnpm db:up`. On a folder where you had installed already, the first run replaces `node_modules` and `apps/api/.venv` with the container's: run `pnpm bootstrap` again on your own machine afterwards. Then run `pnpm db:migrate`, and `pnpm hooks:install` once. It runs privileged, for its Docker daemon, and it runs those commands of the repository when you open it: open only code you trust. Where the app is served at another address than `http://localhost:3000`, set `APP_BASE_URL` to the address the browser shows, or sign-in loops (`.env.example`).
+**With the dev container** (`.devcontainer/`, for an editor or a hosted workspace that opens dev containers): Node, pnpm, uv, gitleaks and a Docker daemon of its own are there. When it is created it runs `pnpm bootstrap`, with which uv downloads Python 3.12.13, and at every start it runs `pnpm db:up`. On a folder where you had installed already, the first run replaces `node_modules` and `apps/api/.venv` with the container's: run `pnpm bootstrap` again on your own machine afterwards. Then, where you have no `.env` (no clone has one), make it with `cp .env.example .env`, and run `pnpm db:migrate`, and `pnpm hooks:install` once. It runs privileged, for its Docker daemon, and it runs those commands of the repository when you open it: open only code you trust. Where the app is served at another address than `http://localhost:3000`, set `APP_BASE_URL` to the address the browser shows, or sign-in loops (`.env.example`).
 
 **Without it**, in this order:
 
 1. A Docker daemon: `docker info` fails where none runs. Start Docker; on a Linux machine with no service manager, `sudo dockerd >/tmp/dockerd.log 2>&1 &`. Behind a proxy, the daemon needs the proxy's variables too.
 2. `pnpm bootstrap`, with the tools of [Prerequisites](#prerequisites).
-3. `pnpm db:up`, then `pnpm db:migrate`.
+3. Where you have no `.env` (no clone has one), make it: `cp .env.example .env`, which copies no credential. Then `pnpm db:up`, and `pnpm db:migrate`.
 4. Fetch the scanner the commit hook runs, so that it can scan, and `pnpm verify` can test it (it never fetches one):
 
    ```bash
@@ -395,7 +395,7 @@ Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, s
 
 Optional. With `CONNECTORS_MODE=mock`, the default, the assistant has two made-up tools of a built-in server ("What are the office hours?" calls one). For servers of your own:
 
-1. **[YOU S18]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only.
+1. **[YOU S18]** Name each server, its address and the tools the assistant may use in `CONNECTORS_SERVERS`, put its token in `CONNECTORS_TOKENS`, and set `CONNECTORS_MODE=sandbox` in `.env` ([features/connectors.md](features/connectors.md#settings) has the form). A tool is offered only if its server also declares it read-only. Name only tools whose every answer any user of any organization may read: the server gets the same token for all of them and is not told who asks.
 2. Check: `pnpm check:setup` asks each server for its tools and says which listed ones are offered. It calls none. Then ask the assistant something one of them answers.
 
 <!-- pack:connectors:end -->
@@ -530,8 +530,8 @@ Without Vercel, the app runs in containers on a host of your own: [features/dock
 | "Integrations page: diagnostics are not available" | Add your Clerk user ID to `DIAGNOSTICS_OPERATOR_IDS`, or use `APP_ENV=local`. In production also set `DIAGNOSTICS_ENABLED=true` |
 | A check is "Skipped" | That integration is in `mock` or `disabled` mode: set it to `sandbox` in `.env` |
 | `pnpm verify:sandbox` or `E2E_SANDBOX=1 pnpm test:e2e` stops "pending ... choose-organization" | Membership required: set **Membership optional** (S2) |
-| `corepack: command not found` | Node 25 and later: `npm install -g pnpm@10.34.9`, or `npm install -g corepack` |
-| `pnpm --version` in the repository prints 9.x or older | Your pnpm is older than 9.7, or `.npmrc` is missing: install pnpm 10.34.9 ([Prerequisites](#prerequisites)) |
+| `corepack: command not found` | Node 25 and later: `npm install -g pnpm@10.34.10`, or `npm install -g corepack` |
+| `pnpm --version` in the repository prints 9.x or older | Your pnpm is older than 9.7, or `.npmrc` is missing: install pnpm 10.34.10 ([Prerequisites](#prerequisites)) |
 | `ERR_PNPM_NO_MATURE_MATCHING_VERSION` ... does not meet the minimumReleaseAge constraint | The version asked for is younger than 15 days (`minimumReleaseAge` in `pnpm-workspace.yaml`, SEC-04). Ask for an older one, or wait. A security fix that cannot wait goes into `minimumReleaseAgeExclude` as `name@version`, with its reason, recorded as a decision |
 | `pnpm install` warns `Ignored build scripts: <name>@<version>` | A dependency has an install script nobody decided about (pnpm 10 runs none by default). Decide: add it to `pnpm.ignoredBuiltDependencies`, or, if it must run, to `pnpm.onlyBuiltDependencies`, with its reason in `scripts/tests/install-scripts.test.mjs` |
 | `401` on every request after a user was deleted in Clerk; the API logs `identity_refused` with cause `user_deleted` | The user was deleted: their remaining tokens are refused (AUTH-07). Sign in as a user that exists |

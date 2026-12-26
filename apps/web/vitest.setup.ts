@@ -2,6 +2,24 @@ import "@testing-library/jest-dom/vitest";
 
 import net from "node:net";
 
+import { configure, getConfig } from "@testing-library/react";
+
+/**
+ * What a test finds on the screen has run its effects. When a render took long, React runs the effects (a listener
+ * attached, focus moved) in the turn after the one that changed the page, and `findBy…` and `waitFor` could return
+ * between the two: a test that then pressed a key or looked for the focus failed on a busy machine only.
+ */
+const { asyncWrapper } = getConfig();
+const nextTurn = setImmediate; // the real one: a test may replace the timers
+configure({
+  asyncWrapper: (wait) =>
+    asyncWrapper(async () => {
+      const found = await wait();
+      await new Promise((resolve) => nextTurn(resolve));
+      return found;
+    }),
+});
+
 /**
  * Unit tests run in mock mode and contact no provider (spec ENV-02). A connection to a host other than this machine is
  * refused, so nothing leaves it, and recorded: an SDK may swallow the refusal (and retry quietly), so the check is the
