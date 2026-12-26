@@ -140,7 +140,7 @@ The web part is under `apps/web/src/`, and every file of it uses the template's 
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `lib/flags.ts` | React, `useApi`, `useActiveTenant`, Clerk's `useAuth` | A store that reads your values route once per tenant |
+| `lib/flags.ts` | React, `useApi`, `useActiveTenant`, Clerk's `useAuth` | A store that reads your values route once per signed-in user and tenant, and keeps the answers under both: after an account switch on the same page, the last user's flags must not show |
 | `features/flags/index.ts`, `features/flags/flags-panel.tsx`, `features/flags/flag-card.tsx`, `features/flags/rule-form.tsx`, `features/flags/words.ts` | `useResource`, `useAction`, `useFocusAfterRender`, `PanelBoundary`, `TextField`, `inputErrors`, the state views and the generated types | Your own form over the three operator routes |
 | `features/flags/flags.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `button`, `notice`, `muted`, `inline-form`, `field-error` and `visually-hidden`) | Your own styles |
 | `app/flags/page.tsx` | The Next.js App Router | A route that renders the panel |
