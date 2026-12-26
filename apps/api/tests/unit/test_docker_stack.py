@@ -318,6 +318,12 @@ def test_the_web_build_takes_every_setting_it_bakes_in_and_no_secret() -> None:
     assert given == args, "compose gives the build exactly what the image takes"
 
 
+def test_only_the_api_is_given_the_whole_settings_file() -> None:
+    """docker/.env holds every secret of the stack: each other service is given the variables it names, no more."""
+    assert {name for name, service in services().items() if "env_file" in service} == {"api"}
+    assert set(services()["jobs"]["environment"]) == {"CRON_SECRET"}
+
+
 def test_the_web_app_gets_clerks_secret_key_only_when_it_runs() -> None:
     assert services()["web"]["environment"] == {
         "CLERK_SECRET_KEY": "${CLERK_SECRET_KEY:?set it in docker/.env (Clerk Dashboard, API keys)}"
