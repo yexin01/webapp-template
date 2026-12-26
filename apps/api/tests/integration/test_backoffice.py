@@ -706,8 +706,8 @@ def test_only_system_work_may_call_the_ledger_function(harness: Harness) -> None
 
 
 def test_the_console_is_offered_over_its_routes_alone(harness: Harness) -> None:
-    """BKO-01: the pack offers no tool to an agent or the assistant, no resource, prompt, search source or file of
-    rows: only its routes, each for operators, which no API key can be declared for."""
+    """BKO-01: the pack offers no tool, resource, prompt or other way in: only its routes, each for operators, which
+    no API key can be declared for."""
     offered = harness.container.backoffice.contribution
 
     assert [part.name for part in fields(offered) if getattr(offered, part.name)] == ["routers"]
