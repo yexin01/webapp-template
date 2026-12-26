@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from app.kernel.authorization import ADMIN_ONLY, ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
@@ -22,6 +23,7 @@ from app.modules.api_keys.domain import (
     PREFIX,
     ApiKeyCreated,
     chosen_scopes,
+    clean_name,
     created_notice,
     key_digest,
     new_key,
@@ -157,3 +159,18 @@ def test_the_permissions_of_keys_are_those_the_app_registers() -> None:
 def test_keys_are_on_with_120_requests_a_minute_until_set_otherwise() -> None:
     settings = ApiKeySettings()
     assert (settings.api_keys_enabled, settings.api_key_requests_per_minute) == (True, 120)
+    with pytest.raises(ValidationError):  # no key at all is what API_KEYS_ENABLED=false says
+        ApiKeySettings(api_key_requests_per_minute=0)
+
+
+# -- The name ---------------------------------------------------------------------------------------------------------
+
+
+def test_a_keys_name_is_1_to_120_characters_of_which_something_can_be_seen() -> None:
+    """KEY-02: the rule a project name follows, and refused, never cleaned. The route's schema refuses a name that is
+    too long before it gets here, so the domain's own bound is held here."""
+    assert clean_name("  CI \u2764\ufe0f  ") == "CI \u2764\ufe0f"
+    assert clean_name("x" * 120) == "x" * 120
+    for refused in ("x" * 121, "   ", "\u3164", "\u3164 \ufe0f", "a\u200bb", "a\tb"):
+        with pytest.raises(InvalidRequestError):
+            clean_name(refused)
