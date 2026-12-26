@@ -9,6 +9,7 @@ are unique, snake_case, and start with a verb.
 
 from __future__ import annotations
 
+import itertools
 import re
 import tomllib
 from collections.abc import Callable
@@ -180,7 +181,7 @@ def test_the_document_states_its_version_license_and_conventions(harness: Harnes
     # A rule named in bold opens a paragraph of its own: one line below the one before, it runs into that paragraph,
     # on the API reference page and in every other reading of the Markdown.
     lines = info["description"].splitlines()
-    run_on = [line[:40] for before, line in zip(lines, lines[1:], strict=False) if line.startswith("**") and before]
+    run_on = [line[:40] for before, line in itertools.pairwise(lines) if line.startswith("**") and before]
     assert run_on == []
 
 
