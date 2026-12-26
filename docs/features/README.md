@@ -30,6 +30,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | Sections on the home page and legal pages to write, a preview image, `robots.txt`, a sitemap of the public pages and a web manifest; every other page is `noindex` | pack `site` | `/`, `/terms`, `/privacy` | `indexedPage(path)` in a public page's metadata | [Public site](site.md) | <!-- pack:site -->
 | Your app's events sent to your customers' servers, signed as Standard Webhooks describes | pack `outgoing-webhooks` | `/webhooks` | `Contribution.public_events` | [Outgoing webhooks](outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
 | Feature flags: on or off, a percentage, or chosen users and organizations, overridden by operators | pack `flags` | `/flags` | `Contribution.flags`, `kernel.flags.is_on(ctx, key)`, `useFlag(key)` (both answer a flag's default without the pack) | [Feature flags](flags.md) | <!-- pack:flags -->
+| Running the whole app in containers, without Vercel: two images, the database, the migrations and the scheduled jobs | pack `docker` | | `docker compose -f docker/compose.yaml up --build --wait` | [Containers](docker.md) | <!-- pack:docker -->
 
 A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
 

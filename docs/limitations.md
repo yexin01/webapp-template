@@ -345,6 +345,17 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A scope is a whole permission. No scope is narrower (one project, read of one kind only), and a key works in one context.
 
 <!-- pack:api-keys:end -->
+<!-- pack:docker:start -->
+**Containers**
+
+- Verified on one machine only (`local`): no hosting platform, TLS proxy, real Clerk instance, host reboot or arm64 build was tried.
+- One host and one instance of each service: no replicas, no certificates, no backups of the database volume, no image published.
+- A container keeps its pinned base and locked packages until it is built again.
+- The API, the web app and the jobs share a network namespace. A restart of the service that holds it makes them restart too (their health checks end them); if it is stopped and started by hand, run `docker compose -f docker/compose.yaml up -d` again.
+- The database is reached without TLS on a private Docker network.
+- Whoever can use Docker on the host can read every secret of the containers.
+
+<!-- pack:docker:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).

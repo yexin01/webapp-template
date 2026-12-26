@@ -487,6 +487,8 @@ The first deployment needs `APP_BASE_URL`, and the webhook endpoints (Clerk's, a
 
 You are done with Part 3 when checks 1 to 8 under [Verify the first preview](deployment.md#verify-the-first-preview) pass and you have recorded the results as `sandbox` evidence. Production is a separate sequence ([deployment.md](deployment.md#production)).
 
+Without Vercel, the app runs in containers on a host of your own: [features/docker.md](features/docker.md). <!-- pack:docker -->
+
 ---
 
 ## Troubleshooting

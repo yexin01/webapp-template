@@ -24,6 +24,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **API keys** your users make, so that a program can call the API in their name: scopes and an expiry each | `api-keys` | [API keys](docs/features/api-keys.md) | <!-- pack:api-keys -->
 | Error monitoring with **Sentry** | `sentry` | [Sentry](docs/integrations.md#sentry) | <!-- pack:sentry -->
 | Product analytics with **PostHog** | `posthog` | [PostHog](docs/integrations.md#posthog) | <!-- pack:posthog -->
+| **Containers**: the whole app without Vercel, from two images and a compose file that runs the database, the migrations, the API, the web app and the jobs | `docker` | [Containers](docs/features/docker.md) | <!-- pack:docker -->
 
 <!-- pack:template:start -->
 Keep only what you want with [`--with`](#choose-your-integrations). Combine features with [the recipes](docs/features/recipes.md), or take one into your own code with [the index](docs/features/README.md).
@@ -88,6 +89,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `api-keys` | `keys`, `personal-access-tokens` | Programs call the API in a user's name, with a key the user made | None | - | The api_keys module; `/api-keys`; keys with scopes, an expiry and one context each, taken by every route that declares a permission; the `prune-api-keys` job and its cron; the table and its lookup role | `API_KEYS_ENABLED` (no account) | <!-- pack:api-keys -->
 | `flags` | `feature-flags`, `toggles` | Feature flags: on or off, a percentage, or chosen users | None: the app's own database | - | The flags module and its table; `/flags` for operators; the rules they set for the flags that modules declare in code. The port that answers each default, the values routes and `useFlag` stay in every app ([guide](docs/features/flags.md)) | None |
 | `backoffice` | `ops`, `operations`, `admin` | An operators' console: the outbox, the jobs and the migrations | None: the app's own database | - | The backoffice module; `/backoffice`, for operators; the record of each job's last run; the `outbox dead` and `outbox retry` commands; a migration ([guide](docs/features/backoffice.md)) | None |
+| `docker` | `self-host`, `container` | Run the app in containers, without Vercel | None: Docker on your own host | - | The API and web images, the compose file with the database, the migrations and the job scheduler, `test:docker`, its CI job and the [guide](docs/features/docker.md) | None | <!-- pack:docker -->
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -170,6 +172,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 |---|---|
 | `pnpm test:vercel-build` | Build the root `vercel.json` with the pinned Vercel CLI and assert the output; deploys nothing |
 | `pnpm test:supabase` | Run the API tests on Supabase's PostgreSQL image (needs Docker) |
+| `pnpm test:docker` | Build the container images, run the stack and check it (needs Docker and the network); publishes nothing | <!-- pack:docker -->
 | `pnpm security:audit` | Dependency vulnerability audit: the web production tree and the API lockfile fail on any advisory; every other package version in `pnpm-lock.yaml` (the development tools) fails on an advisory filed as malware (CWE-506) and reports its other advisories |
 | `pnpm security:licenses` | Fail if a production dependency's license is not on the allowlist in `scripts/check-licenses.mjs` |
 
@@ -218,6 +221,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 <!-- template-only:end -->
 - `.github/`: CI, CodeQL, the **Database migrate** workflow, and the issue and pull request templates.
 - `vercel.json`: one Vercel project with Services (web and API together, and the crons). `docker-compose.yml`: the local database. `.env.example`: every setting, in tiers.
+- `docker/`: the images and the compose file that run the app without Vercel ([guide](docs/features/docker.md)). <!-- pack:docker -->
 
 ## Documentation
 

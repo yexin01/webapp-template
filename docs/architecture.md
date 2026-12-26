@@ -58,6 +58,8 @@ An MCP client (an AI agent) asks the user's consent through Clerk (OAuth) and re
 | PostgreSQL | Local Docker, or Supabase through its transaction pooler | All application state | The API logs in as `app_login` and switches to one of two runtime roles (`app_api`, `app_worker`) in every transaction. Forced RLS, transactional outbox. |
 | Vercel Cron | Platform scheduler | Nothing | Calls the job endpoint (the `crons` of the root `vercel.json`). |
 
+Without Vercel the web app and the API run in containers on one host, with a scheduler that calls the job endpoint on the crons of `vercel.json` ([Containers](features/docker.md)). <!-- pack:docker -->
+
 ## API components
 
 ```mermaid

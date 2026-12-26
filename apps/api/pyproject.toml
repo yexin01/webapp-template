@@ -24,6 +24,13 @@ dependencies = [
 ]
 
 [dependency-groups]
+# pack:docker:start
+# The server of the container image (docker/api/Dockerfile installs `--no-dev --group container`): Vercel brings its
+# own. The version of the dev group, so that both run the same one.
+container = [
+  "uvicorn[standard]>=0.54,<0.55",
+]
+# pack:docker:end
 dev = [
   "uvicorn[standard]>=0.54,<0.55",
   "pytest>=9.1,<10",

@@ -58,3 +58,31 @@ updates:
       # As for postgres above: a major of Supabase's image moves with Supabase, by hand.
       - dependency-name: "*supabase/postgres"
         update-types: ["version-update:semver-major"]
+  # pack:docker:start
+  # The base images of the container stack, pinned by digest. Its tests hold the Python, Node and PostgreSQL versions
+  # to the ones the rest of the repository runs, so a pull request that moves one of those alone fails until the others
+  # follow.
+  - package-ecosystem: docker
+    directory: /docker/api
+    schedule: { interval: monthly }
+    ignore:
+      # .python-version and CI name the minor release: it moves with them, by hand.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: docker
+    directory: /docker/web
+    schedule: { interval: monthly }
+    ignore:
+      # The major is .nvmrc's.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker-compose
+    directory: /docker
+    schedule: { interval: monthly }
+    ignore:
+      # As for the development database and the API image above.
+      - dependency-name: "pgvector/pgvector"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  # pack:docker:end

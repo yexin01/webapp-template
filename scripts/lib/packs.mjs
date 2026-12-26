@@ -513,7 +513,7 @@ export const PACKS = [
     // The module, the page's and the API's paths, the permissions, the names the web app calls, the migration, its
     // tests and the pack by name. Never the log that every app keeps (`app.audit_log`, `AuditEntry`, `audit`).
     identifiers:
-      /modules[./]audit\b|features\/audit-log\b|(?<![\w.-])\/audit-log\b|\btest_audit_(?:log|domain)|\bbuild_audit\b|\bAudit(?:Module|Service|Outcome|ExportFormat)\b|\bAuditLog(?:Entry|Page|Export(?:Request)?|Panel)\b|\bAUDIT_(?:READ|EXPORT)\b|\baudit_log:(?:read|export)\b|\b(?:list|export)(?:Org)?AuditLog\b|\baudit_api_select\b|\baudit_log_reading\b|\bno-audit\b|`audit`(?= pack)/i,
+      /modules[./]audit\b|features\/audit-log\b|(?<![\w.-])\/audit-log\b|\btest_audit_(?:log|domain)|\bbuild_audit\b|\bAudit(?:Module|Service|Outcome|ExportFormat)\b|\bAuditLog(?:Entry|Page|Export(?:Request)?|Panel)\b|\bAUDIT_(?:READ|EXPORT)\b|\baudit_log:(?:read|export)\b|\b(?:list|export)(?:Org)?AuditLog\b|\baudit_api_select\b|\baudit_log_reading\b|(?<!-)\bno-audit\b|`audit`(?= pack)/i,
   }),
   pack({
     name: "site",
@@ -662,6 +662,28 @@ export const PACKS = [
     // Never the words of the aliases, which the core uses for itself (operators, administrative operations).
     identifiers:
       /modules[./]backoffice\b|features\/backoffice\b|(?<![\w.-])\/backoffice\b|\bbuild_backoffice\b|\b[Bb]ackoffice(?:[A-Z]\w*|_\w+)|\bBackoffice\b|\btest_backoffice|\bno-backoffice\b|`backoffice`|\bjob_outcomes\b|\bapp_ledger_reader\b|\bapp\.applied_migrations\b|\boutbox_status_age_idx\b|\b(?:outbox_event_retried|outbox_dead_events_listed|job_record_failed)\b/i,
+  }),
+  pack({
+    name: "docker",
+    aliases: ["self-host", "container"],
+    job: "Run the app in containers, without Vercel",
+    provider: "None: Docker on your own host",
+    keys: "None",
+    // The stack (images, compose file, settings, the job scheduler), the command that builds and checks it, its tests
+    // and its guide. The dependency group `container` of apps/api/pyproject.toml (the server Vercel brings itself) is
+    // a marked region there, as is the CI job.
+    owns: [
+      "docker/",
+      "scripts/test-docker.mjs",
+      "scripts/lib/docker-stack.mjs",
+      "scripts/tests/docker-stack.test.mjs",
+      "apps/api/tests/unit/test_docker_scheduler.py",
+      "apps/api/tests/unit/test_docker_stack.py",
+      "docs/features/docker.md",
+    ],
+    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["test:docker"] }],
+    // The pack's own names and paths. Never "Docker" alone: every app runs its development database in it.
+    identifiers: /test[:-]docker\b|\bdocker-stack\b|\bdocker\/(?:api|web|compose\.yaml|\.env)|\btest_docker_|\bHOST-\d\d\b|features\/docker\b(?!-in-docker)|`docker` pack|\bno-docker\b|\bself-host\b/i,
   }),
   pack({
     name: TEMPLATE,

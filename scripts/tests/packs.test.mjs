@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "api-keys", "flags", "backoffice"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "api-keys", "flags", "backoffice", "docker"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -90,6 +90,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["api-keys", ["keys", "personal-access-tokens"], "Programs call the API in a user's name, with a key the user made", "None"],
       ["flags", ["feature-flags", "toggles"], "Feature flags: on or off, a percentage, or chosen users", "None: the app's own database"],
       ["backoffice", ["ops", "operations", "admin"], "An operators' console: the outbox, the jobs and the migrations", "None: the app's own database"],
+      ["docker", ["self-host", "container"], "Run the app in containers, without Vercel", "None: Docker on your own host"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -113,6 +114,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None (built from APP_BASE_URL)",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "API_KEYS_ENABLED (no account)",
+      "None",
       "None",
       "None",
       "",
@@ -574,6 +576,7 @@ test("audit's identifiers match its module, routes, permissions and names, and n
     "``as_tenant`` with ``audit``",
     "guarded_write audits the outcome, in the audit log",
     "def test_the_audit_trail_and_the_outbox_grant_exactly_what_the_design_needs",
+    "npm install --global --no-audit --no-fund ./pnpm.tgz",
   ]) {
     assert.doesNotMatch(miss, audit, miss);
   }
