@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Activity } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -192,6 +193,22 @@ describe("API keys panel", () => {
     await renderPanel();
     await makeKey();
     act(() => window.dispatchEvent(new Event("pagehide")));
+    expect(screen.queryByDisplayValue(KEY)).not.toBeInTheDocument();
+  });
+
+  // With cacheComponents, Next.js keeps a page that was left hidden in an <Activity>: its state stays.
+  it("drops the key when the page is hidden without being left", async () => {
+    const panel = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <ApiKeysPanel />
+      </Activity>
+    );
+    const view = render(panel("visible"));
+    await screen.findByText("Nightly export");
+    await makeKey();
+    view.rerender(panel("hidden"));
+    view.rerender(panel("visible"));
+    expect(await screen.findByText("Nightly export")).toBeInTheDocument();
     expect(screen.queryByDisplayValue(KEY)).not.toBeInTheDocument();
   });
 
