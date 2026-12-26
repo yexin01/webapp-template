@@ -52,11 +52,10 @@ pnpm dev                   # API on :8000, web on :3000
 ```
 
 <!-- pack:template:start -->
-**Without git.** A download of the repository is enough to start: two commands, the second keeping the integrations you name ([Choose your integrations](#choose-your-integrations)).
+**Without git.** A download of the repository is enough to start, in two commands. This one takes the place of the `git clone` line above; the second is the `pnpm init-template` command above, with `--with <names>` added to keep only the integrations you name ([Choose your integrations](#choose-your-integrations)).
 
 ```bash
 mkdir your-product && curl -fsSL https://codeload.github.com/<owner>/<repository>/tar.gz/refs/heads/main | tar -xz -C your-product --strip-components=1 && cd your-product
-pnpm init-template --name "Your Product" --slug your-product --security-contact security@your-product.example --conduct-contact conduct@your-product.example --code-owners "@your-org/your-team" --with <names>
 ```
 
 `<owner>/<repository>` is this repository's address; the archive of a private one needs your GitHub sign-in. Then go on from `pnpm bootstrap`. The new app's `AGENTS.md` records the commit the archive was made from. Before `pnpm verify` and `pnpm hooks:install`, which need a repository, run `git init && git add -A`.

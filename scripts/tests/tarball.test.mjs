@@ -1,8 +1,9 @@
 /**
  * The start without git (REPO-07, README.md "Without git"): an archive made as a repository's host makes one (`git
- * archive`, one folder at its top), unpacked where there is no `.git` by the README's first command, and initialized by
- * its second. Both commands are read from the README, so that what it says is what is tested; only the address becomes
- * the archive's file, the placeholders are filled, and `--no-install` keeps the run off the network.
+ * archive`, one folder at its top), unpacked where there is no `.git` by the README's download command, and initialized
+ * by the quick start's `pnpm init-template` command with `--with`. Both are read from the README, so that what it says
+ * is what is tested; only the address becomes the archive's file, the names are filled in, and `--no-install` keeps the
+ * run off the network.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -21,13 +22,19 @@ const env = { ...gitEnv, npm_config_manage_package_manager_versions: "false", CO
 const PLACEHOLDER = "scripts/templates/source-commit.txt";
 const UNFILLED = "$Format:%H$\n";
 
-/** The README's two commands for a start without git. */
+/** The README's two commands for a start without git: the download, and the quick start's `pnpm init-template`. */
 function commands() {
-  const block = [...read(repoRoot, "README.md").matchAll(/```bash\n([\s\S]*?)```/g)].map((found) => found[1]).find((each) => each.includes("codeload.github.com"));
-  assert.ok(block, "the README no longer shows the start without git: point this test at what replaced it");
-  const lines = block.trim().split("\n");
-  assert.equal(lines.length, 2, "the start is two commands");
-  return lines;
+  const blocks = [...read(repoRoot, "README.md").matchAll(/```bash\n([\s\S]*?)```/g)].map((found) => found[1]);
+  const download = blocks.find((each) => each.includes("codeload.github.com"));
+  assert.ok(download, "the README no longer shows the start without git: point this test at what replaced it");
+  assert.equal(download.trim().split("\n").length, 1, "the download is one command");
+  const quickStart = blocks.find((each) => /^pnpm init-template\b/m.test(each));
+  assert.ok(quickStart, "the README's quick start no longer runs pnpm init-template");
+  // The command and the lines it continues on, without the comment that ends it.
+  const lines = quickStart.slice(quickStart.search(/^pnpm init-template\b/m)).split("\n");
+  const last = lines.findIndex((line) => !line.endsWith("\\"));
+  const init = [...lines.slice(0, last), lines[last].replace(/\s+#.*$/, "")].join("\n");
+  return [download.trim(), init];
 }
 
 let base;
@@ -61,7 +68,7 @@ function unpack(name) {
   return path.join(here, "your-product");
 }
 
-const filled = (line) => `${line.replace("<names>", "websearch")} --no-install`;
+const filled = (init) => `${init} --with websearch --no-install`;
 
 test("two commands give an app without git, which keeps what was named and records the archive's commit", () => {
   const app = unpack("plain");
