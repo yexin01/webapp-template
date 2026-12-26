@@ -121,7 +121,7 @@ You get: dependencies installed, a migrated local database, a passing test suite
 |---|---|---|---|
 | Node.js | 24 LTS recommended; 22.12 or newer works | `.nvmrc` (`24`), `engines.node` in `package.json` (`>=22.12`) | `node --version` |
 | pnpm | 10.34.10 | `packageManager` in `package.json`; `.npmrc` makes pnpm 9.7 or later run it | `pnpm --version` in the repository |
-| [uv](https://docs.astral.sh/uv/) | 0.11 or newer (CI uses 0.11.1) | `.github/workflows/ci.yml` | `uv --version` |
+| [uv](https://docs.astral.sh/uv/) | 0.11 or newer works; take 0.13.4 or newer, because older ones have known vulnerabilities (CI uses 0.13.14) | `.github/workflows/ci.yml` | `uv --version` |
 | Python | 3.12 (`>=3.12,<3.13`); `pnpm api:sync` installs 3.12.13, the release CI runs (uv downloads it when missing) | `requires-python` in `apps/api/pyproject.toml`, `apps/api/.python-version`; the release in `api:sync` (`package.json`), each workflow's `setup-uv` step, and `CI_PYTHON` (`scripts/lib/verify.mjs`) | After `pnpm bootstrap`: `cd apps/api && uv run python --version` |
 | Docker | Recent; runs the local PostgreSQL 17 container | `docker-compose.yml` | `docker compose version` |
 | git | Any recent version | | `git --version` |

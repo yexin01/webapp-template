@@ -192,6 +192,7 @@ The owner made a refresh of the same packages on the same day, and it reached `m
 8. **Four Python ranges moved:** FastAPI 0.167, httpx 0.29, Uvicorn 0.56 and squawk 2.75. The OpenAPI document did not change, and FastAPI's new limits on a request's body are unset by default. `scripts/tests/uv-lock.test.mjs` names the new httpx range.
 9. **pnpm 10.34.10**, which fixes a command injection on Windows (GHSA-ghv9-86vm-4v8m). The web image and the dev container pin the same release.
 10. **The Vercel CLI 65.17.0**, with the builders it pins.
+11. **uv 0.13.14** in CI, the migration workflow, the API image and the dev container, where 0.11.1 had three published advisories (GHSA-pjjw-68hj-v9mw, GHSA-4gg8-gxpx-9rph and GHSA-hq85-5cpj-mr62, fixed in 0.11.6, 0.11.15 and 0.13.4). It was the newest release that was 15 days old on 2026-12-26. It reads `uv.lock` as it is and rewrites nothing, so uv 0.11 still works on a developer's machine. Dependabot proposes no update of this pin, so the Python audit now reads it too: CI fails on an advisory for it, as for a locked package.
 
 **Left, and why** (nothing here is a decision that these stay):
 
@@ -201,7 +202,7 @@ The owner made a refresh of the same packages on the same day, and it reached `m
 - **`jsdom` 31 and `jest-dom` 8:** majors of test tools, not tried.
 - **`@types/node` 26:** the runtime is Node 24. **pnpm 11 and 12:** majors.
 - **The Vercel CLI 66 and later:** majors. They ship the CLI as one native program with no dependencies, which would remove most of the 69 advisories left in development-only packages; the DEC-001 proof uses `vercel dev` and would have to be run again. 65.17.0 removes none of them.
-- **The container images, uv 0.11.1 in CI and Python 3.12.13:** no newer pin of them was proven here.
+- **The container images and Python 3.12.13:** no newer pin of them was proven here.
 
 ## G12 — Optimizations that a measurement justified
 

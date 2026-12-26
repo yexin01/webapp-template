@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.1"
+          version: "0.13.14"
           python-version: "3.12.13"
       # The perf harness tests run perf/k6/summary.mjs with Node.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.1"
+          version: "0.13.14"
           python-version: "3.12.13"
       # The perf harness tests run perf/k6/summary.mjs with Node.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -124,7 +124,7 @@ jobs:
           cache: pnpm
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.1"
+          version: "0.13.14"
           python-version: "3.12.13"
       - run: pnpm install --frozen-lockfile
       - run: pnpm api:sync
@@ -173,7 +173,7 @@ jobs:
           cache: pnpm
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.1"
+          version: "0.13.14"
       - run: pnpm install --frozen-lockfile
       - name: Production dependencies import as Vercel installs them (no dev group)
         run: |
@@ -278,7 +278,7 @@ jobs:
           cache: pnpm
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.1"
+          version: "0.13.14"
           python-version: "3.12.13"
       # Playwright's command and browser for the copies, which install their own node_modules and API environment.
       - run: pnpm install --frozen-lockfile
