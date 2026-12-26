@@ -68,6 +68,7 @@ from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.api_keys.module import ApiKeysModule, build_api_keys  # pack:api-keys
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.audit.module import AuditModule, build_audit  # pack:audit
+from app.modules.backoffice.module import BackofficeModule, build_backoffice  # pack:backoffice
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.connectors.module import ConnectorsModule, build_connectors  # pack:connectors
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
@@ -111,6 +112,7 @@ class Container:
     projects: ProjectsModule
     flags: FlagsModule  # pack:flags
     llm: LLMModule  # pack:llm
+    backoffice: BackofficeModule  # pack:backoffice
     rag: RagModule  # pack:rag
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
@@ -452,6 +454,18 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         )
     )
     # pack:llm:end
+    # pack:backoffice:start
+    backoffice = built.add(
+        build_backoffice(
+            kernel,
+            identity.auth,
+            overrides,
+            # The diagnostics operator policy (DEC-014), asked of a module that is built on first use.
+            may_use_operator_tools=lambda ctx: container.diagnostics.service.may_use(ctx),
+        )
+    )
+    jobs.connect(backoffice.service)  # it records how each run of every job ends
+    # pack:backoffice:end
     # pack:rag:start
     rag = built.add(
         build_rag(
@@ -485,6 +499,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         projects=projects,
         flags=flags,  # pack:flags
         llm=llm,  # pack:llm
+        backoffice=backoffice,  # pack:backoffice
         rag=rag,  # pack:rag
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape

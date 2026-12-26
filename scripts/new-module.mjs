@@ -50,6 +50,7 @@ const RESERVED = new Set([
   "rag", // pack:rag
   "notifications", // pack:notifications
   "flags", // Every app answers GET /api/v1/flags.
+  "backoffice", // pack:backoffice
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe
   "webhook_deliveries", "webhook_endpoints", // pack:outgoing-webhooks

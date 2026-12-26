@@ -23,4 +23,5 @@ export const PACKS: readonly string[] = [
   "outgoing-webhooks", // pack:outgoing-webhooks
   "api-keys", // pack:api-keys
   "flags", // pack:flags
+  "backoffice", // pack:backoffice
 ];

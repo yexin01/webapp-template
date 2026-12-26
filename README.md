@@ -16,6 +16,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **A public side**: sections on the home page and legal pages to write, and what search engines and link previews read | `site` | [Public site](docs/features/site.md) | <!-- pack:site -->
 | **Outgoing webhooks**: your customers register an address and are sent your app's events, signed | `outgoing-webhooks` | [Outgoing webhooks](docs/features/outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
 | **Feature flags**: on or off, a percentage, or chosen users, overridden by your operators | `flags` | [Feature flags](docs/features/flags.md) | <!-- pack:flags -->
+| **An operators' console**: the outbox's dead events, how each job last ran and the migrations applied, with no one's data | `backoffice` | [Operators' console](docs/features/backoffice.md) | <!-- pack:backoffice -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
@@ -86,6 +87,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
 | `api-keys` | `keys`, `personal-access-tokens` | Programs call the API in a user's name, with a key the user made | None | - | The api_keys module; `/api-keys`; keys with scopes, an expiry and one context each, taken by every route that declares a permission; the `prune-api-keys` job and its cron; the table and its lookup role | `API_KEYS_ENABLED` (no account) | <!-- pack:api-keys -->
 | `flags` | `feature-flags`, `toggles` | Feature flags: on or off, a percentage, or chosen users | None: the app's own database | - | The flags module and its table; `/flags` for operators; the rules they set for the flags that modules declare in code. The port that answers each default, the values routes and `useFlag` stay in every app ([guide](docs/features/flags.md)) | None |
+| `backoffice` | `ops`, `operations`, `admin` | An operators' console: the outbox, the jobs and the migrations | None: the app's own database | - | The backoffice module; `/backoffice`, for operators; the record of each job's last run; the `outbox dead` and `outbox retry` commands; a migration ([guide](docs/features/backoffice.md)) | None |
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -192,6 +194,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `projects`: the example tenant-scoped resource, and the generator's reference
   - `email`: transactional email <!-- pack:resend -->
   - `diagnostics`: the operators' integration report and checks
+  - `backoffice`: the operators' console: what is stuck in the outbox, the jobs and the migrations <!-- pack:backoffice -->
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
   - `api_keys`: keys a user makes, so that a program can call the API in their name <!-- pack:api-keys -->
   - `llm`: language models, embeddings and token budgets <!-- pack:llm -->

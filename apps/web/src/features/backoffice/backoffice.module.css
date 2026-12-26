@@ -1,0 +1,35 @@
+/* The operators' console. Colors are the design system's tokens (app/globals.css). */
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.table th,
+.table td {
+  padding: 0.4rem 0.75rem 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  /* An event type or a version wraps inside its cell instead of widening the page (WCAG 1.4.10). */
+  overflow-wrap: anywhere;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+/* A term and its value, grouped in the markup, laid out by the grid around them. */
+.fact {
+  display: contents;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.command {
+  overflow-wrap: anywhere;
+}

@@ -168,6 +168,9 @@ A dump holds no roles, which belong to the whole server. The procedure works for
    <!-- pack:api-keys:start -->
    API keys add `app_api_key_lookup`, created the same way: without it the restore fails at the first grant to it.
    <!-- pack:api-keys:end -->
+   <!-- pack:backoffice:start -->
+   The operators' console adds `app_ledger_reader`, created the same way.
+   <!-- pack:backoffice:end -->
 2. `pg_restore --no-owner --exit-on-error --single-transaction -d "$TARGET_URL" app.dump`. Everything is then owned by the restoring role, as at the source.
 3. `psql "$TARGET_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/restore/post-restore.sql`. It hands the `SECURITY DEFINER` functions back to their owners, `app.lock_my_membership` to `app_membership_lock` among them.
 4. Check the owners (`SELECT proname, pg_get_userbyid(proowner) FROM pg_proc WHERE pronamespace = 'app'::regnamespace AND prosecdef`): `lock_my_membership` belongs to `app_membership_lock`. Then run `pnpm db:api-login`: a dump holds no role passwords.
@@ -177,6 +180,9 @@ A dump holds no roles, which belong to the whole server. The procedure works for
    <!-- pack:api-keys:start -->
    `find_api_key` belongs to `app_api_key_lookup`: owned by anyone else, it reads every user's key with more rights than it needs, or none is found.
    <!-- pack:api-keys:end -->
+   <!-- pack:backoffice:start -->
+   `applied_migrations` belongs to `app_ledger_reader`: owned by anyone else, it reads the ledger with that owner's rights.
+   <!-- pack:backoffice:end -->
 
 After a restore from a Supabase Dashboard backup (`psql -f`, where errors are expected), run step 3 as well. A restore that keeps the original owners fails on a target where you are not a superuser: `ALTER FUNCTION ... OWNER TO app_membership_lock` is refused with `permission denied for schema app`, an error that is hard to notice among others, and the function stays owned by the restoring role (`postgres` on Supabase). That is why steps 2 and 3 exist.
 
@@ -238,6 +244,17 @@ Migration `20261216000300_outbox_claim_order.sql` adds `outbox_claim_order_idx`,
 - **Order and rolling deploy.** Either order works. The previous release keeps working while it applies and after: its claim (`ORDER BY available_at, id`) reads `outbox_due_idx`, which stays. The new release works before the index exists, only slower: each claim then sorts the due events. The usual order (apply the migrations, then deploy) is fine.
 - **Locks.** `CREATE INDEX` takes a `SHARE` lock on `app.outbox` for the build: reads go on, but requests that record an event and drains that change one wait. The build reads the whole table, processed events included, though it indexes only the pending ones: 0.2 to 0.4 s for a million rows on a local PostgreSQL 17.11 (measured on 2026-12-16, `local`), longer from a cold cache or a slower disk. To avoid the wait on a large table, build the index by hand first with `CREATE INDEX CONCURRENTLY` and the same definition; the migration's `IF NOT EXISTS` then skips it, and the runner refuses the migration while such a build has left the index `INVALID` ([Migrations](#migrations)).
 
+<!-- pack:backoffice:start -->
+### Migration 20261226000400: the operators' console
+
+Migration `20261226000400_backoffice.sql` adds the index `outbox_status_age_idx`, the table `app.job_outcomes`, and the function `app.applied_migrations()` owned by a new `NOLOGIN` role, `app_ledger_reader`, which reads two columns of the migration ledger and nothing else.
+
+- **Classification (MIG-02).** Additive: it drops, renames, narrows and rewrites nothing. The previous release works while it applies and after.
+- **Order.** The usual one, the migrations first: the console's routes need the table and the function. A release without them logs `job_record_failed` for each job run and answers the console with errors, and nothing else changes.
+- **Locks.** `CREATE INDEX` takes a `SHARE` lock on `app.outbox` while it builds: reads go on, and requests that record an event and drains that change one wait. On a large outbox, build it first with `CREATE INDEX CONCURRENTLY outbox_status_age_idx ON app.outbox (status, occurred_at, id) WHERE status IN ('pending', 'dead')`, check it is valid, and then migrate, as above.
+- **A role that already exists.** The migration keeps a role named `app_ledger_reader` that the server already has, and grants it what it needs: check that it has no login and no other privilege.
+<!-- pack:backoffice:end -->
+
 ## Scheduled jobs
 
 Jobs are registered in code ([architecture](architecture.md#jobs)). Run them in either of two ways:
@@ -286,6 +303,9 @@ The root `vercel.json` holds the schedules, and a test fails if it drifts from t
 
   A drain that never runs (no schedule, a wrong `CRON_SECRET`) logs no `outbox_` line: watch the age of `oldest_due`. Older than the interval between two drains, it means the drain does not run or does not keep up.
 - **Replay a dead event** after fixing its handler: `UPDATE app.outbox SET status = 'pending', attempts = 0, available_at = now() WHERE id = '<id>';` Handlers are idempotent, so a replay is safe. An event more than 7 days old is no longer put off (`PUT_OFF_LIMIT`, counted from when it happened), so a replayed one that a handler puts off uses an attempt each round and can be `dead` again soon: with the default 10 attempts after 185 minutes where the outbox is drained every minute (`local`), and after nine days with the daily drain as shipped.
+<!-- pack:backoffice:start -->
+- **The operators' console and its commands** ([guide](features/backoffice.md)). `/backoffice` shows operators the counts by state and type, the dead events (never a payload or the text of a failure), each job's last run and the migrations. On the command line, `uv run python -m app.cli outbox dead` in `apps/api` lists dead events (20, or `--limit` up to 100), and `outbox retry <ID> ...` does the replay above for at most 100 of them at once: it also clears `last_error`, audits each as `outbox:retry` and logs it. A database that is not local needs `--allow-remote`.
+<!-- pack:backoffice:end -->
 - **Order.** A drain takes a slow event only when no other is due (below). Within each of the two kinds, it claims the events no worker has tried yet before the retries, each in the order it fell due (decided by the owner on 2026-12-16; `outbox_claim_order_idx`, migration `20261216000300`). No retry, not even one of an event that keeps killing its worker, holds back a first attempt of its kind. Among the retries the due time decides: such an event still holds back the retries due after it, one drain per attempt, until it is dead. Under a backlog of first attempts, retries wait until no first attempt is due: a drain that keeps running out of its 60 s budget (`outbox_drain_incomplete`) can leave retries waiting until the backlog clears.
 - **Which events wait for which.** An event is **slow** when a handler of its type waits for someone else's server or works for seconds ([architecture.md](architecture.md#domain-events-and-the-outbox)).
   Billing's handler of a deleted user (`identity.user_deleted`) is one: it calls Stripe. <!-- pack:stripe -->
@@ -470,6 +490,9 @@ Loggers: `app.access` and `app.errors` are the request middleware's; every other
 | `outbox_events_exhausted` | ERROR | `kernel.application.outbox` | `events`, `max_attempts` | A drain dead-lettered events that already used every attempt. |
 | `outbox_lease_expired` | WARNING | `kernel.application.outbox` | `event_id`, `attempt` | A claimed event's lease ran out (its worker stopped); it counts as a failed attempt. |
 | `outbox_drain_incomplete` | WARNING | `kernel.application.outbox` | `budget_seconds`, `claimed`, `processed`, `retried`, `dead`, `superseded`, `put_off` | A drain stopped at its time budget with events left. |
+| `outbox_event_retried` | INFO | `app.modules.backoffice.service` | `event_id`, `event_type` | `outbox retry` made a dead event pending again. | <!-- pack:backoffice -->
+| `outbox_dead_events_listed` | INFO | `app.cli` | `events` | `outbox dead` listed dead events. | <!-- pack:backoffice -->
+| `job_record_failed` | WARNING | `modules.backoffice.service` | `job`, `error_type` | The record of a job's run could not be written; the job ran all the same, and the console shows the last record. | <!-- pack:backoffice -->
 | `startup_close_failed` | WARNING | `bootstrap` | `closer`, `error_type` | Composition stopped once the database existed (the kernel or a builder raised, a registration was refused, a declaration named a permission no module registers, an override was unknown), and closing what it had opened (a module's closer, the analytics client, the database or one of its pools) raised too; the other closers still run, and composition's own error stops startup. A pool that failed also has its own `database_pool_close_failed` line. |
 | `container_close_failed` | WARNING | `bootstrap` | `closer`, `error_type` | Closing the container (the API's shutdown, the end of a CLI command, `app.cli diagnose` included), a closer raised: the others still run, and once all have run, the first error is raised to the caller, with a note naming the closers that failed after it (names and types, never a message). |
 | `database_pool_close_failed` | WARNING | `kernel.infrastructure.db` | `role`, `error_type` | Closing the database (at shutdown, or after a failed startup), a pool raised: the other pool still closes, and the database's close raises the first error, with a note naming any other pool that failed. One line per pool, since after a failed startup only `startup_close_failed` would report the database, once and without the pool. |

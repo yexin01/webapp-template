@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "api-keys", "flags"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "connectors", "notifications", "audit", "site", "outgoing-webhooks", "api-keys", "flags", "backoffice"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -89,6 +89,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["api-keys", ["keys", "personal-access-tokens"], "Programs call the API in a user's name, with a key the user made", "None"],
       ["flags", ["feature-flags", "toggles"], "Feature flags: on or off, a percentage, or chosen users", "None: the app's own database"],
+      ["backoffice", ["ops", "operations", "admin"], "An operators' console: the outbox, the jobs and the migrations", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -112,6 +113,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None (built from APP_BASE_URL)",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "API_KEYS_ENABLED (no account)",
+      "None",
       "None",
       "",
     ],
@@ -574,6 +576,37 @@ test("audit's identifiers match its module, routes, permissions and names, and n
     "def test_the_audit_trail_and_the_outbox_grant_exactly_what_the_design_needs",
   ]) {
     assert.doesNotMatch(miss, audit, miss);
+  }
+});
+
+test("backoffice's identifiers match its module, routes, tables, role, log lines and names, and never its aliases", () => {
+  const backoffice = PACKS.find((p) => p.name === "backoffice").identifiers;
+  for (const hit of [
+    "from app.modules.backoffice.module import BackofficeModule, build_backoffice",
+    'import { BackofficePanel } from "@/features/backoffice";',
+    '<NavLink href="/backoffice">Operations</NavLink>',
+    "await api.backofficeDeadEvents(null);",
+    'Schemas["BackofficeOutbox"]',
+    'sweep("GET", f"{api}/backoffice/outbox", 200)',
+    "CREATE TABLE app.job_outcomes (",
+    "CREATE ROLE app_ledger_reader NOLOGIN",
+    "SELECT * FROM app.applied_migrations()",
+    "CREATE INDEX outbox_status_age_idx ON app.outbox",
+    'logger.info("outbox_event_retried")',
+    "uv run pytest tests/integration/test_backoffice_plans.py",
+    "--selection no-backoffice",
+    "the `backoffice` pack",
+  ]) {
+    assert.match(hit, backoffice, hit);
+  }
+  for (const miss of [
+    "the diagnostics operator policy (DEC-014)",
+    "Administrative operations require an explicit role check",
+    "an operator's ops runbook",
+    "def applied_migrations(conn):",
+    "back office work",
+  ]) {
+    assert.doesNotMatch(miss, backoffice, miss);
   }
 });
 

@@ -110,7 +110,25 @@ Each of seven claims was also tried against a copy of the branch with its code r
 
 ### The `backoffice` pack
 
-*(The `backoffice` lane fills this section.)*
+On the lane's branch, `local` PostgreSQL 17 with a mocked identity provider. No provider was called and nothing was deployed.
+
+**Full gates.** `pnpm verify` (its `api-tests`, web, type and build steps among them), the browser tests and `pnpm test:compose --selection no-backoffice`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+
+Run by the lane, on its final code:
+
+- The console's tests with the contract conformance and job route tests (`uv run pytest --require-db -n 0` on `test_backoffice.py`, `test_backoffice_cli.py`, `test_backoffice_plans.py`, `test_backoffice_domain.py`, `test_backoffice_release.py`, `test_job_registry.py`, `test_contract_conformance.py`, `test_outbox_jobs.py`): `180 passed`.
+- Web (`vitest run` on the API client, the console's panel, the site header and the accessibility states): `393 passed` in 4 files; Prettier and ESLint on the lane's web files: clean.
+- Ruff check and format, `lint-imports` (`8 kept, 0 broken`), `squawk` on the migration (`Found 0 issues`).
+- `pnpm check:packs` (`footprint clean`), `check:links`, `check:placeholders`, `contracts:check` (up to date), the contract compatibility check against `b707dea9` (no breaking change), and `node --test` on the pack, composition, `show-pack`, adopter-guide and documentation link tests: `206` passed.
+
+Run by the lane before its last change, which renamed one route:
+
+- Tests of shared behavior the console touches (the tenancy, operator, outbox, job, rate limit, idempotency, hostile input, capability, schema, restore, composition and guide tests): passed. Their two failures were the console's route name, `/backoffice/jobs`, against the check that keeps the job trigger routes out of the public contract, and the conformance sweep of that path; the route is now `/backoffice/job-runs`.
+- `pnpm test:supabase` on the console's tests, the schema invariants and the restore procedure (image `supabase/postgres:17.6.1.106` in a local container, where `postgres` is no superuser): the migrations applied twice, `109 passed`.
+- The restore drill (`scripts/restore-drill.mjs`, a copy of the script pointed at a database of the lane's own): `"result": "PASS"`, no mismatch.
+- The plan tests were seen to fail with `outbox_status_age_idx` taken out of the migration.
+
+Not verified: the page in a signed-in browser with a real identity provider, and the console on a hosted database.
 
 ### The `site` pack
 

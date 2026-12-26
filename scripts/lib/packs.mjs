@@ -640,6 +640,30 @@ export const PACKS = [
       /modules[./]flags\b|features\/flags\b|href[=:]\s*"\/flags"|\/flags\/overrides\b|\bapp\.flag_overrides\b|\bflag_overrides\b|\btest_flags_api\b|\btest_flag_rules\b|\bbuild_flags\b|\b(?:Pg)?Flag(?:sModule|Service|sPanel|Repository)\b|\bflags\.(?:preview|forget_user)\b|\b(?:list|set|delete)FlagOverrides?\b|\bno-flags\b|`flags` pack|\bflags pack\b/i,
   }),
   pack({
+    name: "backoffice",
+    aliases: ["ops", "operations", "admin"],
+    job: "An operators' console: the outbox, the jobs and the migrations",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (its routes and the record of each job's runs), its migration and tests, the web feature, its page
+    // and its guide. The port that hears of each job run (app.kernel.jobs) stays in every app.
+    owns: [
+      "apps/api/app/modules/backoffice/",
+      "apps/api/tests/integration/test_backoffice.py",
+      "apps/api/tests/integration/test_backoffice_cli.py",
+      "apps/api/tests/integration/test_backoffice_plans.py",
+      "apps/api/tests/unit/test_backoffice_domain.py",
+      "apps/api/tests/unit/test_backoffice_release.py",
+      "supabase/migrations/20261226000400_backoffice.sql",
+      "apps/web/src/features/backoffice/",
+      "apps/web/src/app/backoffice/",
+      "docs/features/backoffice.md",
+    ],
+    // Never the words of the aliases, which the core uses for itself (operators, administrative operations).
+    identifiers:
+      /modules[./]backoffice\b|features\/backoffice\b|(?<![\w.-])\/backoffice\b|\bbuild_backoffice\b|\b[Bb]ackoffice(?:[A-Z]\w*|_\w+)|\bBackoffice\b|\btest_backoffice|\bno-backoffice\b|`backoffice`|\bjob_outcomes\b|\bapp_ledger_reader\b|\bapp\.applied_migrations\b|\boutbox_status_age_idx\b|\b(?:outbox_event_retried|outbox_dead_events_listed|job_record_failed)\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",
