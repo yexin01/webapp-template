@@ -99,6 +99,12 @@ describe("the pages of the reference", () => {
     expect(missing).toEqual([]);
   });
 
+  it("show the code of the document as code, never its Markdown marks", async () => {
+    // Over the committed document, so that a description drawn as it stands anywhere on a page is seen.
+    const marked = (await shown()).filter((entry) => entry.text.includes("`")).map((entry) => entry.endpoint);
+    expect(marked).toEqual([]);
+  });
+
   it("are one per tag of those operations, and no other address answers", () => {
     const groups = [...new Set(keyOperations.map(groupOf))];
     expect(
