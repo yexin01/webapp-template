@@ -181,11 +181,13 @@ export const footprintArguments = (template, dir, removed) => [
 /**
  * The placeholders gate. init-template fills what its options name, and the public site's text (the `site` pack) is its
  * owner's to write: a copy that kept the pack must first be refused, naming each of those files, and pass once they are
- * written. The files are put back, so that the gates after this one see the app as init delivered it.
+ * written. The files are put back, so that the gates after this one see the app as init delivered it. A copy without
+ * the pack has no such check, although one of the files listed, the home page, is the core's and stays.
  */
-function placeholdersFilled(dir, failures) {
+function placeholdersFilled(dir, failures, site) {
   const script = "scripts/check-placeholders.mjs";
-  const originals = SITE_PLACEHOLDERS.filter(({ file }) => existsSync(path.join(dir, file))).map((entry) => ({
+  const listed = site ? SITE_PLACEHOLDERS : [];
+  const originals = listed.filter(({ file }) => existsSync(path.join(dir, file))).map((entry) => ({
     ...entry,
     text: readFileSync(path.join(dir, entry.file), "utf8"),
   }));
@@ -287,7 +289,7 @@ export function gates({ dir, template, module, removed, e2e, chromium }) {
       label: "API contracts: no breaking change without a version bump, against the template's",
       run: (f) => summary("contract-compat", node(["scripts/check-contract-compat.mjs", "--base-file", path.join(template, OPENAPI)], "check-contract-compat", f)),
     },
-    { id: "placeholders", label: "Adopter placeholders filled", run: (f) => placeholdersFilled(dir, f) },
+    { id: "placeholders", label: "Adopter placeholders filled", run: (f) => placeholdersFilled(dir, f, !removed.includes("site")) },
     { id: "init-template", label: "init-template re-runs in the initialized copy", run: (f) => void node(["scripts/test-init-template.mjs"], "test-init-template", f) },
     // After every gate above has seen the app as init delivered it: a module, as an adopter's first `pnpm new:module`
     // makes it, with the contract and the web types that name its operations (the API tests check each response
