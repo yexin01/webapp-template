@@ -40,3 +40,17 @@ describe("a narrow page (WCAG 1.4.10)", () => {
     expect(stylesheet).not.toMatch(/nowrap|overflow-x/);
   });
 });
+
+// pack:docker:start
+describe("the web image", () => {
+  const file = (name: string) => readFileSync(path.resolve(src, "../../..", name), "utf8");
+
+  // Its build context lets in only what is listed, and the build stage copies only what it names.
+  it("is built with the document the reference reads", () => {
+    expect(file("docker/web/Dockerfile.dockerignore").split("\n")).toContain("!packages/contracts/openapi.json");
+    expect(file("docker/web/Dockerfile")).toMatch(
+      /^COPY packages\/contracts\/openapi\.json packages\/contracts\/$/m,
+    );
+  });
+});
+// pack:docker:end
