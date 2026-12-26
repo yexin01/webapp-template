@@ -69,6 +69,7 @@ web tests:
 web packages:
   next@16.5.1
   @testing-library/react@16.3.3
+  jsdom@30.1.3
   vitest@5.1.2
 ```
 

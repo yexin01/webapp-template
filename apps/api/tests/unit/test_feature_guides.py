@@ -490,6 +490,17 @@ def test_a_web_test_brings_the_globals_it_uses(tmp_path: Path) -> None:
     ]
 
 
+def test_a_web_test_that_runs_in_a_dom_brings_the_dom(tmp_path: Path) -> None:
+    """``// @vitest-environment jsdom`` is a package the test cannot run without, and no import names it."""
+    block = listed("files", "apps/api/app/__init__.py") + listed("web tests", "apps/web/src/a.test.ts")
+    block += listed("web packages", "vitest@5.0.5")
+    source = '// @vitest-environment jsdom\nimport { expect, it } from "vitest";\nit("b", () => expect(1).toBe(1));\n'
+
+    assert check(tree(tmp_path, block, {"apps/web/src/a.test.ts": source}), "pack.md", {}) == [
+        "apps/web/src/a.test.ts runs in jsdom: the list names no package for it"
+    ]
+
+
 # -- The calls of a guide's tables ------------------------------------------------------------------------------------
 
 WIRING_CODE = """
