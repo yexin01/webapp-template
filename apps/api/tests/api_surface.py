@@ -134,3 +134,6 @@ SURFACE += Counter(
     personal_routes=9,
 )
 # pack:outgoing-webhooks:end
+# pack:api-keys:start
+SURFACE += Counter(operations=7, secured=7, declares_401=7, pairs=50, declares_422=6, served=7, organization_routes=3)
+# pack:api-keys:end

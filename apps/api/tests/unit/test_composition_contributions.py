@@ -65,6 +65,7 @@ if TYPE_CHECKING:
 # builders registered them before they contributed them. A module that adds a job or a handler adds it here.
 JOBS = [
     ("drain-outbox", "15 2 * * *"),
+    ("prune-api-keys", "15 4 * * *"),  # pack:api-keys
     ("prune-expired", "0 5 * * *"),
     ("prune-llm-usage", "45 4 * * *"),  # pack:llm
     ("prune-notifications", "30 4 * * *"),  # pack:notifications
@@ -88,6 +89,10 @@ HANDLERS = {
     "rag.passages_stored": ["rag.embed"],  # pack:rag
 }
 HANDLERS["files.file_failed"].append("rag.file_failed")  # pack:rag
+# pack:api-keys:start
+HANDLERS["api_keys.created"] = ["api_keys.tell_created"]
+HANDLERS.setdefault("identity.user_deleted", []).append("api_keys.forget_user")
+# pack:api-keys:end
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
 HANDLERS["files.file_deleted"].append("outgoing_webhooks.fan_out")  # pack:files

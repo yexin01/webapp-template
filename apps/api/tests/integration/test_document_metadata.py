@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from fastapi import APIRouter
 
+from app.kernel.http.app import API_KEY_AUTH  # pack:api-keys
 from app.kernel.http.app import API_VERSION, BEARER_AUTH
 from tests.api_surface import SURFACE
 from tests.conftest import Harness
@@ -62,6 +63,15 @@ def operation_id_problems(app: Any) -> list[str]:
     return problems
 
 
+def _session_security(operation: dict[str, Any]) -> list[dict[str, list[str]]]:
+    """The operation's security without what a key adds, which test_api_keys_document.py holds exactly."""
+    security: list[dict[str, list[str]]] = operation["security"]
+    # pack:api-keys:start
+    security = [alternative for alternative in security if list(alternative) != [API_KEY_AUTH]]
+    # pack:api-keys:end
+    return security
+
+
 def test_an_operation_asks_for_the_bearer_token_exactly_when_its_route_authenticates(harness: Harness) -> None:
     app = harness.client.app
     authenticate = harness.container.identity.auth.authenticate
@@ -72,7 +82,7 @@ def test_an_operation_asks_for_the_bearer_token_exactly_when_its_route_authentic
         or any(getattr(d, "dependency", None) is authenticate for d in inherited)
     }
     operations = _operations(app.openapi())  # type: ignore[attr-defined]
-    secured = {key for key, operation in operations.items() if operation["security"] == [{BEARER_AUTH: []}]}
+    secured = {key for key, operation in operations.items() if _session_security(operation) == [{BEARER_AUTH: []}]}
     unsecured = {key for key, operation in operations.items() if operation["security"] == []}
     assert len(secured) >= SURFACE["secured"] - 4  # 15 in the complete template (tests/api_surface.py)
     assert secured | unsecured == set(operations), "an operation has a security requirement of another kind"
@@ -84,7 +94,9 @@ def test_the_bearer_scheme_is_declared_once_and_no_requirement_applies_by_defaul
     document = harness.client.app.openapi()  # type: ignore[attr-defined]
     assert "security" not in document
     schemes = document["components"]["securitySchemes"]
-    assert list(schemes) == [BEARER_AUTH]
+    expected = [BEARER_AUTH]
+    expected.append(API_KEY_AUTH)  # pack:api-keys
+    assert list(schemes) == expected
     assert {key: schemes[BEARER_AUTH][key] for key in ("type", "scheme", "bearerFormat")} == {
         "type": "http",
         "scheme": "bearer",

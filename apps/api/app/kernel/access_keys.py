@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from app.kernel.errors import AuthenticationError
-from app.kernel.tenancy import VerifiedIdentity
+from app.kernel.tenancy import KeyGrant, VerifiedIdentity
 
 
 class AccessKeys(Protocol):
@@ -22,8 +22,13 @@ class AccessKeys(Protocol):
 
     def verify(self, token: str) -> VerifiedIdentity:
         """The identity the key stands for, with its ``KeyGrant``. ``AuthenticationError`` for a key that is not good
-        (unknown, expired, revoked), ``RateLimitedError`` for one that has asked too often. It does not say whether the
-        user still belongs to the key's organization: the context resolver does, as for a session (TEN-07)."""
+        (unknown, expired, revoked). It does not say whether the user still belongs to the key's organization: the
+        context resolver does, as for a session (TEN-07)."""
+        ...
+
+    def count(self, key: KeyGrant) -> None:
+        """Count one request made with a key ``verify`` accepted, whether or not its route takes it.
+        ``RateLimitedError`` for a key that has asked too often."""
         ...
 
 
@@ -34,6 +39,9 @@ class NoAccessKeys:
         return False
 
     def verify(self, token: str) -> VerifiedIdentity:
+        raise AuthenticationError()
+
+    def count(self, key: KeyGrant) -> None:
         raise AuthenticationError()
 
 
@@ -55,3 +63,6 @@ class AccessKeyOutlet:
 
     def verify(self, token: str) -> VerifiedIdentity:
         return self._keys.verify(token)
+
+    def count(self, key: KeyGrant) -> None:
+        self._keys.count(key)

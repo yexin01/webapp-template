@@ -63,6 +63,7 @@ from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
+from app.modules.api_keys.module import ApiKeysModule, build_api_keys  # pack:api-keys
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
@@ -106,6 +107,7 @@ class Container:
     rag: RagModule  # pack:rag
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
+    api_keys: ApiKeysModule  # pack:api-keys
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     closers: list[Callable[[], None]] = field(default_factory=list)
@@ -389,6 +391,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     projects = built.add(build_projects(kernel, identity.auth))
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
+    api_keys = built.add(build_api_keys(settings, kernel, identity.auth, registered_permissions))  # pack:api-keys
     # new:module:build
     # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
@@ -437,6 +440,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         rag=rag,  # pack:rag
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
+        api_keys=api_keys,  # pack:api-keys
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         closers=closers,
@@ -539,6 +543,7 @@ def create_app(container: Container) -> FastAPI:
         inner_middleware=[Middleware(AfterResponseDispatch, dispatcher=kernel.outbox, database=kernel.database)],
         worker_threads=REQUEST_THREADS,
         on_shutdown=container.close,
+        takes_keys=kernel.access_keys.connected,
         flush_telemetry=lambda seconds: flush_telemetry(kernel.analytics, seconds),
         # pack:files:start
         upload_limits={path: n for c in container.contributions() for path, n in c.upload_limits.items()},

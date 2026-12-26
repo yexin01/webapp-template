@@ -18,6 +18,7 @@ from app.kernel.errors import (
     AuthenticationError,
     ForbiddenError,
     NotFoundError,  # pack:mcp
+    RateLimitedError,
 )
 from app.kernel.http.agent_tools import AgentAuth, AgentIdentity, AgentTokenVerifier  # pack:mcp
 from app.kernel.http.app import bearer_token
@@ -70,6 +71,13 @@ def build_auth(
                 raise AuthenticationError()
             # The key's ID ties the request ID, and with it any audit entry, to the key that was used.
             logger.info("key_request", extra={"key_id": str(key.key_id)})
+            try:
+                keys.count(key)
+            except RateLimitedError:
+                # Counted whatever the route says; a route that refuses the key says so whatever the count, so only
+                # an operation that takes keys can answer a key with 429.
+                admit_key(request, key)
+                raise
             admit_key(request, key)
             return identity
         identity = verifier.verify(token)

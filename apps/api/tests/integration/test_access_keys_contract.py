@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends
 
 from app.kernel.access_keys import AccessKeyOutlet, NoAccessKeys
 from app.kernel.authorization import ALL_ROLES, Access, Permission, is_allowed
-from app.kernel.errors import AuthenticationError, ForbiddenError
+from app.kernel.errors import AuthenticationError, ForbiddenError, RateLimitedError
 from app.kernel.http.auth import requires
 from app.kernel.tenancy import ContextKind, KeyGrant, Role, TenantContext, VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership
@@ -37,6 +37,8 @@ class StandInKeys:
     def __init__(self) -> None:
         self.known: dict[str, VerifiedIdentity] = {}
         self.asked: list[str] = []
+        self.counted: list[uuid.UUID] = []
+        self.limited = False
 
     def add(self, user: str, *scopes: str, org: str | None = None) -> dict[str, str]:
         token = f"{PREFIX}{len(self.known)}"
@@ -51,6 +53,11 @@ class StandInKeys:
         if token not in self.known:
             raise AuthenticationError()
         return self.known[token]
+
+    def count(self, key: KeyGrant) -> None:
+        self.counted.append(key.key_id)
+        if self.limited:
+            raise RateLimitedError(retry_after_seconds=7)
 
 
 @pytest.fixture
@@ -232,6 +239,30 @@ def test_a_key_of_an_organization_its_user_left_is_dead(world: tuple[Harness, St
     harness.clock.advance(seconds=301)  # past MEMBERSHIP_MAX_STALENESS_SECONDS: the mirror is read again
     assert get(harness, f"/orgs/{ACME}/read", headers).status_code == 404
     assert get(harness, "/about", headers).status_code == 404
+
+
+def test_each_request_of_a_key_is_counted_whether_or_not_its_route_takes_it(
+    world: tuple[Harness, StandInKeys],
+) -> None:
+    harness, keys = world
+    headers = keys.add("user_a", PROJECT_READ.name)
+    assert [get(harness, path, headers).status_code for path in ("/read", "/own", "/about")] == [200, 403, 200]
+    assert len(keys.counted) == 3
+    get(harness, "/read", harness.login("user_a"))
+    assert len(keys.counted) == 3, "a session is not counted as a key"
+
+
+def test_a_key_that_asked_too_often_waits_and_only_where_it_is_taken(world: tuple[Harness, StandInKeys]) -> None:
+    """429 is what an operation that takes keys answers; one that refuses them still says so."""
+    harness, keys = world
+    headers = keys.add("user_a", PROJECT_READ.name)
+    keys.limited = True
+    for path in ("/read", "/about"):
+        response = get(harness, path, headers)
+        assert (response.status_code, response.json()["code"]) == (429, "RATE_LIMITED"), path
+        assert response.headers["retry-after"] == "7"
+    assert get(harness, "/own", headers).status_code == 403
+    assert ran == []
 
 
 @pytest.mark.parametrize("key_org", [None, ACME])
