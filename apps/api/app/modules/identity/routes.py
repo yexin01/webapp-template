@@ -63,12 +63,6 @@ def build_auth(
         token = bearer_token(request.headers.get("authorization", ""))
         if token is None:
             raise AuthenticationError()
-        # pack:api-keys:start
-        # A key of this app signs the request in here (KEY-02): the session verifier never sees it, and no session
-        # token, which always holds a ".", is taken for one.
-        if keys is not None and keys.claims(token):
-            return key_identity(keys, request, token)
-        # pack:api-keys:end
         identity = verifier.verify(token)
         if identity.actor_external_id is not None:
             if not allow_actor_sessions:
@@ -80,8 +74,20 @@ def build_auth(
 
     signed_in: Callable[..., Any] = authenticate
     # pack:api-keys:start
-    if keys is not None:  # keys are on: what a key signs in runs read-only (KEY-03)
-        signed_in = reading_only(authenticate)
+    if keys is not None:  # keys are on: a key of this app signs its request in here (KEY-02), in its turn
+        outlet = keys
+
+        async def key_or_session(
+            request: Request, _recording: Annotated[None, Depends(recording_request)]
+        ) -> VerifiedIdentity:
+            """``authenticate``, or a key's sign-in: the session verifier never sees a key, and no session token,
+            which always holds a ".", is taken for one."""
+            token = bearer_token(request.headers.get("authorization", ""))
+            if token is not None and outlet.claims(token):
+                return await key_identity(outlet, request, token)
+            return await run_in_threadpool(authenticate, request, None)
+
+        signed_in = reading_only(key_or_session)  # what a key signs in runs read-only (KEY-03)
     # pack:api-keys:end
     Identity = Annotated[VerifiedIdentity, Depends(signed_in)]
 

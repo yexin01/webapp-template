@@ -124,6 +124,15 @@ describe("the list of keys", () => {
     expect(screen.getByRole("listitem")).toHaveTextContent("Reads this organization: project:read");
   });
 
+  // KEY-11: the page that says how a program calls with one.
+  it("links to the reference, which says how to call the API with a key", async () => {
+    await renderPanel();
+    expect(screen.getByRole("link", { name: "How to call the API with a key" })).toHaveAttribute(
+      "href",
+      "/api-keys/reference",
+    );
+  });
+
   it("says when there are none", async () => {
     api.listApiKeys.mockResolvedValue(listing([]));
     render(<ApiKeysPanel />);

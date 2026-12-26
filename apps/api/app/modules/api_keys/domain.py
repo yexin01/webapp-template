@@ -1,5 +1,5 @@
-"""Rules of the keys for the app's API (KEY-01 to KEY-10): a key's form, its name and permissions, and how long it
-lasts. No frameworks.
+"""Rules of the keys for the app's API (KEY-01 to KEY-10, and KEY-12): a key's form, its name and permissions, how long
+it lasts, and the notice of a new one. No frameworks.
 
 A key is the app's prefix, 43 characters of base62 drawn from the operating system (256 bits), and 6 more that hold a
 CRC-32 of both: a mistyped or cut key is refused before anything is looked up. A token is a key when it has the prefix
@@ -17,10 +17,13 @@ import zlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import ClassVar
 from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
+from app.kernel.events import DomainEvent
+from app.kernel.notices import Notice, NoticeKind
 from app.kernel.text import shows_something, visible
 
 ALPHABET = string.digits + string.ascii_uppercase + string.ascii_lowercase  # base62, in the order of its digits
@@ -73,6 +76,31 @@ class SignInKey(ApiKey):
     external_org_id: str | None
     owner_deleted: bool
     organization_deleted: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ApiKeyCreated(DomainEvent):
+    """A key was made. It names the key alone: whom to tell, and its name, are read from the key's row."""
+
+    event_type: ClassVar[str] = "api_keys.key_created"
+    key_id: UUID
+
+
+API_KEY_CREATED_NOTICE = NoticeKind("api_keys.key_created", "An API key was made in your name")
+
+
+def created_notice(key_id: UUID, user_id: UUID, org_id: UUID | None, name: str) -> Notice:
+    """What the person who made a key is told (KEY-12), once for each key: its name, and nothing of its text. A key
+    made by somebody else with their session is seen this way."""
+    return Notice(
+        user_id=user_id,
+        org_id=org_id,
+        kind=API_KEY_CREATED_NOTICE.name,
+        title=f"New API key: {name}",
+        body="It was made with your account. If you did not make it, revoke it on the API keys page.",
+        link="/api-keys",
+        key=f"{API_KEY_CREATED_NOTICE.name}:{key_id}",
+    )
 
 
 @dataclass(frozen=True, slots=True)

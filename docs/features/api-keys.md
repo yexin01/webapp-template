@@ -1,12 +1,14 @@
 # API keys
 
-A signed-in person makes a key; a program that sends it reads your app's API with that person's rights, in one context (their own, or one organization), and can change nothing. Pack `api-keys` (aliases `api-tokens`, `personal-access-tokens`), requirements KEY-01 to KEY-10 (§10.18 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+A signed-in person makes a key; a program that sends it reads your app's API with that person's rights, in one context (their own, or one organization), and can change nothing. Pack `api-keys` (aliases `api-tokens`, `personal-access-tokens`), requirements KEY-01 to KEY-12 (§10.18 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 **Keys are off until you turn them on** (`API_KEYS_ENABLED=true`), and **a key works for whoever holds it**, until it is revoked or expires. It is a second way into your API beside the sign-in, so every choice here is the narrow one.
 
 ## What it does
 
 - A page, `/api-keys` ("API keys" in the Tools menu): make a key (a name, what it may read, how long it lasts), see it once, copy it, list your keys and revoke them.
+- A page, `/api-keys/reference`, linked from the first: how to call the API with a key, and every operation that takes one ([the reference](#the-reference-page)).
+- A notice in the app when a key is made in your name ([the notice](#the-notice-of-a-new-key)).
 - The same over the API, at `/api/v1/api-keys` and, for an organization, at `/api/v1/orgs/{org_id}/api-keys`, with a session only: a key makes, lists and revokes no key.
 - Two routes take a key: `GET /api/v1/projects` and `GET /api/v1/orgs/{org_id}/projects`. Every other route answers a key with `401`, as it answers an unknown token. [Let a route take a key](#let-a-route-take-a-key) says how to add one.
 
@@ -27,7 +29,7 @@ Before it honours a key, the API asks Clerk whether its owner is barred ([what a
 
 ### Try it
 
-Set `API_KEYS_ENABLED=true` in `.env`, start the app (`pnpm dev`), open `/api-keys`, make a key that may read projects, and copy it. Then:
+Set `API_KEYS_ENABLED=true` in `.env`, start the app (`pnpm dev`), open `/api-keys`, make a key that may read projects, and copy it (`/api-keys/reference` says how to call with it). Then:
 
 ```bash
 curl http://127.0.0.1:8000/api/v1/projects -H "Authorization: Bearer $KEY"
@@ -98,14 +100,24 @@ A key is `<app>_apikey_` (the app's slug, which `pnpm init-template` sets), 43 r
 For a leaked key, a compromised account or a person who left, an operator with the database's address ends every key of one user, in every organization and in their personal workspace. From `apps/api/`:
 
 ```bash
-uv run python -m app.cli api-keys revoke --user user_2abc   # the Clerk user ID, or the ID that GET /api/v1/me gives
+uv run python -m app.cli api-keys revoke --user user_2abc
 ```
 
-It prints `{"user": "<id>", "revoked": ["<key id>", …]}`, writes each end to the audit log with no user as its actor, works while keys are off, and refuses a database that is not on this machine without `--allow-remote`. A user it does not know ends it with status 2 and changes nothing.
+`--user` takes the Clerk user ID, or the ID that `GET /api/v1/me` gives. It prints `{"user": "<id>", "revoked": ["<key id>", …]}`, writes each end to the audit log with no user as its actor, works while keys are off, and refuses a database that is not on this machine without `--allow-remote`. A user it does not know ends it with status 2 and changes nothing.
 
 ### In the UI
 
 `ApiKeysPanel` from `@/features/api-keys` is the whole page: it mounts anew when the user or the organization changes. To build your own, call `api.listApiKeys(orgId)`, `createApiKey(orgId, body)` and `revokeApiKey(orgId, keyId)` from `useApi()`, take what may be done from `can`, and never keep the key: show it once.
+
+### The reference page
+
+`/api-keys/reference` is behind the sign-in, like every page that is not listed as public. It is made from [`packages/contracts/openapi.json`](../../packages/contracts/openapi.json) when the web app is built, so it describes the commit that was built: how to send a key, what it can read, its limit and its refusals, what the document says of the API as a whole, and one page for each tag with each operation that takes a key, its parameters, answers, refusals and a `curl` example. It lists the operations whose `security` names `apiKeyAuth`, and no other. It does not say which permission an operation needs, since the document does not.
+
+A route you let take a key is on it after `pnpm contracts` and a build. The document is half a megabyte and stays on the server: one module imports it, and that module fails the build if the browser imports it. The web app's container image copies the document for that build (`docker/web/Dockerfile`). <!-- pack:docker -->
+
+### The notice of a new key
+
+When a key is made, the person who made it gets a notice in the app that names the key and links to `/api-keys`, so that a key made by somebody else from an open session does not go unseen. It is a notice of the kind `api_keys.key_created`, sent through the core's notifier; an app that keeps no notices sends nothing. The request that makes the key records the event `api_keys.key_created` in its transaction, and the notice follows from the event, once: the key is never made without its notice on the way. The notice is in the app only, and a user can turn it off like any other, with the same session.
 
 ### Let a route take a key
 
@@ -125,7 +137,7 @@ def list_reports(ctx: Personal) -> ReportPage:
 - It costs nothing: no call to a provider, a model or a search.
 - It answers no more than the permission lets its owner read.
 
-Then declare `429` among its responses (a key has a limit), add the route to `TAKING` in `tests/architecture/test_api_keys_routes.py`, and run `pnpm contracts`: the OpenAPI document then offers `apiKeyAuth` on it, and a key can be given the permission.
+Then declare `429` among its responses (a key has a limit), add the route to `TAKING` in `tests/architecture/test_api_keys_routes.py`, and run `pnpm contracts`: the OpenAPI document then offers `apiKeyAuth` on it, a key can be given the permission, and the reference lists the operation.
 
 ## Take it elsewhere
 
@@ -146,6 +158,7 @@ files:
   apps/api/app/kernel/authorization.py
   apps/api/app/kernel/errors.py
   apps/api/app/kernel/events.py
+  apps/api/app/kernel/notices.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/tenancy.py
   apps/api/app/kernel/text.py
@@ -162,29 +175,31 @@ tests:
   apps/api/tests/__init__.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_api_keys_domain.py
+  apps/api/tests/unit/test_api_keys_lookup.py
 packages:
   psycopg[binary]>=3.3,<3.4
   pytest>=9.1,<10
 ```
 
-`pytest tests/unit` checks the key's form, its checksum, names, permissions and lifetimes with no database. `domain.py` uses no framework, and `service.py` takes ports.
+`pytest tests/unit` checks the key's form, its checksum, names, permissions and lifetimes, and the lookup's own refusals, with no database. `domain.py` uses no framework, and `service.py` takes ports.
 
 Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `kernel/http/api_keys.py` and the sign-in (`modules/identity/routes.py`, under `apps/api/app/`) | FastAPI, `Requires` of `kernel/http/auth.py`, `read_only_transactions` | A sign-in that, before it looks at a session token, asks whether the token claims to be a key (`service.claims(token)`), and signs it in with `service.authenticate(token, required, external_org_id, request_id)`: `required` is the permission the route declared for keys, or `None`, and `external_org_id` the organization of the path, or `None`. Then everything the request does must run read-only, on every connection |
+| `kernel/http/api_keys.py` and the sign-in (`modules/identity/routes.py`, under `apps/api/app/`) | FastAPI, `Requires` of `kernel/http/auth.py`, `read_only_transactions`, the database's waiter places | A sign-in that, before it looks at a session token, asks whether the token claims to be a key (`service.claims(token)`), and signs it in with `service.authenticate(token, required, external_org_id, request_id)`: `required` is the permission the route declared for keys, or `None`, and `external_org_id` the organization of the path, or `None`. It waits for a turn first (`key_turns`), because a key is looked up before anyone is known: a flood of made-up keys must not take the database places of signed-in users. Then everything the request does must run read-only, on every connection |
 | `modules/identity/service.py` (`may_sign_in`), `modules/identity/adapters/clerk.py` (`user_may_sign_in`) and `supabase/migrations/20261225000310_api_keys_owner_sign_in.sql` | The template's Clerk adapter, its single-flight reads and the users table | A function that answers, from the user's ID in your database and at your provider, whether the user is not barred there (the template bars a banned, deprovisioned or unknown user, not a locked one), keeping the answer no longer than your staleness bound and raising when it cannot tell. `ApiKeyService` takes it as `may_sign_in` |
 | The read-only transactions | `read_only_transactions` in `kernel/infrastructure/db.py` | `BEGIN READ ONLY` for every transaction of such a request, so that the database, not your code, refuses a write |
 | `modules/api_keys/settings.py` | `CoreSettings` | `api_keys_enabled` (false) and `api_keys_requests_per_key_per_minute` (60); in production, refuse to start with keys on unless a deleted user reaches you |
-| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, prefix="yourapp_apikey_", requests_per_minute=60, enabled=True, personal=personal_context, organization=organization_context, may_sign_in=may_sign_in)`, the first two resolving a session's context as your routes do; then `service.offer(permissions)` with the permissions of the routes that take a key, and `service.forget_user(delivered)` when a user is deleted |
+| `modules/api_keys/module.py` | `Kernel`, `Contribution`, `Subscription`, `AuthDeps` | `ApiKeyService(tx, clock, limiter, notifier, prefix="yourapp_apikey_", requests_per_minute=60, enabled=True, personal=personal_context, organization=organization_context, may_sign_in=may_sign_in)`, `personal` and `organization` resolving a session's context as your routes do; then `service.offer(permissions)` with the permissions of the routes that take a key, `service.tell_created(delivered)` after each `ApiKeyCreated` event, and `service.forget_user(delivered)` when a user is deleted |
+| The notice and its event | A transactional outbox (`t.record(event)`), `Notifier` of `kernel/notices.py` | Where your transaction commits, hand the event to `tell_created`, at least once; a `notifier` whose `notify(notice)` stores one notice for each `notice.key`, or `NoopNotifier` |
 | `modules/api_keys/routes.py` | `AuthDeps`, the write limit, `request_transaction`, FastAPI | Your router: `service.list(ctx)`, `capabilities(ctx)`, `grantable(ctx)`, `create(ctx, name, permissions, expires_in_days, request_id)` and `revoke(ctx, key_id, request_id)`, with a session's context only. A request model inherits `StrictInput` |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
-| `supabase/migrations/20261225000300_api_keys.sql` | The template's users, organizations, roles and `app.ctx_*()` functions | Your table under the same rules: forced row-level security, the caller's own rows of the caller's context, and the worker alone reading by hash |
+| `supabase/migrations/20261225000300_api_keys.sql` and `20261226000600_api_keys_notice.sql` | The template's users, organizations, roles and `app.ctx_*()` functions, and its outbox's insert policy | Your table under the same rules: forced row-level security, the caller's own rows of the caller's context, and the worker alone reading by hash; and leave for the role of a request to record the event |
 | The limiter and the clock | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)` |
 | Your redaction and secret scanner | `redaction.py`, `.gitleaks.toml` | The key's shape, so that a key in a log line is replaced and a key in a commit is found |
 
-The web part is under `apps/web/src/`, and every file of it uses the template's web kit: the types and calls of `lib/api`, its hooks, the shared state views and classes. Take `features/api-keys/` and `app/api-keys/page.tsx` as a model, and keep the rules [below](#edge-cases-handled).
+The web part is under `apps/web/src/`, and every file of it uses the template's web kit: the types and calls of `lib/api`, its hooks, the shared state views and classes. Take `features/api-keys/` and `app/api-keys/page.tsx` as a model, and keep the rules [below](#edge-cases-handled). The reference is `features/api-reference/` with `app/api-keys/reference/`: its model reads any OpenAPI document that FastAPI writes whose routes name `apiKeyAuth`, so point `contract.ts` at yours and rewrite the sentences of `index-page.tsx` for what your keys do.
 
 Tests that stay behind, and what to test in their place:
 
@@ -196,8 +211,10 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_api_keys_command.py` | The template's command line | Your operator's command ends every key of one user, and no one else's |
 | `tests/unit/test_redaction.py` | Tests all of the template's redaction | A key in a line of text is replaced, whatever the app's slug |
 | `tests/integration/test_api_keys_rls.py` | The template's tables, roles and row-level security | A caller reads and revokes their own rows of their context only, and changes nothing else |
+| `tests/unit/test_api_keys_turns.py` | The template's database pools | No more keys are looked up at once than your pool can spare, and one that waits too long is refused with `503` |
 | `tests/architecture/test_api_keys_routes.py` | The template's routes and their declarations | A list of the routes that take a key, which fails when one is added |
 | `features/api-keys/api-keys-panel.test.tsx` | The template's web kit | The key is shown once and hidden when the page is left; a revocation asks first |
+| `features/api-reference/model.test.ts`, `features/api-reference/written.test.tsx`, `features/api-reference/sources.test.ts` and `app/api-keys/reference/pages.test.tsx` | The template's committed document and web kit | Every operation that takes a key is listed once and no other; what your document holds is on the page |
 
 ## How it works
 
@@ -253,6 +270,8 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | Revoked while a request is under way | That request ends as it began, read-only; the next is refused | `test_a_revocation_ends_the_key_from_the_next_request` |
 | The key in a log line or an error | Never; its shape is redacted where text is | `test_no_key_reaches_a_log_or_an_error`; `unit/test_redaction.py`: `test_a_key_is_redacted` |
 | The key after its creation | Shown once; stored hashed | `test_a_key_is_shown_once_and_stored_hashed` |
+| A key made | Its owner is told once, by name, when the request has committed; a refused creation tells nobody; without the pack nothing is sent | `test_a_new_key_is_told_to_the_one_who_made_it`, `test_a_creation_that_is_refused_tells_nobody` |
+| A route of yours that takes keys, written unusually | The reference shows what it has no words for as the document writes it; nothing stops the build but a file that is no document | `features/api-reference/model.test.ts`, `written.test.tsx` |
 | Another person's key | Not seen, not revoked | `test_each_person_sees_and_revokes_only_their_own_keys`; `integration/test_api_keys_rls.py` |
 | An impersonation makes a key | `403`, audited: it would outlive the impersonation | `test_a_session_someone_else_started_makes_no_key` |
 | A name of hidden characters, 0 or 366 days, a permission you lack | Refused (`400`, `422` or `403`) | `test_a_key_is_made_only_as_asked_in_its_bounds` |
@@ -266,19 +285,19 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 
 ## Limits and cost
 
-No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read, one write of its limit's counter and the checks of a session (and, at most once a minute, the write of when it was last used), and now and then one read of the owner from Clerk: when what was read is older than 300 seconds, or Clerk has reported a change of them; a flood of made-up keys with a right checksum costs one indexed read each, and nothing limits that by address. Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted.
+No account and no fee. 10 live keys for each person in each context; 90 days unless asked, 365 at most; 60 requests a minute for each key. A request with a key costs one indexed read, one write of its limit's counter and the checks of a session (and, at most once a minute, the write of when it was last used), and now and then one read of the owner from Clerk: when what was read is older than 300 seconds, or Clerk has reported a change of them. In round trips to the database that is at most 20 for a personal list and 24 for an organization's, more than twice what a session's request takes, whatever the number of rows (a test holds both); a flood of made-up keys with a right checksum costs one indexed read each, and nothing limits that by address. Each process signs keys in only half as many at once as the worker pool has waiter places, so that such a flood, or a burst of one key, delays other keys and never takes a signed-in user's database place ([operations](../operations.md#connection-pools)). Making and revoking keys count against the person's writes a minute. Revoked and expired keys stay in the table until their user is deleted.
 
 ## What it does not do
 
 It writes nothing, takes no key for a webhook or a job, and reads no key from a query string.
 It is not how an AI agent signs in: the MCP endpoint takes OAuth tokens alone. <!-- pack:mcp -->
- An administrator does not see or revoke their members' keys. A password change, or signing out of every session, ends no key: a key made with a stolen session outlives both, so revoke the keys when an account is recovered. A ban refuses a user's keys but revokes none ([End every key of a user](#end-every-key-of-a-user)), and a lock does not even refuse them. There is no list of allowed addresses for a key, and no scope finer than a permission. See [limitations](../limitations.md).
+ An administrator does not see or revoke their members' keys. The notice of a new key is in the app alone (no email), can be turned off with the session that makes a key, and says nothing of a key's use. A password change, or signing out of every session, ends no key: a key made with a stolen session outlives both, so revoke the keys when an account is recovered. A ban refuses a user's keys but revokes none ([End every key of a user](#end-every-key-of-a-user)), and a lock does not even refuse them. There is no list of allowed addresses for a key, and no scope finer than a permission. See [limitations](../limitations.md).
 
 ## Evidence
 
 `mocked` and `local`: session tokens, the membership directory, what Clerk says of a user, and its events are stubs of the tests (which changes Clerk reports with `user.updated` was never observed; its documentation names it for a deprovisioning); the rules, the table, its row-level security and the read-only transactions run against local PostgreSQL; the page runs with its test tools and axe. **No key has been used against a deployed API** (`NOT RUN`).
 
 ```bash
-cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_account.py tests/integration/test_api_keys.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
-cd ../.. && pnpm --filter web exec vitest run src/features/api-keys
+cd apps/api && uv run pytest --require-db -q tests/unit/test_api_keys_domain.py tests/unit/test_api_keys_lookup.py tests/unit/test_api_keys_turns.py tests/unit/test_api_keys_account.py tests/integration/test_api_keys.py tests/integration/test_api_keys_owner.py tests/integration/test_api_keys_command.py tests/integration/test_api_keys_rls.py tests/architecture/test_api_keys_routes.py
+cd ../.. && pnpm --filter web exec vitest run src/features/api-keys src/features/api-reference src/app/api-keys
 ```

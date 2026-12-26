@@ -3,24 +3,39 @@ transactions a request a key made runs in, and what the OpenAPI document says of
 
 Sign-in calls ``key_identity`` for a token the keys claim, and wraps itself in ``reading_only``, so that whatever
 the request does after it runs read-only: a write is refused by PostgreSQL even on a route declared wrongly (KEY-03).
+
+A key is looked up in the database before anyone is known, on a request thread and outside the request's admission, so
+that anyone can have any number looked up, made-up keys too. A request with a key therefore takes its turn
+(``key_turns``) before it is signed in: the ones that wait do so on the event loop, holding no thread and no
+connection, so that however many keys are asked about, the database places of signed-in users stay theirs.
 """
 
 # No ``from __future__ import annotations`` here: FastAPI must evaluate the dependency of ``reading_only``, which names
 # its caller's function, when it is defined.
 
-from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Annotated, Any
 
+import anyio
+from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends, Request
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
+from starlette.concurrency import run_in_threadpool
 
-from app.kernel.api_keys import ApiKeys, KeyIdentity
+from app.kernel.api_keys import ApiKeysOutlet, KeyIdentity
 from app.kernel.authorization import Permission
+from app.kernel.errors import DependencyUnavailableError
 from app.kernel.http.auth import Requires
-from app.kernel.infrastructure.db import read_only_transactions
+from app.kernel.infrastructure.db import WORKER_ROLE, Database, read_only_transactions
 from app.kernel.request_context import request_id_var
 from app.kernel.tenancy import VerifiedIdentity
+
+logger = logging.getLogger(__name__)
+
+_BUSY = "The server is busy with other requests made with a key. Try again shortly."
 
 # The second security scheme of the operations that take a key, beside the session token's.
 API_KEY_AUTH = "apiKeyAuth"
@@ -33,7 +48,8 @@ _API_KEY_SCHEME = {
 _DESCRIPTION = """
 
 **API keys.** An operation that also names `apiKeyAuth` takes a key of this app as the bearer token in place of the \
-session token. Any other operation answers a key with 401, as it answers an unknown token."""
+session token. Any other operation with the `bearerAuth` requirement answers a key with 401, as it answers an unknown \
+token."""
 
 
 def accepted_permission(route: object) -> Permission | None:
@@ -55,17 +71,50 @@ def _declarations(dependant: Dependant) -> Iterable[Requires]:
         yield from _declarations(dependency)
 
 
-def key_identity(keys: ApiKeys, request: Request, token: str) -> KeyIdentity:
-    """Sign a request in with the key ``token``, for the route and the organization it is served on."""
-    return keys.authenticate(
-        token,
-        accepted_permission(request.scope.get("route")),
-        request.path_params.get("org_id"),
-        request_id_var.get(),
-    )
+def key_turns(database: Database) -> Callable[[], AbstractAsyncContextManager[None]]:
+    """A turn to sign a key in: half as many of them as there are places to wait for a worker connection, so that the
+    other half stays free for the rest, at most the connect timeout each to wait for one, then a 503.
+
+    One gate per event loop, as admission has (``app.kernel.http.request_scope``): an AnyIO semaphore cannot wake a
+    waiter on another loop. Waiting for one's turn holds neither a thread nor a connection."""
+    places = max(1, database.role_waiters_limits[WORKER_ROLE] // 2)
+    gates: RunVar[anyio.Semaphore] = RunVar("api_key_turns")
+
+    @asynccontextmanager
+    async def turn() -> AsyncIterator[None]:
+        try:
+            gate = gates.get()
+        except LookupError:
+            gate = anyio.Semaphore(places)
+            gates.set(gate)
+        taken = False
+        with anyio.move_on_after(database.connect_timeout):
+            await gate.acquire()
+            taken = True
+        if not taken:
+            logger.warning("api_key_admission_timeout", extra={"limit": places})
+            raise DependencyUnavailableError(_BUSY)
+        try:
+            yield
+        finally:
+            gate.release()
+
+    return turn
 
 
-def reading_only(authenticate: Callable[..., VerifiedIdentity]) -> Callable[..., Any]:
+async def key_identity(keys: ApiKeysOutlet, request: Request, token: str) -> KeyIdentity:
+    """Sign a request in with the key ``token``, for the route and the organization it is served on, in its turn."""
+    async with keys.turn():
+        return await run_in_threadpool(
+            keys.authenticate,
+            token,
+            accepted_permission(request.scope.get("route")),
+            request.path_params.get("org_id"),
+            request_id_var.get(),
+        )
+
+
+def reading_only(authenticate: Callable[..., Awaitable[VerifiedIdentity]]) -> Callable[..., Any]:
     """``authenticate``, and the rest of a request that a key made run in read-only transactions: a request
     transaction begun after it, and every other (``app.kernel.infrastructure.db.read_only_transactions``).
 

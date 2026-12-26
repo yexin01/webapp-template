@@ -1004,6 +1004,9 @@ test("api-keys' identifiers match its module, table, routes, names and key shape
     "API_KEYS_ENABLED=",
     "(KEY-05)",
     "(KEY-10)",
+    "(KEY-11)",
+    "(KEY-12)",
+    'import { ReferenceIndex } from "@/features/api-reference";',
     'API_KEY_PREFIX = "yourapp_apikey_"',
     "--selection no-api-keys",
     "if not self._may_sign_in(key.user_id, key.external_user_id):",
@@ -1021,7 +1024,7 @@ test("api-keys' identifiers match its module, table, routes, names and key shape
     "Create an API key for this environment",
     "[Resend: API keys](https://resend.com/docs/dashboard/api-keys/introduction)",
     "https://docs.stripe.com/api-reference/api-keys",
-    "KEY-11",
+    "KEY-13",
     "sk_live_and_a_key",
   ]) {
     assert.ok(!apiKeys.test(other), `matched: ${other}`);

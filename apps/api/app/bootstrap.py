@@ -30,7 +30,7 @@ from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import EventHandlers
 from app.kernel.feature_flags import FlagDeclarations, FlagsOutlet  # pack:feature-flags
-from app.kernel.http.api_keys import routes_taking_keys  # pack:api-keys
+from app.kernel.http.api_keys import key_turns, routes_taking_keys  # pack:api-keys
 from app.kernel.http.app import (
     API_PREFIX,
     API_VERSION,  # pack:mcp
@@ -415,7 +415,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         request_transaction=request_transaction(database),
         writes_per_user_per_minute=settings.writes_per_user_per_minute,
         flags=flags,  # pack:feature-flags
-        api_keys=ApiKeysOutlet() if settings.api_keys_enabled else None,  # pack:api-keys
+        api_keys=ApiKeysOutlet(key_turns(database)) if settings.api_keys_enabled else None,  # pack:api-keys
     )
     # Daily schedules work on every Vercel plan; tighten drain-outbox where the plan allows.
     jobs.register(Job("drain-outbox", "Dispatch outbox events left after requests.", "15 2 * * *", _drain(outbox)))

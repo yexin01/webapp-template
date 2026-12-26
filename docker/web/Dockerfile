@@ -55,6 +55,10 @@ ARG ERROR_REPORTING_MODE NEXT_PUBLIC_SENTRY_DSN SENTRY_TRACES_SAMPLE_RATE
 # pack:sentry:end
 COPY apps/web apps/web
 COPY scripts/check-bundle-secrets.mjs scripts/
+# pack:api-keys:start
+# The API's document, which the reference's pages are built from (docs/features/api-keys.md).
+COPY packages/contracts/openapi.json packages/contracts/
+# pack:api-keys:end
 WORKDIR /srv/apps/web
 # A container is a deployment, as the API treats it: without Vercel's variables nothing else says so, and the web app
 # would take the rules of a development machine (placeholder Clerk keys accepted, plain-HTTP API).

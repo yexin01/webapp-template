@@ -13,6 +13,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 
+import anyio
+import httpx
 import psycopg
 import pytest
 from fastapi import APIRouter, Depends
@@ -20,9 +22,11 @@ from fastapi import APIRouter, Depends
 from app.bootstrap import API_KEY_PREFIX
 from app.kernel.authorization import ADMIN_ONLY, Permission, authorize
 from app.kernel.http.auth import requires
+from app.kernel.infrastructure.db import WORKER_ROLE
 from app.kernel.infrastructure.observability import JsonFormatter
+from app.kernel.notices import Notice
 from app.kernel.ports import AuditEntry
-from app.kernel.tenancy import Role, TenantContext
+from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.api_keys import domain as keys_domain
 from app.modules.api_keys.adapters import PgApiKeyRepository
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
@@ -32,6 +36,8 @@ from app.modules.projects.adapters import PgProjectRepository
 from app.modules.projects.domain import PROJECT_READ
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_platform import SVIX_SECRET, _api_routes, _requires_auth, clerk_send
+from tests.integration.test_query_counts import counting_round_trips
+from tests.waiter_places import waiting_for_a_connection
 from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
@@ -159,6 +165,11 @@ def mount_probes(harness: Harness) -> None:
     def admins_only(ctx: Annotated[TenantContext, Depends(auth.organization)]) -> dict[str, str]:
         authorize(ctx, PROBE_READ)
         return {"data": "for admins"}
+
+    @router.post("/posts", dependencies=[requires(PROJECT_READ, accepts_api_key=True)])
+    def posts(ctx: Annotated[TenantContext, Depends(auth.personal)]) -> dict[str, str]:
+        authorize(ctx, PROJECT_READ)
+        return {"posted": "with a session"}
 
     harness.client.app.include_router(router, prefix="/api/v1")  # type: ignore[attr-defined]
     harness.container.api_keys.service.offer(
@@ -756,3 +767,271 @@ def test_two_creations_at_once_never_make_an_eleventh_key(harness: Harness) -> N
         thread.join(timeout=30)
     assert sorted(statuses) == [201, 409]
     assert superuser_query(harness.database_url, "SELECT count(*) FROM app.api_keys") == [(10,)]
+
+
+@pytest.mark.parametrize("made_up", [True, False], ids=["made-up keys", "one key of a user"])
+def test_a_burst_of_keys_leaves_the_worker_places_to_signed_in_users(
+    make_harness: Make, monkeypatch: pytest.MonkeyPatch, made_up: bool
+) -> None:
+    """A key is looked up before anyone is known, so anyone can ask about as many as they like, made-up ones too
+    (T-39). More of them at once than there are places to wait for a worker connection must neither be refused for it
+    nor take those places from a signed-in user, whose write is counted on such a connection (ARCH-08)."""
+    harness = make_harness(
+        {**ON, "api_keys_requests_per_key_per_minute": 6000, "database_connect_timeout_seconds": 30}
+    )  # the long wait only ends a broken test
+    alice, _ = world(harness)
+    database = harness.container.kernel.database
+    burst = 3 * database.role_waiters_limits[WORKER_ROLE]
+    key = make_key(harness, alice)["key"]
+    # What Clerk says of the owner is read once and kept for the burst: a first use is a read of the provider, which
+    # has slots of its own (KEY-05).
+    assert get(harness, PROJECTS, key).status_code == 200
+    tokens = [keys_domain.new_key(API_KEY_PREFIX) if made_up else key for _ in range(burst)]
+
+    gates: list[anyio.Semaphore] = []
+    semaphore = anyio.Semaphore
+
+    def recorded(initial_value: int) -> anyio.Semaphore:
+        gates.append(semaphore(initial_value))
+        return gates[-1]
+
+    monkeypatch.setattr(anyio, "Semaphore", recorded)
+    pool = database._pool(WORKER_ROLE)
+    held = [pool.getconn() for _ in range(pool.max_size)]
+    read: list[int] = []
+    wrote: list[int] = []
+
+    async def together() -> None:
+        transport = httpx.ASGITransport(app=harness.client.app)  # type: ignore[arg-type]
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
+            async def ask_with_a_key(token: str) -> None:
+                read.append((await client.get(PROJECTS, headers=bearer(token))).status_code)
+
+            async def write() -> None:
+                response = await client.post(PROJECTS, json={"name": "mine"}, headers=alice)
+                wrote.append(response.status_code)
+
+            with anyio.fail_after(60):  # only ends a broken test
+                async with anyio.create_task_group() as group:
+                    for token in tokens:
+                        group.start_soon(ask_with_a_key, token)
+                    # Each request of the burst is answered, waits for a connection, or waits for its turn.
+                    while len(read) + waiting_for_a_connection(database) + _queued(gates) < burst:
+                        await anyio.sleep(0.01)
+                    before = waiting_for_a_connection(database)
+                    group.start_soon(write)
+                    while not wrote and waiting_for_a_connection(database) <= before:
+                        await anyio.sleep(0.01)
+                    while held:
+                        pool.putconn(held.pop())
+
+    try:
+        anyio.run(together)
+    finally:
+        while held:
+            pool.putconn(held.pop())
+    assert wrote == [201], "a signed-in user's write was refused for the keys asked about at the same time"
+    assert read == [401 if made_up else 200] * burst
+
+
+def _queued(gates: list[anyio.Semaphore]) -> int:
+    return sum(gate.statistics().tasks_waiting for gate in gates)
+
+
+def test_no_other_method_takes_a_key_even_where_the_route_declares_it(harness: Harness) -> None:
+    alice, _ = world(harness)
+    mount_probes(harness)
+    token = make_key(harness, alice)["key"]
+
+    assert refusal(harness.client.post(f"{PROBES}/posts", headers=bearer(token))) == unknown_token_refusal(harness)
+    assert harness.client.post(f"{PROBES}/posts", headers=alice).status_code == 200  # the route is there
+
+
+def test_a_revoked_key_leaves_the_list_and_is_revoked_once(harness: Harness) -> None:
+    alice, _ = world(harness)
+    gone = make_key(harness, alice, name="gone")["id"]
+    kept = make_key(harness, alice, name="kept")["id"]
+
+    assert harness.client.delete(f"{PERSONAL}/{gone}", headers=alice).status_code == 204
+    assert harness.client.delete(f"{PERSONAL}/{gone}", headers=alice).status_code == 404
+    assert [key["id"] for key in harness.client.get(PERSONAL, headers=alice).json()["items"]] == [kept]
+
+
+def test_a_revoked_key_is_audited_only_where_it_would_have_been_taken(harness: Harness) -> None:
+    """KEY-06: used where it could not have been taken, a revoked key tells nothing worth an entry."""
+    alice, _ = world(harness)
+    mount_probes(harness)
+    narrow = make_key(harness, alice, IN_ACME)  # project:read, which the probe does not ask for
+    assert harness.client.delete(f"{IN_ACME}/{narrow['id']}", headers=alice).status_code == 204
+    used = "SELECT count(*) FROM app.audit_log WHERE action = 'api_key:use_revoked'"
+
+    assert get(harness, f"{PROBES}/orgs/{ACME}/admins-only", narrow["key"]).status_code == 401
+    assert superuser_query(harness.database_url, used) == [(0,)]
+    harness.clock.advance(seconds=61)  # one look a minute for each key
+    assert get(harness, ACME_PROJECTS, narrow["key"]).status_code == 401
+    assert superuser_query(harness.database_url, used) == [(1,)]
+
+
+def test_the_adapter_keeps_to_the_contexts_own_keys_without_row_level_security(harness: Harness) -> None:
+    """TEN-03: the adapter's predicates are a second guard. As the administrator no policy applies."""
+    alice, bob = world(harness)
+    mine = make_key(harness, alice)["id"]
+    ours = make_key(harness, alice, IN_ACME)["id"]
+    make_key(harness, bob, IN_ACME)
+    [(user,)] = superuser_query(harness.database_url, "SELECT id FROM app.users WHERE clerk_user_id = 'user_alice'")
+    [(org,)] = superuser_query(
+        harness.database_url, "SELECT id FROM app.organizations WHERE clerk_org_id = %s", (ACME,)
+    )
+    personal = TenantContext(user, "user_alice", ContextKind.PERSONAL)
+    team = TenantContext(user, "user_alice", ContextKind.ORGANIZATION, org, ACME, Role.ADMIN)
+    now = harness.clock.now()
+
+    with psycopg.connect(harness.database_url) as conn:
+        repo = PgApiKeyRepository(conn)
+        for ctx, own, other in ((personal, mine, ours), (team, ours, mine)):
+            assert [str(key.id) for key in repo.listed(ctx, now, 10)] == [own]
+            assert repo.count_live(ctx, now) == 1
+            assert not repo.revoke(ctx, uuid.UUID(other), now)
+            assert repo.revoke(ctx, uuid.UUID(own), now)
+            assert not repo.revoke(ctx, uuid.UUID(own), now)  # ended once: the time of its end is not written again
+        conn.rollback()
+
+        # The operator's end of every key of a user writes no key's end twice either.
+        assert repo.revoke(personal, uuid.UUID(mine), now)
+        assert repo.revoke_all_of_user(user, now) == [(uuid.UUID(ours), org)]
+        conn.rollback()
+
+
+@pytest.mark.parametrize(
+    ("path", "keys_path", "most"), [(PROJECTS, PERSONAL, 20), (ACME_PROJECTS, IN_ACME, 24)], ids=["personal", "org"]
+)
+def test_a_request_with_a_key_makes_a_bounded_number_of_round_trips(
+    harness: Harness, path: str, keys_path: str, most: int
+) -> None:
+    """ARCH-08: what a key's request costs, whatever the number of rows. The guide names these numbers."""
+    alice, _ = world(harness)
+    token = make_key(harness, alice, keys_path)["key"]
+    assert get(harness, path, token).status_code == 200  # reads the owner at the provider, writes "last used"
+
+    def trips() -> int:
+        with counting_round_trips() as counted:
+            assert get(harness, path, token).status_code == 200
+        return counted.total
+
+    few = trips()
+    for number in range(20):
+        make_project(harness, alice, f"p{number}", path)
+    assert trips() == few <= most
+
+
+# -- the notice of a new key (KEY-12) ------------------------------------------------------------------------------
+
+
+class Told:
+    """The kernel's notifier, keeping what it is told."""
+
+    def __init__(self) -> None:
+        self.notices: list[Notice] = []
+
+    def notify(self, notice: Notice) -> None:
+        self.notices.append(notice)
+
+
+def test_a_new_key_is_told_to_the_one_who_made_it(make_harness: Make) -> None:
+    told = Told()
+    harness = make_harness(ON, notifier=told)
+    alice, bob = world(harness)
+    mine = make_key(harness, alice, name="Nightly export")
+    theirs = make_key(harness, bob, IN_ACME, name="Acme sync")
+    harness.container.kernel.outbox.drain()
+    harness.container.kernel.outbox.drain()  # once, however often the events are looked at
+
+    users = dict(superuser_query(harness.database_url, "SELECT clerk_user_id, id FROM app.users"))
+    [(acme,)] = superuser_query(
+        harness.database_url, "SELECT id FROM app.organizations WHERE clerk_org_id = %s", (ACME,)
+    )
+    assert [(n.user_id, n.org_id, n.kind, n.title, n.link, n.key) for n in told.notices] == [
+        (users[user], org, "api_keys.key_created", f"New API key: {name}", "/api-keys", f"api_keys.key_created:{made}")
+        for user, org, name, made in (
+            ("user_alice", None, "Nightly export", mine["id"]),
+            ("user_bob", acme, "Acme sync", theirs["id"]),
+        )
+    ]
+    assert {"api_keys.key_created"} <= {kind.name for kind in harness.container.kernel.notice_kinds.all()}
+    # Never the key, its hash, or a part of its random characters (the list shows the first four, and no more).
+    for notice, made in zip(told.notices, (mine, theirs), strict=True):
+        said = f"{notice.title} {notice.body} {notice.link} {notice.key}"
+        secret = made["key"].removeprefix(API_KEY_PREFIX)
+        assert not [start for start in range(len(secret) - 7) if secret[start : start + 8] in said]
+        assert keys_domain.key_hash(made["key"]).hex() not in said
+
+
+def test_a_creation_that_is_refused_tells_nobody(make_harness: Make) -> None:
+    told = Told()
+    harness = make_harness(ON, notifier=told)
+    alice, bob = world(harness)
+    for _ in range(10):
+        make_key(harness, alice)
+    body = {"name": "one more", "permissions": ["project:read"]}
+    assert harness.client.post(PERSONAL, json=body, headers=alice).status_code == 409
+    mount_probes(harness)  # a permission that only an administrator holds
+    assert harness.client.post(IN_ACME, json={**body, "permissions": ["probe:read"]}, headers=bob).status_code == 403
+    harness.container.kernel.outbox.drain()
+
+    assert len(told.notices) == 10
+
+
+def test_a_key_whose_notice_cannot_be_recorded_is_not_made(make_harness: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In one transaction with the key, or not at all: here the event cannot be written."""
+    told = Told()
+    harness = make_harness(ON, notifier=told)
+    alice, _ = world(harness)
+
+    def refused(*_: Any) -> None:
+        raise psycopg.errors.InsufficientPrivilege("the outbox takes no event")
+
+    monkeypatch.setattr("app.kernel.infrastructure.db.insert_outbox_event", refused)
+    body = {"name": "ci", "permissions": ["project:read"]}
+    assert harness.client.post(PERSONAL, json=body, headers=alice).status_code == 500
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.api_keys") == [(0,)]
+    assert told.notices == []
+
+
+def test_a_key_that_is_gone_when_its_notice_is_due_tells_nobody(make_harness: Make) -> None:
+    """Its user was deleted meanwhile: the event is done with, not tried again for ever."""
+    told = Told()
+
+    class NotYet:
+        tried = 0
+
+        def notify(self, notice: Notice) -> None:
+            NotYet.tried += 1
+            if NotYet.tried == 1:
+                raise RuntimeError("the store of notices did not answer")
+            told.notify(notice)
+
+    harness = make_harness(ON, notifier=NotYet())
+    alice, _ = world(harness)
+    make_key(harness, alice)
+    harness.container.kernel.outbox.drain()
+    superuser_query(harness.database_url, "DELETE FROM app.api_keys")
+    harness.clock.advance(hours=2)
+    harness.container.kernel.outbox.drain()
+
+    assert told.notices == []
+    event = "SELECT status FROM app.outbox WHERE event_type = 'api_keys.key_created'"
+    assert superuser_query(harness.database_url, event) == [("processed",)]
+
+
+# pack:notifications:start
+def test_the_notice_of_a_new_key_stands_among_the_user_s_notifications(harness: Harness) -> None:
+    _, bob = world(harness)
+    make_key(harness, bob, IN_ACME, name="Acme sync")
+    harness.container.kernel.outbox.drain()
+
+    [notice] = harness.client.get("/api/v1/notifications", headers=bob).json()["items"]
+    assert (notice["title"], notice["link"]) == ("New API key: Acme sync", "/api-keys")
+
+
+# pack:notifications:end

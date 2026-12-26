@@ -795,7 +795,8 @@ export const PACKS = [
     provider: "None: the app's own database",
     keys: "None",
     // The module (its table, settings and routes), the kernel's contract by which sign-in asks whether a token is a
-    // key and its HTTP side, the migration, the tests and the guide; the web feature and its page.
+    // key and its HTTP side, the migrations, the tests and the guide; the web features and their pages (the keys, and
+    // the reference of the calls that take one).
     owns: [
       "apps/api/app/modules/api_keys/",
       "apps/api/app/kernel/api_keys.py",
@@ -803,15 +804,17 @@ export const PACKS = [
       "apps/api/tests/*/test_api_keys*.py",
       "supabase/migrations/20261225000300_api_keys.sql",
       "supabase/migrations/20261225000310_api_keys_owner_sign_in.sql",
+      "supabase/migrations/20261226000600_api_keys_notice.sql",
       "docs/features/api-keys.md",
       "apps/web/src/features/api-keys/",
       "apps/web/src/app/api-keys/",
+      "apps/web/src/features/api-reference/",
     ],
     // The pack's own names: its module, table and page, what code names it by, its permissions, the route
     // declaration, the key's prefix and the requirement IDs. Never "API key" with a space, nor "apiKey" alone, which
     // are every provider's credential, nor a provider's dashboard page of keys (Resend's address ends in /api-keys).
     identifiers:
-      /api_keys|(?<!\/(?:dashboard|api-reference)\/)\bapi-keys\b|\bApiKeys?(?:Outlet|Identity|Service|Repository|Module|Settings|Created|Capabilities|List|Create|Record|Panel)\b|\baccepts_api_key\b|\bapiKeyAuth\b|\bKeyIdentity\b|\bapi_key:(?:read|create|revoke|use_revoked)\b|\bKEY-(?:0\d|10)\b|_apikey_|may_sign_in|sign_in_(?:barred|checked_at|generation|state)|\bSignInState\b/i,
+      /api_keys|(?<!\/(?:dashboard|api-reference)\/)\bapi-keys\b|\bApiKeys?(?:Outlet|Identity|Service|Repository|Module|Settings|Created|Capabilities|List|Create|Record|Panel)\b|\baccepts_api_key\b|\bapiKeyAuth\b|\bKeyIdentity\b|\bapi_key:(?:read|create|revoke|use_revoked)\b|\bKEY-(?:0\d|1[0-2])\b|_apikey_|features\/api-reference\b|may_sign_in|sign_in_(?:barred|checked_at|generation|state)|\bSignInState\b/i,
   }),
   pack({
     name: "ocr",
