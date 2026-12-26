@@ -350,6 +350,7 @@ def test_an_argument_that_is_absent_or_no_header_value_has_no_header(arguments: 
         with_schema(a=header("Line\nbreak")),
         with_schema(a={"type": "string", "x-mcp-header": 5}),
         with_schema(a=header("A"), b=header("a")),
+        with_schema(a=header("a"), b=header("A")),
         with_schema(a=header("A", "number")),
         with_schema(a=header("A", "object")),
         with_schema(a={"x-mcp-header": "A"}),
