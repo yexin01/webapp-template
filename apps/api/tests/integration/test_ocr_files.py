@@ -24,7 +24,9 @@ from app.kernel.errors import (
     InvalidRequestError,
     ProviderRejectedError,
 )
+from app.kernel.tenancy import Role
 from app.modules.files.adapters.extraction import extract
+from app.modules.identity.domain import ExternalMembership
 from app.modules.ocr.domain import (
     DocumentTooLargeError,
     Recognition,
@@ -35,7 +37,9 @@ from app.modules.ocr.domain import (
 from tests.conftest import Harness, superuser_query
 from tests.files_documents import pdf
 from tests.integration.test_files_api import (  # noqa: F401 - the fixtures of the files API
+    ACME,
     FILES,
+    ORG_FILES,
     TEXT,
     declare,
     events,
@@ -341,6 +345,17 @@ def test_a_day_whose_pages_are_used_up_says_so_and_the_file_can_be_uploaded_agai
     h.clock.advance(days=1)
     again = put_file(h, alice, name="b.pdf", media_type=PDF_TYPE, content=SCAN)
     assert status_of(h, alice, again["id"]) == ("ready", None)
+
+
+def test_the_pages_of_an_organizations_file_count_against_whoever_uploaded_it(
+    scans: Callable[..., Harness],
+) -> None:
+    h = scans()
+    h.directory.set("user_bob", [ExternalMembership(ACME, Role.MEMBER)])
+    bob = h.login("user_bob")
+    file = put_file(h, bob, base=ORG_FILES, name="b.png", media_type="image/png", content=png())
+    assert status_of(h, bob, file["id"], base=ORG_FILES) == ("ready", None)
+    assert pages_used(h, bob) == 1
 
 
 def test_everyones_pages_of_the_day_are_one_count(scans: Callable[..., Harness]) -> None:
