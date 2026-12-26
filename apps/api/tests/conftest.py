@@ -503,11 +503,12 @@ _SESSION_MIGRATION_LOCK = "SELECT pg_advisory_lock(hashtextextended('app_test_se
 
 
 def _drop_database(conn: psycopg.Connection[Any], name: str) -> None:
-    conn.execute(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-        (name,),
-    )
-    conn.execute(f'DROP DATABASE IF EXISTS "{name}"')
+    """Drops a test's database with whatever is still connected to it.
+
+    FORCE, and never ``pg_terminate_backend`` on each of its connections: that is refused an autovacuum worker, which
+    may be there at any moment, where the tests' administrator is no superuser (Supabase's image).
+    """
+    conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 @pytest.fixture(scope="session")

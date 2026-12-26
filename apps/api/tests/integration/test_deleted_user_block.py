@@ -360,12 +360,7 @@ def scratch(db: str) -> Iterator[str]:
     name = f"app_scratch_{uuid.uuid4().hex[:10]}"
     superuser_query(db, f'CREATE DATABASE "{name}"')
     yield urlunparse(urlparse(db)._replace(path=f"/{name}"))
-    superuser_query(
-        db,
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-        (name,),
-    )
-    superuser_query(db, f'DROP DATABASE IF EXISTS "{name}"')
+    superuser_query(db, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 def test_the_previous_release_keeps_working_once_the_mark_is_added(scratch: str, tmp_path: Path) -> None:
