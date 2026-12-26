@@ -109,10 +109,10 @@ const PLACEHOLDER = /replace_me/i;
 // before a Clerk instance exists; a preview deployed with it would start, and nobody could sign in to it.
 const PLACEHOLDER_FRONTEND_API = "https://clerk.not-configured-yet.invalid";
 const NOT_CONFIGURED = /not_configured/i;
-// What the proxy's Clerk SDK can read as CLERK_JWT_KEY (loadClerkJwkFromPem in @clerk/backend): it cuts the modulus
-// out of the PEM's text between the prefix and the suffix of a 2048-bit RSA key with the exponent 65537, so with any
-// other key it verifies no session, and every page sends its visitor to sign in. 392 is the base64 length of such
-// a key's 294 bytes. @clerk/backend names the first two RSA_PREFIX and RSA_SUFFIX.
+// What both apps accept as CLERK_JWT_KEY: the PEM of a 2048-bit RSA key with the exponent 65537, as Clerk issues.
+// Such a key's PEM body starts and ends with these two strings, and 392 is the base64 length of its 294 bytes. The
+// rule dates from @clerk/backend 3.28, which could read no other key: the proxy then verified no session and sent
+// every visitor to sign in. Later releases read other RSA sizes too; the rule stays.
 const RSA_2048_PREFIX = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA";
 const RSA_65537_SUFFIX = "IDAQAB";
 const RSA_2048_LENGTH = 392;

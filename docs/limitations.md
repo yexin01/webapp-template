@@ -290,7 +290,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).
 - `pnpm check:setup` does not check webhook endpoints.
-- `@clerk/nextjs` 7.9.23 reads no `CLERK_JWT_KEY`, so `next.config.ts` passes it to the proxy as `clerkMiddleware`'s `jwtKey` option. The SDK (`@clerk/backend` 3.28.0) builds the verification key from the PEM by string surgery, so only a 2048-bit RSA key (what Clerk issues) verifies there. Both apps refuse any other key at startup, with the fix in the message.
+- `@clerk/nextjs` 7.13.0 reads no `CLERK_JWT_KEY`, so `next.config.ts` passes it to the proxy as `clerkMiddleware`'s `jwtKey` option. Both apps refuse any key but a 2048-bit RSA key (what Clerk issues) at startup, with the fix in the message, although the installed SDK (`@clerk/backend` 3.38.0) would read other RSA sizes too.
 - `next dev` listens on every network interface: `--hostname 127.0.0.1` breaks every page behind `src/proxy.ts`, which rewrites to itself until the proxy timeout. Next.js's own MCP endpoint, which asks for no credentials, is off unless `NEXT_DEV_MCP_ENABLED=true` ([setup.md](setup.md#optional-connect-a-coding-agent-to-the-dev-server)).
 
 **CI**
