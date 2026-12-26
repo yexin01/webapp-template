@@ -176,10 +176,12 @@ describe("addresses quoted in an event's text (OBS-02)", () => {
 describe("scrubber cost on long strings (OBS-06)", () => {
   const MB = 1_000_000;
   const SECRET = "sk_" + "live_CANARY1234567890";
+  /** The result, and the milliseconds of processor time it cost: other programs do not lengthen that. */
   const timed = <T>(run: () => T): [T, number] => {
-    const started = performance.now();
+    const before = process.cpuUsage();
     const result = run();
-    return [result, performance.now() - started];
+    const { user, system } = process.cpuUsage(before);
+    return [result, (user + system) / 1000];
   };
 
   it("scrubs a navigation breadcrumb with a 2 MB fragment in linear time", () => {

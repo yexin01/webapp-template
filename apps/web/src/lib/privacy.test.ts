@@ -11,6 +11,14 @@ import {
   stripUrlQueries,
 } from "./redact";
 
+/** What the work returns, and what it cost in milliseconds of processor time: other programs do not lengthen that. */
+const timed = <T>(run: () => T): [T, number] => {
+  const before = process.cpuUsage();
+  const result = run();
+  const { user, system } = process.cpuUsage(before);
+  return [result, (user + system) / 1000];
+};
+
 /** The API's redaction, whose lists the web's mirror: the tests below read them, so the two are held together. */
 const API_REDACTION = readFileSync(
   path.resolve(import.meta.dirname, "../../../api/app/kernel/infrastructure/redaction.py"),
@@ -278,20 +286,14 @@ describe("addresses quoted in text lose their query and fragment", () => {
     "x?".repeat(20_000),
     `/${"(".repeat(20_000)}?${")".repeat(20_000)}`,
   ])("takes linear time on a long word", (text) => {
-    const started = performance.now();
-    stripUrlQueries(text);
-    expect(performance.now() - started).toBeLessThan(500);
+    const [, ms] = timed(() => stripUrlQueries(text));
+    expect(ms).toBeLessThan(500);
   });
 });
 
 describe("redaction cost on long strings (OBS-06)", () => {
   const MB = 1_000_000;
   const SECRET = "sk_" + "live_CANARY1234567890";
-  const timed = <T>(run: () => T): [T, number] => {
-    const started = performance.now();
-    const result = run();
-    return [result, performance.now() - started];
-  };
 
   it.each([
     ["a run of email characters", "a".repeat(50_000)],
@@ -412,20 +414,21 @@ describe("deep redaction for error reports", () => {
     // Every key pointing back at the object: without cycle tracking this grows as k^depth.
     const fan: Record<string, unknown> = {};
     for (let i = 0; i < 50; i++) fan[`k${i}`] = fan;
-    const started = performance.now();
-    expect(JSON.stringify(redactDeep(fan))).not.toContain(SECRET);
-    expect(performance.now() - started).toBeLessThan(250);
+    const [fanned, ms] = timed(() => JSON.stringify(redactDeep(fan)));
+    expect(fanned).not.toContain(SECRET);
+    expect(ms).toBeLessThan(250);
   });
 
   it("bounds breadth and total work, and redacts object keys", () => {
     const rows = Array.from({ length: 100_000 }, (_, i) => ({ id: i, email: `person${i}@example.com` }));
     const wide = Object.fromEntries(Array.from({ length: 5_000 }, (_, i) => [`key${i}`, i]));
     const grid = Array.from({ length: 1_000 }, () => Array.from({ length: 1_000 }, (_, i) => ({ i })));
-    const started = performance.now();
-    const redactedRows = redactDeep(rows) as unknown[];
-    const redactedWide = redactDeep(wide) as Record<string, unknown>;
-    const redactedGrid = JSON.stringify(redactDeep(grid));
-    expect(performance.now() - started).toBeLessThan(1_000);
+    const [[redactedRows, redactedWide, redactedGrid], ms] = timed(() => [
+      redactDeep(rows) as unknown[],
+      redactDeep(wide) as Record<string, unknown>,
+      JSON.stringify(redactDeep(grid)),
+    ]);
+    expect(ms).toBeLessThan(1_000);
     expect(redactedRows).toHaveLength(1_001);
     expect(redactedRows.at(-1)).toBe("[99000 more items]");
     expect(JSON.stringify(redactedRows)).not.toContain("@example.com");
