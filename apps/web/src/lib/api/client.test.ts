@@ -113,6 +113,17 @@ describe("api client", () => {
     expect(access).toEqual({ available: false });
   });
 
+  it.each([
+    [null, "/api/v1/flags"],
+    ["org_a b", "/api/v1/orgs/org_a%20b/flags"],
+  ])("reads the flags of the tenant %j", async (orgId, path) => {
+    mockFetch(200, { flags: { "tests.a": true } });
+    await expect(createApiClient(async () => "tok").flags(orgId)).resolves.toEqual({
+      flags: { "tests.a": true },
+    });
+    expect(requestedUrls).toEqual([path]);
+  });
+
   it("omits the Authorization header when there is no session token", async () => {
     const fetchMock = mockFetch(200, { user_id: "u1" });
     await createApiClient(async () => null).me();
@@ -375,6 +386,26 @@ describe("api client", () => {
     );
   });
   // pack:api-keys:end
+
+  // pack:flags:start
+  it("asks for each thing operators do with a flag at its path", async () => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    const rule = { everyone: false, percentage: null, users: [], organizations: [], replaces: null };
+    await client.listFlagOverrides();
+    await client.setFlagOverride("tests/a b", rule);
+    await client.deleteFlagOverride("tests.a", "3f0e4b7b");
+
+    expect(requestedUrls).toEqual([
+      "/api/v1/flags/overrides",
+      "/api/v1/flags/overrides/tests%2Fa%20b",
+      "/api/v1/flags/overrides/tests.a?replaces=3f0e4b7b",
+    ]);
+    const sent = requestedUrls.map((_url, index) => sentRequest(fetchMock, index));
+    expect(sent.map((request) => request.method).join(" ")).toBe("GET PUT DELETE");
+    expect(await sent[1]?.text()).toBe(JSON.stringify(rule));
+  });
+  // pack:flags:end
 
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {

@@ -20,4 +20,5 @@ export const PACKS: readonly string[] = [
   "audit", // pack:audit
   "outgoing-webhooks", // pack:outgoing-webhooks
   "api-keys", // pack:api-keys
+  "flags", // pack:flags
 ];

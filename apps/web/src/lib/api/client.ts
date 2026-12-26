@@ -209,6 +209,13 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
 
   return {
     me: (readOptions?: ReadOptions) => send(client.GET("/api/v1/me", readInit(readOptions))),
+    /** The flags the browser may see, as they are for the caller in the personal workspace or an organization. */
+    flags: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/flags", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/flags", readInit(readOptions)),
+      ),
     // pack:stripe:start
     entitlement: (orgId: string | null, readOptions?: ReadOptions) =>
       send(
@@ -778,6 +785,19 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       ),
     // pack:api-keys:end
 
+    // pack:flags:start
+    /** Every flag with what operators override of it. 404 for anyone who is not an operator. */
+    listFlagOverrides: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/flags/overrides", readInit(readOptions))),
+    /** Replaces the whole rule of a flag, naming the revision it was made from: 409 when that has changed. */
+    setFlagOverride: (key: string, body: Schemas["FlagRule"]) =>
+      send(client.PUT("/api/v1/flags/overrides/{key}", { params: { path: { key } }, body })),
+    /** Deletes the rule of revision `replaces`: 409 when another one is stored now. */
+    deleteFlagOverride: (key: string, replaces: string): Promise<void> =>
+      send(
+        client.DELETE("/api/v1/flags/overrides/{key}", { params: { path: { key }, query: { replaces } } }),
+      ),
+    // pack:flags:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

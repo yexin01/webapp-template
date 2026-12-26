@@ -93,6 +93,7 @@ HANDLERS["files.file_failed"].append("rag.file_failed")  # pack:rag
 HANDLERS["api_keys.created"] = ["api_keys.tell_created"]
 HANDLERS.setdefault("identity.user_deleted", []).append("api_keys.forget_user")
 # pack:api-keys:end
+HANDLERS.setdefault("identity.user_deleted", []).append("flags.forget_user")  # pack:flags
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
 HANDLERS["files.file_deleted"].append("outgoing_webhooks.fan_out")  # pack:files
@@ -402,6 +403,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "email",  # pack:resend
             "files",  # pack:files
             "projects",
+            "flags",  # pack:flags
             "llm",  # pack:llm
             "rag",  # pack:rag
             "websearch",  # pack:websearch
@@ -415,6 +417,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         # The parts built from these (the diagnostics from their probes, for one) come after, and are not fields.
         assert [id(c) for c in container.contributions()] == [
             *map(id, found),
+            id(container.flag_values),
             id(container.diagnostics.contribution),
             id(container.mcp.contribution),  # pack:mcp
             id(container.assistant.contribution),  # pack:assistant
@@ -663,6 +666,7 @@ BUILDERS = [
     "build_email",  # pack:resend
     "build_files",  # pack:files
     "build_projects",
+    "build_flags",  # pack:flags
     "build_websearch",  # pack:websearch
     "build_scrape",  # pack:scrape
     "build_llm",  # pack:llm

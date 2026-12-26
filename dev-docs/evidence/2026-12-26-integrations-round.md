@@ -89,7 +89,24 @@ Also `NOT RUN`: a signed-in browser run with Clerk; an export opened in a spread
 
 ### The `flags` pack
 
-*(The `flags` lane fills this section.)*
+All `local`, on branch `lane/flags`; no provider exists to call, and sign-in is `mocked`. The full gates were stopped before they ran, at the orchestrator's instruction, so that they run once on the merged tree.
+
+| Command | Last lines |
+|---|---|
+| `cd apps/api && uv run pytest --require-db -q tests/unit/test_flag_port.py tests/unit/test_flag_rules.py tests/integration/test_flags_api.py tests/integration/test_flag_values.py tests/architecture/test_flag_keys.py` | `100 passed, 1 warning in 49.03s` |
+| `pnpm --filter web exec vitest run src/features/flags src/lib/flags.test.tsx src/lib/api/client.test.ts src/ui/site-header.test.tsx` (run in `apps/web`) | `Test Files 4 passed (4)`, `Tests 220 passed (220)` |
+| `npx vitest run src/a11y-states.test.tsx -t "feature flags\|every feature"` | `Tests 12 passed \| 170 skipped (182)` |
+| `node --test scripts/tests/check-packs.test.mjs scripts/tests/compose.test.mjs scripts/tests/new-module.test.mjs scripts/tests/show-pack.test.mjs` | `tests 112`, `pass 112`, `fail 0` |
+| `uv run ruff check app tests`, `ruff format --check app tests`, `lint-imports`, `squawk` on the migration (in `apps/api`) | `All checks passed!`; `570 files already formatted`; `Contracts: 8 kept, 0 broken.`; `Found 0 issues in 1 file` |
+| ESLint on the lane's web files; `prettier --check .` (in `apps/web`) | no finding; `All matched files use Prettier code style!` |
+| `pnpm check:packs`, `pnpm check:links`, `pnpm contracts:check`, `pnpm check:placeholders` | `packs: footprint clean (1112 files, 3067 markers)`; `Every relative Markdown link and documentation pointer resolves.`; `API contracts are up to date.`; template mode, placeholders expected |
+
+Each of seven claims was also tried against a copy of the branch with its code removed, and its test then failed: the flag's key in the percentage's digest, the operator gate on changes, the revision in a deletion, the catch around the read, the browser-visibility filter, the refusal of an undeclared key, and the handling of a deleted user.
+
+- `pnpm verify` (its API tests, type checks and build among its steps): `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- `pnpm verify --only e2e`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- `pnpm test:compose --selection no-flags`: `NOT RUN` on the lane's own tree; run on the merged tree, see [The final runs](#the-final-runs).
+- The `/flags` page signed in against Clerk, in a browser: `NOT RUN`.
 
 ### The `backoffice` pack
 

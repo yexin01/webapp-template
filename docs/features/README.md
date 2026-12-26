@@ -26,6 +26,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | Notifications inside the app: a bell, a list, read and unread, preferences | pack `notifications` | the header bell, `/notifications` | `kernel.notifier.notify(Notice(...))` from a handler or a job | [Notifications](notifications.md) | <!-- pack:notifications -->
 | The audit log, read by an organization's administrators and exported | pack `audit` | `/audit-log` | your `t.audit(...)` and `guarded_write` entries show in it | [Audit log](audit.md) | <!-- pack:audit -->
 | Your app's events sent to your customers' servers, signed as Standard Webhooks describes | pack `outgoing-webhooks` | `/webhooks` | `Contribution.public_events` | [Outgoing webhooks](outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
+| Feature flags: on or off, a percentage, or chosen users and organizations, overridden by operators | pack `flags` | `/flags` | `Contribution.flags`, `kernel.flags.is_on(ctx, key)`, `useFlag(key)` (both answer a flag's default without the pack) | [Feature flags](flags.md) | <!-- pack:flags -->
 
 A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
 

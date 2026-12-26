@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "audit", "outgoing-webhooks", "api-keys"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "audit", "outgoing-webhooks", "api-keys", "flags"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -86,6 +86,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["audit", ["audit-log", "activity"], "Administrators read their organization's audit log and export it", "None: the app's own database"],
       ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["api-keys", ["keys", "personal-access-tokens"], "Programs call the API in a user's name, with a key the user made", "None"],
+      ["flags", ["feature-flags", "toggles"], "Feature flags: on or off, a percentage, or chosen users", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -107,6 +108,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "None",
       "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "API_KEYS_ENABLED (no account)",
+      "None",
       "",
     ],
   );
@@ -122,6 +124,40 @@ test("the template pack owns the template's own tooling, design notes and plans,
   const owner = PACKS.find((p) => p.name === "template");
   for (const entry of ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs", "dev-docs/00-brainstorming/", "dev-docs/01-plans/"]) {
     assert.ok(owner.owns.includes(entry), `the template pack does not own ${entry}`);
+  }
+});
+
+test("flags' identifiers match its module, operator routes and names, and never the port that every app keeps", () => {
+  const flags = PACKS.find((p) => p.name === "flags").identifiers;
+  for (const hit of [
+    "from app.modules.flags.module import FlagsModule, build_flags",
+    'import { FlagsPanel } from "@/features/flags";',
+    '<Link href="/flags">Flags</Link>',
+    'sweep("GET", f"{api}/flags/overrides", 200)',
+    "CREATE TABLE app.flag_overrides (",
+    "const rules = await api.listFlagOverrides();",
+    "await api.setFlagOverride(key, body);",
+    "await api.deleteFlagOverride(key, revision);",
+    "class PgFlagRepository:",
+    "uv run pytest tests/integration/test_flags_api.py",
+    "tests/unit/test_flag_rules.py",
+    'Flag("flags.preview", "Shown on the flags page")',
+    "--selection no-flags",
+    "[the guide](docs/features/flags.md), the `flags` pack",
+  ]) {
+    assert.match(hit, flags, hit);
+  }
+  for (const miss of [
+    "from app.kernel.flags import Flag, FlagRegistry, Flags",
+    "await self._flags.is_on(ctx, NEW_EDITOR.key)",
+    'const on = useFlag("projects.new_editor");',
+    'client.get("/api/v1/flags")',
+    'f"/api/v1/orgs/{org_id}/flags"',
+    "Contribution(flags=(NEW_EDITOR,))",
+    "re.compile(pattern, flags=re.IGNORECASE)",
+    "the command's flags",
+  ]) {
+    assert.doesNotMatch(miss, flags, miss);
   }
 });
 

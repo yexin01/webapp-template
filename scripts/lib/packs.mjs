@@ -568,6 +568,31 @@ export const PACKS = [
       /modules[./]api_keys\b|features\/api-keys\b|(?<![\w.-])\/api-keys\b|\/api\/v1\/(?:orgs\/[^/\s"'`]+\/)?api-keys\b|\bapi_keys\b|`api-keys`|\bbuild_api_keys\b|\bApiKey(?:s|sModule|sPanel|Settings|Service|Repository|Created|Abilities|Page|View|Create)\b|API_KEY(?:S_ENABLED|_REQUESTS)|\bapi_key_requests|\bprune[-_]api[-_]keys\b|\b(?:app_api_key_lookup|find_api_key)\b|uak_|\bapi_key:(?:create|manage_all|delete)\b|\bAPI_KEY_(?:CREATE|MANAGE_ALL|CREATED)\b|\bno-api-keys\b|\btest_api_keys|\btemplate-user-api-key\b/i,
   }),
   pack({
+    name: "flags",
+    aliases: ["feature-flags", "toggles"],
+    job: "Feature flags: on or off, a percentage, or chosen users",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (its table, the operators' routes, the handler that forgets a deleted user, and the adapter of the
+    // kernel's Flags port), its migration and tests, the operators' page and the guide. The port itself
+    // (app/kernel/flags.py), the adapter that answers each default, the routes that answer a user's own values and
+    // useFlag stay in every app.
+    owns: [
+      "apps/api/app/modules/flags/",
+      "apps/api/tests/integration/test_flags_api.py",
+      "apps/api/tests/unit/test_flag_rules.py",
+      "supabase/migrations/20261226000300_flags.sql",
+      "apps/web/src/features/flags/",
+      "apps/web/src/app/flags/",
+      "docs/features/flags.md",
+    ],
+    // The module, the feature and its guide, the page's link and the operator routes' paths, the table, the names the
+    // web app calls, and the pack by name. Never what every app keeps: `Flag`, `kernel.flags`, `useFlag`, the path
+    // /flags of a user's own values, nor the word alone.
+    identifiers:
+      /modules[./]flags\b|features\/flags\b|href[=:]\s*"\/flags"|\/flags\/overrides\b|\bapp\.flag_overrides\b|\bflag_overrides\b|\btest_flags_api\b|\btest_flag_rules\b|\bbuild_flags\b|\b(?:Pg)?Flag(?:sModule|Service|sPanel|Repository)\b|\bflags\.(?:preview|forget_user)\b|\b(?:list|set|delete)FlagOverrides?\b|\bno-flags\b|`flags` pack|\bflags pack\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",

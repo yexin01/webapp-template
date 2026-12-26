@@ -13,6 +13,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **Notifications** inside the app: a bell, a list, each user's switches | `notifications` | [Notifications](docs/features/notifications.md) | <!-- pack:notifications -->
 | **An audit log** that an organization's administrators read and export | `audit` | [Audit log](docs/features/audit.md) | <!-- pack:audit -->
 | **Outgoing webhooks**: your customers register an address and are sent your app's events, signed | `outgoing-webhooks` | [Outgoing webhooks](docs/features/outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
+| **Feature flags**: on or off, a percentage, or chosen users, overridden by your operators | `flags` | [Feature flags](docs/features/flags.md) | <!-- pack:flags -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
 | Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
@@ -80,6 +81,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `audit` | `audit-log`, `activity` | Administrators read their organization's audit log and export it | None: the app's own database | - | The audit module; `/audit-log`; reading the log that the app already writes, filtered and exported as CSV or JSON Lines; the grant and policy that let the request role read it ([guide](docs/features/audit.md)) | None |
 | `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
 | `api-keys` | `keys`, `personal-access-tokens` | Programs call the API in a user's name, with a key the user made | None | - | The api_keys module; `/api-keys`; keys with scopes, an expiry and one context each, taken by every route that declares a permission; the `prune-api-keys` job and its cron; the table and its lookup role | `API_KEYS_ENABLED` (no account) | <!-- pack:api-keys -->
+| `flags` | `feature-flags`, `toggles` | Feature flags: on or off, a percentage, or chosen users | None: the app's own database | - | The flags module and its table; `/flags` for operators; the rules they set for the flags that modules declare in code. The port that answers each default, the values routes and `useFlag` stay in every app ([guide](docs/features/flags.md)) | None |
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -196,6 +198,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->
   - `audit`: the audit log, read and exported <!-- pack:audit -->
   - `outgoing_webhooks`: your customers' addresses, and the signed events sent to them <!-- pack:outgoing-webhooks -->
+  - `flags`: what operators override of the flags the modules declare <!-- pack:flags -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.
