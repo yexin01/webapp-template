@@ -58,6 +58,16 @@ pnpm check:setup           # validate the configuration; no account needed
 pnpm dev                   # API on :8000, web on :3000
 ```
 
+<!-- pack:template:start -->
+**Without git.** A download of the repository is enough to start, in two commands. This one takes the place of the `git clone` line above; the second is the `pnpm init-template` command above, with `--with <names>` added to keep only the integrations you name ([Choose your integrations](#choose-your-integrations)).
+
+```bash
+mkdir your-product && curl -fsSL https://codeload.github.com/<owner>/<repository>/tar.gz/refs/heads/main | tar -xz -C your-product --strip-components=1 && cd your-product
+```
+
+`<owner>/<repository>` is this repository's address; the archive of a private one needs your GitHub sign-in. Then go on from `pnpm bootstrap`. The new app's `AGENTS.md` records the commit the archive was made from. Before `pnpm verify` and `pnpm hooks:install`, which need a repository, run `git init && git add -A`.
+<!-- pack:template:end -->
+
 Everything up to `pnpm check:setup` needs no account and no key. `pnpm dev` needs the two keys of a free Clerk development instance, with Organizations enabled and **Membership optional**: until you paste them it stops with a message, because the web app cannot show a page without a Clerk instance. Then open http://localhost:3000 and http://localhost:3000/integrations.
 
 The full guide is [docs/setup.md](docs/setup.md). It starts with one checklist of the steps only a person can do (accounts, keys, dashboard-only settings, authorizations); everything else is a command.
@@ -102,6 +112,16 @@ How packs work, and how to change or add one: [docs/architecture.md](docs/archit
 **Coding agents:** asked to build an app from this repository with some of these tools, run the quick start with `--with` and their names, then set up only the chosen integrations as [docs/setup.md](docs/setup.md) describes.
 Asked to bring one of them, or a later fix of the template, into an app that was made from this template, follow "Take a feature" in [docs/features/README.md](docs/features/README.md): what the template did since the app was made comes in as one commit, with what the core has gained. `pnpm --silent pack:show <name> --summary`, run in a clone of this repository, lists what a pack consists of (`--json` for data).
 Asked to build one feature with this repository as the reference, start at [docs/features/README.md](docs/features/README.md): it lists every feature with its guide, and says how to take one into a new app, into an app made from this template, or into any other codebase.
+
+**Point an agent at one tool or a combination.** Without a clone, [`catalog.json`](catalog.json), readable at the repository's raw address, says what each pack is, what it keeps and what needs it, its settings, pages, API paths, guide, migrations, dependencies and commands, and what every app has ([its schema](catalog.schema.json)). For a codebase of your own, `pnpm pack:take <names> --to <folder>` copies the files of the named features and of what they need, leaves and names what is already there, and says what is left to write (`--dry-run`; `--json` for data, run as `pnpm --silent pack:take`).
+
+**As tools of your agent.** `node scripts/toolkit-mcp.mjs` is an MCP server over stdio, with no dependency and nothing to install: `search_features`, `get_feature` (one part at a time), the guides as resources, and two prompts, for a new app and for taking features into your code. It reads the clone it runs in and nothing else, and it is not your app's MCP endpoint. Add it with your agent's command for a local server, where the server's command is `node <absolute path of this clone>/scripts/toolkit-mcp.mjs`, for example:
+
+```bash
+<agent> mcp add toolkit -- node <absolute path of this clone>/scripts/toolkit-mcp.mjs
+```
+
+An agent that reads its servers from a settings file of yours takes `{"mcpServers": {"toolkit": {"command": "node", "args": ["<clone>/scripts/toolkit-mcp.mjs"]}}}`. No file of this repository starts it ([why](docs/limitations.md#what-the-template-deliberately-does-not-do)).
 <!-- pack:template:end -->
 
 ## Commands
@@ -183,6 +203,9 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm init-template` | Rename the template, fill in the community contacts and the code owners, create `.env`, and keep only the integrations `--with` names (`--list` prints them; see [docs/setup.md](docs/setup.md#steps)) |
 | `pnpm test:init-template` | Check that `init-template` leaves no original identifiers (runs on temporary copies of the tracked files; `git add` new files to include them) |
 | `pnpm check:packs` | Fail if an integration's code or text appears outside the files and marked regions the manifest gives it (`--pack <name>` for one); a step of `pnpm verify` ([docs/architecture.md](docs/architecture.md#packs)) | <!-- pack:template -->
+| `pnpm catalog` | Write `catalog.json`, the features as data, from the manifest, the guides and the code; run it after you change a pack or a guide (`git add -A` first). `--check` writes nothing and fails when it is stale, as a test does | <!-- pack:template -->
+| `pnpm pack:take <names> --to <folder>` | Copy the named features, and what they need, into another codebase, and say what is left to write; `--dry-run`, `--json`, `--api-dir`, `--web-dir` | <!-- pack:template -->
+| `node scripts/toolkit-mcp.mjs` | The toolkit's MCP server over stdio, for your agent to start: find and read features | <!-- pack:template -->
 | `pnpm test:compose --selection <preset>` | Run every gate on a copy that `init-template --with` trimmed to a selection, as init delivers it, then generate a module and check it (`--with <names>` for any other selection; `--help` lists the presets); CI's compose job runs each preset | <!-- pack:template -->
 | `pnpm test:new-module` | Check that freshly generated modules pass every gate, their own tests included (same copy rule, but it stops at any file git does not track yet: `git add -A` first, as after `pnpm new:module`) |
 | `pnpm check:placeholders` | Fail if `SECURITY.md`, `CODE_OF_CONDUCT.md` or `.github/CODEOWNERS` still has a placeholder after the project was renamed |

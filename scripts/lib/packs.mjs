@@ -695,6 +695,23 @@ export const PACKS = [
       "scripts/tests/check-packs.test.mjs",
       "scripts/show-pack.mjs",
       "scripts/tests/show-pack.test.mjs",
+      // For an agent that has not seen the repository: the catalogue and what writes it, the copy of a feature into
+      // another codebase, and the toolkit's MCP server (REPO-15 to REPO-17).
+      "catalog.json",
+      "catalog.schema.json",
+      "scripts/catalog.mjs",
+      "scripts/lib/catalog.mjs",
+      "scripts/tests/catalog.test.mjs",
+      "scripts/lib/take.mjs",
+      "scripts/pack-take.mjs",
+      "scripts/tests/pack-take.test.mjs",
+      "scripts/toolkit-mcp.mjs",
+      "scripts/lib/toolkit-mcp.mjs",
+      "scripts/tests/toolkit-mcp.test.mjs",
+      // The commit an archive of the template records (init-template reads it where there is no .git).
+      "scripts/templates/.gitattributes",
+      "scripts/templates/source-commit.txt",
+      "scripts/tests/tarball.test.mjs",
       "scripts/test-compose.mjs",
       "scripts/tests/compose.test.mjs",
       "scripts/test-recipe.mjs",
@@ -710,7 +727,10 @@ export const PACKS = [
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],
-    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose", "test:recipe"] }],
+    edits: [
+      { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose", "test:recipe"] },
+      { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["catalog", "pack:take"] },
+    ],
     identifiers: null,
   }),
 ];

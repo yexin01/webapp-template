@@ -38,6 +38,8 @@ A **core** feature is in every app. A **pack** can be left out, and its lines in
 ## Combine features
 
 Asked for a product that needs more than one of them, such as a chat with your documents? [The recipes](recipes.md) say which to keep, what already works together, what is left to write and how to test it; [one worked example](worked-example.md) has all its code.
+
+This table as data, with each feature's settings, pages, API paths and commands: [`catalog.json`](../../catalog.json) at the repository's root, readable without a clone. As tools of a coding agent, `search_features` and `get_feature`, which reads a guide one part at a time: [the toolkit's MCP server](../../README.md#choose-your-integrations).
 <!-- pack:template:end -->
 
 <!-- pack:template:start -->
@@ -207,7 +209,15 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm format`, `(cd apps/api && uv run ruff check --fix app tests)` (merged imports may not be in order), `pnpm contracts` and `pnpm verify`.
 
-3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. These commands copy a block's files from a clone of this repository:
+3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import.
+
+   From a clone of this repository, one command takes them, with what each block needs:
+
+   ```bash
+   pnpm pack:take <name ...> --to <folder> --dry-run   # what it would copy; then without --dry-run
+   ```
+
+   API files go to `<folder>/api/` and web files to `<folder>/web/` (`--api-dir` and `--web-dir` name other folders inside `<folder>`). A file that is already there is left and named; nothing is written outside `<folder>`, or inside this repository. It ends with the packages to install and what the guides say is left to write (`--json` for data, run as `pnpm --silent pack:take`, so that pnpm adds no lines of its own). A relative `<folder>` is meant from where you run the command. Without Node, these commands copy one guide's block:
 
    ```bash
    take() {  # take <api|web> <your folder>
@@ -243,7 +253,7 @@ Whichever way you take, keep what makes the feature safe: its limits, its row-le
 
 ## Write a guide
 
-A new feature's guide is `docs/features/<pack>.md`, written for a coding agent that has never seen this repository, with these sections: **What it does**; **Use it** (settings, HTTP, from another module, in the UI); **Take it elsewhere**; **How it works**; **Edge cases handled**, each with its test; **Extend it**; **Limits and cost**; **What it does not do**; **Evidence**. The pack owns the file, and adds its row to the table above. **Take it elsewhere** has one block marked `take`, with the headings `needs`, `files`, `tests`, `packages`, `web files`, `web tests` and `web packages`; `apps/api/tests/unit/test_feature_guides.py` says what it holds them to. How to make the pack: [Keeping the packs honest](../architecture.md#keeping-the-packs-honest).
+A new feature's guide is `docs/features/<pack>.md`, written for a coding agent that has never seen this repository, with these sections: **What it does**; **Use it** (settings, HTTP, from another module, in the UI); **Take it elsewhere**; **How it works**; **Edge cases handled**, each with its test; **Extend it**; **Limits and cost**; **What it does not do**; **Evidence**. The pack owns the file, and adds its row to the table above. **Take it elsewhere** has one block marked `take`, with the headings `needs`, `files`, `tests`, `packages`, `web files`, `web tests` and `web packages`; `apps/api/tests/unit/test_feature_guides.py` says what it holds them to. After a change to a guide or a pack, `pnpm catalog` writes [`catalog.json`](../../catalog.json) again; a test fails when it is stale. How to make the pack: [Keeping the packs honest](../architecture.md#keeping-the-packs-honest).
 <!-- pack:template:end -->
 
 ## What the template does around every feature

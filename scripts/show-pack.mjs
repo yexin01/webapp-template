@@ -122,24 +122,41 @@ function sharedRegions(root, pack, packs, files, names) {
     });
 }
 
+/**
+ * Every variable of the text of an .env.example, in its order: its name, the value written, whether it is commented
+ * out, the line it stands on (from 1), the tag line above it (`# > ...`, or null) and the packs it belongs to (none
+ * for a setting of the core).
+ */
+export function envVariables(text, names) {
+  const sets = linePacks(text, ENV_FILE, names);
+  const lines = linesOf(text);
+  const variableAt = (index) => ENV_VARIABLE.exec(lines[index]) ?? (ENV_TAG.test(lines[index - 1] ?? "") ? ENV_UNSET_VARIABLE.exec(lines[index]) : null);
+  return lines.flatMap((line, index) => {
+    const variable = variableAt(index);
+    if (!variable) return [];
+    const [, name, value] = variable;
+    const tag = ENV_TAG.test(lines[index - 1] ?? "") ? lines[index - 1] : null;
+    return [{ name, value, commentedOut: line.startsWith("#"), line: index + 1, tag, packs: sets[index] }];
+  });
+}
+
 /** The pack's variables of .env.example, each with the comment block above it and its default. */
 function settings(root, pack, files, names) {
   if (!files.includes(ENV_FILE)) return [];
   const text = readFileSync(path.join(root, ENV_FILE), "utf8");
-  const sets = linePacks(text, ENV_FILE, names);
   const lines = linesOf(text);
   const blockMarkers = new Set(parseMarkers(text, ENV_FILE, names).filter((marker) => marker.kind !== "line").map((marker) => marker.line - 1));
-  const variableAt = (index) => ENV_VARIABLE.exec(lines[index]) ?? (ENV_TAG.test(lines[index - 1] ?? "") ? ENV_UNSET_VARIABLE.exec(lines[index]) : null);
-  return lines.flatMap((line, index) => {
-    const variable = variableAt(index);
-    if (!variable || !sets[index].has(pack.name)) return [];
-    const comment = [];
-    for (let above = index - 1; above >= 0 && lines[above].startsWith("#") && !variableAt(above); above--) {
-      if (!blockMarkers.has(above)) comment.unshift(lines[above].replace(trailingMarker(pack.name), ""));
-    }
-    const [, name, value] = variable;
-    return [{ name, default: value.replace(trailingMarker(pack.name), ""), commentedOut: line.startsWith("#"), comment: comment.join("\n"), line: index + 1 }];
-  });
+  const variables = envVariables(text, names);
+  const variableLines = new Set(variables.map((variable) => variable.line - 1));
+  return variables
+    .filter((variable) => variable.packs.has(pack.name))
+    .map(({ name, value, commentedOut, line }) => {
+      const comment = [];
+      for (let above = line - 2; above >= 0 && lines[above].startsWith("#") && !variableLines.has(above); above--) {
+        if (!blockMarkers.has(above)) comment.unshift(lines[above].replace(trailingMarker(pack.name), ""));
+      }
+      return { name, default: value.replace(trailingMarker(pack.name), ""), commentedOut, comment: comment.join("\n"), line };
+    });
 }
 
 const readJson = (root, rel) => JSON.parse(readFileSync(path.join(root, rel), "utf8"));
