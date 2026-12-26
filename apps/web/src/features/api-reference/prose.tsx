@@ -11,13 +11,16 @@ function marked(part: string, index: number) {
   return part;
 }
 
+/** Words of the document that stand inside a line. */
+export const Inline = ({ text }: { text: string }) => text.split(MARKED).map(marked);
+
 export function Prose({ text, className }: { text: string; className?: string | undefined }) {
   return text
     .split(/\n\s*\n/)
     .filter((paragraph) => paragraph.trim())
     .map((paragraph, index) => (
       <p key={index} className={className}>
-        {paragraph.split(MARKED).map(marked)}
+        <Inline text={paragraph} />
       </p>
     ));
 }
