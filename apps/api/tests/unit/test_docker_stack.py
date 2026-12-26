@@ -328,6 +328,20 @@ def test_the_web_build_takes_every_setting_it_bakes_in_and_no_secret() -> None:
     assert given == args, "compose gives the build exactly what the image takes"
 
 
+def test_every_setting_of_a_deployment_of_the_web_app_reaches_its_container() -> None:
+    """The web container is given only what is named (the API alone reads docker/.env whole). A setting that the web
+    server reads when it runs, and that is not baked, would be set in docker/.env and never arrive."""
+    example = tagged_variables((REPO_ROOT / ".env.example").read_text())
+    deployed = {
+        name
+        for name, tag in example.items()
+        if re.search(r"apps=(web|both)\b", tag) and re.search(r"scopes=(all|production|preview\+production)\b", tag)
+    }
+    assert "CLERK_SECRET_KEY" in deployed
+    missing = deployed - web_build_args() - set(services()["web"]["environment"])
+    assert not missing, sorted(missing)
+
+
 def test_only_the_api_is_given_the_whole_settings_file() -> None:
     """docker/.env holds every secret of the stack: each other service is given the variables it names, no more."""
     assert {name for name, service in services().items() if "env_file" in service} == {"api"}
