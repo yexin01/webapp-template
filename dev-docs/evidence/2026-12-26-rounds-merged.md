@@ -164,4 +164,4 @@ Both were seen here, on the versions of GitHub's runners, before the repair and 
 
 ## For whoever still has the old branch
 
-The commits of the integrations round were written again before they entered `main`: two lines that a tool had added to each message were taken out, and every author is the owner's identity. Their files are the same, commit by commit. Do not merge the old branch (`claude/inspiring-wright-le1mp0`) again: Git would take its commits for new ones. Go on from `main`.
+The commits of the integrations round were written again before they entered `main`: two lines that a tool had added to each message were taken out, and every author is the owner's identity. Their files are the same, commit by commit. Do not merge the old branch (`claude/inspiring-wright-le1mp0`) again: Git would take its commits for new ones. Go on from `main`: what the branch held beyond the fourth merge was put there afterwards ([the next record](2026-12-26-joined-app-reviews.md#how-this-came-to-main)), and the branch on GitHub now is `main`.
