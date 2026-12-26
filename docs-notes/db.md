@@ -32,7 +32,7 @@ Supabase's Postgres image) or `mocked`. Nothing here is `sandbox` or `live`: no 
 - `pnpm test:supabase` = `node scripts/test-supabase-image.mjs [pytest args]`. Env: `SUPABASE_POSTGRES_IMAGE`
   (default `public.ecr.aws/supabase/postgres:17.6.1.106`), `SUPABASE_TEST_CONTAINER`, `SUPABASE_TEST_PORT`.
 - `pnpm api:lint` now also runs squawk.
-- Python dev dependency `squawk-cli==2.70.0`.
+- Python dev dependency `squawk-cli==2.75.0`.
 
 ## How the login role works (for docs/architecture.md, docs/operations.md, ADR-0001 note)
 

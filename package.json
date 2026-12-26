@@ -2,7 +2,7 @@
   "name": "saas-template",
   "private": true,
   "license": "Apache-2.0",
-  "packageManager": "pnpm@10.34.9",
+  "packageManager": "pnpm@10.34.10",
   "engines": {
     "node": ">=22.12"
   },
@@ -68,7 +68,7 @@
     "perf:run": "node scripts/perf.mjs"
   },
   "devDependencies": {
-    "vercel": "65.9.0"
+    "vercel": "65.17.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [],

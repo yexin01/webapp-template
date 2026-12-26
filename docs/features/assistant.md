@@ -173,7 +173,7 @@ tests:
   apps/api/tests/unit/test_text.py
   apps/api/tests/unit/test_web_address.py
 packages:
-  httpx>=0.28,<0.29
+  httpx>=0.29,<0.30
   idna>=3.20,<4
   pydantic>=2.14,<3
   pytest>=9.1,<10
@@ -186,7 +186,7 @@ web tests:
   apps/web/src/features/assistant/markdown.test.ts
 web packages:
   react@19.3.1
-  vitest@5.0.5
+  vitest@5.1.2
 ```
 
 `pytest tests/unit` runs these tests with no database, no key and no fixture of the template. The Markdown files take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it. `ui/outside-link.tsx` hides its words for a screen reader with the classes `visually-hidden` and `new-tab-words` of `app/globals.css`: take those two rules with it.

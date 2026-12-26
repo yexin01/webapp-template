@@ -96,15 +96,26 @@ export function startListener({ apiKey, secret, onLine, onExit, spawnImpl = spaw
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
+  const say = (line) => {
+    if (line.trim()) onLine(redact(line.trimEnd(), [secret, apiKey]));
+  };
+  const unfinished = new Map();
   for (const stream of [child.stdout, child.stderr]) {
-    let pending = "";
     stream.on("data", (chunk) => {
-      const lines = (pending + chunk).split("\n");
-      pending = lines.pop() ?? "";
-      for (const line of lines) if (line.trim()) onLine(redact(line.trimEnd(), [secret, apiKey]));
+      const lines = ((unfinished.get(stream) ?? "") + chunk).split("\n");
+      unfinished.set(stream, lines.pop());
+      lines.forEach(say);
     });
   }
-  child.on("error", (error) => onExit({ error }));
-  child.on("exit", (code, signal) => onExit({ code, signal }));
+  let failed = false;
+  child.on("error", (error) => {
+    failed = true;
+    onExit({ error });
+  });
+  // Not at `exit`: the last lines, which say why it ended, may still be in the pipes then.
+  child.on("close", (code, signal) => {
+    [...unfinished.values()].forEach(say);
+    if (!failed) onExit({ code, signal });
+  });
   return child;
 }
