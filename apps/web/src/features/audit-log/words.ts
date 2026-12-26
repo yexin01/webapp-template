@@ -64,6 +64,21 @@ export function filtersOf(draft: Draft): { filters: Filters } | { errors: DraftE
   };
 }
 
+/** The first and the last day a range covers. Its end is left out, so the last is the day of the instant before it. */
+export function daysOf({ since, until }: { since: string; until: string }): [Date, Date] {
+  return [new Date(since), new Date(Date.parse(until) - 1)];
+}
+
+/** An export named by the days the reader chose: the API names it by UTC's, which begin at another hour. */
+export function fileName(answer: Pick<Schemas["AuditLogExport"], "since" | "until" | "format">): string {
+  const days = daysOf(answer).map((day) =>
+    [day.getFullYear(), day.getMonth() + 1, day.getDate()]
+      .map((part) => String(part).padStart(2, "0"))
+      .join("-"),
+  );
+  return `audit-log-${days.join("-")}.${answer.format}`;
+}
+
 /** Saves `content` as a file of the reader's own computer: the answer of an export, made here into a download. */
 export function download(filename: string, content: string, format: Schemas["AuditExportFormat"]) {
   const type = format === "csv" ? "text/csv;charset=utf-8" : "application/x-ndjson";

@@ -2,7 +2,7 @@
 
 import { useId, useState, type FormEvent } from "react";
 
-import type { FormErrors } from "@/lib/api/errors";
+import { ApiError, type FormErrors } from "@/lib/api/errors";
 import { ErrorState } from "@/ui/state-views";
 import { FormError, inputErrors, TextField } from "@/ui/text-field";
 import { useAction } from "@/ui/use-action";
@@ -64,7 +64,10 @@ export function KeyForm({
       setDays(DEFAULT_LIFETIME);
       return;
     }
-    const placed = inputErrors(result.error, ["name", "scopes"], "name");
+    // The one conflict a new key meets is the most keys a user may have here. It is nothing about the name, and under
+    // the name it would stand out of sight of the button that was pressed: it is said beside the button.
+    const atLimit = result.error instanceof ApiError && result.error.code === "CONFLICT";
+    const placed = atLimit ? null : inputErrors(result.error, ["name", "scopes"], "name");
     if (placed) setErrors(placed);
     else setFailure(result.error);
   }

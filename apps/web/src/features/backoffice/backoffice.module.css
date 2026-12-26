@@ -10,8 +10,15 @@
   border-bottom: 1px solid var(--border);
   text-align: start;
   vertical-align: top;
-  /* An event type or a version wraps inside its cell instead of widening the page (WCAG 1.4.10). */
-  overflow-wrap: anywhere;
+}
+/* A table too wide for the window scrolls inside this, so that it does not widen the page (WCAG 1.4.10) and no
+   word is broken to make it fit: "Sche-dul-e" and "No-ne" were what that gave. */
+.scroll {
+  overflow-x: auto;
+}
+/* A schedule is read as one. */
+.table code {
+  white-space: nowrap;
 }
 .facts {
   display: grid;

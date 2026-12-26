@@ -1,6 +1,7 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
+import type { ReactNode } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -77,6 +78,18 @@ function Backoffice() {
   );
 }
 
+/**
+ * What holds a table that a narrow window or large text cannot: it scrolls sideways, by keyboard too, and no word of it
+ * is broken to make it fit (WCAG 1.4.10 lets a data table scroll). `label` is the table's caption.
+ */
+function Scrolls({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className={styles.scroll} role="region" aria-label={label} tabIndex={0}>
+      {children}
+    </div>
+  );
+}
+
 const count = (events: number, more: boolean) => `${events.toLocaleString()}${more ? " or more" : ""}`;
 
 function Outbox({ summary }: { summary: Schemas["BackofficeOutbox"] }) {
@@ -106,29 +119,31 @@ function Outbox({ summary }: { summary: Schemas["BackofficeOutbox"] }) {
         </div>
       </dl>
       {summary.types.length > 0 && (
-        <table className={styles.table}>
-          <caption className="visually-hidden">Events by type</caption>
-          <thead>
-            <tr>
-              <th scope="col">Event type</th>
-              <th scope="col">Pending</th>
-              <th scope="col">Leased</th>
-              <th scope="col">Processed</th>
-              <th scope="col">Dead</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summary.types.map((type) => (
-              <tr key={type.event_type}>
-                <th scope="row">{type.event_type}</th>
-                <td>{type.pending.toLocaleString()}</td>
-                <td>{type.leased.toLocaleString()}</td>
-                <td>{type.processed.toLocaleString()}</td>
-                <td>{type.dead.toLocaleString()}</td>
+        <Scrolls label="Events by type">
+          <table className={styles.table}>
+            <caption className="visually-hidden">Events by type</caption>
+            <thead>
+              <tr>
+                <th scope="col">Event type</th>
+                <th scope="col">Pending</th>
+                <th scope="col">Leased</th>
+                <th scope="col">Processed</th>
+                <th scope="col">Dead</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {summary.types.map((type) => (
+                <tr key={type.event_type}>
+                  <th scope="row">{type.event_type}</th>
+                  <td>{type.pending.toLocaleString()}</td>
+                  <td>{type.leased.toLocaleString()}</td>
+                  <td>{type.processed.toLocaleString()}</td>
+                  <td>{type.dead.toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Scrolls>
       )}
       {capped && (
         <p className="muted">
@@ -151,53 +166,55 @@ function Jobs() {
       ) : !data ? (
         <LoadingState label="Loading jobs…" />
       ) : (
-        <table className={styles.table}>
-          <caption className="visually-hidden">Each job, its schedule, and how its last run ended</caption>
-          <thead>
-            <tr>
-              <th scope="col">Job</th>
-              <th scope="col">Schedule (UTC)</th>
-              <th scope="col">Last run</th>
-              <th scope="col">Result</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.items.map((job) => (
-              <tr key={job.name}>
-                <th scope="row">
-                  {job.name}
-                  <div className="muted">{job.description}</div>
-                </th>
-                <td>
-                  <code>{job.schedule}</code>
-                </td>
-                <td>
-                  {job.started_at ? (
-                    <>
-                      Started <Instant value={job.started_at} />
-                      {job.ended_at && (
-                        <div>
-                          Ended <Instant value={job.ended_at} />
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    "None"
-                  )}
-                </td>
-                <td>
-                  {JOB_STATE_NAMES[job.state]}
-                  {job.error_type && (
-                    <div className="muted">
-                      {job.error_type}
-                      {job.error_code && ` (${job.error_code})`}
-                    </div>
-                  )}
-                </td>
+        <Scrolls label="Each job, its schedule, and how its last run ended">
+          <table className={styles.table}>
+            <caption className="visually-hidden">Each job, its schedule, and how its last run ended</caption>
+            <thead>
+              <tr>
+                <th scope="col">Job</th>
+                <th scope="col">Schedule (UTC)</th>
+                <th scope="col">Last run</th>
+                <th scope="col">Result</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {data.items.map((job) => (
+                <tr key={job.name}>
+                  <th scope="row">
+                    {job.name}
+                    <div className="muted">{job.description}</div>
+                  </th>
+                  <td>
+                    <code>{job.schedule}</code>
+                  </td>
+                  <td>
+                    {job.started_at ? (
+                      <>
+                        Started <Instant value={job.started_at} />
+                        {job.ended_at && (
+                          <div>
+                            Ended <Instant value={job.ended_at} />
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      "None"
+                    )}
+                  </td>
+                  <td>
+                    {JOB_STATE_NAMES[job.state]}
+                    {job.error_type && (
+                      <div className="muted">
+                        {job.error_type}
+                        {job.error_code && ` (${job.error_code})`}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Scrolls>
       )}
     </section>
   );
@@ -249,24 +266,26 @@ function MigrationList({ report }: { report: Schemas["BackofficeMigrations"] }) 
 
 function MigrationTable({ caption, items }: { caption: string; items: Schemas["BackofficeMigration"][] }) {
   return (
-    <table className={styles.table}>
-      <caption className="visually-hidden">{caption}</caption>
-      <thead>
-        <tr>
-          <th scope="col">Version</th>
-          <th scope="col">State</th>
-          <th scope="col">Applied</th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((item) => (
-          <tr key={item.version}>
-            <th scope="row">{item.version}</th>
-            <td>{MIGRATION_STATE_NAMES[item.state]}</td>
-            <td>{item.applied_at ? <Instant value={item.applied_at} /> : "Not yet"}</td>
+    <Scrolls label={caption}>
+      <table className={styles.table}>
+        <caption className="visually-hidden">{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Version</th>
+            <th scope="col">State</th>
+            <th scope="col">Applied</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={item.version}>
+              <th scope="row">{item.version}</th>
+              <td>{MIGRATION_STATE_NAMES[item.state]}</td>
+              <td>{item.applied_at ? <Instant value={item.applied_at} /> : "Not yet"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Scrolls>
   );
 }

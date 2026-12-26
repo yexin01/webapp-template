@@ -113,6 +113,16 @@ describe("the audit log", () => {
     expect(api.listAuditLog).toHaveBeenCalledWith(null, { limit: 20 }, { signal: expect.any(AbortSignal) });
   });
 
+  it("marks a refusal and a failure in the colour of one, and nothing that was let through", async () => {
+    const outcomes = ["allowed", "denied", "failed", "succeeded"] as const;
+    api.listAuditLog.mockResolvedValue(page(outcomes.map((outcome) => entry({ id: outcome, outcome }))));
+    render(<AuditLogPanel />);
+    await screen.findByText("Allowed", { selector: ".badge" });
+
+    const marked = rows().map((row) => /refused/.test(row.querySelector(".badge")!.className));
+    expect(marked).toEqual([false, true, true, false]);
+  });
+
   it("asks for the active organization's", async () => {
     clerk.organization = { id: "org_1", name: "Acme" };
     render(<AuditLogPanel />);
@@ -310,17 +320,16 @@ describe("an export", () => {
     ["Export JSON Lines", "jsonl", "application/x-ndjson"],
   ] as const)("downloads the file that %s answers", async (button, format, type) => {
     clerk.organization = { id: "org_1", name: "Acme" };
-    api.exportAuditLog.mockResolvedValue(
-      answer({ format, filename: `log.${format}`, content: "the content", entries: 1 }),
-    );
+    api.exportAuditLog.mockResolvedValue(answer({ format, content: "the content", entries: 1 }));
     const user = userEvent.setup();
     render(<AuditLogPanel />);
 
     await user.click(await screen.findByRole("button", { name: button }));
 
-    expect(await screen.findByText(/^Downloaded log\./)).toHaveTextContent("1 entry");
+    const name = `audit-log-2026-11-01-2026-12-02.${format}`;
+    expect(await screen.findByText(/^Downloaded /)).toHaveTextContent(`Downloaded ${name}: 1 entry`);
     expect(api.exportAuditLog).toHaveBeenCalledWith("org_1", { format });
-    expect(downloads.map((made) => [made.name, made.blob.type])).toEqual([[`log.${format}`, type]]);
+    expect(downloads.map((made) => [made.name, made.blob.type])).toEqual([[name, type]]);
     expect(await downloads[0]?.blob.text()).toBe("the content");
     await waitFor(() => expect(revoked).toHaveLength(1));
     expect(document.querySelector("a[download]")).toBeNull();
@@ -341,6 +350,23 @@ describe("an export", () => {
       day.toLocaleDateString(),
     );
     expect(await screen.findByText(/^Downloaded/)).toHaveTextContent(`from ${first} to ${last}.`);
+    expect(downloads[0]?.name).toBe("audit-log-2026-03-01-2026-03-31.csv");
+  });
+
+  it.each([
+    ["Europe/Berlin", "2026-09-30T22:00:00Z", "2026-10-31T23:00:00Z"],
+    ["America/Los_Angeles", "2026-10-01T07:00:00Z", "2026-11-01T07:00:00Z"],
+  ])("names the file by the days chosen in %s, not by UTC's", async (zone, since, until) => {
+    vi.stubEnv("TZ", zone);
+    api.exportAuditLog.mockResolvedValue(answer({ since, until, filename: "audit-log-as-utc-has-it.csv" }));
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+
+    const name = "audit-log-2026-10-01-2026-10-31.csv";
+    expect(await screen.findByText(/^Downloaded/)).toHaveTextContent(name);
+    expect(downloads.map((made) => made.name)).toEqual([name]);
   });
 
   it("offers the next part of a range with more than a file holds, which goes on where it ended", async () => {
@@ -423,6 +449,10 @@ describe("an export", () => {
     await user.click(await screen.findByRole("button", { name: "Export CSV" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("An export covers at most 31 days.");
+    // The API names its range since and until; what a reader can change is called "From" and "To" here.
+    expect(screen.getByText(/Set “From” and “To” above/)).toHaveTextContent(
+      "Set “From” and “To” above to a range of at most 31 days, apply them, and export again.",
+    );
     expect(downloads).toEqual([]);
   });
 });

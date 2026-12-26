@@ -76,6 +76,15 @@ describe("next.config.ts", () => {
   });
 });
 
+describe("next.config.ts and the files the repository tracks", () => {
+  it("has next dev write no upgrade instructions into the tracked AGENTS.md, and stop no command", async () => {
+    // Next.js 16.5 writes a block into apps/web/AGENTS.md on every `next dev` unless this is false, and ends the first
+    // `next dev` or `next build` that a coding tool runs with a reminder to upgrade. Updates come by Dependabot here.
+    const config = await configFor(serverEnv, PHASE_DEVELOPMENT_SERVER);
+    expect(config.experimental?.agentUpgrade).toBe(false);
+  });
+});
+
 /**
  * ADR-0004 §29: the template sends no SDK telemetry to Clerk. The root layout's `telemetry={false}` (layout.test.tsx)
  * reaches the browser's clerk-js only. The Clerk client that the proxy creates for every request reads Clerk's own

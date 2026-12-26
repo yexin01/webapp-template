@@ -5,6 +5,8 @@ import type { Schemas } from "@/lib/api/client";
 import styles from "./audit-log.module.css";
 import { OUTCOMES } from "./words";
 
+const REFUSALS = new Set<Schemas["AuditOutcome"]>(["denied", "failed"]);
+
 function By({ entry }: { entry: Schemas["AuditLogEntry"] }) {
   const who = entry.you ? (
     "you"
@@ -32,7 +34,8 @@ export function EntryRow({ entry, ref }: { entry: Schemas["AuditLogEntry"]; ref?
         <strong>
           <bdi>{entry.action}</bdi>
         </strong>{" "}
-        <span className={entry.outcome === "succeeded" ? "badge" : `badge ${styles.refused}`}>
+        {/* The colour of a refusal for a refusal or a failure alone: "allowed" is neither. */}
+        <span className={REFUSALS.has(entry.outcome) ? `badge ${styles.refused}` : "badge"}>
           {OUTCOMES[entry.outcome]}
         </span>
       </p>

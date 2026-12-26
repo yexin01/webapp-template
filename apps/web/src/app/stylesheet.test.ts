@@ -70,6 +70,7 @@ const WRAPPED: [string, string][] = [
   [".state-error p", "the lines of an error, whose reference is a request ID or a digest"],
   [".detail-list", "the details of an integration, which can hold an organization name"],
   [".check-outcome", "the outcome of a check, which can hold identifiers and error codes"],
+  [".field-error", "an error under a field, which can quote what was typed, such as a long ID"],
 ];
 
 describe("the stylesheet, beyond color (FE-01)", () => {
@@ -122,6 +123,12 @@ describe("the stylesheet, beyond color (FE-01)", () => {
     expect(values(narrow, ".nav-menu", "position")).toEqual(["static"]);
     expect(values(narrow, ".nav-menu > ul", "top")).toEqual(["auto"]);
     expect(values(narrow, ".nav-menu > ul", "margin-top")).toEqual(["0.5rem"]);
+  });
+
+  // An input is as wide as its browser makes it unless told it may be narrower: at 320 px it stood out of its card.
+  // Measured in Chromium (272 px in a row of 246) on the built pages whose card holds such a form.
+  it("lets a form's text input be as narrow as its row (WCAG 1.4.10)", () => {
+    expect(values(always, ".inline-form input", "min-width").at(-1)).toBe("0");
   });
 
   // The words are placed absolutely. A link that is not positioned lets them be placed in a box further out, and below
