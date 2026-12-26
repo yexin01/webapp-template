@@ -170,6 +170,10 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
+    # pack:backoffice:start
+    for path in ("outbox", "outbox/dead-events", "jobs", "migrations"):
+        sweep("GET", f"{api}/backoffice/{path}", 200, headers=a)
+    # pack:backoffice:end
 
     # pack:files:start
     for base in (api, f"{api}/orgs/{ORG}"):
@@ -277,6 +281,12 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:scrape:end
     sweep("GET", f"{api}/diagnostics/integrations", 404, headers=b)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 404, headers=b)
+    # pack:backoffice:start
+    for path in ("outbox", "outbox/dead-events", "jobs", "migrations"):
+        sweep("GET", f"{api}/backoffice/{path}", 404, headers=b)
+    sweep("GET", f"{api}/backoffice/outbox/dead-events?cursor=!!!", 400, headers=a)
+    sweep("GET", f"{api}/backoffice/outbox/dead-events?limit=0", 422, headers=a)
+    # pack:backoffice:end
     sweep("GET", f"{api}/projects?cursor=!!!", 400, headers=a)
     sweep("POST", f"{api}/projects", 422, json={}, headers=a)
     sweep("GET", f"{api}/projects?limit=0", 422, headers=a)

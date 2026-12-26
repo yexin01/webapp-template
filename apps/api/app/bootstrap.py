@@ -64,6 +64,7 @@ from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
+from app.modules.backoffice.module import BackofficeModule, build_backoffice  # pack:backoffice
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
@@ -103,6 +104,7 @@ class Container:
     files: FilesModule  # pack:files
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
+    backoffice: BackofficeModule  # pack:backoffice
     rag: RagModule  # pack:rag
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
@@ -390,8 +392,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     # new:module:build
+    container: Container  # bound below; an operator check asks it only once requests arrive
     # pack:llm:start
-    container: Container  # bound below; the checks run only once requests arrive
     llm = built.add(
         build_llm(
             settings,
@@ -403,6 +405,18 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         )
     )
     # pack:llm:end
+    # pack:backoffice:start
+    backoffice = built.add(
+        build_backoffice(
+            kernel,
+            identity.auth,
+            overrides,
+            # The diagnostics operator policy (DEC-014), asked of a module that is built on first use.
+            may_use_operator_tools=lambda ctx: container.diagnostics.service.may_use(ctx),
+        )
+    )
+    jobs.connect(backoffice.service)  # it records how each run of every job ends
+    # pack:backoffice:end
     # pack:rag:start
     rag = built.add(
         build_rag(
@@ -434,6 +448,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         files=files,  # pack:files
         projects=projects,
         llm=llm,  # pack:llm
+        backoffice=backoffice,  # pack:backoffice
         rag=rag,  # pack:rag
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
