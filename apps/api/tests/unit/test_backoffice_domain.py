@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.modules.backoffice.domain import (
+    OUTBOX_COUNT_CAP,
+    EventGroup,
     Failure,
     FailureClass,
     JobState,
@@ -16,6 +18,7 @@ from app.modules.backoffice.domain import (
     compare_migrations,
     identifier,
     job_state,
+    summarize,
 )
 
 NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
@@ -108,3 +111,16 @@ def test_without_the_files_nothing_is_said_to_be_pending() -> None:
     report = compare_migrations({"20260101000000": NOW}, None)
     assert (report.files_present, report.pending) == (False, None)
     assert [(m.version, m.state) for m in report.migrations] == [("20260101000000", MigrationState.APPLIED)]
+
+
+def test_counting_stops_at_10_000_of_a_state() -> None:
+    """docs/features/backoffice.md: the tests of the cap set it, so they would not notice another figure."""
+    assert OUTBOX_COUNT_CAP == 10_000
+
+
+def test_types_are_listed_by_name_and_no_event_is_younger_than_none() -> None:
+    ahead = NOW + timedelta(seconds=3)  # an event that another machine's clock dated
+    groups = [EventGroup("pending", "b.made", 1, ahead), EventGroup("dead", "a.made", 2, NOW)]
+    summary = summarize(groups, NOW, 100)
+    assert [counts.event_type for counts in summary.types] == ["a.made", "b.made"]
+    assert summary.oldest_pending_age_seconds == 0
