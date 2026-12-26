@@ -453,6 +453,9 @@ def test_the_role_is_read_again_as_a_key_is_made(
     body = {"name": "late", "scopes": [DELETE], "expires_in_days": 1}  # project:delete is an administrator's alone
     assert status(harness, "POST", IN_ACME, alice, json=body) == answer
     assert superuser_query(harness.database_url, "SELECT count(*) FROM app.api_keys") == [(0,)]
+    # KEY-09: who lost their membership is recorded as refused; a scope the new role lacks is bad input, not a refusal.
+    refusals = superuser_query(harness.database_url, "SELECT action, outcome FROM app.audit_log")
+    assert refusals == ([("api_key:create", "denied")] if change == REMOVE else [])
 
 
 def test_requests_per_key_per_minute_are_bounded(make_harness: Make) -> None:
