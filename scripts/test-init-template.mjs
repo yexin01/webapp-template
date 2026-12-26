@@ -124,8 +124,8 @@ function checkPlaceholders(dir) {
     encoding: "utf8",
   }).status;
 }
-
 // pack:site:start
+
 /**
  * Writes the public site's text in the renamed copy `dir`, as its owner would, after check-placeholders has refused the
  * copy and named every file that still holds a placeholder (SITE-10): no option of init-template writes that text.

@@ -58,8 +58,8 @@ export const PLACEHOLDERS = [
   { file: "CODE_OF_CONDUCT.md", token: "{{CONDUCT_CONTACT}}", option: "conduct-contact", ...CONTACT },
   { file: ".github/CODEOWNERS", token: "{{CODE_OWNERS}}", option: "code-owners", ...OWNERS },
 ];
-
 // pack:site:start
+
 /**
  * The text of the public site (the `site` pack) that a renamed project has to write itself: the product's description,
  * the home page's sections and the two legal pages. Every placeholder in them starts with the same words. Not options

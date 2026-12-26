@@ -499,7 +499,7 @@ export const PACKS = [
     // placeholders of its text, its requirements and the pack by name. Never "site" alone, which is prose and what the
     // scrape pack reads, nor a bare sitemap, robots.txt or footer, which it reads too.
     identifiers:
-      /features\/site\b|app\/(?:terms|privacy)\b|["'`]\/(?:terms|privacy)(?=["'`?#/])|app\/(?:robots|sitemap|manifest)\.ts\b|opengraph-image|\b(?:SiteFooter|LandingSections|LegalPage|LegalSection|siteMetadata|indexedPage|SITE_PLACEHOLDERS)\b|\bsiteOrigin\b|\bNEXT_PUBLIC_SITE_ORIGIN\b|\bSITE-0\d\b|`site` pack\b/i,
+      /features\/site\b|app\/(?:terms|privacy)\b|["'`]\/(?:terms|privacy)(?=["'`?#/])|app\/(?:robots|sitemap|manifest)\.ts\b|opengraph-image|\b(?:SiteFooter|LandingSections|LegalPage|LegalSection|siteMetadata|indexedPage|SITE_PLACEHOLDERS)\b|\bsiteOrigin\b|\bNEXT_PUBLIC_SITE_ORIGIN\b|\bSITE-\d\d\b|`site` pack\b/i,
   }),
   pack({
     name: "outgoing-webhooks",
