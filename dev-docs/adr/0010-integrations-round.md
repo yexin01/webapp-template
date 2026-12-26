@@ -209,6 +209,8 @@ Residual: that each agent loads these files is its own behavior, read from its d
 
 The dependencies were brought up to date within SEC-04: every release taken had been published for 15 days (the cutoff was 2026-12-11). Nothing else changed. The versions before and after are in [the evidence record](../evidence/2026-12-26-integrations-round.md#the-dependency-refresh). Each item is one commit and can be reversed alone; the lockfile is then made again with `pnpm install` or `pnpm api:lock`.
 
+The owner made a refresh of the same packages on the same day, and it reached `main` first ([its record](../evidence/2026-12-26-dependency-updates.md)). The two were merged by one rule: of every package, the higher of the two versions. So Playwright 1.65.2, viem 2.58.10, ws 8.23.1 and the GitHub Actions are the owner's, and the versions below are this round's where the owner's record names a lower one. The overrides for `@clerk/backend` and `@clerk/shared` are gone, as the owner decided: the lockfile holds the same versions without them.
+
 1. **The web's test and lint tools:** Vitest 5.1.2, Prettier 3.10.2, axe 4.14.1 and the type packages.
 2. **Next.js 16.5.1.**
 3. **The Clerk packages**, the pinned `clerk-js` release that browsers load among them (6.50.2). `@clerk/backend` 3.38.0 reads a `CLERK_JWT_KEY` of any RSA size, which 3.28.0 did not. Both apps still accept only a 2048-bit key: the rule is unchanged, and the comments and documents that gave the old reader as its reason now say so.
@@ -222,14 +224,13 @@ The dependencies were brought up to date within SEC-04: every release taken had 
 
 **Left, and why** (nothing here is a decision that these stay):
 
-- **Playwright 1.64.1:** 1.66.0 is old enough, but its browser build could not be downloaded where this ran, so the browser tests could not prove it.
 - **TypeScript 7 and ESLint 10:** the specification has them wait for the lint toolchain (§23).
-- **stripe 16.0.1:** 16.1.0 changes the Stripe API version the SDK pins, which the specification leaves to the owner (§23); 17 is a major.
+- **stripe 16.0.1:** the releases after it change the Stripe API version the SDK pins, so the owner has them wait for a run of `pnpm test:stripe-sandbox` (§23, next step 11).
 - **`sentry-sdk` 3 and `posthog` 8 (Python):** majors that change what is sent. The redaction and the data inventory would have to be proven again.
 - **`jsdom` 31 and `jest-dom` 8:** majors of test tools, not tried.
 - **`@types/node` 26:** the runtime is Node 24. **pnpm 11 and 12:** majors.
 - **The Vercel CLI 66 and later:** majors. They ship the CLI as one native program with no dependencies, which would remove most of the 70 advisories left in development-only packages; the DEC-001 proof uses `vercel dev` and would have to be run again. 65.17.0 removes none of them.
-- **GitHub Actions, the container images, uv 0.11.1 in CI and Python 3.12.13:** the Actions run only on GitHub; no newer pin of the others was proven here.
+- **The container images, uv 0.11.1 in CI and Python 3.12.13:** no newer pin of them was proven here.
 
 ## G12 — Optimizations that a measurement justified
 

@@ -246,6 +246,22 @@ describe("an export", () => {
     expect(screen.queryByRole("button", { name: "Download the next part" })).toBeNull();
   });
 
+  it("names the last day the file covers, not the midnight its range ends before", async () => {
+    // As the form sends the whole of March: up to the start of 1 April, which is left out.
+    api.exportAuditLog.mockResolvedValue(
+      answer({ since: new Date(2026, 2, 1).toISOString(), until: new Date(2026, 3, 1).toISOString() }),
+    );
+    const user = userEvent.setup();
+    render(<AuditLogPanel />);
+
+    await user.click(await screen.findByRole("button", { name: "Export CSV" }));
+
+    const [first, last] = [new Date(2026, 2, 1), new Date(2026, 2, 31)].map((day) =>
+      day.toLocaleDateString(),
+    );
+    expect(await screen.findByText(/^Downloaded/)).toHaveTextContent(`from ${first} to ${last}.`);
+  });
+
   it("offers the next part of a range with more than a file holds, which goes on where it ended", async () => {
     api.exportAuditLog
       .mockResolvedValueOnce(answer({ entries: 10_000, more: true, next_cursor: "after-10000" }))

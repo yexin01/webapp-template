@@ -31,6 +31,7 @@ from app.modules.llm.adapters import (
     OpenAIProvider,
     PgUsageRepository,
 )
+from app.modules.llm.domain import Effort
 from app.modules.llm.ports import ChatModel, EmbeddingModel, LLMProvider
 from app.modules.llm.probe import LLMProbe
 from app.modules.llm.routes import build_router, build_usage_router
@@ -100,6 +101,7 @@ def build_llm(
         places=places,
         max_input_characters=settings.llm_max_input_characters,
         max_output_tokens=settings.llm_max_output_tokens,
+        effort=Effort(settings.llm_effort) if settings.llm_effort else None,
         usage=meter,
     )
     embeddings = EmbeddingService(
@@ -171,10 +173,16 @@ def describe(settings: LLMSettings) -> IntegrationInfo:
         return IntegrationInfo(IntegrationKey.LLM, "LLM provider", mode, ("Disabled: no provider is called",))
     chosen = embedding_settings(settings)
     vectors = f"{chosen.provider.value} {chosen.model}" if chosen else "none"
+    effort = (f"Effort: {settings.llm_effort}",) if settings.llm_effort else ()
     target = (
         ("Mock provider",)
         if mode is IntegrationMode.MOCK
-        else (f"Provider: {settings.llm_provider.value}", f"Model: {settings.llm_model}", f"Embeddings: {vectors}")
+        else (
+            f"Provider: {settings.llm_provider.value}",
+            f"Model: {settings.llm_model}",
+            *effort,
+            f"Embeddings: {vectors}",
+        )
     )
     limits = (
         f"Limits: {settings.llm_checks_per_user_per_minute}/min per user, "

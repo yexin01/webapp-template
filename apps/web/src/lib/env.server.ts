@@ -113,10 +113,10 @@ const PLACEHOLDER = /replace_me/i;
 // before a Clerk instance exists; a preview deployed with it would start, and nobody could sign in to it.
 const PLACEHOLDER_FRONTEND_API = "https://clerk.not-configured-yet.invalid";
 const NOT_CONFIGURED = /not_configured/i;
-// What both apps accept as CLERK_JWT_KEY: the PEM of a 2048-bit RSA key with the exponent 65537, as Clerk issues.
-// Such a key's PEM body starts and ends with these two strings, and 392 is the base64 length of its 294 bytes. The
-// rule dates from @clerk/backend 3.28, which could read no other key: the proxy then verified no session and sent
-// every visitor to sign in. Later releases read other RSA sizes too; the rule stays.
+// What CLERK_JWT_KEY may be: the public key as Clerk issues it, RSA with 2048 bits and the exponent 65537, told by how
+// such a key begins, ends and how long it is. With the key of anything else no session verifies, and every page sends
+// its visitor to sign in without saying why. 392 is the base64 length of the key's 294 bytes. (Up to 3.28,
+// @clerk/backend could read no other key; 3.37 imports an RSA key of any size.)
 const RSA_2048_PREFIX = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA";
 const RSA_65537_SUFFIX = "IDAQAB";
 const RSA_2048_LENGTH = 392;
@@ -293,7 +293,7 @@ function clerkJwtKey(source: (name: string) => string | undefined): string {
   return source("CLERK_JWT_KEY")?.replaceAll("\\n", "\n").trim() ?? "";
 }
 
-/** Whether the proxy's SDK verifies sessions with this PEM, as the API does with the same value (ENV-04). */
+/** Whether this PEM is a key as Clerk issues it; the API asks the same of the same value (ENV-04). */
 function isClerkJwtKey(pem: string): boolean {
   const body = /^-----BEGIN PUBLIC KEY-----\s([\s\S]+)\s-----END PUBLIC KEY-----$/
     .exec(pem)?.[1]
