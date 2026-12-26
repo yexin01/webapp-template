@@ -123,7 +123,7 @@ containers = ["app.modules.*"]
 layers = [
   "module",
   "(settings) | (api)",
-  "routes | (tools) | (adapters) | (probe)",
+  "(routes) | (tools) | (adapters) | (probe)",
   "service",
   "(ports)",
   "domain",

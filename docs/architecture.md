@@ -132,13 +132,15 @@ Every module has the same files, which is what lets `pnpm new:module` generate o
 | Wiring | `module.py` | everything in the module, the kernel | other modules (except their `api`) |
 | Settings | `settings.py` (optional) | kernel config (`app.kernel.infrastructure.config`, and `app.kernel.infrastructure.reservations` for its `Reservation`s) | anything else in the module or the kernel |
 | Public API | `api.py` (optional) | lower layers | — |
-| HTTP | `routes.py` | service, domain, kernel HTTP contracts | adapters, SDKs, kernel infrastructure |
+| HTTP | `routes.py` (optional) | service, domain, kernel HTTP contracts | adapters, SDKs, kernel infrastructure |
 | Tools for the assistant | `tools.py` (optional) | service, domain, Pydantic, the kernel's `model_tools` and `http.schemas` | `routes.py`, adapters, SDKs, kernel infrastructure | <!-- pack:assistant -->
 | Adapters | `adapters.py` or `adapters/` | ports, domain, drivers and SDKs, the kernel (`tenant_sql` holds the tenant predicates) | any other file of the module: service, routes, probe, settings, `module.py`, `api.py` |
 | Probe | `probe.py` (optional) | service, ports, domain | frameworks, adapters |
 | Use cases | `service.py` | ports, domain, kernel ports | frameworks, SDKs, adapters, kernel infrastructure |
 | Ports | `ports.py` (optional) | domain | everything above |
 | Domain | `domain.py` | kernel core only | frameworks, Pydantic, SDKs, everything above |
+
+A module with endpoints of its own keeps them in `routes.py`, and in no other file (`tests/architecture/test_modules.py`). One with none has no `routes.py`: a module that only plugs into a port of the kernel or of another module, or only reports a probe.
 
 A layer that outgrows one file becomes a package of the same name (`service/`, `adapters/`), whose `__init__.py` exports its public names.
 
