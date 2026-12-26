@@ -163,12 +163,18 @@ A dump holds no roles, which belong to the whole server. The procedure works for
    <!-- pack:files:start -->
    File uploads add `app_file_queue`, created the same way: without it the restore fails at the first grant to it.
    <!-- pack:files:end -->
+   <!-- pack:api-keys:start -->
+   API keys add `app_api_key_lookup`, created the same way: without it the restore fails at the first grant to it.
+   <!-- pack:api-keys:end -->
 2. `pg_restore --no-owner --exit-on-error --single-transaction -d "$TARGET_URL" app.dump`. Everything is then owned by the restoring role, as at the source.
 3. `psql "$TARGET_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/restore/post-restore.sql`. It hands the `SECURITY DEFINER` functions back to their owners, `app.lock_my_membership` to `app_membership_lock` among them.
 4. Check the owners (`SELECT proname, pg_get_userbyid(proowner) FROM pg_proc WHERE pronamespace = 'app'::regnamespace AND prosecdef`): `lock_my_membership` belongs to `app_membership_lock`. Then run `pnpm db:api-login`: a dump holds no role passwords.
    <!-- pack:files:start -->
    `queue_file_deletion` belongs to `app_file_queue`: owned by anyone else, deleting a file, a user or an organization fails or runs with more rights than it needs.
    <!-- pack:files:end -->
+   <!-- pack:api-keys:start -->
+   `find_api_key` belongs to `app_api_key_lookup`: owned by anyone else, it reads every user's key with more rights than it needs, or none is found.
+   <!-- pack:api-keys:end -->
 
 After a restore from a Supabase Dashboard backup (`psql -f`, where errors are expected), run step 3 as well. A restore that keeps the original owners fails on a target where you are not a superuser: `ALTER FUNCTION ... OWNER TO app_membership_lock` is refused with `permission denied for schema app`, an error that is hard to notice among others, and the function stays owned by the restoring role (`postgres` on Supabase). That is why steps 2 and 3 exist.
 
