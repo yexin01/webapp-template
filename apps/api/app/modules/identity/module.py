@@ -17,7 +17,6 @@ from app.kernel.http.auth import AuthDeps
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.jobs import Job
 from app.kernel.wiring import Contribution, Kernel, pick
-from app.modules.identity.api import KnownUsers  # pack:api-keys
 from app.modules.identity.adapters.clerk import (
     ClerkInstanceKeys,
     ClerkMembershipDirectory,
@@ -32,6 +31,7 @@ from app.modules.identity.adapters.fakes import (
     StaticMembershipDirectory,
 )
 from app.modules.identity.adapters.repository import PgIdentityRepository
+from app.modules.identity.api import KnownUsers  # pack:api-keys
 from app.modules.identity.ports import (
     IdentityVerifier,
     IdentityWebhookVerifier,
@@ -45,8 +45,12 @@ from app.modules.identity.routes import (
     build_auth,
     build_webhook_router,
 )
-from app.modules.identity.service import ContextResolver, IdentitySyncService, MembershipReconciler
-from app.modules.identity.service import UserIds  # pack:api-keys
+from app.modules.identity.service import (
+    ContextResolver,
+    IdentitySyncService,
+    MembershipReconciler,
+    UserIds,  # pack:api-keys
+)
 from app.modules.identity.settings import IdentitySettings, normalize_pem
 
 # The placeholders .env.example ships: the current pair, and the older "replace_me" one.

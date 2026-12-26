@@ -20,7 +20,6 @@ from app.kernel.ports import AuditEntry
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.llm.domain import NOT_CONFIGURED, LLMCheckResult
 from app.modules.llm.service import LLMService
-from app.modules.llm.service import check as llm_service
 
 OPERATOR = TenantContext(uuid.uuid4(), "user_ops", ContextKind.PERSONAL)
 OK = LLMCheckResult(ok=True, provider="recording", model="model-x", latency_ms=3)
