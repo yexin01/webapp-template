@@ -98,6 +98,12 @@ def mount_probes(harness: Harness) -> None:
         ran.append("nothing")
         return {}
 
+    # Signs in and resolves no context: nothing but ``admit_key`` holds a key to this path's organization.
+    @router.get("/orgs/{org_id}/unresolved", dependencies=[requires(PROJECT_READ)])
+    def unresolved(identity: Annotated[VerifiedIdentity, Depends(auth.authenticate)]) -> dict[str, str]:
+        ran.append("unresolved")
+        return {}
+
     # A permission whose declaration comes before the sign-in (no router-level authenticate) ...
     @router.get("/read", dependencies=[requires(PROJECT_READ)])
     def read(ctx: Annotated[TenantContext, Depends(auth.personal)]) -> dict[str, Any]:
@@ -201,6 +207,11 @@ def test_an_organization_route_takes_only_a_key_of_that_organization(world: tupl
         response = get(harness, path, headers)
         assert response.status_code == 403, (path, response.text)
     assert ran == ["org-read"]
+    # Before any context is resolved: also where the handler would resolve none.
+    for headers in (keys.add("user_a", PROJECT_READ.name), keys.add("user_a", PROJECT_READ.name, org=OTHER)):
+        response = get(harness, f"/orgs/{ACME}/unresolved", headers)
+        assert (response.status_code, response.json()["detail"]) == (403, "This key was made for another context.")
+    assert "unresolved" not in ran
 
 
 def test_a_key_narrows_what_its_user_may_do_to_its_scopes(world: tuple[Harness, StandInKeys]) -> None:
