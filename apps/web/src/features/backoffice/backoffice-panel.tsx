@@ -92,16 +92,18 @@ function Outbox({ summary }: { summary: Schemas["BackofficeOutbox"] }) {
             <dd>{count(state.events, state.more)}</dd>
           </div>
         ))}
-        <dt>Oldest pending event</dt>
-        <dd>
-          {oldest ? (
-            <>
-              {formatAge(summary.oldest_pending_age_seconds ?? 0)} old, from <Instant value={oldest} />
-            </>
-          ) : (
-            "None"
-          )}
-        </dd>
+        <div className={styles.fact}>
+          <dt>Oldest pending event</dt>
+          <dd>
+            {oldest ? (
+              <>
+                {formatAge(summary.oldest_pending_age_seconds ?? 0)} old, from <Instant value={oldest} />
+              </>
+            ) : (
+              "None"
+            )}
+          </dd>
+        </div>
       </dl>
       {summary.types.length > 0 && (
         <table className={styles.table}>
@@ -130,7 +132,8 @@ function Outbox({ summary }: { summary: Schemas["BackofficeOutbox"] }) {
       )}
       {capped && (
         <p className="muted">
-          Counting stops at a limit, so a state with “or more” has more than its types add up to.
+          Counting stops at a limit. For a state that reads “or more”, each type’s count is a lower bound, and
+          a type whose events all lie beyond the limit is not listed.
         </p>
       )}
     </>
