@@ -171,6 +171,23 @@ SELF["properties"]["again"] = {"$ref": "#"}
         (with_schema(a={"enum": []}), domain.MALFORMED),
         (with_schema(a={"anyOf": {}}), domain.MALFORMED),
         (with_schema(a={"items": [{}]}), domain.MALFORMED),
+        (with_schema(a={"maxLength": "10"}), domain.MALFORMED),
+        (with_schema(a={"maxItems": -1}), domain.MALFORMED),
+        (with_schema(a={"minimum": "1"}), domain.MALFORMED),
+        (with_schema(a={"exclusiveMinimum": []}), domain.MALFORMED),
+        # Each is within the bound of one keyword; the smallest argument it accepts is not.
+        (
+            with_schema(a={"type": "array", "minItems": 40, "items": {"type": "array", "minItems": 40}}),
+            domain.TOO_LARGE,
+        ),
+        (
+            with_schema(a={"type": "array", "minItems": 2, "items": {"type": "string", "minLength": 600}}),
+            domain.TOO_LARGE,
+        ),
+        (
+            with_schema(a={"type": "array", "minItems": 1000, "items": {"anyOf": [{"minLength": 1000}]}}),
+            domain.TOO_LARGE,
+        ),
     ],
 )
 def test_a_schema_that_a_model_cannot_be_given_keeps_the_tool_from_being_offered(schema: Any, reason: str) -> None:
@@ -189,6 +206,12 @@ def test_a_schema_that_a_model_cannot_be_given_keeps_the_tool_from_being_offered
             kind={"enum": ["a", "b"]},
             many={"type": "array", "items": {"type": ["integer", "null"]}},
             either={"anyOf": [{"type": "string"}, {"type": "number"}]},
+        ),
+        with_schema(
+            count={"type": "integer", "minimum": 1, "maximum": 100, "exclusiveMinimum": 0},
+            anything=True,
+            list={"type": "array", "minItems": 1, "maxItems": 20, "items": True},
+            text={"type": "string", "minLength": 20, "maxLength": 10_000},
         ),
     ],
 )

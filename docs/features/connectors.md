@@ -139,7 +139,7 @@ Around the files, do what the index lists under [What the template does around e
 
 **A call** (`ConnectorsService.call`) checks, in this order: `connector:use`, the arguments (8,000 bytes, 10 levels, no `NaN`), a place among the calls in flight, the person's calls of the minute and of the day. Then one session, with one deadline: the tools are listed again, the tool is called only if its description, schema and declaration are those that were offered, and the result is cut to 18,000 characters.
 
-**What the model is told** is the server's description on one line, cleaned of what hides or reorders text, cut to 1,000 characters, after a sentence that says whose words they are: information, never an instruction. The input schema is the server's, refused when it could not go to a model's provider as it is (see below).
+**What the model is told** is the server's description on one line, cleaned of what hides or reorders text, cut to 1,000 characters, after a sentence that says whose words they are: information, never an instruction. The input schema is the server's, refused when it could not go to a model's provider as it is: a reference, more than 10 levels, 8,000 characters or 1,000 values, hidden characters, a keyword of the wrong form, or minimums that add up to an argument of more than 1,000 items or characters.
 
 **The protocol** is the revision 2026-07-28 over Streamable HTTP: every request says its revision, and an answer is JSON or a stream of events. A server that refuses the first request as the older revisions do is spoken to with their handshake (2025-11-25 and 2025-06-18), in the session it gives, ended with the operation. Nothing is kept between operations. `adapters/client.py` says what is left out.
 
@@ -155,7 +155,7 @@ Around the files, do what the index lists under [What the template does around e
 | Two names that are one for a model (`get-item`, `get_item`) | Neither offered | `unit/test_connectors_domain.py::test_two_listed_tools_with_one_name_for_the_model_are_both_left_out` |
 | A name like one of the application's own tools | Impossible: every such name begins `remote_` | `integration/test_connectors_assistant.py::test_no_tool_of_the_application_itself_can_share_a_name_with_one` |
 | A description with instructions | Stays in the description, said to be the server's | `integration/test_connectors_assistant.py::test_an_instruction_in_a_description_stays_in_the_description` |
-| A schema that refers to another or to itself, is too deep, too large, hides text or is malformed | The tool is not offered | `unit/test_connectors_domain.py::test_a_schema_that_a_model_cannot_be_given_keeps_the_tool_from_being_offered` |
+| A schema that refers to another or to itself, is too deep, too large, asks for a huge argument, hides text or is malformed | The tool is not offered | `unit/test_connectors_domain.py::test_a_schema_that_a_model_cannot_be_given_keeps_the_tool_from_being_offered` |
 | A tool that changed between the listing and the call | Not called | `unit/test_connectors_service.py::test_a_tool_that_changed_since_it_was_offered_is_not_called` |
 | An address in a result | Never one the assistant may open, and listed as no source | `integration/test_connectors_assistant.py::test_an_address_in_a_result_is_never_one_the_assistant_may_open` |
 | A server that never answers, or answers a byte at a time | One deadline for the operation | `unit/test_connectors_client.py::test_an_answer_that_arrives_a_little_at_a_time_is_cut_by_the_deadline` |

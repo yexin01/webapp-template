@@ -198,7 +198,9 @@ def schema_problem(schema: object) -> str | None:
             pending.extend((item, depth + 1) for item in value)
     if len(json.dumps(schema, ensure_ascii=False)) > MAX_SCHEMA_CHARS:
         return TOO_LARGE
-    return None if _shaped(schema) else MALFORMED
+    if not _shaped(schema):
+        return MALFORMED
+    return TOO_LARGE if _least(schema) > MAX_SCHEMA_MINIMUM else None
 
 
 def _shaped(node: object) -> bool:
@@ -224,6 +226,13 @@ def _shaped(node: object) -> bool:
         value = node.get(least, 0)
         if type(value) is not int or not 0 <= value <= MAX_SCHEMA_MINIMUM:
             return False
+    for most in ("maxLength", "maxItems", "maxProperties"):
+        value = node.get(most, 0)
+        if type(value) is not int or value < 0:
+            return False
+    bounds = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
+    if not all(isinstance(node.get(word, 0), int | float) for word in bounds):
+        return False
     if "enum" in node and not (isinstance(node["enum"], list) and node["enum"]):
         return False
     inner = list(properties.values())
@@ -234,6 +243,20 @@ def _shaped(node: object) -> bool:
                 return False
             inner += node[key]
     return all(_shaped(each) for each in inner)
+
+
+def _least(node: object) -> int:
+    """How much the smallest value that a schema of the right shape accepts holds, counted no further than one past
+    the bound. Each minimum may be small while nested lists multiply them, and whoever builds such an argument, a
+    model or the mock of one, builds all of it."""
+    if not isinstance(node, dict):
+        return 1
+    size = 1 + node.get("minLength", 0)
+    size += sum(_least(each) for each in node.get("properties", {}).values())
+    size += node.get("minItems", 0) * _least(node.get("items", True))
+    choices = (each for key in ("anyOf", "oneOf", "allOf") for each in node.get(key, []))
+    size += max(map(_least, choices), default=0)
+    return min(size, MAX_SCHEMA_MINIMUM + 1)
 
 
 def header_parameters(schema: Mapping[str, Any]) -> dict[tuple[str, ...], str] | None:
