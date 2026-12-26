@@ -21,8 +21,10 @@ CREATE TABLE app.flag_overrides (
   percentage    bigint CHECK (percentage BETWEEN 0 AND 100),
   users         uuid[] NOT NULL DEFAULT '{}' CHECK (cardinality(users) <= 1000),
   organizations uuid[] NOT NULL DEFAULT '{}' CHECK (cardinality(organizations) <= 1000),
-  -- When an operator last set the rule.
-  changed_at    timestamptz NOT NULL
+  -- When the rule last changed.
+  changed_at    timestamptz NOT NULL,
+  -- A new one at every change: a write names the one it replaces, so that two operators do not undo each other.
+  revision      uuid NOT NULL DEFAULT gen_random_uuid()
 );
 
 ALTER TABLE app.flag_overrides ENABLE ROW LEVEL SECURITY;

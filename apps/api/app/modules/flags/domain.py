@@ -47,11 +47,12 @@ class Rule:
 
 @dataclass(frozen=True, slots=True)
 class Override:
-    """The rule stored for a flag, and when an operator last set it."""
+    """The rule stored for a flag, when it last changed, and the revision a change names to replace it."""
 
     key: str
     rule: Rule
     changed_at: datetime
+    revision: UUID
 
 
 @dataclass(frozen=True, slots=True)

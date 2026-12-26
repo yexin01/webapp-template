@@ -41,10 +41,17 @@ def world(make_harness: Make, settings: dict[str, Any] | None = None, **containe
 
 
 def rule(**said: Any) -> dict[str, Any]:
-    return {"everyone": None, "percentage": None, "users": [], "organizations": [], **said}
+    return {"everyone": None, "percentage": None, "users": [], "organizations": [], "replaces": None, **said}
+
+
+def revision(h: Harness, key: str = "tests.shown") -> str | None:
+    found = superuser_query(h.database_url, "SELECT revision::text FROM app.flag_overrides WHERE key = %s", (key,))
+    return str(found[0][0]) if found else None
 
 
 def put(h: Harness, key: str = "tests.shown", user: str = OPERATOR, **said: Any) -> Any:
+    """A change made from what is stored now, unless ``replaces`` says from what it was made."""
+    said.setdefault("replaces", revision(h, key))
     return h.client.put(f"{RULES}/{key}", json=rule(**said), headers=h.login(user))
 
 
@@ -334,6 +341,42 @@ def test_with_diagnostics_off_no_one_manages_flags_and_stored_rules_still_apply(
 # -- What an operator may store (FLAG-02, FLAG-04, FLAG-08) ----------------------------------------------------------
 
 
+@pytest.mark.parametrize("said", [{"everyone": True}, {}], ids=["changes", "empties"])
+def test_a_change_made_from_a_rule_that_has_changed_since_is_refused(make_harness: Make, said: dict[str, Any]) -> None:
+    """Two operators on one flag: the one who loaded first does not undo what the other did since, such as turning it
+    off for everyone."""
+    h = world(make_harness)
+    stored(h, percentage=50)
+    loaded = revision(h)
+    stored(h, everyone=False)
+    kept = (rows(h), audit(h))
+    for replaces in (loaded, None, str(uuid4())):
+        refused = put(h, replaces=replaces, **said)
+        assert (refused.status_code, refused.json()["code"]) == (409, "CONFLICT")
+    assert (rows(h), audit(h)) == kept
+    assert value(h) is False
+    assert put(h, **said).status_code == 200
+
+
+def test_a_rule_deleted_since_it_was_loaded_is_not_brought_back(make_harness: Make) -> None:
+    h = world(make_harness)
+    stored(h, percentage=50)
+    loaded = revision(h)
+    assert h.client.delete(f"{RULES}/tests.shown", headers=h.login(OPERATOR)).status_code == 204
+    assert put(h, percentage=60, replaces=loaded).status_code == 409
+    assert rows(h) == []
+
+
+def test_each_change_gets_a_new_revision_that_the_answer_and_the_report_name(make_harness: Make) -> None:
+    h = world(make_harness)
+    first = put(h, everyone=True).json()["override"]["revision"]
+    second = put(h, everyone=True).json()["override"]["revision"]
+    assert first != second
+    assert second == revision(h)
+    [listed] = [f for f in h.client.get(RULES, headers=h.login(OPERATOR)).json()["flags"] if f["key"] == SHOWN.key]
+    assert listed["override"]["revision"] == second
+
+
 def test_targets_that_do_not_exist_are_stored_and_answered_like_those_that_do(make_harness: Make) -> None:
     """Nothing is looked up about an ID, so an answer says nothing about which users or organizations exist."""
     h = world(make_harness)
@@ -347,6 +390,7 @@ def test_targets_that_do_not_exist_are_stored_and_answered_like_those_that_do(ma
         body = response.json()
         body["override"].update(users=len(body["override"]["users"]), organizations=len(body["override"]["organizations"]))
         body["override"].pop("changed_at")
+        body["override"].pop("revision")
         return body
 
     assert without_ids(exists) == without_ids(missing)
@@ -419,6 +463,8 @@ def test_an_operator_gets_404_for_a_flag_no_module_declares(make_harness: Make) 
         rule(users=[str(uuid4()) for _ in range(MAX_TARGETS + 1)]),
         rule(organizations=[str(uuid4()) for _ in range(MAX_TARGETS + 1)]),
         {**rule(), "sometimes": True},
+        {key: value for key, value in rule(everyone=True).items() if key != "replaces"},
+        rule(replaces="yesterday"),
     ],
 )
 def test_input_that_is_not_a_whole_rule_is_422_and_stores_nothing(make_harness: Make, body: dict[str, Any]) -> None:
@@ -449,7 +495,11 @@ def test_a_deleted_user_is_taken_out_of_every_rule(make_harness: Make) -> None:
     gone, stays = user_id(h, "user_a"), user_id(h, "user_b")
     stored(h, SHOWN.key, users=[gone])
     stored(h, HIDDEN.key, percentage=5, users=[gone, stays])
+    before = {key: revision(h, key) for key in (SHOWN.key, HIDDEN.key)}
     assert clerk_send(h, "user.deleted", {"id": "user_a", "deleted": True}).json()["status"] == "processed"
+    loaded = before[HIDDEN.key]
     h.container.kernel.outbox.drain()
     # The rule that named only them says nothing any more, so it is deleted.
     assert rows(h) == [("tests.hidden", None, 5, [stays], [])]
+    # And a form loaded before cannot put them back.
+    assert put(h, HIDDEN.key, percentage=5, users=[gone, stays], replaces=loaded).status_code == 409

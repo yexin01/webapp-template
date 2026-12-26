@@ -10,10 +10,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.kernel.application.rate_limit import RateLimiter, hit_write_limit
-from app.kernel.errors import NotFoundError, RateLimitedError
+from app.kernel.errors import ConflictError, NotFoundError, RateLimitedError
 from app.kernel.events import Delivered
 from app.kernel.flags import Flag, FlagRegistry
 from app.kernel.ports import AuditEntry, Clock, Transactions
@@ -24,6 +24,8 @@ from app.modules.identity.api import UserDeleted
 
 UPDATE_ACTION = "flag:update"
 DELETE_ACTION = "flag:clear"
+
+_CHANGED = "The flag's rule was changed since you loaded it. Load it again, then make your change."
 
 logger = logging.getLogger(__name__)
 
@@ -101,18 +103,24 @@ class FlagService:
         declared = [FlagState(flag.key, flag, stored.pop(flag.key, None)) for flag in self._declared.all()]
         return declared + [FlagState(key, None, override) for key, override in sorted(stored.items())]
 
-    def set_rule(self, ctx: TenantContext, key: str, rule: Rule, request_id: str | None) -> FlagState:
-        """Store ``rule`` as the whole rule of a declared flag; a rule that says nothing deletes it. Nothing is looked
-        up about the users and organizations it names, so the answer says nothing about which exist."""
+    def set_rule(
+        self, ctx: TenantContext, key: str, rule: Rule, replaces: UUID | None, request_id: str | None
+    ) -> FlagState:
+        """Store ``rule`` as the whole rule of a declared flag, in place of the rule of revision ``replaces`` (None:
+        of no rule); a rule that says nothing deletes it. ``ConflictError``, and nothing changed, when what is stored
+        is no longer that. Nothing is looked up about the users and organizations it names, so the answer says nothing
+        about which exist."""
         self._require_operator(ctx)
         if (flag := self._declared.get(key)) is None:
             raise NotFoundError()
-        now = self._clock.now()
+        stored = None if rule.says_nothing else Override(key, rule, self._clock.now(), uuid4())
         with self._tx.as_system() as t:
-            if rule.says_nothing:
-                t.repo.delete(key)
+            if stored is None:
+                done = t.repo.revision(key) is None if replaces is None else t.repo.delete(key, replaces)
             else:
-                t.repo.save(key, rule, now)
+                done = t.repo.create(stored) if replaces is None else t.repo.replace(stored, replaces)
+            if not done:
+                raise ConflictError(_CHANGED)
             t.audit(AuditEntry(ctx.user_id, None, UPDATE_ACTION, "flag", key, "succeeded", request_id))
         logger.info(
             "flag_override_changed",
@@ -124,7 +132,7 @@ class FlagService:
                 "organizations": len(rule.organizations),
             },
         )
-        return FlagState(key, flag, None if rule.says_nothing else Override(key, rule, now))
+        return FlagState(key, flag, stored)
 
     def clear(self, ctx: TenantContext, key: str, request_id: str | None) -> None:
         """Delete a flag's rule, also one whose flag is declared no more. ``NotFoundError`` for a key that is neither
@@ -142,7 +150,7 @@ class FlagService:
         """Outbox handler: a deleted user is taken out of every rule's users. An organization's ID stays."""
         user_id: UUID = delivered.event.user_id
         with self._tx.as_system() as t:
-            t.repo.forget_user(user_id)
+            t.repo.forget_user(user_id, self._clock.now())
 
     # -- Inside ---------------------------------------------------------------------------------------------------
 

@@ -153,8 +153,9 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # pack:notifications:end
     # pack:flags:start
     rules = f"{api}/flags/overrides"
-    rule = {"everyone": None, "percentage": 50, "users": [], "organizations": []}
+    rule = {"everyone": None, "percentage": 50, "users": [], "organizations": [], "replaces": None}
     sweep("PUT", f"{rules}/flags.preview", 200, json=rule, headers=a)
+    sweep("PUT", f"{rules}/flags.preview", 409, json=rule, headers=a)  # not made from what is stored now
     sweep("GET", rules, 200, headers=a)
     sweep("DELETE", f"{rules}/flags.preview", 204, headers=a)
     sweep("GET", rules, 404, headers=b)  # no operator

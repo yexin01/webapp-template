@@ -34,8 +34,8 @@ Key = Annotated[
 class FlagRule(StrictInput):
     """What an operator says about a flag, all of it: nothing is left over from the rule before."""
 
-    # Both lists full, and the four members.
-    max_items: ClassVar[int] = 2 * MAX_TARGETS + 4
+    # Both lists full, and the five members.
+    max_items: ClassVar[int] = 2 * MAX_TARGETS + 5
 
     everyone: bool | None = Field(description="On or off for everyone, or null to leave it to what follows")
     percentage: int | None = Field(
@@ -50,6 +50,12 @@ class FlagRule(StrictInput):
     organizations: list[UUID] = Field(
         max_length=MAX_TARGETS, description="Organizations that get it, by their internal IDs"
     )
+    replaces: UUID | None = Field(
+        description=(
+            "The `revision` of the rule this one replaces, or null when the flag has none. A rule that changed since "
+            "then is answered 409 and kept"
+        )
+    )
 
     def rule(self) -> Rule:
         return Rule(self.everyone, self.percentage, tuple(self.users), tuple(self.organizations))
@@ -61,6 +67,7 @@ class StoredFlagRule(BaseModel):
     users: list[UUID]
     organizations: list[UUID]
     changed_at: datetime
+    revision: UUID = Field(description="What a change sends as `replaces`")
 
 
 class OperatedFlag(BaseModel):
@@ -88,6 +95,7 @@ class OperatedFlag(BaseModel):
                 users=list(override.rule.users),
                 organizations=list(override.rule.organizations),
                 changed_at=override.changed_at,
+                revision=override.revision,
             ),
         )
 
@@ -129,12 +137,13 @@ def build_router(service: FlagService, auth: AuthDeps) -> APIRouter:
     @router.put(
         "/flags/overrides/{key}",
         response_model=OperatedFlag,
-        responses=errors(400, 401, 403, 404, 429, 503),
+        responses=errors(400, 401, 403, 404, 409, 429, 503),
         dependencies=[requires(Access.OPERATOR)],
     )
     def set_flag_override(key: Key, body: FlagRule, ctx: Setter) -> OperatedFlag:
         """Set the whole rule of a flag. Operators only: 404 for others, and for a flag no module declares."""
-        return OperatedFlag.from_state(service.set_rule(ctx, key, body.rule(), request_id_var.get()))
+        state = service.set_rule(ctx, key, body.rule(), body.replaces, request_id_var.get())
+        return OperatedFlag.from_state(state)
 
     @router.delete(
         "/flags/overrides/{key}",

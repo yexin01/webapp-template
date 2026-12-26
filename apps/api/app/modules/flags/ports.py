@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from app.modules.flags.domain import Match, Override, Rule
+from app.modules.flags.domain import Match, Override
 
 
 class FlagRepository(Protocol):
@@ -19,14 +19,25 @@ class FlagRepository(Protocol):
         """Every stored rule, by key."""
         ...
 
-    def save(self, key: str, rule: Rule, now: datetime) -> None:
-        """Store ``rule`` as the whole rule of ``key``, replacing any."""
+    def revision(self, key: str) -> UUID | None:
+        """The revision of the rule of ``key``; None when it has none."""
         ...
 
-    def delete(self, key: str) -> bool:
-        """Delete the rule of ``key``. False when it had none."""
+    def create(self, override: Override) -> bool:
+        """Store the rule of a key that has none. False, and nothing stored, when it has one."""
         ...
 
-    def forget_user(self, user_id: UUID) -> None:
-        """Take ``user_id`` out of every rule's users, and delete the rules that then say nothing."""
+    def replace(self, override: Override, replaces: UUID) -> bool:
+        """Store the whole rule in place of the one of revision ``replaces``. False, and nothing changed, when that is
+        no longer what is stored."""
+        ...
+
+    def delete(self, key: str, replaces: UUID | None = None) -> bool:
+        """Delete the rule of ``key``, only the one of revision ``replaces`` when it is given. False when there was no
+        such rule."""
+        ...
+
+    def forget_user(self, user_id: UUID, now: datetime) -> None:
+        """Take ``user_id`` out of every rule's users, and delete the rules that then say nothing. A rule that named
+        them gets a new revision."""
         ...

@@ -979,6 +979,19 @@
             "description": "The share that gets it, of organizations in an organization's context and of users in the personal one, or null",
             "title": "Percentage"
           },
+          "replaces": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `revision` of the rule this one replaces, or null when the flag has none. A rule that changed since then is answered 409 and kept",
+            "title": "Replaces"
+          },
           "users": {
             "description": "Users who get it, by their internal IDs",
             "items": {
@@ -994,7 +1007,8 @@
           "everyone",
           "percentage",
           "users",
-          "organizations"
+          "organizations",
+          "replaces"
         ],
         "title": "FlagRule",
         "type": "object"
@@ -2278,6 +2292,12 @@
             ],
             "title": "Percentage"
           },
+          "revision": {
+            "description": "What a change sends as `replaces`",
+            "format": "uuid",
+            "title": "Revision",
+            "type": "string"
+          },
           "users": {
             "items": {
               "format": "uuid",
@@ -2292,7 +2312,8 @@
           "percentage",
           "users",
           "organizations",
-          "changed_at"
+          "changed_at",
+          "revision"
         ],
         "title": "StoredFlagRule",
         "type": "object"
@@ -6008,6 +6029,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {

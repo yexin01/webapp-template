@@ -2053,6 +2053,11 @@ export interface components {
              */
             percentage: number | null;
             /**
+             * Replaces
+             * @description The `revision` of the rule this one replaces, or null when the flag has none. A rule that changed since then is answered 409 and kept
+             */
+            replaces: string | null;
+            /**
              * Users
              * @description Users who get it, by their internal IDs
              */
@@ -2563,6 +2568,12 @@ export interface components {
             organizations: string[];
             /** Percentage */
             percentage: number | null;
+            /**
+             * Revision
+             * Format: uuid
+             * @description What a change sends as `replaces`
+             */
+            revision: string;
             /** Users */
             users: string[];
         };
@@ -4743,6 +4754,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
