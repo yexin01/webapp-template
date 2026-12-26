@@ -18,10 +18,10 @@ RUN --mount=type=secret,id=extra-ca,required=false <<EOF
 set -eu
 if [ -s /run/secrets/extra-ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/extra-ca; fi
 cd /tmp
-npm pack --silent pnpm@10.34.9
-echo "f49b5a8ea0fdedb44bb3c0c1d6575092a53c2950d95b7ad15df11f17974877a2de3a01c07e934e9b28ce716e51c09a94962c7306d09be2e1e4b18a8c8762fd32  pnpm-10.34.9.tgz" | sha512sum --check --strict -
-npm install --global --no-audit --no-fund ./pnpm-10.34.9.tgz
-rm -rf pnpm-10.34.9.tgz /root/.npm
+npm pack --silent pnpm@10.34.10
+echo "d3f54fd81d194586d220d5aeb3989e627aa3cd0ad8a26162bae2a4a6e0a4178d5e99056d8d33f63034b0633da942c7f59f843baba3716a9837a826c9aaa01e4a  pnpm-10.34.10.tgz" | sha512sum --check --strict -
+npm install --global --no-audit --no-fund ./pnpm-10.34.10.tgz
+rm -rf pnpm-10.34.10.tgz /root/.npm
 EOF
 WORKDIR /srv
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

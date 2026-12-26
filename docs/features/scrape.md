@@ -196,7 +196,7 @@ packages:
   anyio
   cryptography
   httpcore>=1.0.9,<2
-  httpx>=0.28,<0.29
+  httpx>=0.29,<0.30
   idna>=3.20,<4
   pydantic>=2.14,<3
   pytest>=9.1,<10

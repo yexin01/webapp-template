@@ -66,9 +66,9 @@ web files:
 web tests:
   apps/web/src/features/site/legal-page.test.tsx
 web packages:
-  next@16.4.6
+  next@16.5.1
   @testing-library/react@16.3.3
-  vitest@5.0.5
+  vitest@5.1.2
 ```
 
 The test needs a DOM: it names `jsdom` as its environment.
