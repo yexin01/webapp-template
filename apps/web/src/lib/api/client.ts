@@ -209,6 +209,13 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
 
   return {
     me: (readOptions?: ReadOptions) => send(client.GET("/api/v1/me", readInit(readOptions))),
+    /** The flags the browser may see, as they are for the caller in the personal workspace or an organization. */
+    flags: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/flags", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/flags", readInit(readOptions)),
+      ),
     // pack:stripe:start
     entitlement: (orgId: string | null, readOptions?: ReadOptions) =>
       send(

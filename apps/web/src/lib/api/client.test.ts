@@ -113,6 +113,15 @@ describe("api client", () => {
     expect(access).toEqual({ available: false });
   });
 
+  it.each([
+    [null, "/api/v1/flags"],
+    ["org_a b", "/api/v1/orgs/org_a%20b/flags"],
+  ])("reads the flags of the tenant %j", async (orgId, path) => {
+    mockFetch(200, { flags: { "tests.a": true } });
+    await expect(createApiClient(async () => "tok").flags(orgId)).resolves.toEqual({ flags: { "tests.a": true } });
+    expect(requestedUrls).toEqual([path]);
+  });
+
   it("omits the Authorization header when there is no session token", async () => {
     const fetchMock = mockFetch(200, { user_id: "u1" });
     await createApiClient(async () => null).me();
