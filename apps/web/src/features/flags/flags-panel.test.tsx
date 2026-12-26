@@ -252,6 +252,40 @@ describe("changing a rule", () => {
     expect(api.setFlagOverride).not.toHaveBeenCalled();
   });
 
+  it("saves from the revision the form was filled with, also after the list behind it was read again", async () => {
+    // Somebody else changes tests.a while its form is open; a refused deletion elsewhere reads the list again.
+    api.listFlagOverrides
+      .mockResolvedValueOnce(
+        report(
+          flag("tests.a", { override: rule({ percentage: 10 }) }),
+          flag("tests.b", { override: rule({ everyone: true }) }),
+        ),
+      )
+      .mockResolvedValue(
+        report(
+          flag("tests.a", { override: rule({ everyone: false, revision: "rev-2" }) }),
+          flag("tests.b", { override: rule({ everyone: false, revision: "rev-2" }) }),
+        ),
+      );
+    api.deleteFlagOverride.mockRejectedValueOnce(conflict);
+    api.setFlagOverride.mockRejectedValueOnce(conflict);
+    render(<FlagsPanel />);
+    await change("tests.a");
+    await userEvent.click(
+      (await card("tests.b")).getByRole("button", { name: "Delete the rule of tests.b" }),
+    );
+    expect(await (await card("tests.a")).findByText("Off for everyone.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save the rule" }));
+
+    // The rule the form holds is the one of rev-1: naming rev-2 would undo the other operator's change.
+    expect(api.setFlagOverride).toHaveBeenCalledExactlyOnceWith(
+      "tests.a",
+      expect.objectContaining({ everyone: null, percentage: 10, replaces: "rev-1" }),
+    );
+    expect(await screen.findByRole("button", { name: "Load it again" })).toBeInTheDocument();
+  });
+
   it("offers the rule as it is now when somebody else changed it, and saves from that", async () => {
     api.listFlagOverrides.mockResolvedValue(report(flag("tests.a", { override: rule({ percentage: 50 }) })));
     api.setFlagOverride.mockRejectedValueOnce(conflict);
