@@ -27,9 +27,9 @@ git clone https://github.com/yexin01/webapp-template.git && cd webapp-template
 pnpm bootstrap && pnpm db:up && pnpm demo
 ```
 
-No account and no key: only Node.js, pnpm, uv and Docker ([versions](docs/setup.md#prerequisites)). `pnpm bootstrap` installs the packages, once, and `pnpm db:up` starts a local PostgreSQL. The demo itself starts in about a minute: open http://localhost:3300/dashboard. You are signed in as a made-up person with sample data. Ctrl+C ends it and deletes its database.
+No account and no key: only Node.js, pnpm, uv (0.13.6 or newer) and Docker ([versions](docs/setup.md#prerequisites)). `pnpm bootstrap` installs the packages, once, and `pnpm db:up` starts a local PostgreSQL. The demo itself starts in about a minute: open http://localhost:3300/dashboard. You are signed in as a made-up person with sample data. Ctrl+C ends it and deletes its database.
 
-Every provider is mocked or off, and a small server on your machine stands in for Clerk. The mocked assistant says that it is one: for real answers, as in the pictures here, [name a language model](tools/demo/README.md#a-model-of-your-own).
+Every provider is mocked or off, and a small server on your machine stands in for Clerk. The mocked assistant does not answer: it repeats your question, or shows what a tool found. For real answers, as in the pictures here, [name a language model](tools/demo/README.md#a-model-of-your-own).
 
 <table>
 <tr>

@@ -32,7 +32,7 @@ It has run on Linux only. It is written for macOS too, and for WSL on Windows, w
 
 ### A model of your own
 
-The assistant and the knowledge base answer with a mock, which says that it is one. To see real answers, name a model on the command line:
+The assistant and the knowledge base answer with a mock, not a model. It says so and repeats your question, or it shows the raw result of a tool: ask "Which projects do we have?". In the knowledge base it adds `[1]`, where a model would name its source. To see real answers, name a model on the command line:
 
 ```bash
 LLM_MODE=sandbox LLM_PROVIDER=openai_compatible LLM_BASE_URL=http://localhost:11434/v1 \

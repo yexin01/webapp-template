@@ -4,3 +4,10 @@
 supabase/** text eol=lf
 *.sh text eol=lf
 scripts/git-hooks/* text eol=lf
+
+# The module generator's templates are in the language of the file they make. Without these lines GitHub takes them for
+# Go templates.
+*.py.tmpl linguist-language=Python
+*.sql.tmpl linguist-language=SQL
+*.ts.tmpl linguist-language=TypeScript
+*.tsx.tmpl linguist-language=TSX
