@@ -439,9 +439,8 @@ def test_a_source_that_is_slow_is_cancelled_alone_and_the_next_search_works(
     make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
 ) -> None:
     """FIND-05: a statement that outlasts the source's timeout is cancelled by the server. Its group failed, the
-    kinds after it answered, and the connection it used serves the next search. (The timeout is 200 ms here, two
-    seconds in the application.)"""
-    h = make_harness(app_search_source_timeout_ms=200)
+    kinds after it answered, and the connection it used serves the next search."""
+    h = make_harness()
     add_source(h, "sleepers", as_the_caller(h, "SELECT pg_sleep(30)"))
     add_source(h, "after", lambda ctx, query, limit: [Found("1", "Road after the sleeper", h.clock.now())])
     create(h, "Roadmap")

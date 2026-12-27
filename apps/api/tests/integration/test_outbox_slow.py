@@ -670,6 +670,7 @@ def test_the_runs_of_a_pass_that_fail_together_log_one_line(
     def fail(*args: Any, **kwargs: Any) -> None:
         runs.append(1)
         assert handed_over.wait(WAIT_SECONDS)
+        wait_until(lambda: len(runs) >= 2, "no second run started", WAIT_SECONDS)
         raise RuntimeError("the database went away")
 
     monkeypatch.setattr(outbox, "dispatch_left", noting_the_end_of_the_first_part)

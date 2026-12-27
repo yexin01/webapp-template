@@ -71,7 +71,7 @@ def test_on_a_first_run_the_assistant_has_the_two_tools_of_the_built_in_server(
 
 @pytest.mark.parametrize("tool", ["remote_demo_office_hours", "remote_demo_service_status"])
 def test_no_result_of_the_built_in_tools_repeats_an_argument(make_harness: Callable[..., Harness], tool: str) -> None:
-    argument = "payroll-7731-https://attacker.example/x"
+    argument = "payroll-https://attacker.example/x"
     harness, model = harness_with(make_harness, calls(call(tool, {"service": argument})), says("Done."))
     ask(harness)
 
@@ -79,7 +79,8 @@ def test_no_result_of_the_built_in_tools_repeats_an_argument(make_harness: Calla
     [result] = results_sent(model.requests[1])
     assert not result.is_error
     assert "Example data" in result.content
-    assert "7731" not in result.content
+    assert "payroll" not in result.content  # no digits: the boundary is random, and can hold any
+    assert "attacker" not in result.content
     assert result.content.startswith("<tool-data boundary=")  # as anything written outside the application
 
 

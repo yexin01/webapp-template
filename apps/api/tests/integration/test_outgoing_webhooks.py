@@ -29,7 +29,7 @@ from app.modules.identity.adapters.repository import PgIdentityRepository
 from app.modules.identity.api import UserDeleted
 from app.modules.identity.domain import ExternalMembership
 from app.modules.outgoing_webhooks import domain as webhooks_domain
-from app.modules.outgoing_webhooks import module as webhooks_module
+from app.modules.outgoing_webhooks.domain import DELIVERY_TIMEOUT_SECONDS
 from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 from tests.public_web import Authority, Names, Seen, client, reply, web_server
@@ -1194,12 +1194,9 @@ def test_another_address_or_turning_on_again_ends_the_pause(
     assert len(receiver.requests) == 1
 
 
-def test_a_hanging_endpoint_does_not_hold_up_another_owners_event(
-    make_harness: Make, receiver: Receiver, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_hanging_endpoint_does_not_hold_up_another_owners_event(make_harness: Make, receiver: Receiver) -> None:
     """Alice's endpoint takes the request and never answers. Carol's event, raised meanwhile, is sent meanwhile; and
     once Alice's attempt has ended without an answer, her next events are not sent to it at all."""
-    monkeypatch.setattr(webhooks_module, "DELIVERY_TIMEOUT_SECONDS", 3.0)
     reached, release = threading.Event(), threading.Event()
     hung: list[str] = []
 
@@ -1215,11 +1212,13 @@ def test_a_hanging_endpoint_does_not_hold_up_another_owners_event(
     hanging = register(harness, alice, receiver.url.replace("/in", "/hang"))["id"]
     carols = register(harness, carol, receiver.url)["id"]
     first = threading.Thread(target=make_project, args=(harness, alice, "one"))
+    started = time.monotonic()
     try:
         first.start()
         assert reached.wait(timeout=10)
         make_project(harness, carol, "carol's")
-        assert first.is_alive()  # Alice's attempt is still waiting
+        took = time.monotonic() - started
+        assert took < DELIVERY_TIMEOUT_SECONDS, "Carol's event waited until Alice's attempt had ended"
         assert [d["status"] for d in deliveries(harness, carol, carols)] == ["delivered"]
         first.join(timeout=30)
         for name in ("two", "three"):  # a second apart, so that they are listed in this order

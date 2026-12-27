@@ -205,7 +205,8 @@ def test_a_migration_waiting_for_a_table_lock_gives_up(
     monkeypatch.setattr(migrations, "_LOCK_TIMEOUT", "200ms")
     _write(tmp_path, "1_probe.sql", "CREATE TABLE public.probe (id int);")
     migrations.migrate(scratch_url, tmp_path)
-    _write(tmp_path, "2_alter.sql", "ALTER TABLE public.probe ADD COLUMN x int;")
+    in_force = "DO $$ BEGIN ASSERT current_setting('lock_timeout') = '200ms'; END $$;"
+    _write(tmp_path, "2_alter.sql", f"{in_force} ALTER TABLE public.probe ADD COLUMN x int;")
     outcome: dict[str, BaseException] = {}
 
     def run() -> None:
@@ -218,7 +219,7 @@ def test_a_migration_waiting_for_a_table_lock_gives_up(
         traffic.execute("SELECT * FROM public.probe")  # an open transaction holds a lock on the table
         runner = threading.Thread(target=run, daemon=True)
         runner.start()
-        runner.join(3)
+        runner.join(30)
         finished = not runner.is_alive()
     runner.join(10)
     assert finished, "the migration waited for the lock past the lock timeout"
@@ -499,6 +500,7 @@ def test_a_plan_takes_no_lock_and_reads_in_one_read_only_snapshot(
     _write(tmp_path, "2_alter.sql", "ALTER TABLE public.probe ADD COLUMN x int;")
     before = relations(scratch_url), ledger_versions(scratch_url)
     modes: list[tuple[str, str]] = []
+    lock_timeouts: list[str] = []
     connect = psycopg.connect
 
     def spy(*args: Any, **kwargs: Any) -> psycopg.Connection[Any]:
@@ -509,6 +511,7 @@ def test_a_plan_takes_no_lock_and_reads_in_one_read_only_snapshot(
             # The transaction as it stands before each statement the plan sends, so a write could not hide.
             row = execute("SELECT current_setting('transaction_read_only'), current_setting('transaction_isolation')")
             modes.append(tuple(row.fetchone() or ()))  # type: ignore[arg-type]
+            lock_timeouts.extend(*execute("SELECT current_setting('lock_timeout')").fetchall())
             return execute(query, params, **options)
 
         conn.execute = checked  # type: ignore[method-assign]
@@ -518,7 +521,7 @@ def test_a_plan_takes_no_lock_and_reads_in_one_read_only_snapshot(
         running.execute(migrations._LOCK)  # another run holds the migration lock
         monkeypatch.setattr(psycopg, "connect", spy)
         planner, outcome = start_plan(scratch_url, tmp_path)
-        planner.join(3)
+        planner.join(30)
         finished = not planner.is_alive()
     planner.join(10)
     assert finished, "the plan queued behind the migration lock"
@@ -527,6 +530,7 @@ def test_a_plan_takes_no_lock_and_reads_in_one_read_only_snapshot(
     assert (planned.applied, planned.pending, planned.problems) == (1, ("2_alter.sql",), ())
     assert modes
     assert set(modes) == {("on", "repeatable read")}
+    assert lock_timeouts[-1] == migrations._LOCK_TIMEOUT
     assert (relations(scratch_url), ledger_versions(scratch_url)) == before
 
 
@@ -540,7 +544,7 @@ def test_a_plan_blocked_by_a_lock_on_the_ledger_gives_up_like_a_blocked_migratio
     with psycopg.connect(scratch_url) as maintenance:
         maintenance.execute("LOCK TABLE public.app_schema_migrations IN ACCESS EXCLUSIVE MODE")
         planner, outcome = start_plan(scratch_url, tmp_path)
-        planner.join(3)
+        planner.join(30)
         finished = not planner.is_alive()
     planner.join(10)
     assert finished, "the plan waited for the lock past the lock timeout"

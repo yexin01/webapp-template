@@ -66,9 +66,11 @@ from tests.llm_stubs import (
     OpenAIDialect,
     Recorded,
     Reply,
+    Stub,
     every_piece_takes_an_hour,
     provider_stub,
 )
+from tests.waiting import wait_until
 
 ANTHROPIC = AnthropicDialect()
 OPENAI = OpenAIDialect()
@@ -151,6 +153,12 @@ def refusal(status: int, kind: str = "api_error", message: str = "", **more: Any
     return Reply(status=status, body={"type": "error", "error": {"type": kind, "message": message, **more}})
 
 
+def noted(stub: Stub, attempts: int = 1) -> None:
+    """Wait until the stub has noted so many requests: it does so on a thread of its own, which can come to it after a
+    client with little time has given up."""
+    wait_until(lambda: len(stub.requests) >= attempts, f"{attempts} requests reach the provider")
+
+
 def sleeps_of(*replies: Any, request: ChatRequest = HELLO, **options: Any) -> tuple[Any, list[float], int]:
     """``(what complete returned or raised, the waits, the requests sent)``."""
     waits: list[float] = []
@@ -160,6 +168,7 @@ def sleeps_of(*replies: Any, request: ChatRequest = HELLO, **options: Any) -> tu
             outcome: Any = model.complete(request)
         except DomainError as error:
             outcome = error
+        noted(stub, len(waits) + 1)
         return outcome, waits, len(stub.requests)
 
 
@@ -237,10 +246,10 @@ class TestRetries:
 
     def test_a_wait_in_milliseconds_is_preferred_and_a_date_is_waited_for(self) -> None:
         in_ms = Reply(status=429, body={}, headers={"retry-after-ms": "1500", "Retry-After": "9"})
-        later = Reply(status=503, body={}, headers={"Retry-After": formatdate(time.time() + 4, usegmt=True)})
-        outcome, waits, sent = sleeps_of(in_ms, later, GOOD, answer_timeout_seconds=10.0)
+        later = Reply(status=503, body={}, headers={"Retry-After": formatdate(time.time() + 30, usegmt=True)})
+        outcome, waits, sent = sleeps_of(in_ms, later, GOOD, answer_timeout_seconds=60.0)
         assert (outcome.text, sent, waits[0]) == ("Hi.", 3, 1.5)
-        assert 2.0 <= waits[1] <= 4.0  # a date names whole seconds
+        assert 20.0 <= waits[1] <= 30.0  # a date names whole seconds, and some pass before it is read
 
     def test_a_date_that_has_passed_is_no_wait(self) -> None:
         past = Reply(status=503, body={}, headers={"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"})
@@ -520,6 +529,7 @@ class TestALostAnswer:
             model = dialect.model(stub.url, **waits)
             with pytest.raises(UnansweredError):
                 list(model.stream(HELLO)) if stream else model.complete(HELLO)
+            noted(stub)
             assert len(stub.requests) == 1
 
 
@@ -592,6 +602,7 @@ class TestTheDeadline:
             waits = socket_waits(monkeypatch)
             with pytest.raises(DependencyUnavailableError):
                 list(model.stream(request)) if stream else model.complete(request)
+            noted(stub)
         assert waits
         assert max(waits) <= 0.3 + 1e-6  # no connect, write or read was allowed longer
         assert len(stub.requests) == 1

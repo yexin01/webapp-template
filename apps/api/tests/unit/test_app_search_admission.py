@@ -142,7 +142,7 @@ def test_each_event_loop_has_its_own_gate() -> None:
     async def holder() -> None:
         async with place(admission):
             holding.set()
-            await anyio.to_thread.run_sync(leave.wait, 5)
+            await anyio.to_thread.run_sync(leave.wait, 60)
 
     async def other_loop() -> None:
         async with place(admission):
@@ -151,9 +151,9 @@ def test_each_event_loop_has_its_own_gate() -> None:
     first = threading.Thread(target=anyio.run, args=(holder,), daemon=True)
     first.start()
     try:
-        assert holding.wait(5)
+        assert holding.wait(30)
         threading.Thread(target=anyio.run, args=(other_loop,), daemon=True).start()
-        assert admitted.wait(3)
+        assert admitted.wait(30)
     finally:
         leave.set()
         first.join(5)

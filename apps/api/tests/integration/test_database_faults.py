@@ -530,7 +530,9 @@ def test_a_session_ended_by_the_transaction_timeout_is_reported_as_unavailable(d
 # DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS: the setup statement gives each transaction its own limit, so the tests
 # need no setting on the server.
 CONFIGURED_IDLE_LIMIT_MS = 500
-SHORT_GAP = 0.15  # four of them add up to more than the limit, and each is well inside it
+# For the gaps: four of them add up to more than their limit, and each ends more than a second before it.
+LIMIT_OF_GAPS_MS = 2_000
+SHORT_GAP = 0.55
 SHORT_GAPS = 4
 
 
@@ -576,8 +578,8 @@ def test_a_worker_transaction_idle_past_the_configured_limit_is_reported_as_unav
 
 def test_the_idle_limit_applies_to_each_gap_and_not_to_the_whole_transaction(db: str) -> None:
     """Short gaps that add up to more than the limit are no reason to end a transaction."""
-    assert SHORT_GAP < CONFIGURED_IDLE_LIMIT_MS / 1000 < SHORT_GAPS * SHORT_GAP
-    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS, connect_timeout=OPENING)
+    assert SHORT_GAP < LIMIT_OF_GAPS_MS / 1000 < SHORT_GAPS * SHORT_GAP
+    database = make_database(db, idle_in_transaction_timeout_ms=LIMIT_OF_GAPS_MS, connect_timeout=OPENING)
     try:
         with database.transaction(API_ROLE, {"app.clerk_user_id": "user_gaps"}) as conn:
             conn.execute("INSERT INTO app.users (clerk_user_id) VALUES ('user_gaps')")

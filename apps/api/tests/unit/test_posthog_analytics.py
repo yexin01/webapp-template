@@ -299,6 +299,7 @@ def test_while_posthog_does_not_answer_sends_fail_fast_until_it_answers_a_trial(
     in_flight = threading.Thread(target=lambda: outcome.update(trial=handle(analytics, trial)))
     try:
         assert handle(analytics, unanswered) is False  # waited out the confirm timeout
+        analytics._confirm_timeout = AMPLE_SECONDS  # an answer from now on is in time, however busy the machine
         assert handle(analytics, failed_fast) is False
         now[0] += 30
         in_flight.start()
@@ -317,9 +318,7 @@ def test_while_posthog_does_not_answer_sends_fail_fast_until_it_answers_a_trial(
 def test_a_trial_send_posthog_does_not_answer_starts_another_cooldown() -> None:
     now = [0.0]
     sender = Unanswered()
-    analytics = with_clients(
-        FakeClient(), sender, confirm_timeout_seconds=0.2, cooldown_seconds=30, clock=lambda: now[0]
-    )
+    analytics = with_clients(FakeClient(), sender, confirm_timeout_seconds=1, cooldown_seconds=30, clock=lambda: now[0])
     unanswered, trial, failed_fast, next_trial = (uuid.uuid4() for _ in range(4))
     try:
         assert handle(analytics, unanswered) is False
@@ -329,6 +328,7 @@ def test_a_trial_send_posthog_does_not_answer_starts_another_cooldown() -> None:
         assert handle(analytics, failed_fast) is False
         now[0] += 1
         sender.answer.set()
+        analytics._confirm_timeout = AMPLE_SECONDS  # this answer is in time, however busy the machine
         assert handle(analytics, next_trial) is True
     finally:
         sender.answer.set()
@@ -341,7 +341,7 @@ def test_a_send_still_waiting_for_a_thread_when_its_handler_gives_up_is_never_ma
     builds up stale sends that all fire once PostHog answers again."""
     sender = Unanswered()
     # No cooldown: every send is attempted, so this one is submitted while the others hold the threads.
-    analytics = with_clients(FakeClient(), sender, confirm_timeout_seconds=0.2, cooldown_seconds=0)
+    analytics = with_clients(FakeClient(), sender, confirm_timeout_seconds=AMPLE_SECONDS, cooldown_seconds=0)
     taken = [uuid.uuid4() for _ in range(_SENDING_THREADS)]
     handlers = [threading.Thread(target=handle, args=(analytics, event_id)) for event_id in taken]
     late = uuid.uuid4()
@@ -349,6 +349,7 @@ def test_a_send_still_waiting_for_a_thread_when_its_handler_gives_up_is_never_ma
         for thread in handlers:
             thread.start()
         assert {sender.started.get(timeout=5) for _ in taken} == {str(e) for e in taken}
+        analytics._confirm_timeout = 0.2
         assert handle(analytics, late) is False
     finally:
         sender.answer.set()

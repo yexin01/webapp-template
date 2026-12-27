@@ -249,11 +249,13 @@ class RecordingSender:
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, EmailMessage, str]] = []
+        self.entered = threading.Event()
         self.release = threading.Event()
         self.release.set()
 
     def send(self, sender: str, message: EmailMessage, *, idempotency_key: str) -> str:
-        self.release.wait(5)
+        self.entered.set()
+        self.release.wait(60)
         self.sent.append((sender, message, idempotency_key))
         return f"id-{len(self.sent)}"
 
@@ -315,11 +317,7 @@ def test_sends_in_flight_are_bounded_per_instance() -> None:
     first = threading.Thread(target=lambda: email.send(MESSAGE, idempotency_key="a"))
     first.start()
     try:
-        for _ in range(100):  # wait until the first send holds the only place
-            if not email._in_flight.acquire(blocking=False):
-                break
-            email._in_flight.release()
-            threading.Event().wait(0.01)
+        assert sender.entered.wait(60)  # the first send holds the only place
         with pytest.raises(RateLimitedError):
             email.send(MESSAGE, idempotency_key="b")
     finally:

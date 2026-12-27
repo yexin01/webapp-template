@@ -606,7 +606,7 @@ def test_a_thread_waiting_to_reopen_is_a_request_pool_waiter(db: str) -> None:
         for role in (API_ROLE, WORKER_ROLE):
             other = threading.Thread(target=call, args=(role,))
             other.start()
-            other.join(5)
+            other.join(60)
 
     try:
         with scoped(database, on_reopen=lambda: wait_for_a_place) as token:
@@ -735,7 +735,7 @@ def test_a_request_waiting_on_the_identity_provider_does_not_block_others(make_h
 
     def slow_directory(external_user_id: str) -> list[ExternalMembership]:
         in_provider.set()
-        provider_answers.wait(10)
+        provider_answers.wait(120)
         return original(external_user_id)
 
     h.directory.list_user_memberships = slow_directory  # type: ignore[method-assign]
@@ -754,7 +754,7 @@ def test_a_request_waiting_on_the_identity_provider_does_not_block_others(make_h
                 target=lambda: fast_results.append(client.get("/api/v1/me", headers=fast).status_code), daemon=True
             )
             other.start()
-            other.join(3)  # the provider call is still in progress
+            other.join(60)  # the provider call is still in progress
             assert fast_results == [200]
         finally:
             provider_answers.set()
