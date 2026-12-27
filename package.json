@@ -71,7 +71,7 @@
     "perf:run": "node scripts/perf.mjs"
   },
   "devDependencies": {
-    "vercel": "65.17.0"
+    "vercel": "69.1.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [],
