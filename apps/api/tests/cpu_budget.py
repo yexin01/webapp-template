@@ -19,10 +19,17 @@ processes do, is not counted.
 Coverage is paused while the limited work runs (``pnpm test:coverage``). It traces the application and not the
 yardstick, so the work would take several times longer while the limit did not stretch with it. What the work alone
 runs is therefore not counted as covered.
+
+The garbage collections that the work causes count, and they go over what the work made. A full collection goes over
+every object of the process, in whichever thread makes the one object too many: at the end of a whole run, that is what
+thousands of other tests left. So everything that was there before the work is set aside while it runs (``gc.freeze``).
+What a caller had set aside itself is not set aside any more afterwards. (In December 2026 a test with a limit of 0.1 s
+took 0.95 s on the runner, where no collection was timed. On another machine one took 0.86 s at the end of a run.)
 """
 
 from __future__ import annotations
 
+import gc
 import re
 import sys
 import time
@@ -37,6 +44,9 @@ ATTEMPTS = 3
 # Work this many times over its limit is not disturbed, it is wrong: it is not run again. What grows with the square of
 # a large input then fails after one run that takes minutes, not after three.
 _HOPELESS = 4.0
+# When the work's garbage is collected: the thresholds of Python 3.12, with which the limits were measured. A suite may
+# have set others.
+_THRESHOLDS = (700, 10, 10)
 
 _TEXT = ("The quick brown fox jumps over the lazy dog, 1234567890 times. " * 16 + "\n") * 320
 _WORD = re.compile(r"[A-Za-z]+|[0-9]+")
@@ -87,12 +97,29 @@ def _untraced() -> Iterator[None]:
         running.start()
 
 
+@contextmanager
+def _others_set_aside() -> Iterator[None]:
+    thresholds = gc.get_threshold()
+    gc.freeze()
+    # Goes over nothing. But Python puts a full collection off by how many old objects the last one found, and now that is
+    # none, as in a new process.
+    gc.collect()
+    gc.set_threshold(*_THRESHOLDS)
+    try:
+        yield
+    finally:
+        gc.set_threshold(*thresholds)
+        gc.unfreeze()
+
+
 @_untraced()
+@_others_set_aside()
 def within[T](seconds: float, work: Callable[[], T]) -> T:
     """What ``work()`` returns, once it took no more processor time than ``seconds`` of the reference machine allow on
     this one. Otherwise an ``AssertionError`` that says what it took and what was allowed.
 
     ``work`` is called up to ``ATTEMPTS`` times, so it starts from the same state each time: it builds what it changes.
+    One call at a time: not inside another one, and not in two threads.
     """
     attempts: list[str] = []
     for _ in range(ATTEMPTS):

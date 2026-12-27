@@ -6,6 +6,7 @@ slower would take. So these tests say the same on every machine, which is what t
 
 from __future__ import annotations
 
+import gc
 import math
 import time
 from collections.abc import Callable, Iterator
@@ -133,6 +134,59 @@ def test_an_error_of_the_work_is_the_tests_error(monkeypatch: pytest.MonkeyPatch
 
     with pytest.raises(LookupError):
         within(1.0, work)
+
+
+class Left:
+    """What another test left behind, or what the work makes."""
+
+
+def collected() -> set[int]:
+    """The objects that a garbage collection would go over now, by their address."""
+    return {id(found) for found in gc.get_objects() if type(found) is Left}
+
+
+def test_a_garbage_collection_in_the_work_goes_over_what_the_work_made_and_nothing_else() -> None:
+    left = Left()
+    assert id(left) in collected()
+
+    def work() -> tuple[Left, set[int], bool]:
+        made = Left()
+        return made, collected(), gc.isenabled()
+
+    made, seen, collecting = within(1.0, work)
+
+    assert (seen, collecting) == ({id(made)}, True)
+    assert {id(left), id(made)} <= collected()
+
+
+def test_the_work_is_collected_as_often_beside_many_objects_as_in_a_new_process() -> None:
+    def full_collections() -> int:
+        before = gc.get_stats()[2]["collections"]
+        kept = [[number] for number in range(200_000)]
+        return gc.get_stats()[2]["collections"] - before if kept else 0
+
+    alone = within(10.0, full_collections)
+    others = [[number] for number in range(1_000_000)]
+    gc.collect()
+
+    assert within(10.0, full_collections) == alone > 0
+    assert others
+
+
+def test_the_work_is_collected_with_pythons_own_thresholds_and_all_is_as_before_after_it() -> None:
+    of_the_suite = gc.get_threshold()
+    left = Left()
+    gc.set_threshold(12_345, 6, 7)
+    try:
+        assert within(1.0, gc.get_threshold) == (700, 10, 10)
+        assert gc.get_threshold() == (12_345, 6, 7)
+
+        with pytest.raises(ZeroDivisionError):
+            within(1.0, lambda: 1 / 0)
+        assert gc.get_threshold() == (12_345, 6, 7)
+        assert id(left) in collected()
+    finally:
+        gc.set_threshold(*of_the_suite)
 
 
 def test_waiting_costs_no_processor_time() -> None:

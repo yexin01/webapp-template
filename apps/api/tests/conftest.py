@@ -10,6 +10,7 @@ Safety rules enforced here:
 
 from __future__ import annotations
 
+import gc
 import glob
 import os
 import shutil  # pack:files
@@ -324,8 +325,16 @@ def narrowed_selection(config: pytest.Config) -> str | None:
     return next((flag for option, flag in _NARROWING_OPTIONS if getattr(config.option, option, None)), None)
 
 
+# A full garbage collection goes over everything that is alive, about a million objects once the tests are collected. With
+# Python's own thresholds each worker of a whole run made 54 to 81 of them, 1.25 s long on average: 91 s of 590, and
+# pauses that a test with a deadline can fail by. With these it makes 19 to 39 (measured on 2026-12-27). A higher third
+# number makes fewer still, but longer ones: a collection takes as long as what it frees.
+_GC_THRESHOLDS = (50_000, 10, 1)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.stash[_NARROWED] = narrowed_selection(config)
+    gc.set_threshold(*_GC_THRESHOLDS)
 
 
 def pytest_deselected(items: Sequence[pytest.Item]) -> None:
