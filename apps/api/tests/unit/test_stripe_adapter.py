@@ -428,11 +428,10 @@ class TestErrors:
         assert len(stub.requests) == attempts  # a server error is retried at most twice
 
     def test_an_unreachable_stripe_is_an_outage(self) -> None:
-        with socket.socket() as probe:  # a loopback port with nothing listening
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        with pytest.raises(DependencyUnavailableError):
-            provider(f"http://127.0.0.1:{port}").list_customer_subscriptions("cus_1")
+        with socket.socket() as closed:  # nothing listens there, and no other test's server gets the port
+            closed.bind(("127.0.0.1", 0))
+            with pytest.raises(DependencyUnavailableError):
+                provider(f"http://127.0.0.1:{closed.getsockname()[1]}").list_customer_subscriptions("cus_1")
 
     @pytest.mark.parametrize(
         ("make_error", "line", "mapped"),

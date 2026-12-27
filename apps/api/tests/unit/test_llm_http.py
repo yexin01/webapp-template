@@ -254,13 +254,12 @@ class TestRetries:
         assert (outcome.text, waits, sent) == ("Hi.", [0.5], 2)
 
     def test_a_connection_that_failed_before_sending_is_retried(self) -> None:
-        with socket.socket() as closed:
-            closed.bind(("127.0.0.1", 0))
-            port = closed.getsockname()[1]
         waits: list[float] = []
-        model = ANTHROPIC.model(f"http://127.0.0.1:{port}", sleep=waits.append)
-        with pytest.raises(DependencyUnavailableError):
-            model.complete(HELLO)
+        with socket.socket() as closed:  # held, so that no other test's server gets the port
+            closed.bind(("127.0.0.1", 0))
+            model = ANTHROPIC.model(f"http://127.0.0.1:{closed.getsockname()[1]}", sleep=waits.append)
+            with pytest.raises(DependencyUnavailableError):
+                model.complete(HELLO)
         assert waits == [0.5, 1.0]
 
     def test_a_read_that_timed_out_is_never_sent_again(self) -> None:

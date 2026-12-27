@@ -337,30 +337,27 @@ def test_k6_stage_results_of_a_complete_run_use_whole_stages() -> None:
     ]
 
 
-def _accepts_connections(port: int) -> bool:
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-            return True
-    except OSError:
-        return False
-
-
 @pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM], ids=["ctrl_c", "sigterm"])
 def test_stopping_the_server_by_signal_still_prints_the_exit_report(stop: signal.Signals) -> None:
     """SIGTERM that reaches the server (kill, timeout) prints the report and the run's verdict, as Ctrl+C does."""
     assert REPO_ROOT is not None
-    with socket.socket() as free:
-        free.bind(("127.0.0.1", 0))
-        port = free.getsockname()[1]
-    # The harness's own serve(), followed by what main() does after it: the report, then the verdict.
+    # The harness's own serve(), followed by what main() does after it: the report, then the verdict. The server says itself
+    # when it runs, on a port the system gives it. To ask a port that was free a moment ago is no proof: another test's
+    # server can answer there.
     driver = textwrap.dedent(f"""
         import importlib.util, sys
+        import uvicorn
         from starlette.applications import Starlette
+        start = uvicorn.Server.startup
+        async def start_and_say_so(self, sockets=None):
+            await start(self, sockets)
+            print("running", flush=True)
+        uvicorn.Server.startup = start_and_say_so
         spec = importlib.util.spec_from_file_location("perf_server", {str(REPO_ROOT / "perf" / "server.py")!r})
         server = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(server)
         try:
-            server.serve(Starlette(), {port})
+            server.serve(Starlette(), 0)
         finally:
             print("exit report", flush=True)
         sys.exit("the run's verdict")
@@ -368,18 +365,21 @@ def test_stopping_the_server_by_signal_still_prints_the_exit_report(stop: signal
     proc = subprocess.Popen(  # noqa: S603 (fixed interpreter and script)
         [sys.executable, "-c", driver], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
+    assert proc.stdout is not None
+    too_long = threading.Timer(60, proc.kill)
+    too_long.start()
     try:
-        deadline = time.monotonic() + 60
-        while not _accepts_connections(port):
-            assert proc.poll() is None, proc.communicate()
-            assert time.monotonic() < deadline, "the server did not start listening"
-            time.sleep(0.05)
-        proc.send_signal(stop)
+        said = proc.stdout.readline()
+        too_long.cancel()
+        if said:
+            proc.send_signal(stop)
         out, err = proc.communicate(timeout=60)
     finally:
+        too_long.cancel()
         if proc.poll() is None:
             proc.kill()
             proc.communicate()
+    assert said == "running\n", (said, proc.returncode, err)
     # Exited with the verdict (status 1), not killed by the signal (a negative status).
     assert proc.returncode == 1, (proc.returncode, out, err)
     assert "exit report" in out
