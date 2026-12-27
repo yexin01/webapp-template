@@ -1748,7 +1748,7 @@ None in the template. Targets are adopter-owned (DEC-003, [ADR-0002](adr/0002-or
 | Security | Dependency vulnerability scan; static analysis; secret scan; license check | None |
 | End-to-end | Critical flows in mock mode | None |
 | Deployment configuration | `vercel build` of the root `vercel.json` with the pinned CLI, and checks of the output (job `deploy-config`); no deployment | None |
-| Selections (template only) | Each supported selection of integrations on a copy `pnpm init-template --with` trimmed, with every gate (job `compose`, one matrix entry per preset, `scripts/test-compose.mjs`; REPO-14). The footprint check (`pnpm check:packs`) is a step of the web job | None |
+| Selections (template only) | Each supported selection of integrations on a copy `pnpm init-template --with` trimmed, with every gate (job `compose`, one matrix entry per preset, `scripts/test-compose.mjs`; REPO-14; not in someone's private copy of the repository, where a run would cost its owner about 500 minutes). The footprint check (`pnpm check:packs`) is a step of the web job | None |
 | Sandbox integration | DEC-006 procedures | Sandbox secrets via protected environments; trusted refs only, with approval |
 | Migration (manual) | `.github/workflows/db-migrate.yml`: `workflow_dispatch` only, from the default branch, for a protected GitHub Environment; `pnpm db:migrate --allow-remote` (MIG-04, MIG-05) | `MIGRATION_DATABASE_URL`, one per Environment |
 

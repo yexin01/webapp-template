@@ -254,6 +254,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
+    # Not in someone's private copy, whose owner pays for the minutes: about 500 a run, and one that is pushed before
+    # init-template has removed this job would start one.
+    if: ${{ !github.event.repository.private || github.repository == 'yexin01/webapp-template' }}
       fail-fast: false
       matrix:
         selection: [core, no-stripe, no-sentry, no-posthog, no-resend, no-llm, no-scrape, no-files, no-rag, no-mcp, no-websearch, no-assistant, no-connectors, no-notifications, no-audit, no-site, no-outgoing-webhooks, no-rerank, no-scholar, no-app-search, no-nlp, no-seo, no-feature-flags, no-first-steps, no-import-export, no-api-keys, no-ocr, no-backoffice, no-docker, readme-example]

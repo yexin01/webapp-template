@@ -424,4 +424,7 @@ test("CI's compose job runs every preset with --e2e and --install, inside the te
   const commands = job.map((line) => line.trim()).filter((line) => line.startsWith("run: ") && line.includes("scripts/test-compose.mjs"));
   // Through ci-run, which names a failed gate on the run's page.
   assert.deepEqual(commands, ['run: node scripts/ci-run.mjs "Selection ${{ matrix.selection }}" node scripts/test-compose.mjs --selection ${{ matrix.selection }} --e2e --install']);
+  // It is skipped in someone's private copy alone: never in the template, public or not.
+  const conditions = job.map((line) => line.trim()).filter((line) => /^(- )?if:/.test(line));
+  assert.deepEqual(conditions, ["if: ${{ !github.event.repository.private || github.repository == 'yexin01/webapp-template' }}"]);
 });
