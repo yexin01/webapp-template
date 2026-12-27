@@ -126,7 +126,7 @@ All `local`, with every provider `mocked`.
 |---|---|---|
 | `pnpm verify`, all 28 steps, in parts | `dee054e6`, a local commit: the change as reviewed and repaired. After it only this record changed | PASS: 18,353 API tests, 9 skipped; 4,241 web tests; 870 of the scripts; 590 of the factory, 18 skipped; 126 browser tests, 16 skipped (signed in); three generated modules. The browser tests first stopped at a port that a program of this session held, and passed once it was free |
 | `pnpm test:supabase` on Supabase's newer image, `17.12.0.013` by digest: a trial, the pin did not move | `6687af9e` | PASS: 3,707 database tests passed, 10 skipped, which need a superuser; the migrations, the roles and the startup check as well |
-| CI on GitHub | the commit that adds this record | `NOT RUN` when this was written: it runs with the push |
+| CI on GitHub | `3cd8b300`, the commit that adds this record (this row was filled in on 2026-12-27) | PASS, all 36 jobs ([run 52036423822](https://github.com/yexin01/webapp-template/actions/runs/52036423822)), and CodeQL |
 
 ## Not run
 
