@@ -385,7 +385,7 @@ What else it leaves out:
 
 ## Evidence
 
-`mocked` and `local`: the rules on their own, the service against a scripted model and against the mock, the routes and the limits against local PostgreSQL, the page with its test tools and axe. **No provider has been called** (`NOT RUN`): no model has summarized, sorted, read or translated a text here, so how well one follows these instructions, how long it takes and what the largest texts cost were not measured. The lengths of the IBANs are from a table read on the web, not from SWIFT's registry itself.
+`mocked` and `local`: the rules on their own, the service against a scripted model and against the mock, the routes and the limits against local PostgreSQL, the page with its test tools and axe. **No provider has been called** (`NOT RUN`). A small open model on the same machine summarized, sorted, read and translated one short text, once each, every time in the right form and in 10 to 41 seconds ([what was seen](llm.md#seen-with-a-small-model)). How well a model follows these instructions on other texts, how long it takes for the longest and what those cost were not measured. The lengths of the IBANs are from a table read on the web, not from SWIFT's registry itself.
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/unit/test_nlp_redaction.py tests/unit/test_nlp_splitting.py \

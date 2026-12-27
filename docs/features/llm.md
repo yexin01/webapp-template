@@ -80,7 +80,7 @@ From Anthropic's documentation, read 2026-12-26; no model was called here. Names
 
 ### A model on your own machine (Ollama)
 
-Not run here: no model server was available. From Ollama's documentation and source (read 2026-12-22):
+From Ollama's documentation and source (read 2026-12-22); Ollama itself was not run. llama.cpp's server, which speaks the same format, was: [what was seen](#seen-with-a-small-model).
 
 ```bash
 OLLAMA_CONTEXT_LENGTH=32000 ollama serve
@@ -101,6 +101,18 @@ LLM_EMBEDDING_MODEL=bge-m3
 - No key is needed. `http` is accepted to a loopback host, and only while `APP_ENV` is `local` or `test`: a server elsewhere needs `https`. An `http` call is made directly, never through a proxy of the environment (`HTTP_PROXY`, `ALL_PROXY`), which would be sent the key and the prompt in clear text.
 - Ollama cuts silently what does not fit: the default context is as little as 4,000 tokens (hence `OLLAMA_CONTEXT_LENGTH`), and a text too long for the embedding model is shortened rather than refused. Keep what you embed well under its limit.
 - The vectors of a model with fewer than 1,024 numbers are filled with zeros, which changes no similarity; a model with more, and no way to ask for fewer, is refused.
+
+#### Seen with a small model
+
+On 2026-12-27 the features ran on models for the first time (`local`): llama.cpp's server, with Qwen3.5 4B for text and Qwen3 Embedding 0.6B for vectors, on four processor cores without a graphics card. Text, tools, streaming, answers in a given form and vectors worked through the adapter as it is.
+
+- **Models differ a lot in how they use tools.** With the same instructions and tools, Qwen3.5 4B gave a full and right answer 16 times of 24, with several tools one after another where a question took several. Once it made a number up instead of looking for it. Qwen3 4B, an older model of the same size, called none in six tries and said that it did not know. Try yours on your own questions.
+- **Give a slow machine more time.** One call took 10 to 41 seconds on this one, and takes longer while the server works on something else. `LLM_ANSWER_TIMEOUT_SECONDS` (at most 600) bounds one call.
+  An answer of the assistant, which is several calls, took 13 to 127 seconds. `ASSISTANT_RUN_SECONDS` (at most 600) bounds the whole of it. <!-- pack:assistant -->
+  An answer of the knowledge base took 12 to 24 seconds. It gives up after 80, whatever is set. <!-- pack:rag -->
+- **Use a build of the model server that is made for your processor.** The same model wrote 1.5 tokens a second with a build that used none of the processor's vector instructions, and 6.5 with one that did.
+- One small model on one machine: it says that the parts fit, not how good another model's answers are.
+  The questions and the answers are in [the record](../../dev-docs/evidence/2026-12-27-demo.md). <!-- pack:template -->
 
 ### A gateway
 
@@ -512,4 +524,4 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 
 ## Evidence
 
-`mocked` and `local`, recorded with the template's evidence ([`dev-docs/evidence/`](../../dev-docs/evidence/)): each adapter against a loopback stub in the shape of its provider's reference, the counts and row-level security against a local PostgreSQL. No provider, no gateway and no model server was called (`NOT RUN`), and no page was seen with a signed-in user. Where a provider publishes two forms, the one of its REST reference is sent and was not tried: Gemini's size and task type go into `embedContentConfig`. To verify against a provider, set its keys and run `pnpm check:setup`, which retrieves the chat model and generates no token. It does not try the embedding settings: the first `embed_query` does.
+`mocked` and `local`, recorded with the template's evidence ([`dev-docs/evidence/`](../../dev-docs/evidence/)): each adapter against a loopback stub in the shape of its provider's reference, the counts and row-level security against a local PostgreSQL. No provider and no gateway was called (`NOT RUN`). One server of an open model on the same machine was ([above](#seen-with-a-small-model)). Where a provider publishes two forms, the one of its REST reference is sent and was not tried: Gemini's size and task type go into `embedContentConfig`. To verify against a provider, set its keys and run `pnpm check:setup`, which retrieves the chat model and generates no token. It does not try the embedding settings: the first `embed_query` does.

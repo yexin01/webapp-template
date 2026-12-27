@@ -345,7 +345,7 @@ It changes nothing, renames no conversation, searches none, and takes no files o
 
 ## Evidence
 
-`mocked` and `local`: the API with scripted models against local PostgreSQL, the page with its test tools and axe. **No provider has been called** (`NOT RUN`). Streaming was measured once on a laptop, with the mock slowed to a piece every 0.4 seconds: the pieces arrived one by one, as far apart, through `next dev`'s rewrite and through `next start`, with no content encoding even when gzip was asked for.
+`mocked` and `local`: the API with scripted models against local PostgreSQL, the page with its test tools and axe. **No provider has been called** (`NOT RUN`). A small open model on the same machine has: 16 of 24 answers were full and right, it called up to four tools one after another, and once it made a number up ([what was seen](llm.md#seen-with-a-small-model)). Streaming was measured once on a laptop, with the mock slowed to a piece every 0.4 seconds: the pieces arrived one by one, as far apart, through `next dev`'s rewrite and through `next start`, with no content encoding even when gzip was asked for.
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/unit/test_assistant_*.py tests/integration/test_assistant_api.py \

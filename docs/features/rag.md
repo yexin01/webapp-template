@@ -406,7 +406,7 @@ For a conversation about the documents, with answers that stream, use the assist
 
 ## Evidence
 
-`mocked` and `local`: the API tests against local PostgreSQL with the mock models, the page with its test tools and axe, and one look in a real browser against the mocks (recorded with the template's evidence, `dev-docs/evidence/`). **No model provider has been asked** (`NOT RUN`), so how good the search and the answers are with a real model has never been observed. The recipe for another vector size was run on a copy of this repository at 1,536: the migration, the job, `drain-outbox` and a search on two documents, and the tests of the models and of the knowledge base.
+`mocked` and `local`: the API tests against local PostgreSQL with the mock models, the page with its test tools and axe, and one look in a real browser against the mocks (recorded with the template's evidence, `dev-docs/evidence/`). **No model provider has been asked** (`NOT RUN`). A small open model on the same machine has: 20 of 20 answers about three short documents were right. Of them 18 named their source, and 2, to a question that no document answers, said so and named none ([what was seen](llm.md#seen-with-a-small-model)). How good the search is in a large knowledge base has not been observed. The recipe for another vector size was run on a copy of this repository at 1,536: the migration, the job, `drain-outbox` and a search on two documents, and the tests of the models and of the knowledge base.
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/integration/test_rag_*.py tests/unit/test_rag_*.py
