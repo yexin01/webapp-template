@@ -16,7 +16,7 @@ dependencies = [
   # of app.kernel.web_address.
   "httpcore>=1.0.9,<2",
   "idna>=3.20,<4",
-  "stripe>=16,<17",
+  "stripe>=16,<18",
   "sentry-sdk[fastapi]>=2.72,<3",
   "posthog>=7.68,<8",
   "svix>=2.8,<3",
