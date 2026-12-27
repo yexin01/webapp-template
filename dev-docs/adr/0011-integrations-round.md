@@ -4,7 +4,7 @@
 - **Date:** 2026-12-26
 - **Decided by:** The owner asked for the round. Agents chose what to build and its details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run, and nothing that a standing decision of the owner excludes.
 - **Relates to:**
-  - specification §3 (DEC-019), §6 (REPO-15 to REPO-20), §10.20 to §10.24, KEY-11 and KEY-12 of §10.18, §13.2 (T-43 to T-49), §21;
+  - specification §3 (DEC-019), §6 (REPO-15 to REPO-21), §10.20 to §10.24, KEY-11 and KEY-12 of §10.18, §13.2 (T-43 to T-49), §21;
   - the plan, [`01-plans/2026-12-26-integrations-round.md`](../01-plans/2026-12-26-integrations-round.md);
   - [ADR-0010](0010-toolkit-round-2.md), the second round of toolkit features, which the owner ran at the same time and which reached `main` first: [G13](#g13--two-rounds-at-once) says how the two were joined;
   - [ADR-0007](0007-composable-integrations.md), whose packs these are, and [ADR-0009](0009-toolkit-features.md), whose principles they follow (F1 item 4: a feature works on the first run; F3: written for agents that have never seen the repository; F4: plain HTTP behind ports, no framework).
@@ -24,7 +24,7 @@ The template had been reviewed adversarially the same day ([the record](../evide
 
 Rules for reading this record:
 
-- **Labels.** G1 to G13 name the choices; the items under each are numbered, so that each can be confirmed or reversed alone, as in "G3, item 2". The labels are not requirement IDs, and ADR-0010 has a G1 to G17 of its own: say which record.
+- **Labels.** G1 to G14 name the choices; the items under each are numbered, so that each can be confirmed or reversed alone, as in "G3, item 2". The labels are not requirement IDs, and ADR-0010 has a G1 to G17 of its own: say which record.
 - **Evidence.** All evidence is `mocked` or `local`. No provider was called, and nothing was deployed. A confirmation records a decision, not a verification.
 - **What did not change.** The behavior of every earlier integration, the tenancy and authorization rules for a session, and the owner's decisions of §3.
 
@@ -241,6 +241,21 @@ The owner asked for this round on 2026-12-25 while a second round of toolkit fea
    - *the site* (`site`, G6) ships no words about a product, only placeholders that fail a check until they are written.
 4. **Numbers moved on this round's side**: this record was 0010, its register entry DEC-018, its sections §10.10 to §10.16, and its threats T-35 to T-44 while it was being built. The plan and the evidence of this round use the new numbers, except KEY and FLAG requirements of the versions that are not merged, which they say.
 
+## G14 — A demo without an account, and the README's pictures
+
+Adds REPO-21. The owner asked on 2026-12-26 for the README to be brought up to date, with a demo or screenshots. Every page of the app but the public ones is behind Clerk's sign-in, so none of it could be shown, or opened by a test, without an account at Clerk.
+
+1. **The demo has a stand-in for Clerk** (`tools/demo/clerk.mjs`, about 300 lines): Clerk's own script and components ask it for the session, the organizations and the sign-in, and the API asks it who belongs to which organization. The application is the production build as it is, and still checks every token: it is given the public key of a pair made for that run, in the setting that takes Clerk's. *Not chosen:* a mode of the application without a sign-in (a switch that turns the sign-in off is one mistake away from a deployment that has none); a development instance of Clerk for the demo (an account and a secret key before anything can be seen, and in CI); pictures of pages that are not the application's.
+2. **It is the template's tooling only.** The internal `template` pack owns `tools/demo/`, its test and `docs/media/`, so `pnpm init-template` removes them. No file of the application names it, and a test says so. The application got one thing for it that others can use too: with `SKIP_ROOT_ENV_FILE=1` the API reads no `.env`, as the web app's build already did.
+3. **Clerk's components come from the npm registry when the demo first runs**, one version with its checksum, 15 days old (SEC-04). As a dependency they would be a package that no code of the app imports. Dependabot does not see this pin; an older version goes on working until Clerk's script asks for something it lacks, and `pnpm test:demo` then fails.
+4. **CI opens every page with it**, in the web job (about a minute). The signed-in browser tests stay what they are (`E2E_SANDBOX=1`): only they say anything about Clerk.
+5. **The pictures are files of the repository** (`docs/media/`), light and dark, made by one command. A video on another host would need an account there, and would be out of date without anyone noticing.
+6. **The header is as wide as the window** (before, 960 px, as the page below it), so that its links, the search and the menus stand in one row on a laptop, where they took two. *Not chosen:* wider for a signed-in person alone (the name would jump to the side each time the page loads, once Clerk's script knows who it is).
+7. **What GitHub shows beside the README is prepared, and the owner's to set:** a description, topics, the *Use this template* switch (it makes a copy with a history of its own) and a card for links. The owner asked for the repository on GitHub to be brought up to date with the README, and the session that did the work could not change a repository's settings: the texts are in [the record](../evidence/2026-12-27-demo.md#for-the-owner-on-github). The security settings of [ADR-0006](0006-owner-answers-round-adopted-decisions.md), P-6, are the owner's as before.
+8. **CI's job for each selection of features does not run in someone's private copy.** It takes about 500 minutes a run (509 on 2026-12-26), which GitHub counts for a private repository, and a copy that is pushed before `pnpm init-template` has removed the job would start one.
+
+*Reversal:* delete the folder, its test, three scripts of `package.json`, CI's step and the README's first part; low. The header's width is two lines of `globals.css`, and the job's condition one line of `ci.yml`.
+
 ## What was not built, on purpose
 
 - **Account deletion and data export, an analytics consent banner.** Adopter-owned by DEC-004 and [limitations](../../docs/limitations.md#what-the-template-deliberately-does-not-do). The surveys list both as common.
@@ -252,7 +267,7 @@ The owner asked for this round on 2026-12-25 while a second round of toolkit fea
 
 ## Open for the owner
 
-1. **Confirm or reverse each of G2 to G13**, item by item.
+1. **Confirm or reverse each of G2 to G14**, item by item.
 2. **How the two rounds were joined** (G13): confirm that `main`'s keys, flags and search-engine pages stay, or say which of this round's you want instead (G2, item 2; G4, item 2).
 3. **The three packs that ADR-0010 put to you first** (G13, item 3): the audit log's page, the operators' console (an operator capability, ADM-02, under the policy of DEC-014) and the public site.
 4. **What was not built**: translations, account deletion and export, a consent banner, an organization plan, product email and tools that change something each need a decision of the owner before any work.

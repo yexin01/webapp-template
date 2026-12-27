@@ -113,6 +113,7 @@ Nothing in the template changes these settings.
 ## Part 1: Local, no accounts
 
 You get: dependencies installed, a migrated local database, a passing test suite, an account-free production build, and a running API. The web app itself needs the Clerk keys of Part 2: [why](#what-the-placeholder-clerk-keys-do).
+To see it before you have any, run `pnpm demo` in a clone of the template: the whole app, signed in, with sample data and a stand-in for Clerk ([the demo](../tools/demo/README.md)). <!-- pack:template -->
 
 ### Prerequisites
 
@@ -233,7 +234,7 @@ You get: dependencies installed, a migrated local database, a passing test suite
 
 `pnpm check:setup` exits 0 and `pnpm verify:quick` ends without a failed step. For the checks of CI's api, web and secrets jobs (add the account-free end-to-end tests in a browser, the production build, the audits and the secret scan), install Chromium once, run `git add -A` (step 2), and run `pnpm verify`; it takes several minutes, and a step that cannot run (gitleaks not installed, or no scanner for the secret scan's self-test) is reported as skipped. CI's other jobs have their own commands, among them `pnpm test:vercel-build` (the deployment configuration) and `pnpm test:supabase` (Supabase's PostgreSQL image, needs Docker); the CodeQL scan runs only on GitHub. `pnpm verify --help` lists its options.
 CI's `docker` job runs `pnpm test:docker`: it builds the container images and runs the stack (needs Docker and the network). <!-- pack:docker -->
-In the template itself, CI's web job also runs `pnpm test:recipe`, which `pnpm verify` does not. <!-- pack:template -->
+In the template itself, CI's web job also runs `pnpm test:recipe` and `pnpm test:demo`, which `pnpm verify` does not. <!-- pack:template -->
 
 ### An agent on a new machine or in a sandbox
 

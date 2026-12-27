@@ -1,6 +1,7 @@
 # Features
 
 What this code can already do. Each row is finished work: its rules, API, page, settings, tests and documentation. Apart from Clerk, no account of a provider is needed to try one: what calls a provider uses its mock, or is off, until you set its mode.
+To see them all in a browser first, signed in and with sample data, run `pnpm demo` in a clone of the template ([the demo](../../tools/demo/README.md)). <!-- pack:template -->
 
 | Feature | Where | In the app | Reach it from code | Guide |
 |---|---|---|---|---|

@@ -144,6 +144,9 @@ jobs:
       # The template's own: verify runs test:new-module; this runs the worked example, docs/features/worked-example.md.
       - name: The worked example of the recipes still works (scripts/test-recipe.mjs)
         run: node scripts/ci-run.mjs "Worked example" node scripts/test-recipe.mjs
+      # Every page of the app in a browser, signed in, against a stand-in for Clerk (tools/demo/README.md).
+      - name: The demo opens every page, signed in (tools/demo/check.mjs)
+        run: node scripts/ci-run.mjs "Demo" node tools/demo/check.mjs
       # pack:template:end
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -251,12 +254,12 @@ jobs:
     # trimmed to it, with every gate (scripts/test-compose.mjs). The template's own tooling: init removes this job
     # from an app. --install: each copy locks and installs with the network, as a runner's caches start empty.
     name: Selection — every gate on a trimmed copy
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
     # Not in someone's private copy, whose owner pays for the minutes: about 500 a run, and one that is pushed before
     # init-template has removed this job would start one.
     if: ${{ !github.event.repository.private || github.repository == 'yexin01/webapp-template' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
       fail-fast: false
       matrix:
         selection: [core, no-stripe, no-sentry, no-posthog, no-resend, no-llm, no-scrape, no-files, no-rag, no-mcp, no-websearch, no-assistant, no-connectors, no-notifications, no-audit, no-site, no-outgoing-webhooks, no-rerank, no-scholar, no-app-search, no-nlp, no-seo, no-feature-flags, no-first-steps, no-import-export, no-api-keys, no-ocr, no-backoffice, no-docker, readme-example]

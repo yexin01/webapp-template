@@ -341,9 +341,9 @@ function parentFolders(rel) {
   for (let dir = path.dirname(rel); dir !== "."; dir = path.dirname(dir)) parents.push(dir);
   return parents;
 }
-// A template-only path takes the folders above it once they are empty (tools/ once tools/factory is gone); a pack's
-// removal leaves the folders above what it deletes as they are.
-const prunesParents = (rel) => TEMPLATE_ONLY_PATHS.includes(rel);
+// A template-only path takes the folders above it once they are empty (tools/ once tools/factory and tools/demo are
+// gone); a pack's removal leaves the folders above what it deletes as they are.
+const prunesParents = (rel) => TEMPLATE_ONLY_PATHS.includes(rel) || rel === "tools/demo";
 /** Removes the folders above a removed path while they are empty. */
 function removeEmptyParents(rel) {
   for (const dir of parentFolders(rel)) {

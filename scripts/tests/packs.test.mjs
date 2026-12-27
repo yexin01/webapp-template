@@ -156,7 +156,15 @@ test("a feature guide names its pack's aliases as the manifest has them", () => 
 
 test("the template pack owns the template's own tooling, design notes and plans, which an app does not get", () => {
   const owner = PACKS.find((p) => p.name === "template");
-  for (const entry of ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs", "dev-docs/00-brainstorming/", "dev-docs/01-plans/"]) {
+  for (const entry of [
+    "scripts/check-packs.mjs",
+    "scripts/tests/check-packs.test.mjs",
+    "dev-docs/00-brainstorming/",
+    "dev-docs/01-plans/",
+    "tools/demo/",
+    "scripts/tests/demo.test.mjs",
+    "docs/media/",
+  ]) {
     assert.ok(owner.owns.includes(entry), `the template pack does not own ${entry}`);
   }
 });

@@ -291,11 +291,15 @@ try {
   for (const gone of ["proofs", "docs-notes", "tools/factory", ".claude-plugin"]) {
     check(!existsSync(path.join(dir, gone)), `${gone} was not removed`);
   }
-  // tools/ goes with the factory when the factory was all it held.
-  check(toolsBefore.includes("factory"), "the template has no tools/factory, so its removal was not checked");
+  // tools/ goes with the factory and the demo when these were all it held.
+  const templateTools = ["demo", "factory"];
   check(
-    existsSync(path.join(dir, "tools")) === toolsBefore.some((entry) => entry !== "factory"),
-    "tools/ was not removed with tools/factory, or was removed with something else in it",
+    templateTools.every((entry) => toolsBefore.includes(entry)),
+    `the template has not both of tools/${templateTools.join(" and tools/")}, so their removal was not checked`,
+  );
+  check(
+    existsSync(path.join(dir, "tools")) === toolsBefore.some((entry) => !templateTools.includes(entry)),
+    "tools/ was not removed with what the template held in it, or was removed with something else in it",
   );
   check(
     readdirSync(path.join(dir, "dev-docs/evidence")).join() === "README.md",
@@ -665,7 +669,8 @@ try {
     `init without .github/CODEOWNERS and without --code-owners failed or recreated the file: ${bareRun.stderr.trim()}`,
   );
 
-  // 6d. The factory goes from tools/ and the plugin folder goes too, but tools/ stays while something else is in it.
+  // 6d. The factory and the demo go from tools/ and the plugin folder goes too, but tools/ stays while something else is
+  // in it.
   const tooled = copyTrackedFiles();
   dirs.push(tooled);
   mkdirSync(path.join(tooled, ".claude-plugin"), { recursive: true });
@@ -674,12 +679,12 @@ try {
   writeFileSync(path.join(tooled, "tools/keep.md"), "The adopter's own.\n");
   const tooledRun = init(tooled, ["--name", NAME, "--slug", SLUG, ...CONTACTS]);
   check(tooledRun.status === 0, `init with a folder of the adopter's in tools/ failed: ${tooledRun.stderr.trim()}`);
-  for (const gone of ["tools/factory", ".claude-plugin"]) {
+  for (const gone of ["tools/factory", "tools/demo", ".claude-plugin"]) {
     check(!existsSync(path.join(tooled, gone)), `${gone} was not removed from a copy with a file of the adopter's in tools/`);
   }
   check(
     existsSync(path.join(tooled, "tools/keep.md")) && existsSync(path.join(tooled, "tools")),
-    "tools/ or the adopter's file in it was removed with tools/factory",
+    "tools/ or the adopter's file in it was removed with the template's own tools",
   );
 
   // 7. A run that failed part-way is resumed by the same options: an older run

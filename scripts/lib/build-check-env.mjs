@@ -40,7 +40,8 @@ const MACHINE_VARIABLES = new Set([
 // Corepack and the Node version managers keep their shims working from variables of their own.
 const MANAGER_PREFIXES = ["COREPACK_", "VOLTA_", "ASDF_", "MISE_", "NVM_", "FNM_"];
 
-const fromMachine = (name) => {
+/** Whether a variable finds or starts the tools. The demo's programs are given these too (tools/demo/stack.mjs). */
+export const fromMachine = (name) => {
   const upper = name.toUpperCase();
   return MACHINE_VARIABLES.has(upper) || MANAGER_PREFIXES.some((prefix) => upper.startsWith(prefix));
 };

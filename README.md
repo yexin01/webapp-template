@@ -1,7 +1,78 @@
 # SaaS Template
 
 <!-- pack:template:start -->
-An open-source SaaS starter to deploy on **Vercel**, or in containers on a host of your own. Take all of it, or only the features you want.
+**28 features of a SaaS product that already work together, each optional. Start an app with the ones you want, or copy one into the app you have.**
+
+**Next.js** (TypeScript) · **Python** (FastAPI) · **PostgreSQL** · made for Vercel, or for containers on a host of your own · open source under [Apache 2.0](LICENSE)
+
+[![CI](https://github.com/yexin01/webapp-template/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yexin01/webapp-template/actions/workflows/ci.yml)
+
+**[See it run](#see-it-run)** · [Quick start](#quick-start) · [Features](#features) · [Recipes](docs/features/recipes.md) · [Architecture](docs/architecture.md) · [For coding agents](llms.txt)
+
+![The demo in use. A search finds the document Refund policy. The knowledge base answers a question about refunds and names its source. The assistant looks up the projects and the support handbook, then answers. Another organization shows none of this data.](docs/media/demo.gif)
+
+## Why this one
+
+- **You choose what is in it.** `pnpm init-template` with `--with assistant,files,stripe` makes an app of those features and what they need. The code, tables, settings, tests and pages of the others are not in it ([how](#choose-your-integrations)).
+- **Each organization's data is kept apart.** The database itself refuses another organization's rows (forced row-level security), even when a query forgets to filter them.
+- **The AI parts are whole features.** The knowledge base names the passages behind its answer. The assistant only reads, and only what the person asking may read. Use Anthropic, OpenAI, Gemini, Mistral or a server of your own, with a daily token budget for each user.
+- **It runs before you have an account anywhere.** `pnpm demo` opens the whole app, signed in, with every provider mocked or off.
+- **It is made for coding agents too.** They start at [`llms.txt`](llms.txt), read every feature as data in [`catalog.json`](catalog.json), and copy one into another codebase with `pnpm pack:take`.
+- **Every change is checked.** More than 23,000 tests run on every push to `main`, and `pnpm verify` runs them on your machine.
+
+## See it run
+
+```bash
+git clone https://github.com/yexin01/webapp-template.git && cd webapp-template
+pnpm bootstrap && pnpm db:up && pnpm demo
+```
+
+No account and no key: only Node.js, pnpm, uv and Docker ([versions](docs/setup.md#prerequisites)). `pnpm bootstrap` installs the packages, once, and `pnpm db:up` starts a local PostgreSQL. The demo itself starts in about a minute: open http://localhost:3300/dashboard. You are signed in as a made-up person with sample data. Ctrl+C ends it and deletes its database.
+
+Every provider is mocked or off, and a small server on your machine stands in for Clerk. The mocked assistant says that it is one: for real answers, as in the pictures here, [name a language model](tools/demo/README.md#a-model-of-your-own).
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/knowledge-dark.webp"><img src="docs/media/knowledge-light.webp" alt="The knowledge base: a question about a refund after 40 days, an answer that cites the refund policy, and the passage it rests on."></picture>
+<br><b>Ask your documents.</b> The answer names the passages it rests on, and each one opens.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/assistant-dark.webp"><img src="docs/media/assistant-light.webp" alt="The assistant: a question about the projects and the Pro plan, the two look-ups it made, and its answer with four projects and the time to answer in, four business hours."></picture>
+<br><b>An assistant that looks things up.</b> It uses the app's own tools, with the rights of the person who asks, and changes nothing.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/audit-dark.webp"><img src="docs/media/audit-light.webp" alt="The audit log: filters by action, outcome, user and day, two export buttons, and the first entries, each with its outcome, its time and the IDs of who acted and on what."></picture>
+<br><b>Who did what, and when.</b> An organization's administrators read the audit log and export it.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/notifications-dark.webp"><img src="docs/media/notifications-light.webp" alt="The notifications page: two unread notices, and a tick box for each kind of notice that can be turned off."></picture>
+<br><b>Notices for people, webhooks for systems.</b> Each person chooses what to be told about. Your customers' systems get signed webhooks.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/api-reference-dark.webp"><img src="docs/media/api-reference-light.webp" alt="The API reference: the address of the API, how to send a key, and a whole call with curl."></picture>
+<br><b>API keys.</b> A key only reads, and only what you open to keys. This page shows how to call with one.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/integrations-dark.webp"><img src="docs/media/integrations-light.webp" alt="The integrations page: each service of the server with its mode, what is configured, and a button to check it."></picture>
+<br><b>Every service at a glance.</b> Its mode, what is set and what is missing, and a check that calls it.
+</td>
+</tr>
+</table>
+
+<sub>The film and the pictures show the demo's own pages, with made-up people and data. An open model (Qwen3.5 4B) on one machine wrote the answers in them, through the app's adapter for a server of your own. In the film a pointer is drawn on the page, and the waiting is cut.</sub>
+<!-- pack:template:end -->
+
+<!-- template-only:start -->
+> **Status:** pre-release. Local development and the automated test suites work. Nothing has been deployed (DEC-001), and no external integration has been run against a real provider: see [docs/limitations.md](docs/limitations.md).
+<!-- template-only:end -->
+
+<!-- pack:template:start -->
+## Features
 <!-- pack:template:end -->
 
 A **Next.js** (TypeScript, strict) web app and a **Python (FastAPI)** API. What it has, with tests and a guide each:
@@ -57,10 +128,6 @@ Pro access is granted only from verified Stripe data. Subscriptions belong to in
 A minimal UI exercises every integration, including an **Integrations** page (`/integrations`) that shows each service's mode and runs a live check against it.
 
 The authoritative engineering specification is [`dev-docs/engineering-implementation-plan.md`](dev-docs/engineering-implementation-plan.md). Decisions are recorded in [`dev-docs/adr/`](dev-docs/adr/).
-
-<!-- template-only:start -->
-> **Status:** pre-release. Local development and the automated test suites work. Nothing has been deployed (DEC-001), and no external integration has been run against a real provider: see [docs/limitations.md](docs/limitations.md).
-<!-- template-only:end -->
 
 ## Quick start
 
@@ -175,6 +242,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm bootstrap` | Install JavaScript and Python dependencies from the lockfiles |
 | `pnpm api:lock` | Update `apps/api/uv.lock` after you edit a Python dependency (`pnpm install` updates the JavaScript lockfile) |
 | `pnpm dev` | Check the configuration, then run the API and web app with reload. macOS and Linux only: on Windows use WSL, or run `pnpm dev:api` and `pnpm dev:web` in separate terminals |
+| `pnpm demo`, in the template | The whole app on http://localhost:3300, signed in, with sample data and no account ([the demo](tools/demo/README.md)); `pnpm demo:pictures`, with a language model named, makes the pictures above again | <!-- pack:template -->
 | `pnpm dev`, billing in sandbox mode | Also starts the Stripe CLI's webhook listener | <!-- pack:stripe -->
 | `pnpm build` | Production build of the web app from your `.env`. The placeholder Clerk keys of `.env.example` build; a build you deploy needs your own |
 | `pnpm build:check` | Account-free production build (it gets a minimal environment, not your shell's, and reads no `.env`; the scan reads both, to look for their values), a check that the build prerendered every page (only the Clerk sign-in and sign-up pages render on demand), plus the bundle secret scan: what CI runs |
@@ -196,7 +264,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm verify` | The checks of CI's api, web and secrets jobs, in CI's order, ending with a PASS/FAIL table; a step that cannot run is SKIPPED, and a run in which nothing passed ends NOTHING RAN (`--help` lists the options). It stops first at a file git does not track yet (`git add -A`: the generator step copies tracked files). CI's other jobs have commands of their own, listed in the tables below: `pnpm test:vercel-build` and `pnpm test:supabase` among them |
 | `pnpm verify:quick` | Lint, format, types, and the API and web tests |
 | `pnpm verify:quick`, in the template | Also the footprint check of the integration packs (`pnpm check:packs`) | <!-- pack:template -->
-| `pnpm test:recipe`, in the template | The one check of CI's web job that `pnpm verify` leaves out: the worked example of the recipes, applied to a copy (needs PostgreSQL) | <!-- pack:template -->
+| `pnpm test:recipe` and `pnpm test:demo`, in the template | The two checks of CI's web job that `pnpm verify` leaves out: the worked example of the recipes, applied to a copy, and every page of [the demo](tools/demo/README.md) in a browser (both need PostgreSQL) | <!-- pack:template -->
 | `pnpm verify:sandbox` | The checks that need provider accounts, each when its keys are in `.env`; ends with an evidence record. It creates objects in those accounts, a test user in your Clerk development instance among them, so it needs the owner's go-ahead (A3 in the [checklist](docs/setup.md#manual-steps-checklist)) |
 | `pnpm test` | API tests (needs `pnpm db:up`) and web unit tests |
 | `pnpm test:e2e` | Playwright tests. Account-free pages, axe and keyboard checks run by default; `E2E_SANDBOX=1` adds the signed-in flows, which create a Clerk test user (A3) |

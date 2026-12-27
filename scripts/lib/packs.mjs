@@ -975,12 +975,18 @@ export const PACKS = [
       "scripts/tests/agent-entry.test.mjs",
       "docs/features/recipes.md",
       "docs/features/worked-example.md",
+      // The demo: the app signed in without an account, its check, and the pictures of the README (REPO-21). It holds a
+      // stand-in for Clerk, which no app should carry.
+      "tools/demo/",
+      "scripts/tests/demo.test.mjs",
+      "docs/media/",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],
     edits: [
       { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose", "test:recipe"] },
       { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["catalog", "pack:take"] },
+      { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["demo", "demo:pictures", "test:demo"] },
     ],
     identifiers: null,
   }),
