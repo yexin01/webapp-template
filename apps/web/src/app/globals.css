@@ -227,7 +227,8 @@ a:has(> .new-tab-words) {
   gap: 0.75rem;
   flex-wrap: wrap;
 }
-.page-heading h1 {
+.page-heading h1,
+.page-heading h2 {
   margin: 0;
   /* An organization name has no spaces to wrap at: it must not widen the page (WCAG 1.4.10). */
   overflow-wrap: anywhere;
