@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import re
 from enum import StrEnum
 from pathlib import Path
@@ -47,6 +48,10 @@ REPO_ROOT: Path | None = (
 if REPO_ROOT is not None and not (REPO_ROOT / "supabase" / "migrations").is_dir():  # pragma: no cover - layout guard
     raise RuntimeError(f"repository root not found from {__file__}")
 ENV_FILE: Path | None = REPO_ROOT / ".env" if REPO_ROOT is not None else None
+# What the settings read beside the environment. SKIP_ROOT_ENV_FILE=1 leaves the file out, in the web app too
+# (next.config.ts), for a run whose environment holds every setting: an empty one there is then unset, and does not
+# come from the file.
+DOTENV: Path | None = None if os.environ.get("SKIP_ROOT_ENV_FILE") == "1" else ENV_FILE
 
 
 class AppEnv(StrEnum):
@@ -317,7 +322,7 @@ def mode_problems(name: str, mode: Mode, app_env: AppEnv) -> list[str]:
 
 class CoreSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE,
+        env_file=DOTENV,
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
@@ -478,7 +483,7 @@ class DatabaseSettings(BaseSettings):
     # DATABASE_URL, as ``pnpm test:supabase`` relies on for its own container; passed over, the empty value would
     # send the command to the database that .env names.
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+        env_file=DOTENV, env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
 
     database_url: SecretStr | None = None

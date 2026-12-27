@@ -128,6 +128,38 @@ def test_a_bundle_takes_an_unset_app_env_from_the_platform(tmp_path: Path) -> No
     assert "APP_ENV is required" not in result.stderr
 
 
+@pytest.mark.parametrize(("switch", "read"), [("", True), ("0", True), ("1", False)])
+def test_skip_root_env_file_keeps_the_env_file_out_of_a_checkout(tmp_path: Path, switch: str, read: bool) -> None:
+    """With the switch, as for the web app: a setting that is empty or absent in the environment stays unset."""
+    api = tmp_path / "apps" / "api"
+    shutil.copytree(API_DIR / "app", api / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    (tmp_path / "supabase" / "migrations").mkdir(parents=True)
+    (tmp_path / "pnpm-workspace.yaml").touch()
+    in_file = {
+        "APP_BASE_URL": "http://from-the-file.invalid",
+        "MIGRATION_DATABASE_URL": "postgresql://file@127.0.0.1/x",
+    }
+    (tmp_path / ".env").write_text("".join(f"{name}={value}\n" for name, value in in_file.items()), encoding="utf-8")
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "APP_ENV": "test",
+        "DATABASE_URL": "postgresql://app:unused@127.0.0.1:1/unused",  # never connected
+        "APP_BASE_URL": "",
+        "SKIP_ROOT_ENV_FILE": switch,
+    }
+    probe = (
+        "from app.kernel.infrastructure.config import DatabaseSettings\n"
+        "from app.settings import load_settings\n"
+        "print(load_settings().app_base_url, DatabaseSettings().migration_database_url is not None)"
+    )
+    result = subprocess.run(  # noqa: S603 (fixed interpreter and script)
+        [sys.executable, "-c", probe], cwd=api, env=env, capture_output=True, text=True, timeout=120, check=False
+    )
+    assert result.returncode == 0, result.stderr[-3000:]
+    assert result.stdout.split() == ([in_file["APP_BASE_URL"], "True"] if read else ["http://localhost:3000", "False"])
+
+
 def test_repository_checkout_still_finds_its_root() -> None:
     from app.kernel.infrastructure.config import ENV_FILE, REPO_ROOT
 

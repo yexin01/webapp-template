@@ -21,7 +21,7 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.kernel.errors import DomainError, ForbiddenError
-from app.kernel.infrastructure.config import ENV_FILE
+from app.kernel.infrastructure.config import DOTENV
 from app.modules.billing.adapters.stripe import StripeBillingProvider, _get, _id
 from app.modules.billing.domain import PlanKey, PriceCatalog, portal_problems
 
@@ -45,7 +45,7 @@ class StripeSetupSettings(BaseSettings):
     """Only what this command reads. The application's settings are not loaded: they demand a full configuration."""
 
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+        env_file=DOTENV, env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
 
     stripe_secret_key: SecretStr | None = None
