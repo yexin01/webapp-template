@@ -34,6 +34,7 @@ from app.modules.ocr.domain import (
     UnansweredError,
     UnreadableDocumentError,
 )
+from tests.cpu_budget import within
 from tests.ocr_pictures import jpeg, png
 from tests.stub_server import Recorded, stub_server
 
@@ -198,9 +199,7 @@ def test_the_placeholders_of_the_pictures_are_left_out() -> None:
 @pytest.mark.parametrize("unit", ["![img-", "![img-1.jpeg](img-", "![", "](img-0.jpeg)"])
 def test_a_page_of_near_placeholders_is_read_in_time(unit: str) -> None:
     body = answer(unit * (1_000_000 // len(unit)))
-    started = time.thread_time()
-    read(body, 1)
-    assert time.thread_time() - started < 2.0
+    within(2.0, lambda: read(body, 1))
 
 
 def test_the_words_of_a_blank_page_are_dropped_when_other_pages_have_blocks() -> None:

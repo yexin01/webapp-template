@@ -203,7 +203,7 @@ packages:
   pytest>=9.1,<10
 ```
 
-`pytest tests/unit` runs these tests with no database, no key and no fixture of the template. For redaction alone, `domain/redaction.py` with `kernel/text.py` and `test_nlp_redaction.py` is enough: it imports nothing else, and no model. `domain/` uses no framework.
+`pytest tests/unit` runs these tests with no database, no key and no fixture of the template. For redaction alone, `domain/redaction.py` with `kernel/text.py` is enough: it imports nothing else, and no model. Its tests are `test_nlp_redaction.py`, with `tests/cpu_budget.py`. `domain/` uses no framework.
 
 Write or adapt these:
 

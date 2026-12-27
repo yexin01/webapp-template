@@ -35,6 +35,7 @@ from app.modules.rerank.adapters import (
 )
 from app.modules.rerank.adapters import http as adapter_http
 from app.modules.rerank.domain import MAX_DOCUMENTS, MAX_QUERY_LENGTH, Ranked
+from tests.cpu_budget import within
 from tests.stub_server import Recorded, stub_server
 from tests.unit.test_provider_address import REFUSED_ADDRESSES, TAKEN_ADDRESSES
 
@@ -777,10 +778,7 @@ class TestMock:
         words, and of combining marks."""
         query = (unit * MAX_QUERY_LENGTH)[:MAX_QUERY_LENGTH]
         documents = [(unit * 4_000)[:4_000]] * MAX_DOCUMENTS
-        started = time.thread_time()
-        ranking = MockReranker().rerank(query, documents)
-        assert time.thread_time() - started < 1.0
-        assert len(ranking) == MAX_DOCUMENTS
+        assert len(within(1.0, lambda: MockReranker().rerank(query, documents))) == MAX_DOCUMENTS
 
 
 # -- Privacy (RRK-05) -----------------------------------------------------------------------------------------------

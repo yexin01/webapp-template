@@ -325,16 +325,27 @@ def narrowed_selection(config: pytest.Config) -> str | None:
     return next((flag for option, flag in _NARROWING_OPTIONS if getattr(config.option, option, None)), None)
 
 
-# A full garbage collection goes over everything that is alive, about a million objects once the tests are collected. With
-# Python's own thresholds each worker of a whole run made 54 to 81 of them, 1.25 s long on average: 91 s of 590, and
-# pauses that a test with a deadline can fail by. With these it makes 19 to 39 (measured on 2026-12-27). A higher third
-# number makes fewer still, but longer ones: a collection takes as long as what it frees.
-_GC_THRESHOLDS = (50_000, 10, 1)
+# Python starts a full garbage collection inside whichever test makes the one object too many. It goes over everything that
+# is alive and frees what the tests before left: up to three seconds of processor time, by which tests with a limit on
+# theirs have failed. So here a full one runs between two tests, some twenty times in each worker of a whole run. The small
+# collections, of what a test has just made, go on as usual: they take milliseconds.
+_FULL_AFTER = 200  # collections of the second generation: about 1.5 million new objects
+_full_at = 0  # how many of those there had been at the last full one
 
 
 def pytest_configure(config: pytest.Config) -> None:
     config.stash[_NARROWED] = narrowed_selection(config)
-    gc.set_threshold(*_GC_THRESHOLDS)
+    gc.set_threshold(*gc.get_threshold()[:2], 1_000_000)  # the third: none by itself
+
+
+def pytest_runtest_logfinish() -> None:
+    global _full_at
+    # Counted from the start of the process. What ``gc.get_count`` says starts again at each full collection, and a test
+    # or ``tests.cpu_budget`` can make one that goes over little.
+    passed = gc.get_stats()[1]["collections"]
+    if passed - _full_at >= _FULL_AFTER:
+        gc.collect()
+        _full_at = passed
 
 
 def pytest_deselected(items: Sequence[pytest.Item]) -> None:

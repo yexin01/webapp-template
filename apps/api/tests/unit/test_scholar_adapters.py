@@ -12,7 +12,6 @@ import json
 import logging
 import random
 import re
-import time
 import traceback
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
@@ -43,6 +42,7 @@ from app.modules.scholar.adapters import (
 from app.modules.scholar.adapters import http as adapter_http
 from app.modules.scholar.domain import Author, Work, WorkSearch, WorkSort, WorkType, filter_works
 from app.modules.scholar.domain import works as domain_works
+from tests.cpu_budget import within
 from tests.stub_server import Recorded, stub_server
 
 KEY = "canary-scholar-key-not-real-000"
@@ -1724,9 +1724,7 @@ class TestAnAnswerOfMoreThanWasAskedFor:
         content = json.dumps(answer(provider, [titled(provider, 1, "Work") | member])).encode()
         assert 4_000_000 < len(content) <= adapter_http.MAX_RESPONSE_BYTES
         built = answering(provider, lambda _r: httpx.Response(200, content=content))
-        started = time.thread_time()
-        works = built.search(WorkSearch(query=QUERY, count=1))
-        assert time.thread_time() - started < 2.0
+        works = within(2.0, lambda: built.search(WorkSearch(query=QUERY, count=1)))
         assert [work.title for work in works] == ["Work"]
 
     @pytest.mark.parametrize("provider", INDEXES)
@@ -1737,10 +1735,7 @@ class TestAnAnswerOfMoreThanWasAskedFor:
         content = json.dumps(answer(provider, records)).encode()
         assert 4_000_000 < len(content) <= adapter_http.MAX_RESPONSE_BYTES
         built = answering(provider, lambda _r: httpx.Response(200, content=content))
-        started = time.thread_time()
-        works = built.search(WorkSearch(query=QUERY, count=25))
-        assert time.thread_time() - started < 2.0
-        assert len(works) == 25
+        assert len(within(2.0, lambda: built.search(WorkSearch(query=QUERY, count=25)))) == 25
 
 
 # -- An answer of any shape (SCH-04) -------------------------------------------------------------------------------

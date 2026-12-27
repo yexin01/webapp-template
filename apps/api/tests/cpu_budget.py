@@ -24,7 +24,8 @@ The garbage collections that the work causes count, and they go over what the wo
 every object of the process, in whichever thread makes the one object too many: at the end of a whole run, that is what
 thousands of other tests left. So everything that was there before the work is set aside while it runs (``gc.freeze``).
 What a caller had set aside itself is not set aside any more afterwards. (In December 2026 a test with a limit of 0.1 s
-took 0.95 s on the runner, where no collection was timed. On another machine one took 0.86 s at the end of a run.)
+took 0.95 s on the runner, where no collection was timed. On another machine a full one took 0.86 s at the end of a
+run.)
 """
 
 from __future__ import annotations

@@ -11,8 +11,6 @@ from __future__ import annotations
 import contextlib
 import itertools
 import random
-import time
-from collections.abc import Callable
 from itertools import pairwise
 
 import pytest
@@ -30,6 +28,7 @@ from app.modules.rerank.domain import (
     ordered,
     prepare,
 )
+from tests.cpu_budget import within
 
 CUT = 4_000  # RERANK_MAX_DOCUMENT_CHARACTERS as it is by default
 
@@ -316,13 +315,6 @@ def _largest(unit: str, length: int) -> str:
     return (unit * (length // len(unit) + 1))[:length]
 
 
-def _cpu_seconds(run: Callable[[], object]) -> float:
-    """The CPU time this thread spends in ``run``, which the machine's other work does not add to."""
-    started = time.thread_time()
-    run()
-    return time.thread_time() - started
-
-
 @pytest.mark.parametrize("unit", _HOSTILE_UNITS.values(), ids=_HOSTILE_UNITS)
 class TestTheLargestInputs:
     """No deadline is checked inside one call, so the work on a caller's text grows no faster than the text."""
@@ -343,7 +335,7 @@ class TestTheLargestInputs:
                 ranking = checked(((index, 0.5) for index in range(len(prepared.sent))), len(prepared.sent))
                 ordered(prepared, ranking)
 
-        assert _cpu_seconds(read) < 2.0
+        within(2.0, read)
 
     def test_reading_the_longest_query_the_route_takes(self, unit: str) -> None:
         """RRK-02: it is cleaned before it is counted."""
@@ -352,4 +344,4 @@ class TestTheLargestInputs:
             with contextlib.suppress(InvalidRequestError):
                 clean_query(_largest(unit, MAX_RAW_QUERY_LENGTH))
 
-        assert _cpu_seconds(read) < 0.5
+        within(0.5, read)

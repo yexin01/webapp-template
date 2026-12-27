@@ -3,12 +3,12 @@ translated parts go back between the same blank lines, and that the work grows w
 
 from __future__ import annotations
 
-import time
 import unicodedata
 
 import pytest
 
 from app.modules.nlp.domain.splitting import Parts, split_into_parts
+from tests.cpu_budget import within
 
 
 def test_a_text_shorter_than_a_part_is_one_part_without_the_whitespace_around_it() -> None:
@@ -138,12 +138,6 @@ def test_a_part_holds_at_least_one_character() -> None:
 SIZE = 200_000
 
 
-def spent(text: str, limit: int) -> tuple[float, Parts]:
-    started = time.thread_time()
-    cut = split_into_parts(text, limit)
-    return time.thread_time() - started, cut
-
-
 @pytest.mark.parametrize("limit", [6_000, 12_000])
 @pytest.mark.parametrize(
     "text",
@@ -169,8 +163,7 @@ def spent(text: str, limit: int) -> tuple[float, Parts]:
 def test_a_text_built_to_be_slow_is_cut_in_linear_time(text: str, limit: int) -> None:
     """200,000 characters, the most an operation takes. A pattern that starts again at every space, or a search
     for a place to cut that walks back the whole part, takes minutes on these. Processor time of this thread."""
-    seconds, cut = spent(text, limit)
-    assert seconds < 2.0
+    cut = within(2.0, lambda: split_into_parts(text, limit))
     assert cut.joined(cut.parts) == text
     assert all(len(part) <= limit for part in cut.parts)
 

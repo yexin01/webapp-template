@@ -12,8 +12,6 @@ import contextlib
 import dataclasses
 import random
 import re
-import time
-from collections.abc import Callable
 
 import pytest
 
@@ -62,6 +60,7 @@ from app.modules.scholar.domain import (
     sorted_works,
 )
 from app.modules.scholar.domain import works as domain_works
+from tests.cpu_budget import within
 
 ELLIPSIS = "\u2026"
 
@@ -1537,13 +1536,6 @@ def _largest(unit: str, length: int = _ANSWER) -> str:
     return (unit * (length // len(unit) + 1))[:length]
 
 
-def _cpu_seconds(run: Callable[[], object]) -> float:
-    """The CPU time this thread spends in ``run``, which the machine's other work does not add to."""
-    started = time.thread_time()
-    run()
-    return time.thread_time() - started
-
-
 @pytest.mark.parametrize("unit", _HOSTILE_UNITS.values(), ids=_HOSTILE_UNITS)
 class TestTheLargestInputs:
     """No deadline is checked inside one call, so the work on text from outside grows no faster than the text."""
@@ -1554,8 +1546,8 @@ class TestTheLargestInputs:
         largest = _largest(unit)
         limits = (MAX_TITLE_LENGTH, MAX_NAME_LENGTH, MAX_VENUE_LENGTH, MAX_ABSTRACT_LENGTH, MAX_DETAIL_LENGTH)
         texts = [(text, limit) for limit in limits for text in (largest, largest[: limit * TEXT_READ_FACTOR])]
-        assert _cpu_seconds(lambda: [plain_text(text, limit) for text, limit in texts]) < 2.0
-        assert _cpu_seconds(lambda: [as_text(text, limit) for text, limit in texts]) < 2.0
+        within(2.0, lambda: [plain_text(text, limit) for text, limit in texts])
+        within(2.0, lambda: [as_text(text, limit) for text, limit in texts])
 
     def test_bringing_a_doi_to_its_one_form(self, unit: str) -> None:
         """SCH-02: the longest text the route takes, alone and after what begins a DOI; one far too long; and the
@@ -1578,12 +1570,12 @@ class TestTheLargestInputs:
                 doi_in_path(text, slashes=True)
                 doi_address(text)
 
-        assert _cpu_seconds(read) < 0.5
+        within(0.5, read)
 
     def test_reading_the_longest_query_the_route_takes(self, unit: str) -> None:
         """SCH-02: it is normalized before it is counted."""
         query = _largest(unit, MAX_RAW_QUERY_LENGTH)
-        assert _cpu_seconds(lambda: normalize_query(query)) < 0.5
+        within(0.5, lambda: normalize_query(query))
 
     def test_making_a_work_of_the_largest_answer(self, unit: str) -> None:
         """SCH-04: every text of a work as long as the whole answer, and 3,000 authors with such names."""
@@ -1615,7 +1607,7 @@ class TestTheLargestInputs:
             read_date(largest)
             read_orcid(largest)
 
-        assert _cpu_seconds(read) < 2.0
+        within(2.0, read)
 
     def test_rebuilding_an_abstract_of_one_huge_word(self, unit: str) -> None:
         """SCH-04: a word as long as the answer, and the answer cut into words."""
@@ -1626,7 +1618,7 @@ class TestTheLargestInputs:
             work(abstract=abstract_from_index({largest: [0], "after": [1]}, MAX_ABSTRACT_LENGTH))
             work(abstract=abstract_from_index(words, MAX_ABSTRACT_LENGTH))
 
-        assert _cpu_seconds(read) < 2.0
+        within(2.0, read)
 
 
 class TestTheLargestIndex:
@@ -1649,7 +1641,7 @@ class TestTheLargestIndex:
              "two words far apart", "one place a million times", "a million places", "huge places", "every word at one place"],
     )  # fmt: skip
     def test_it_is_rebuilt_or_refused_in_linear_time(self, index: dict[str, list[int]]) -> None:
-        assert _cpu_seconds(lambda: abstract_from_index(index, MAX_ABSTRACT_LENGTH)) < 1.0
+        within(1.0, lambda: abstract_from_index(index, MAX_ABSTRACT_LENGTH))
 
     def test_the_bound_holds_for_what_is_kept(self) -> None:
         index = {"word": list(range(MAX_INDEX_POSITIONS))}

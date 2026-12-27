@@ -4,7 +4,6 @@ that no error repeats what was sent (TXT-06)."""
 from __future__ import annotations
 
 import itertools
-import time
 
 import pytest
 
@@ -33,6 +32,7 @@ from app.modules.nlp.domain import (
     part_words_for,
 )
 from app.modules.nlp.domain.model import shown
+from tests.cpu_budget import within
 
 SECRET = "Ada Lovelace 4111"  # what a request holds, and what no message may repeat
 # A space that is not ASCII and a variation selector after it, which selects nothing there: the kernel's rule for
@@ -124,10 +124,7 @@ def test_cleaning_a_text_takes_time_that_grows_with_it_and_no_faster() -> None:
     """Pairs of which each cleaning of the kernel's takes one off the start: cleaning until nothing changes would
     read the text once for each pair. The most characters a request may hold. Processor time of this thread."""
     text = (NBSP + SELECTOR) * 200_000
-    started = time.thread_time()
-    message = refusal(clean_text, text, 200_000)
-    assert time.thread_time() - started < 2.0
-    assert message == "The text is empty."
+    assert within(2.0, lambda: refusal(clean_text, text, 200_000)) == "The text is empty."
 
 
 def test_a_text_is_counted_after_it_is_cleaned() -> None:

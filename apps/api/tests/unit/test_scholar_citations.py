@@ -11,8 +11,6 @@ import contextlib
 import json
 import random
 import re
-import time
-from collections.abc import Callable
 
 import pytest
 
@@ -37,6 +35,7 @@ from app.modules.scholar.domain import (
     citation_keys,
     citations,
 )
+from tests.cpu_budget import within
 
 EN_DASH = "\u2013"
 # Names in scripts other than the Latin one, each of them the words for "made up" or "author" and nobody's name:
@@ -1344,13 +1343,6 @@ def _largest_works(unit: str) -> list[Work]:
     return [cited] * MAX_CITED_WORKS
 
 
-def _cpu_seconds(run: Callable[[], object]) -> float:
-    """The CPU time this thread spends in ``run``, which the machine's other work does not add to."""
-    started = time.thread_time()
-    run()
-    return time.thread_time() - started
-
-
 @pytest.mark.parametrize("unit", _HOSTILE_UNITS.values(), ids=_HOSTILE_UNITS)
 class TestTheLargestInputs:
     """The brief: a test of CPU time for "each citation writer on its largest input". No deadline is checked inside
@@ -1364,8 +1356,8 @@ class TestTheLargestInputs:
             with contextlib.suppress(InvalidRequestError):  # too long to cite at once: refused where the bound is
                 assert len(citations(works, style)) <= MAX_CITATIONS_LENGTH
 
-        assert _cpu_seconds(write) < 2.0
+        within(2.0, write)
 
     def test_making_their_keys(self, unit: str) -> None:
         works = _largest_works(unit)
-        assert _cpu_seconds(lambda: citation_keys(works)) < 0.5
+        within(0.5, lambda: citation_keys(works))

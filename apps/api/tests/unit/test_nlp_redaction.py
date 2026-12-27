@@ -10,7 +10,6 @@ RFC 3849).
 from __future__ import annotations
 
 import re
-import time
 from collections.abc import Collection, Iterator
 from itertools import combinations
 from random import Random
@@ -19,6 +18,7 @@ import pytest
 
 from app.kernel.text import visible
 from app.modules.nlp.domain.redaction import ALL_KINDS, Redacted, RedactionKind, redact
+from tests.cpu_budget import within
 
 
 def counts(**found: int) -> dict[RedactionKind, int]:
@@ -1529,12 +1529,6 @@ def test_no_digit_of_a_phone_number_is_left_whatever_is_joined_to_it_and_whateve
 # -- The work grows with the text ------------------------------------------------------------------------------------
 
 
-def spent(text: str) -> float:
-    started = time.thread_time()
-    redact(text)
-    return time.thread_time() - started
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -1616,4 +1610,4 @@ def spent(text: str) -> float:
 def test_a_text_built_to_be_slow_is_read_in_linear_time(text: str) -> None:
     """Each of these makes a pattern that starts again inside a run, or that tries every split of one, take seconds
     or minutes; here every pattern starts only where a run starts. The bound is processor time of this thread."""
-    assert spent(text) < 3.0
+    within(3.0, lambda: redact(text))
